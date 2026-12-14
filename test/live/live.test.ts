@@ -121,3 +121,19 @@ describe('live claude', () => {
     expect(plan?.status).toBe('done')
   })
 })
+
+describe('live review', () => {
+  it('reviews a pasted PR link without posting', async () => {
+    const url = process.env.REVIEW_PR ?? 'https://github.com/sumanthtps/playwright-studio/pull/22'
+    const s = relay.createSession({ projectId: null, mode: 'auto', model: 'sonnet' })
+    await relay.send(s.id, `review ${url}`)
+    const m = relay.sessionDetail(s.id).messages.find((x) => (x.meta as any)?.kind === 'review')!
+    const meta = m.meta as any
+    console.log('review:', meta.stage, meta.error ?? '', meta.firstModel, '->', meta.verifyModel, JSON.stringify(meta.info))
+    console.log('summary:', meta.summary)
+    console.log('findings:', JSON.stringify((meta.findings ?? []).map((f: any) => [f.severity, f.file, f.line, f.title])))
+    console.log('usage:', JSON.stringify(relay.db.sessionUsage(s.id)))
+    expect(meta.stage).toBe('done')
+    expect(meta.posted).toBeUndefined()
+  })
+})

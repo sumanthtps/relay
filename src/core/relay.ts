@@ -316,10 +316,10 @@ export class Relay extends EventEmitter {
       Object.assign(base, { stage: 'first', info: { title: info.title, author: info.author, additions: info.additions, deletions: info.deletions, changedFiles: info.changedFiles, head: info.headRefName, base: info.baseRefName } })
       this.updateMsg(session.id, msg.id, '', base)
       const ctx = this.routeContext()
-      const firstEngine = pickEngine(ctx, 'light') ?? session.engine
+      const verifyEngine: EngineId = this.engineAvailable('claude') ? 'claude' : this.engineAvailable('codex') ? 'codex' : session.engine
+      const other: EngineId = verifyEngine === 'claude' ? 'codex' : 'claude'
+      const firstEngine: EngineId = this.engineAvailable(other) ? other : verifyEngine
       const first = preferredModel(this.catalog(), firstEngine, 'light') ?? findModel(this.catalog(), session.model)!
-      const other: EngineId = firstEngine === 'claude' ? 'codex' : 'claude'
-      const verifyEngine = this.engineAvailable(other) ? other : firstEngine
       const heavy = preferredModel(this.catalog(), verifyEngine, 'heavy') ?? first
       const rctx = this.makeContext(session, null, firstEngine, [], false)
       const r1 = await this.runTurn({ engine: firstEngine, model: first.id, effort: 'low', cwd: rctx.cwd, prompt: firstPassPrompt(info, d, truncated), noTools: true, persist: false, ctx: rctx, emit: () => undefined, signal: run.controller.signal })

@@ -53,6 +53,8 @@ export interface TurnResult {
   cancelled: boolean
 }
 
+export const NO_TOOLS_NOTE = 'Do not run shell commands, read files or call tools in this turn. Everything you need is in the message. Answer directly.'
+
 export const ZERO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
 
 export interface ClaudeRunnerDeps {
@@ -177,9 +179,9 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
       const r = await s.startThread({
         model: req.model,
         cwd: req.cwd,
-        approvalPolicy: 'on-request',
+        approvalPolicy: req.noTools ? 'untrusted' : 'on-request',
         sandbox: req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : (req.sandbox ?? 'workspace-write'),
-        developerInstructions: req.instructions ?? null,
+        developerInstructions: req.noTools ? [req.instructions, NO_TOOLS_NOTE].filter(Boolean).join('\n\n') : (req.instructions ?? null),
         ephemeral: req.persist === false,
         config: codexConfig(req)
       })
@@ -265,7 +267,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   }
   req.signal?.addEventListener('abort', onAbort)
   try {
-    const input: any[] = [{ type: 'text', text: req.prompt, text_elements: [] }]
+    const input: any[] = [{ type: 'text', text: req.noTools && req.resumeId ? `${NO_TOOLS_NOTE}\n\n${req.prompt}` : req.prompt, text_elements: [] }]
     for (const img of req.images ?? []) if (img.path) input.push({ type: 'localImage', path: img.path })
     const started = await s.startTurn({ threadId, input, model: req.model, effort: codexEffort(req.effort), outputSchema: (req.jsonSchema as any) ?? null })
     turnId = started.turn.id
