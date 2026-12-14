@@ -4,6 +4,7 @@ import { ProviderCard } from './Providers'
 import { Dropdown } from './Dropdown'
 import { modelOptions, EFFORT_OPTIONS } from './Settings'
 import { Markdown } from './md'
+import { PathLabel } from './files'
 import { api, getState, newChat, openProjectChat, openProject, openSession, safe, set, toast, useStore } from './store'
 import type { Effort, EngineId, OrchestratorMode, Settings, SubtaskKind } from '../../shared/types'
 import type { RoutingRule } from '../../core/router'
@@ -278,15 +279,11 @@ export function ArtifactsPage() {
       <div>
         {items.map((a) => (
           <div key={a.id}>
-            <div className="row" style={{ cursor: 'pointer' }} role="button" tabIndex={0} onClick={() => setOpen(open === a.id ? null : a.id)}>
-              <I n={a.kind === 'diff' ? 'edit' : 'file'} s={16} style={{ color: 'var(--tx3)' }} />
-              <div style={{ flexGrow: 1, minWidth: 0 }}>
-                <div className="mono" style={{ fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{home(a.path)}</div>
-                <div style={{ fontSize: 12, color: 'var(--tx3)' }}>{a.sessionTitle} · {new Date(a.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div>
-              </div>
-              <button type="button" className="ib" title="Show in Finder" aria-label="Show in Finder" onClick={(e) => { e.stopPropagation(); void api.call('reveal', a.path) }}><I n="folder" s={16} /></button>
-              <button type="button" className="ib" title="Open chat" aria-label="Open chat" onClick={(e) => { e.stopPropagation(); void openSession(a.sessionId) }}><I n="chevr" s={16} /></button>
-            </div>
+            <PathLabel path={a.path} right={<>
+              <span style={{ fontSize: 12, color: 'var(--tx3)', whiteSpace: 'nowrap' }}>{a.sessionTitle} · {new Date(a.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+              {a.diff && <button type="button" className="ib" title="Show changes" aria-label="Show changes" onClick={(e) => { e.stopPropagation(); setOpen(open === a.id ? null : a.id) }}><I n="edit" s={15} /></button>}
+              <button type="button" className="ib" title="Open chat" aria-label="Open chat" onClick={(e) => { e.stopPropagation(); void openSession(a.sessionId) }}><I n="chevr" s={15} /></button>
+            </>} />
             {open === a.id && a.diff && <div style={{ padding: '6px 0 10px' }}><Markdown text={'```diff\n' + a.diff.slice(0, 20000) + '\n```'} /></div>}
           </div>
         ))}

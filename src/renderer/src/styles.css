@@ -128,3 +128,14 @@ div.erow{cursor:default}div.erow:hover{background:none}
 .erow svg{color:var(--tx2);flex-shrink:0}
 .erow .tx{flex-grow:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .erow-r{color:var(--tx3);font-size:13px;white-space:nowrap}
+
+.pathrow{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 6px;border-radius:8px;cursor:pointer;font-size:13.5px}
+.pathrow:hover{background:var(--hv)}
+.pathrow .pname{white-space:nowrap;color:var(--tx)}
+.pathrow .pdir{white-space:nowrap;color:var(--tx3);font-size:12px;overflow:hidden;text-overflow:ellipsis}
+.pathrow .pcopy{opacity:0;min-width:26px;height:26px}.pathrow:hover .pcopy{opacity:1}
+.pathchip{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;margin:0 1px;border:1px solid var(--ln2);border-radius:6px;background:var(--hv);color:var(--tx);font-family:var(--cfont);font-size:12.5px;cursor:pointer;vertical-align:baseline}
+.pathchip:hover{background:var(--hv2)}
+.limitbar{display:flex;align-items:center;gap:8px;padding:7px 12px;margin-bottom:6px;border-radius:10px;font-size:12.5px;background:var(--hv);color:var(--tx2)}
+.limitbar.warn{background:rgba(240,194,122,.12);color:var(--wn)}
+.limitbar.bad{background:rgba(244,155,155,.13);color:var(--bd)}

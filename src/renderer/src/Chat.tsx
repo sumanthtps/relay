@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { I } from './icons'
 import { Markdown } from './md'
+import { PathChip } from './files'
 import { Composer, engineColor } from './Composer'
 import { api, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, useStore } from './store'
 
@@ -67,7 +68,7 @@ export function ToolEvents({ events, limit = 8 }: { events: RelayEvent[]; limit?
           )
         if (e.kind === 'diff')
           return (
-            <div key={e.id} className="tool"><I n="edit" s={11} /><span className="mono" style={{ fontSize: 11.5 }}>{((e.payload.files as any[]) ?? []).map((f) => f.path).join(', ')}</span></div>
+            <div key={e.id} className="tool" style={{ flexWrap: 'wrap' }}><I n="edit" s={14} />{((e.payload.files as any[]) ?? []).map((f) => <PathChip key={f.path} text={f.path} />)}</div>
           )
         if (e.kind === 'error') return <div key={e.id} className="tool" style={{ color: 'var(--bd)' }}><I n="x" s={11} />{String(e.payload.message)}</div>
         return (

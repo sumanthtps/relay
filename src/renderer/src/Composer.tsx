@@ -11,7 +11,7 @@ export function engineColor(engine: string): string {
   return engine === 'claude' ? 'var(--cl)' : 'var(--cx)'
 }
 
-function Ring({ fraction, danger, tip }: { fraction: number; danger: boolean; tip: string }) {
+function Ring({ fraction, danger, tip, used = 0 }: { fraction: number; danger: boolean; tip: string; used?: number }) {
   const r = 7
   const c = 2 * Math.PI * r
   const f = Math.max(0, Math.min(1, fraction))
@@ -19,7 +19,7 @@ function Ring({ fraction, danger, tip }: { fraction: number; danger: boolean; ti
     <span title={tip} role="img" aria-label={tip} style={{ display: 'inline-flex', width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}>
       <svg width="18" height="18" viewBox="0 0 18 18" className="ring">
         <circle cx="9" cy="9" r={r} fill="none" stroke="var(--hv2)" strokeWidth="2.4" />
-        <circle cx="9" cy="9" r={r} fill="none" stroke={danger ? 'var(--bd)' : 'var(--ac)'} strokeWidth="2.4" strokeDasharray={`${f * c} ${c}`} strokeLinecap="round" />
+        <circle cx="9" cy="9" r={r} fill="none" strokeOpacity={1} stroke={danger || used >= 90 ? 'var(--bd)' : used >= 75 ? 'var(--wn)' : used >= 50 ? 'var(--ac)' : 'var(--ok)'} strokeWidth="2.4" strokeDasharray={`${f * c} ${c}`} strokeLinecap="round" />
       </svg>
     </span>
   )
@@ -134,6 +134,38 @@ export function PermPicker({ session, iconOnly }: { session: Session; iconOnly?:
   )
 }
 
+function LimitBanner({ session, isProject }: { session: Session; isProject: boolean }) {
+  const engines = useStore((s) => s.engines)
+  const catalog = useStore((s) => s.catalog)
+  const relevant = engines.filter((e) => e.signedIn && (isProject || e.engine === session.engine))
+  const t = (ms: number | null) => (ms ? new Date(ms).toLocaleString([], ms - Date.now() > 20 * 3600_000 ? { weekday: 'short', hour: 'numeric', minute: '2-digit' } : { hour: 'numeric', minute: '2-digit' }) : 'later')
+  const name = (e: string) => (e === 'claude' ? 'Claude' : 'Codex')
+  for (const e of relevant) {
+    if (e.state === 'exhausted') {
+      const other = engines.find((x) => x.engine !== e.engine && (x.state === 'available' || x.state === 'near_limit'))
+      const tier = catalog.find((m) => m.id === session.model)?.tier ?? 'mid'
+      const alt = other ? catalog.find((m) => m.engine === other.engine && m.tier === tier) : null
+      return (
+        <div className="limitbar bad" role="alert">
+          <I n="shield" s={15} />
+          <span style={{ flexGrow: 1 }}>{name(e.engine)} has reached its limit. Resets {t(e.resetsAt)}.{alt ? ` New messages go to ${alt.label} on ${name(alt.engine)}.` : ' Wait for the reset.'}</span>
+          {alt && session.engine === e.engine && <button type="button" className="btn gh" style={{ height: 26 }} onClick={() => void safe(api.call('updateSession', session.id, { model: alt.id }))}>Switch now</button>}
+        </div>
+      )
+    }
+  }
+  let worst: { e: string; w: { label: string; usedPercent: number; resetsAt: number | null; exact: boolean } } | null = null
+  for (const e of relevant) for (const w of e.windows) if (w.usedPercent >= 75 && (!worst || w.usedPercent > worst.w.usedPercent)) worst = { e: e.engine, w }
+  if (!worst) return null
+  const bad = worst.w.usedPercent >= 90
+  return (
+    <div className={`limitbar ${bad ? 'bad' : 'warn'}`} role="status">
+      <I n="clock" s={15} />
+      <span>{name(worst.e)} {worst.w.label.toLowerCase()} limit {worst.w.exact ? '' : '≈'}{Math.round(worst.w.usedPercent)}% used · resets {t(worst.w.resetsAt)}{bad ? '. Heavy steps will move to the other plan.' : ''}</span>
+    </div>
+  )
+}
+
 const DIRECT_ESTIMATE: Record<string, [number, number]> = { light: [0.05, 0.4], mid: [0.3, 2], heavy: [1, 6] }
 
 export function Composer({ session, compact }: { session: Session; compact?: boolean }) {
@@ -154,7 +186,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   const used = st ? Math.max(0, ...st.windows.map((w) => w.usedPercent)) : 0
   const est = DIRECT_ESTIMATE[model?.tier ?? 'mid']
   const left = Math.max(0, 100 - used)
-  const ringTip = `${session.mode === 'off' ? 'Direct' : session.mode === 'on' ? 'Planned' : 'Auto'} · about ${est[0]}–${est[1]}% of the ${st?.windows[0]?.label ?? '5-hour'} window per message · ${Math.round(left)}% left${st?.windows[0] && !st.windows[0].exact ? ' (estimated)' : ''}`
+  const ringTip = `${Math.round(used)}% of the ${st?.windows[0]?.label ?? '5-hour'} window used${st?.windows[0] && !st.windows[0].exact ? ' (estimated)' : ''} · ${session.mode === 'off' ? 'Direct' : session.mode === 'on' ? 'Planned' : 'Auto'} · about ${est[0]}–${est[1]}% of the ${st?.windows[0]?.label ?? '5-hour'} window per message · ${Math.round(left)}% left${st?.windows[0] && !st.windows[0].exact ? ' (estimated)' : ''}`
 
   useEffect(() => {
     ta.current?.focus()
@@ -183,6 +215,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   return (
     <div style={{ padding: compact ? '0 12px 12px' : '0 24px 18px', display: 'flex', justifyContent: 'center' }}>
       <div style={{ width: '100%', maxWidth: 'var(--tw)' }}>
+        {!compact && <LimitBanner session={session} isProject={isProject} />}
         {quote && (
           <div className="rise" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', marginBottom: 6, borderRadius: 10, background: 'var(--hv)', fontSize: 12.5, color: 'var(--tx2)' }}>
             <I n="quote" s={13} />
@@ -262,7 +295,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             <ModelPicker session={session} label={isProject ? 'Coordinator model' : session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
             <EffortPicker iconOnly={compact} value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />
             <div style={{ flexGrow: 1 }} />
-            <Ring fraction={left > 0 ? est[1] / left : 1} danger={est[1] > left || st?.state === 'exhausted'} tip={ringTip} />
+            <Ring used={used} fraction={used / 100} danger={est[1] > left || st?.state === 'exhausted'} tip={ringTip} />
             {busy ? (
               <button type="button" className="ib" style={{ width: 32, height: 32, background: 'var(--sendb)', color: 'var(--sendf)', borderRadius: 9 }} title="Stop" aria-label="Stop" onClick={() => void safe(api.call('stop', session.id))}><I n="stop" s={13} /></button>
             ) : (

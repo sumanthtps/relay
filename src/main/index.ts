@@ -26,7 +26,8 @@ function createWindow(): void {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: true,
+      plugins: true
     }
   })
   win.once('ready-to-show', () => win?.show())
@@ -101,6 +102,7 @@ app.whenReady().then(async () => {
       if (/^https:\/\//.test(url)) void shell.openExternal(url)
     },
     reveal: (path: string) => shell.showItemInFolder(path),
+    openPathDefault: (path: string) => void shell.openPath(path),
     emit: send
   })
   for (const [name, fn] of Object.entries(api)) {

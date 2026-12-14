@@ -25,6 +25,7 @@ export interface State {
   sideChat: Record<string, string | null>
   settingsOpen: boolean
   settingsTab: string | null
+  viewer: string | null
   openPlanId: string | null
   messages: Record<string, ChatMessage[]>
   plans: Record<string, Plan[]>
@@ -54,6 +55,7 @@ let state: State = {
   sideChat: {},
   settingsOpen: false,
   settingsTab: null,
+  viewer: null,
   openPlanId: null,
   messages: {},
   plans: {},

@@ -3,6 +3,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import { api } from './store'
+import { looksLikePath, PathChip } from './files'
 
 function CodeBlock({ children, ...rest }: React.HTMLAttributes<HTMLPreElement>) {
   const copy = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -41,7 +42,12 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
               <table>{children}</table>
             </div>
           ),
-          img: ({ alt }) => <span>[{alt ?? 'image'}]</span>
+          img: ({ alt }) => <span>[{alt ?? 'image'}]</span>,
+          code: ({ className, children, ...rest }) => {
+            const t = String(children ?? '')
+            if (!className && !t.includes('\n') && looksLikePath(t)) return <PathChip text={t} />
+            return <code className={className} {...rest}>{children}</code>
+          }
         }}
       >
         {text}

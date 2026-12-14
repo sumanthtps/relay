@@ -13,6 +13,7 @@ import type { RoutingRule } from '../core/router'
 const run = promisify(execFile)
 
 export interface Host {
+  openPathDefault: (p: string) => void
   saveFile: (name: string) => Promise<string | null>
   pickFolder: () => Promise<string | null>
   pickContext: () => Promise<string[]>
@@ -65,6 +66,25 @@ export function buildApi(relay: Relay, host: Host) {
     },
     chatOutputs: (id: string) => relay.chatOutputs(id),
     openPath: (p: string) => host.reveal(p),
+    openInApp: (p: string) => host.openPathDefault(p),
+    readFile: (p: string) => {
+      const st = statSync(p)
+      const ext = extname(p).toLowerCase()
+      if (st.isDirectory()) return { kind: 'dir' as const, path: p, size: 0, mtime: st.mtimeMs, entries: readdirSync(p).filter((n) => !n.startsWith('.')).slice(0, 300) }
+      if (MIME[ext]) return { kind: 'image' as const, path: p, size: st.size, mtime: st.mtimeMs, data: st.size < 20e6 ? `data:${MIME[ext]};base64,${readFileSync(p).toString('base64')}` : null }
+      if (ext === '.pdf') return { kind: 'pdf' as const, path: p, size: st.size, mtime: st.mtimeMs, data: st.size < 40e6 ? readFileSync(p).toString('base64') : null }
+      const buf = readFileSync(p).subarray(0, 2_000_000)
+      const binary = buf.subarray(0, 8000).includes(0)
+      return { kind: binary ? ('binary' as const) : ('text' as const), path: p, size: st.size, mtime: st.mtimeMs, text: binary ? null : buf.toString('utf8'), truncated: st.size > 2_000_000 }
+    },
+    resolvePath: (sessionId: string | null, raw: string) => {
+      const clean = raw.replace(/^[`'"]|[`'"]$/g, '').replace(/:(\d+)(:\d+)?$/, '')
+      const s = sessionId ? relay.db.getSession(sessionId) : null
+      const proj = s ? relay.db.getProject(s.projectId) : null
+      const bases = [proj?.path, s ? (relay.db.kvGet<string>(`cwd:session:${s.parentId ?? s.id}`) ?? null) : null, homedir()].filter(Boolean) as string[]
+      const candidates = clean.startsWith('/') ? [clean] : clean.startsWith('~/') ? [join(homedir(), clean.slice(2))] : bases.map((b) => join(b, clean))
+      return candidates.find((c) => existsSync(c)) ?? null
+    },
     externalSessions: (projectId: string | null) => relay.externalSessions(projectId),
     importSession: (e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null) => relay.importSession(e, projectId),
     send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null) => {

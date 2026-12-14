@@ -5,6 +5,7 @@ import { ActivityLine, ApprovalCard, StepsRow, estLine, fmtPct } from './Chat'
 import { engineColor, EffortPicker } from './Composer'
 import { api, laneKey, openSession, safe, set, useStore } from './store'
 import { ChatView } from './Chat'
+import { PathLabel } from './files'
 import { Dropdown } from './Dropdown'
 import { modelOptions } from './Settings'
 import type { Effort, Plan, PlanRow, Session } from '../../shared/types'
@@ -72,6 +73,20 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
   )
 }
 
+function FitWarning({ plan }: { plan: Plan }) {
+  const engines = useStore((s) => s.engines)
+  const msgs: string[] = []
+  for (const e of engines) {
+    const high = plan.rows.filter((r) => r.status !== 'skipped').reduce((a, r) => a + r.estimate[e.engine].high, 0)
+    if (high <= 0) continue
+    const used = Math.max(0, ...e.windows.map((w) => w.usedPercent))
+    if (e.state === 'exhausted') msgs.push(`${e.engine === 'claude' ? 'Claude' : 'Codex'} is at its limit`)
+    else if (used + high > 100) msgs.push(`${e.engine === 'claude' ? 'Claude' : 'Codex'} may run out: about ${Math.round(100 - used)}% left`)
+  }
+  if (!msgs.length) return null
+  return <span className="pill" title={msgs.join('. ')} style={{ color: 'var(--bd)', height: 22 }}><I n="shield" s={14} />{msgs[0]}</span>
+}
+
 function PlanCard({ plan, session }: { plan: Plan; session: Session }) {
   const settings = useStore((s) => s.settings)
   const autoAt = useStore((s) => s.autoApprove[plan.id])
@@ -92,6 +107,7 @@ function PlanCard({ plan, session }: { plan: Plan; session: Session }) {
     <div className="card" style={{ overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px' }}>
         <span style={{ fontWeight: 600, flexGrow: 1 }}>{plan.title}</span>
+        {plan.status === 'draft' && <FitWarning plan={plan} />}
         <span style={{ fontSize: 12, color: plan.withinBudget ? 'var(--tx3)' : 'var(--wn)' }} title={`Estimated share of each plan's 5-hour window. Budget per plan: ${settings?.budgetPercentPerPlan ?? 25}%`}>
           {estLine(plan)}
         </span>
@@ -212,11 +228,7 @@ function Environment({ session }: { session: Session }) {
           </div>
           {items.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Add or drop files and folders the models should look at.</div>}
           {items.map((i) => (
-            <div key={i.id} className="it">
-              <I n={i.kind === 'folder' ? 'folder' : 'file'} s={13} style={{ color: 'var(--tx3)' }} />
-              <span className="mono" style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 11.5 }} title={i.path}>{home(i.path)}</span>
-              <button type="button" className="ib" style={{ width: 22, height: 22, minWidth: 22, padding: 0 }} aria-label={`Remove ${i.path}`} onClick={() => void safe(api.call('unpin', i.id)).then(() => setItems(items.filter((x) => x.id !== i.id)))}><I n="x" s={11} /></button>
-            </div>
+            <PathLabel key={i.id} path={i.path} root={ctx?.project.path} isDir={i.kind === 'folder'} right={<button type="button" className="ib pcopy" style={{ opacity: 1 }} aria-label={`Remove ${i.path}`} title="Remove from context" onClick={(e) => { e.stopPropagation(); void safe(api.call('unpin', i.id)).then(() => setItems(items.filter((x) => x.id !== i.id))) }}><I n="x" s={14} /></button>} />
           ))}
         </div>
         <div>
@@ -386,6 +398,17 @@ function Steer({ plan }: { plan: Plan }) {
   )
 }
 
+function ProjectFiles({ session }: { session: Session }) {
+  const [ctx, setCtx] = useState<Awaited<ReturnType<typeof api.call<'projectContext'>>> | null>(null)
+  useEffect(() => void api.call('projectContext', session.projectId).then(setCtx), [session.projectId])
+  if (!ctx) return null
+  return (
+    <Sec title="Project files" count={ctx.files.length} defaultOpen={false}>
+      {ctx.files.slice(0, 60).map((f) => <PathLabel key={f.name} path={`${ctx.project.path}/${f.name}`} root={ctx.project.path} isDir={f.isDir} />)}
+    </Sec>
+  )
+}
+
 function ChatEnvironment({ session }: { session: Session }) {
   const memories = useStore((st) => st.memories)
   const [folder, setFolder] = useState<string>('')
@@ -448,9 +471,13 @@ function Outputs({ session, tick }: { session: Session; tick: number }) {
       <div className="sech" style={{ cursor: 'default' }}>Outputs</div>
       {items.length === 0 && <div style={{ fontSize: 12.5, color: 'var(--tx3)', padding: '0 4px 6px' }}>Files and pull requests from this chat show up here.</div>}
       {shown.map((o) => (
-        <button key={o.target} type="button" className="erow" title={o.target} onClick={() => (o.kind === 'file' ? void api.call('openPath', o.target) : void api.call('openExternal', o.target))}>
-          <I n={o.kind === 'pr' ? 'pr' : 'note'} s={17} /><span className="tx">{o.label}</span><span className="erow-r">{o.kind === 'pr' ? 'Pull request' : 'File'}</span>
-        </button>
+        o.kind === 'file' ? (
+          <PathLabel key={o.target} path={o.target} right={<span className="erow-r">File</span>} />
+        ) : (
+          <button key={o.target} type="button" className="erow" title={o.target} onClick={() => void api.call('openExternal', o.target)}>
+            <I n="pr" s={17} /><span className="tx">{o.label}</span><span className="erow-r">Pull request</span>
+          </button>
+        )
       ))}
       {items.length > 4 && <button type="button" className="erow" style={{ color: 'var(--tx3)' }} onClick={() => setMore(!more)}>{more ? 'Show less' : 'Show more'}</button>}
     </div>
@@ -522,7 +549,7 @@ export function Pane({ session }: { session: Session }) {
         </div>
       ) : (
         <div className="scroll" style={{ flexGrow: 1, minHeight: 0, padding: '0 12px 16px' }}>
-          {showDetail ? <ThreadDetail session={session} /> : cur === 'threads' ? <ProjectThreads session={session} /> : cur === 'context' ? <><Environment session={session} /><ContextSec session={session} tick={0} /></> : <Panel session={session} />}
+          {showDetail ? <ThreadDetail session={session} /> : cur === 'threads' ? <ProjectThreads session={session} /> : cur === 'context' ? <><Environment session={session} /><ProjectFiles session={session} /><ContextSec session={session} tick={0} /></> : <Panel session={session} />}
         </div>
       )}
     </aside>

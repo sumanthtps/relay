@@ -9,7 +9,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 let nextServerId = 1000
 const waiting = new Map()
 const threads = new Map()
-let used = 10
+let used = Number(process.env.FAKE_CODEX_USED ?? 10)
 const snapshot = () => ({ limitId: 'codex', limitName: null, normalModelSlug: null, primary: { usedPercent: used, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 3600 }, secondary: { usedPercent: 3, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 86400 }, credits: null, individualLimit: null, spendControlReached: null, planType: 'plus', rateLimitReachedType: null })
 const models = [['gpt-6.2-sol', 'GPT-6.2-Sol', true], ['gpt-6.2-astra', 'GPT-6.2-Astra', false], ['gpt-6-luna', 'GPT-6-Luna', false]].map(([id, displayName, isDefault]) => ({ id, model: id, displayName, description: '', hidden: false, isDefault, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'].map((e) => ({ reasoningEffort: e, description: '' })), inputModalities: ['text', 'image'] }))
 function ask(method, params) { const id = nextServerId++; out({ id, method, params }); return new Promise((r) => waiting.set(id, r)) }

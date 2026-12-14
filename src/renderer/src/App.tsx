@@ -5,6 +5,7 @@ import { Pane } from './Pane'
 import { ArtifactsPage, ExtensionsPage, Onboarding, Palette, ProjectsPage, ScheduledPage, UsagePage } from './Pages'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
+import { FileViewer } from './files'
 import { api, getState, handleEvent, loadState, newChat, openProject, set, useStore } from './store'
 import type { Settings } from '../../shared/types'
 
@@ -135,6 +136,7 @@ export function App() {
       </main>
       <Palette />
       <SettingsModal />
+      <FileViewer />
       {toast}
     </div>
   )
