@@ -77,3 +77,47 @@ describe('live engines', () => {
     expect(reply.content.toLowerCase()).toContain('pong')
   })
 })
+
+describe('live claude', () => {
+  it('claude: approval round trip through the MCP approval server', async () => {
+    await relay.refreshEngines()
+    if (!ready('claude')) return
+    const p = relay.db.addProject(proj)
+    const s = relay.createSession({ projectId: p.id, mode: 'off', model: 'haiku', effort: 'low' })
+    const asked: string[] = []
+    const onAsk = (r: ApprovalRequest) => {
+      asked.push(r.summary)
+      relay.resolveApproval(r.id, 'allow_once')
+    }
+    relay.on('approval', onAsk)
+    await relay.send(s.id, 'Use the Bash tool to run exactly: echo relay-ok > out.txt && cat out.txt. Then reply with the output only.')
+    relay.off('approval', onAsk)
+    const reply = relay.sessionDetail(s.id).messages.find((m) => m.role === 'assistant')!
+    console.log('asked:', asked, 'reply:', reply.content, JSON.stringify(reply.meta))
+    expect(asked.length).toBeGreaterThan(0)
+    expect(reply.content).toContain('relay-ok')
+  })
+
+  it('claude: orchestrated plan with Claude as planner', async () => {
+    if (!ready('claude')) return
+    const p = relay.db.addProject(proj)
+    const s = relay.createSession({ projectId: p.id, mode: 'on', model: 'sonnet', effort: 'low' })
+    const onAsk = (r: ApprovalRequest) => relay.resolveApproval(r.id, 'allow_once')
+    relay.on('approval', onAsk)
+    await relay.send(s.id, 'Step 1: read notes.txt and report the secret word. Step 2: write one short sentence that uses that word.')
+    const start = Date.now()
+    while (Date.now() - start < 300000) {
+      const plan = relay.db.listPlans(s.id)[0]
+      if (plan?.status === 'draft' && !plan.withinBudget) await relay.approvePlan(plan.id)
+      if (plan && ['done', 'failed', 'cancelled'].includes(plan.status) && relay.sessionDetail(s.id).session!.status === 'idle') break
+      if (!plan && relay.sessionDetail(s.id).session!.status === 'idle' && Date.now() - start > 5000) break
+      await new Promise((r) => setTimeout(r, 500))
+    }
+    relay.off('approval', onAsk)
+    const plan = relay.db.listPlans(s.id)[0]
+    console.log('msgs:', JSON.stringify(relay.sessionDetail(s.id).messages.map((m) => [m.role, m.content.slice(0, 200)])))
+    if (plan) console.log('plan:', JSON.stringify(plan.rows.map((r) => ({ t: r.title, kind: r.kind, eng: r.assignment.engine, model: r.assignment.model, effort: r.assignment.effort, status: r.status, sum: r.resultSummary?.slice(0, 120) }))))
+    console.log('usage:', JSON.stringify(relay.db.sessionUsage(s.id)), JSON.stringify(relay.engines.statusOf('claude').windows))
+    expect(plan?.status).toBe('done')
+  })
+})

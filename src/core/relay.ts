@@ -789,7 +789,7 @@ export class Relay extends EventEmitter {
       subtaskId: ctx.subtaskId,
       engine: ctx.engine,
       tool,
-      summary: `${summarizeToolInput(tool, input)}${verdict.reason ? ` · ${verdict.reason}` : ''}`,
+      summary: `${summarizeToolInput(tool, input)}${verdict.reason ? ` · ${ctx.direct ? verdict.reason.replace(/ not in the plan$/, ' needs your OK') : verdict.reason}` : ''}`,
       input,
       sideEffect,
       createdAt: Date.now()

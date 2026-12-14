@@ -81,6 +81,7 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     mcpConfigPath: mcpPath,
     strictMcpConfig: false,
     permissionPromptTool: APPROVAL_TOOL,
+    permissionMode: req.noTools ? undefined : 'manual',
     persistSession: req.persist !== false,
     name: req.name
   })
