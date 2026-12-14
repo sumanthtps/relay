@@ -108,3 +108,8 @@ button,input,textarea,select{font:inherit;color:inherit}
 .sech:hover{color:var(--tx)}
 .it{display:flex;align-items:center;gap:8px;min-height:30px;padding:0 4px;border-radius:7px;font-size:13px;color:var(--tx2)}
 .it:hover{background:var(--hv)}
+
+.selpop{display:flex;gap:2px;padding:4px;border-radius:12px;background:var(--rs);box-shadow:var(--sh)}
+.selpop button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border:0;border-radius:8px;background:none;color:var(--tx);font-size:13px;cursor:pointer;white-space:nowrap}
+.selpop button:hover{background:var(--hv2)}
+.md,.msg{user-select:text;-webkit-user-select:text}

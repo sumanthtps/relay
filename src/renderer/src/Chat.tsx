@@ -267,6 +267,50 @@ function MessageView({ m, session, plans }: { m: ChatMessage; session: Session; 
   )
 }
 
+function SelectionPopover({ session, container }: { session: Session; container: React.RefObject<HTMLDivElement | null> }) {
+  const [pos, setPos] = useState<{ x: number; y: number; text: string } | null>(null)
+  useEffect(() => {
+    const el = container.current
+    if (!el) return
+    const onUp = () =>
+      setTimeout(() => {
+        const sel = window.getSelection()
+        const text = sel?.toString().trim() ?? ''
+        if (!sel || !text || sel.rangeCount === 0 || !el.contains(sel.anchorNode)) {
+          setPos(null)
+          return
+        }
+        const r = sel.getRangeAt(0).getBoundingClientRect()
+        const box = el.getBoundingClientRect()
+        setPos({ x: Math.min(Math.max(r.left + r.width / 2 - box.left, 90), box.width - 90), y: r.top - box.top + el.scrollTop - 44, text: text.slice(0, 4000) })
+      }, 0)
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest?.('.selpop')) setPos(null)
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setPos(null)
+    el.addEventListener('mouseup', onUp)
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      el.removeEventListener('mouseup', onUp)
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [container])
+  if (!pos) return null
+  const done = () => {
+    window.getSelection()?.removeAllRanges()
+    setPos(null)
+  }
+  return (
+    <div className="selpop rise" role="toolbar" aria-label="Selection actions" style={{ position: 'absolute', left: pos.x, top: Math.max(4, pos.y), transform: 'translateX(-50%)', zIndex: 30 }}>
+      <button type="button" onClick={() => { set((s) => ({ quote: { ...s.quote, [session.id]: pos.text } })); done(); setTimeout(() => document.getElementById('composer')?.focus(), 0) }}><I n="quote" s={15} />Reply</button>
+      {!session.parentId && <button type="button" onClick={() => { void askInSideChat(session, pos.text); done() }}><I n="threads" s={15} />Ask in side chat</button>}
+      <button type="button" aria-label="Copy" title="Copy" onClick={() => { void navigator.clipboard.writeText(pos.text); done() }}><I n="copy" s={15} /></button>
+    </div>
+  )
+}
+
 export function ChatView({ session, compact }: { session: Session; compact?: boolean }) {
   const messages = useStore((s) => s.messages[session.id]) ?? []
   const plans = useStore((s) => s.plans[session.id]) ?? []
@@ -313,7 +357,8 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
           <button type="button" className={`ib nodrag ${pane ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-label="Toggle workspace panel" onClick={() => set({ pane: pane ? null : 'panel' })}><I n="pane" s={16} /></button>
         </header>
       )}
-      <div ref={scroller} onScroll={onScroll} className="scroll" style={{ flexGrow: 1, minHeight: 0, padding: compact ? '8px 14px 14px' : '8px 24px 24px', display: 'flex', justifyContent: 'center' }}>
+      <div ref={scroller} onScroll={onScroll} className="scroll" style={{ position: 'relative', flexGrow: 1, minHeight: 0, padding: compact ? '8px 14px 14px' : '8px 24px 24px', display: 'flex', justifyContent: 'center' }}>
+        <SelectionPopover session={session} container={scroller} />
         <div style={{ width: '100%', maxWidth: 'var(--tw)', display: 'flex', flexDirection: 'column', gap: 16 }}>
           {messages.length === 0 && !compact && (
             <div style={{ marginTop: '18vh', textAlign: 'center', color: 'var(--tx3)' }}>
