@@ -136,6 +136,23 @@ export class Relay extends EventEmitter {
     return s
   }
 
+  async externalSessions(projectId: string | null): Promise<import('./history').ExternalSession[]> {
+    const { listClaudeSessions, listCodexSessions } = await import('./history')
+    const path = this.db.getProject(projectId)?.path ?? null
+    const known = this.db.allNativeIds()
+    const codex = this.engines.statusOf('codex').signedIn ? await listCodexSessions(this.engines.codex, path) : []
+    return [...listClaudeSessions(path), ...codex].filter((s) => !known.has(s.nativeId)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 40)
+  }
+
+  importSession(e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null): Session {
+    const model = this.settings.defaultEngine === e.engine ? this.settings.defaultModel : (preferredModel(this.catalog(), e.engine, 'mid')?.id ?? 'sonnet')
+    const s = this.createSession({ projectId, mode: 'off', engine: e.engine, model, title: e.title })
+    const updated = this.db.updateSession(s.id, { nativeSessionId: e.nativeId }) ?? s
+    this.db.addEngineSession(s.id, null, e.engine, e.nativeId, null)
+    this.emit('session', updated)
+    return updated
+  }
+
   updateSession(id: string, patch: Partial<Pick<Session, 'mode' | 'model' | 'engine' | 'effort' | 'title' | 'pinned' | 'archived' | 'projectId'>>): Session | null {
     if (patch.model) {
       const m = findModel(this.catalog(), patch.model)
@@ -438,7 +455,10 @@ export class Relay extends EventEmitter {
         })
         addUsage(planningUsage, res.usage)
         this.recordUsage(session, null, session.engine, session.model, res.usage, 'orchestrator')
-        if (res.nativeId) this.db.updateSession(session.id, { orchestratorSessionId: res.nativeId })
+        if (res.nativeId) {
+          this.db.updateSession(session.id, { orchestratorSessionId: res.nativeId })
+          this.db.addEngineSession(session.id, null, session.engine, res.nativeId, session.model)
+        }
         if (res.cancelled) return
         if (!res.ok) {
           if (res.limitReached) this.engines.markExhausted(session.engine, res.limitReached.resetsAt)

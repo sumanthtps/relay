@@ -296,6 +296,12 @@ export class RelayDb {
     return (this.db.prepare('SELECT * FROM engine_session WHERE session_id = ? ORDER BY at').all(sessionId) as any[]).map((r) => ({ subtaskId: r.subtask_id, engine: r.engine, nativeId: r.native_id, model: r.model }))
   }
 
+  allNativeIds(): Set<string> {
+    const a = (this.db.prepare('SELECT native_id AS n FROM engine_session').all() as any[]).map((r) => r.n)
+    const b = (this.db.prepare('SELECT native_session_id AS n FROM session WHERE native_session_id IS NOT NULL UNION SELECT orchestrator_session_id FROM session WHERE orchestrator_session_id IS NOT NULL').all() as any[]).map((r) => r.n)
+    return new Set([...a, ...b])
+  }
+
   listRules(): RoutingRule[] {
     return (this.db.prepare('SELECT body FROM routing_rule').all() as any[]).map((r) => JSON.parse(r.body))
   }

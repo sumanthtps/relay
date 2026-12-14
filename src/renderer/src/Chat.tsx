@@ -234,6 +234,10 @@ export function Home() {
   const sessions = useStore((s) => s.sessions).filter((s) => s.projectId === (project?.id ?? null))
   const plansBySession = useStore((s) => s.plans)
   const recent = useMemo(() => sessions.slice(0, 12), [sessions])
+  const [external, setExternal] = useState<Awaited<ReturnType<typeof api.call<'externalSessions'>>>>([])
+  useEffect(() => {
+    void api.call('externalSessions', project?.id ?? null).then(setExternal).catch(() => setExternal([]))
+  }, [project?.id])
   return (
     <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column' }}>
       <header className="drag" style={{ height: 48, flexShrink: 0 }} />
@@ -251,6 +255,18 @@ export function Home() {
               </button>
             ))}
           </div>
+          {external.length > 0 && (
+            <div style={{ marginTop: 28 }}>
+              <div className="lbl" style={{ marginBottom: 4 }}>Earlier in Claude Code and Codex</div>
+              {external.slice(0, 15).map((e) => (
+                <button key={e.nativeId} type="button" className="row" title="Continue this session in Relay" style={{ width: '100%', border: 0, borderBottom: '1px solid var(--ln)', background: 'none', cursor: 'pointer', textAlign: 'left' }} onClick={async () => { const s = await safe(api.call('importSession', { engine: e.engine, nativeId: e.nativeId, title: e.title }, project?.id ?? null)); if (s) await openSession(s.id) }}>
+                  <span className="dot" style={{ background: engineColor(e.engine) }} />
+                  <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.title}</span>
+                  <span style={{ color: 'var(--tx3)', fontSize: 12 }}>{e.engine === 'claude' ? 'Claude Code' : 'Codex'} · {new Date(e.updatedAt).toLocaleDateString()}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -50,6 +50,8 @@ export function buildApi(relay: Relay, host: Host) {
       relay.db.deleteSession(id)
     },
     sessionDetail: (id: string) => relay.sessionDetail(id),
+    externalSessions: (projectId: string | null) => relay.externalSessions(projectId),
+    importSession: (e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null) => relay.importSession(e, projectId),
     send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode) => {
       const images = imagePaths
         .filter((p) => existsSync(p) && MIME[extname(p).toLowerCase()])
