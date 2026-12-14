@@ -13,13 +13,11 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:live": "vitest run --config vitest.live.config.ts",
-    "rebuild": "electron-rebuild -f -w node-pty",
     "package": "electron-vite build && electron-builder --mac --dir",
     "test:ui": "electron-vite build && tsx test/e2e/ui.e2e.ts",
     "spike:codex": "tsx scripts/spike-codex.ts"
   },
   "devDependencies": {
-    "@electron/rebuild": "^4.2.1",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
@@ -35,9 +33,6 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@xterm/addon-fit": "^0.11.0",
-    "@xterm/xterm": "^6.0.0",
-    "node-pty": "^1.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "smol-toml": "^1.9.1",

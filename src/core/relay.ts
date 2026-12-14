@@ -319,7 +319,7 @@ export class Relay extends EventEmitter {
     this.addMessage({ sessionId, role: 'user', content: text, meta: opts.images?.length ? { images: opts.images.length } : null })
     const mode = opts.forceMode ?? session.mode
     let plan = mode === 'on'
-    let reason = 'Orchestrator on'
+    let reason = mode === 'on' ? 'Orchestrator on' : 'Orchestrator off'
     if (mode === 'auto') {
       const d = autoDecide(text)
       plan = d.plan
@@ -731,7 +731,8 @@ export class Relay extends EventEmitter {
         effort: 'low',
         cwd: ctx.cwd,
         prompt: finalAnswerPrompt(this.db.listMessages(session.id).filter((m) => m.role === 'user').pop()?.content ?? plan.title, plan.rows.map((r) => ({ title: r.title, status: r.status, summary: r.resultSummary ?? '' }))),
-        resumeId: engine === session.engine ? this.db.orchestratorSessionId(session.id) : null,
+        resumeId: engine === 'claude' && engine === session.engine ? this.db.orchestratorSessionId(session.id) : null,
+        persist: engine === 'claude',
         noTools: true,
         ctx,
         emit: this.makeEmit(session.id, '__final__', sink),
