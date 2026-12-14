@@ -272,7 +272,7 @@ export class RelayDb {
 
   usageSummary(sinceMs: number): { engine: string; model: string; tier: string; heavyEq: number; tokens: number; runs: number }[] {
     return (this.db
-      .prepare('SELECT engine, model, tier, SUM(heavy_eq) AS h, SUM(input + output) AS t, COUNT(*) AS n FROM usage WHERE at >= ? GROUP BY engine, model, tier ORDER BY h DESC')
+      .prepare('SELECT engine, model, tier, SUM(heavy_eq) AS h, SUM(input + output + cache_read + cache_write) AS t, COUNT(*) AS n FROM usage WHERE at >= ? GROUP BY engine, model, tier ORDER BY h DESC')
       .all(sinceMs) as any[]).map((r) => ({ engine: r.engine, model: r.model, tier: r.tier, heavyEq: r.h, tokens: r.t, runs: r.n }))
   }
 

@@ -1,0 +1,125 @@
+import { app, BrowserWindow, dialog, ipcMain, shell, nativeTheme, Menu } from 'electron'
+import { join } from 'node:path'
+import { Relay } from '../core/relay'
+import { buildApi, type RelayApi } from './api'
+
+let win: BrowserWindow | null = null
+let relay: Relay | null = null
+
+const dataDir = process.env.RELAY_DATA_DIR || join(app.getPath('userData'), 'data')
+
+function send(type: string, data: unknown): void {
+  if (win && !win.isDestroyed()) win.webContents.send('relay:event', { type, data })
+}
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1440,
+    height: 920,
+    minWidth: 960,
+    minHeight: 620,
+    show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#FAF9F7',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 14 },
+    webPreferences: {
+      preload: join(import.meta.dirname, '../preload/index.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+  win.once('ready-to-show', () => win?.show())
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('http://localhost') && !url.startsWith('file://')) {
+      e.preventDefault()
+      if (/^https?:\/\//.test(url)) void shell.openExternal(url)
+    }
+  })
+  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+}
+
+function buildMenu(): void {
+  const template: Electron.MenuItemConstructorOptions[] = [
+    { role: 'appMenu' },
+    {
+      label: 'File',
+      submenu: [
+        { label: 'New chat', accelerator: 'CmdOrCtrl+N', click: () => send('menu', 'new-chat') },
+        { label: 'Open project…', accelerator: 'CmdOrCtrl+O', click: () => send('menu', 'open-project') },
+        { type: 'separator' },
+        { role: 'close' }
+      ]
+    },
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [
+        { label: 'Search', accelerator: 'CmdOrCtrl+K', click: () => send('menu', 'search') },
+        { label: 'Toggle side pane', accelerator: 'CmdOrCtrl+\\', click: () => send('menu', 'toggle-pane') },
+        { label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => send('menu', 'settings') },
+        { type: 'separator' },
+        { role: 'reload' },
+        { role: 'toggleDevTools' },
+        { role: 'togglefullscreen' }
+      ]
+    },
+    { role: 'windowMenu' }
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+app.whenReady().then(async () => {
+  buildMenu()
+  relay = new Relay(dataDir)
+  for (const ev of ['event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve']) {
+    relay.on(ev, (data: unknown) => send(ev, data))
+  }
+  const api: RelayApi = buildApi(relay, {
+    pickFolder: async () => {
+      const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'] })
+      return r.canceled ? null : r.filePaths[0]
+    },
+    pickFiles: async () => {
+      const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }] })
+      return r.canceled ? [] : r.filePaths
+    },
+    openExternal: (url: string) => {
+      if (/^https:\/\//.test(url)) void shell.openExternal(url)
+    },
+    reveal: (path: string) => shell.showItemInFolder(path),
+    emit: send
+  })
+  for (const [name, fn] of Object.entries(api)) {
+    ipcMain.handle(`relay:${name}`, async (_e, ...args: unknown[]) => {
+      try {
+        return { ok: true, value: await (fn as (...a: unknown[]) => unknown)(...args) }
+      } catch (e) {
+        return { ok: false, error: (e as Error).message }
+      }
+    })
+  }
+  createWindow()
+  await relay.init().catch((e) => send('fatal', String(e)))
+  send('ready', true)
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+let quitting = false
+app.on('before-quit', (e) => {
+  if (quitting || !relay) return
+  e.preventDefault()
+  quitting = true
+  void relay.shutdown().finally(() => app.quit())
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})

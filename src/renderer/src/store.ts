@@ -1,0 +1,238 @@
+import { useSyncExternalStore } from 'react'
+import type { ApprovalRequest, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
+
+export type Page = 'chat' | 'settings' | 'extensions' | 'usage' | 'projects'
+
+export interface LaneState {
+  text: string
+  thinking: string
+  events: RelayEvent[]
+}
+
+export interface State {
+  ready: boolean
+  settings: Settings | null
+  projects: Project[]
+  sessions: Session[]
+  engines: EngineStatus[]
+  catalog: ModelInfo[]
+  approvals: ApprovalRequest[]
+  currentProjectId: string | null
+  currentSessionId: string | null
+  page: Page
+  pane: 'threads' | 'context' | null
+  openPlanId: string | null
+  messages: Record<string, ChatMessage[]>
+  plans: Record<string, Plan[]>
+  lanes: Record<string, LaneState>
+  autoApprove: Record<string, number>
+  toast: string | null
+  login: { engine: string; url?: string; text?: string; done?: boolean; ok?: boolean; error?: string } | null
+  palette: boolean
+}
+
+let state: State = {
+  ready: false,
+  settings: null,
+  projects: [],
+  sessions: [],
+  engines: [],
+  catalog: [],
+  approvals: [],
+  currentProjectId: null,
+  currentSessionId: null,
+  page: 'chat',
+  pane: 'threads',
+  openPlanId: null,
+  messages: {},
+  plans: {},
+  lanes: {},
+  autoApprove: {},
+  toast: null,
+  login: null,
+  palette: false
+}
+
+const listeners = new Set<() => void>()
+
+export function getState(): State {
+  return state
+}
+
+export function set(patch: Partial<State> | ((s: State) => Partial<State>)): void {
+  const p = typeof patch === 'function' ? patch(state) : patch
+  state = { ...state, ...p }
+  for (const l of listeners) l()
+}
+
+export function useStore<T>(sel: (s: State) => T): T {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    },
+    () => sel(state)
+  )
+}
+
+export const api = window.relay
+
+let toastTimer: ReturnType<typeof setTimeout> | null = null
+export function toast(msg: string): void {
+  set({ toast: msg })
+  if (toastTimer) clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => set({ toast: null }), 4500)
+}
+
+export async function safe<T>(p: Promise<T>): Promise<T | null> {
+  try {
+    return await p
+  } catch (e) {
+    toast((e as Error).message)
+    return null
+  }
+}
+
+export function laneKey(sessionId: string, subtaskId: string | null): string {
+  return `${sessionId}:${subtaskId ?? 'main'}`
+}
+
+export async function loadState(): Promise<void> {
+  const s = await api.call('state')
+  const firstProject = state.currentProjectId ?? s.projects[0]?.id ?? null
+  set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, currentProjectId: firstProject })
+}
+
+export async function openSession(id: string | null): Promise<void> {
+  set({ currentSessionId: id, page: 'chat', openPlanId: null })
+  if (!id) return
+  const d = await api.call('sessionDetail', id)
+  if (!d.session) return
+  const lanes: Record<string, LaneState> = { ...state.lanes }
+  for (const e of d.events) {
+    const k = laneKey(id, e.subtaskId)
+    const lane = lanes[k] ?? { text: '', thinking: '', events: [] }
+    if (e.kind === 'text' && e.payload.final) lanes[k] = { ...lane, text: String(e.payload.text ?? '') }
+    else lanes[k] = { ...lane, events: [...lane.events, e] }
+  }
+  const lastPlan = d.plans[d.plans.length - 1]
+  set((st) => ({
+    messages: { ...st.messages, [id]: d.messages },
+    plans: { ...st.plans, [id]: d.plans },
+    lanes,
+    currentProjectId: d.session!.projectId ?? st.currentProjectId,
+    approvals: [...st.approvals.filter((a) => a.sessionId !== id), ...d.approvals],
+    openPlanId: lastPlan && ['draft', 'running'].includes(lastPlan.status) ? lastPlan.id : null
+  }))
+}
+
+function upsert<T extends { id: string }>(list: T[], item: T, front = false): T[] {
+  const i = list.findIndex((x) => x.id === item.id)
+  if (i >= 0) {
+    const copy = list.slice()
+    copy[i] = item
+    return copy
+  }
+  return front ? [item, ...list] : [...list, item]
+}
+
+export function handleEvent(msg: { type: string; data: any }): void {
+  const d = msg.data
+  switch (msg.type) {
+    case 'session':
+      set((s) => ({ sessions: upsert(s.sessions, d as Session, true).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt) }))
+      break
+    case 'message': {
+      const m = d as ChatMessage
+      set((s) => {
+        const list = s.messages[m.sessionId] ?? []
+        const lanes = { ...s.lanes }
+        if (m.role === 'assistant' && m.meta && (m.meta as any).streaming === false) {
+          const k = laneKey(m.sessionId, (m.meta as any).kind === 'final' ? '__final__' : null)
+          if (lanes[k]) lanes[k] = { ...lanes[k], text: '', thinking: '' }
+        }
+        if (m.role === 'assistant' && m.meta && (m.meta as any).streaming === true) {
+          const k = laneKey(m.sessionId, (m.meta as any).kind === 'final' ? '__final__' : null)
+          lanes[k] = { text: '', thinking: '', events: lanes[k]?.events ?? [] }
+        }
+        return { messages: { ...s.messages, [m.sessionId]: upsert(list, m) }, lanes }
+      })
+      break
+    }
+    case 'plan': {
+      const p = d as Plan
+      set((s) => ({
+        plans: { ...s.plans, [p.sessionId]: upsert(s.plans[p.sessionId] ?? [], p) },
+        openPlanId: s.currentSessionId === p.sessionId && (p.status === 'draft' || s.openPlanId === null) ? p.id : s.openPlanId,
+        pane: s.currentSessionId === p.sessionId && p.status === 'draft' ? 'threads' : s.pane
+      }))
+      break
+    }
+    case 'event': {
+      const e = d as RelayEvent
+      const k = laneKey(e.sessionId, e.subtaskId)
+      set((s) => {
+        const lane = s.lanes[k] ?? { text: '', thinking: '', events: [] }
+        let next: LaneState
+        if (e.kind === 'text') next = e.payload.final ? { ...lane, text: String(e.payload.text ?? '') } : { ...lane, text: lane.text + String(e.payload.delta ?? '') }
+        else if (e.kind === 'thinking') next = { ...lane, thinking: (lane.thinking + String(e.payload.delta ?? '')).slice(-2000) }
+        else next = { ...lane, events: [...lane.events, e].slice(-300) }
+        return { lanes: { ...s.lanes, [k]: next } }
+      })
+      break
+    }
+    case 'approval':
+      set((s) => ({ approvals: upsert(s.approvals, d as ApprovalRequest) }))
+      break
+    case 'approval-resolved':
+      set((s) => ({ approvals: s.approvals.filter((a) => a.id !== d.id) }))
+      break
+    case 'status':
+      set({ engines: d as EngineStatus[] })
+      break
+    case 'settings':
+      set({ settings: d as Settings })
+      break
+    case 'auto-approve':
+      set((s) => ({ autoApprove: { ...s.autoApprove, [d.planId]: d.startsAt } }))
+      break
+    case 'login':
+      set((s) => ({ login: { ...(s.login && s.login.engine === d.engine ? s.login : { engine: d.engine }), ...d } }))
+      break
+    case 'error':
+      toast(d.message)
+      break
+    case 'fatal':
+      toast(`Relay could not start: ${d}`)
+      break
+    case 'ready':
+      void loadState()
+      break
+    case 'menu':
+      if (d === 'new-chat') void newChat()
+      if (d === 'open-project') void openProject()
+      if (d === 'settings') set({ page: 'settings' })
+      if (d === 'search') set({ palette: true })
+      if (d === 'toggle-pane') set((s) => ({ pane: s.pane ? null : 'threads' }))
+      break
+  }
+}
+
+export async function newChat(projectId = state.currentProjectId): Promise<void> {
+  const s = await safe(api.call('createSession', { projectId }))
+  if (s) {
+    set((st) => ({ sessions: upsert(st.sessions, s, true) }))
+    await openSession(s.id)
+  }
+}
+
+export async function openProject(): Promise<void> {
+  const p = await safe(api.call('openProject'))
+  if (p) {
+    set((s) => ({ projects: upsert(s.projects, p, true), currentProjectId: p.id, currentSessionId: null, page: 'chat' }))
+  }
+}
+
+export function modelInfo(id: string | undefined): ModelInfo | undefined {
+  return state.catalog.find((m) => m.id === id)
+}
