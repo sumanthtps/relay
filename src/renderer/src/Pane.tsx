@@ -409,6 +409,35 @@ function ProjectFiles({ session }: { session: Session }) {
   )
 }
 
+function ChatContextItems({ session }: { session: Session }) {
+  const key = `chat:${session.id}`
+  const [items, setItems] = useState<{ id: string; kind: string; path: string }[]>([])
+  const [over, setOver] = useState(false)
+  useEffect(() => void api.call('contextItems', key).then(setItems), [key])
+  return (
+    <div
+      style={{ outline: over ? '2px dashed var(--ac)' : 'none', borderRadius: 8 }}
+      onDragOver={(e) => { e.preventDefault(); setOver(true) }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault()
+        setOver(false)
+        const paths = [...e.dataTransfer.files].map((f) => window.relay.pathForFile(f)).filter(Boolean)
+        if (paths.length) void safe(api.call('addContextPaths', key, paths)).then((r) => r && setItems(r))
+      }}
+    >
+      <button type="button" className="erow" title="Add files and folders (you can pick several, or drop them here)" onClick={() => void safe(api.call('addContext', key)).then((r) => r && setItems(r))}>
+        <I n="plus" s={17} /><span className="tx">Files and folders{items.length ? <span style={{ color: 'var(--tx3)' }}> · {items.length}</span> : null}</span><span className="erow-r">Add</span>
+      </button>
+      {items.map((i) => (
+        <div key={i.id} style={{ paddingLeft: 26 }}>
+          <PathLabel path={i.path} isDir={i.kind === 'folder'} right={<button type="button" className="ib pcopy" style={{ opacity: 1 }} aria-label={`Remove ${i.path}`} title="Remove" onClick={(e) => { e.stopPropagation(); void safe(api.call('unpin', i.id)).then(() => setItems(items.filter((x) => x.id !== i.id))) }}><I n="x" s={14} /></button>} />
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function ChatEnvironment({ session }: { session: Session }) {
   const memories = useStore((st) => st.memories)
   const [folder, setFolder] = useState<string>('')
@@ -428,6 +457,7 @@ function ChatEnvironment({ session }: { session: Session }) {
       <button type="button" className="erow" title="Change the folder this chat works in" onClick={() => void safe(api.call('pickChatFolder', session.id)).then((p) => p && setFolder(p))}>
         <I n="folder" s={17} /><span className="tx">{name} <span style={{ color: 'var(--tx3)' }}>· {home(folder)}</span></span><span className="erow-r">Change</span>
       </button>
+      <ChatContextItems session={session} />
       <button type="button" className="erow" onClick={() => setEditing(!editing)}>
         <I n="note" s={17} /><span className="tx">Instructions{instr ? <span style={{ color: 'var(--tx3)' }}> · {instr.slice(0, 40)}</span> : null}</span><span className="erow-r">{instr ? 'Edit' : 'Add'}</span>
       </button>

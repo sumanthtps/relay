@@ -26,6 +26,9 @@ export interface State {
   settingsOpen: boolean
   settingsTab: string | null
   viewer: string | null
+  canBack: boolean
+  canForward: boolean
+  sidebarHidden: boolean
   openPlanId: string | null
   messages: Record<string, ChatMessage[]>
   plans: Record<string, Plan[]>
@@ -56,6 +59,9 @@ let state: State = {
   settingsOpen: false,
   settingsTab: null,
   viewer: null,
+  canBack: false,
+  canForward: false,
+  sidebarHidden: false,
   openPlanId: null,
   messages: {},
   plans: {},
@@ -75,11 +81,44 @@ export function getState(): State {
   return state
 }
 
+interface View {
+  page: Page
+  sessionId: string | null
+  planId: string | null
+}
+const back: View[] = []
+const fwd: View[] = []
+let navigating = false
+const viewOf = (s: State): View => ({ page: s.page, sessionId: s.currentSessionId, planId: s.openPlanId })
+const same = (a: View, b: View) => a.page === b.page && a.sessionId === b.sessionId && a.planId === b.planId
+
 export function set(patch: Partial<State> | ((s: State) => Partial<State>)): void {
   const p = typeof patch === 'function' ? patch(state) : patch
+  const before = viewOf(state)
   state = { ...state, ...p }
+  const after = viewOf(state)
+  if (!navigating && state.ready && !same(before, after) && (before.sessionId || before.page !== 'chat')) {
+    back.push(before)
+    if (back.length > 100) back.shift()
+    fwd.length = 0
+  }
+  state = { ...state, canBack: back.length > 0, canForward: fwd.length > 0 }
   for (const l of listeners) l()
 }
+
+function go(from: View[], to: View[]): void {
+  const v = from.pop()
+  if (!v) return
+  to.push(viewOf(state))
+  navigating = true
+  const exists = !v.sessionId || state.sessions.some((x) => x.id === v.sessionId)
+  set({ page: v.page, currentSessionId: exists ? v.sessionId : state.currentSessionId, openPlanId: v.planId })
+  navigating = false
+  if (v.sessionId && exists && !state.messages[v.sessionId]) void loadSessionData(v.sessionId)
+}
+
+export const goBack = () => go(back, fwd)
+export const goForward = () => go(fwd, back)
 
 export function useStore<T>(sel: (s: State) => T): T {
   return useSyncExternalStore(

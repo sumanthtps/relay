@@ -359,6 +359,7 @@ function SelectionPopover({ session, container }: { session: Session; container:
 }
 
 export function ChatView({ session, compact }: { session: Session; compact?: boolean }) {
+  const sidebarHidden = useStore((s) => s.sidebarHidden)
   const messages = useStore((s) => s.messages[session.id]) ?? []
   const plans = useStore((s) => s.plans[session.id]) ?? []
   const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id)
@@ -395,7 +396,7 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
   return (
     <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
       {!compact && (
-        <header className="drag" style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '0 10px 0 20px' }}>
+        <header className="drag" style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: `0 10px 0 ${sidebarHidden ? 190 : 20}px` }}>
           {project ? (
             <>
               <span className="bi" style={{ background: 'var(--acb)', color: 'var(--ac)', width: 26, height: 26 }} aria-hidden="true"><I n="folder" s={15} /></span>

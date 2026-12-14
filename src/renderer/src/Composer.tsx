@@ -246,7 +246,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             const imgs = paths.filter((p) => /\.(png|jpe?g|gif|webp)$/i.test(p))
             const rest = paths.filter((p) => !imgs.includes(p))
             if (imgs.length) setImages([...images, ...imgs.filter((p) => !images.includes(p))])
-            if (rest.length) void safe(api.call('addContextPaths', session.projectId, rest)).then((r) => r && toast(`Added ${rest.length} item${rest.length > 1 ? 's' : ''} to context`))
+            if (rest.length) void safe(api.call('addContextPaths', session.projectId ?? `chat:${session.parentId ?? session.id}`, rest)).then((r) => r && toast(`Added ${rest.length} item${rest.length > 1 ? 's' : ''} to context`))
           }}
         >
           <label htmlFor="composer" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Message</label>
@@ -279,7 +279,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
               {plus && (
                 <div className="pop rise" role="menu" style={{ bottom: 36, left: 0 }}>
                   <button type="button" role="menuitem" onClick={async () => { setPlus(false); const files = await safe(api.call('pickImages')); if (files?.length) { if (model && !model.images) toast(`${model.label} does not read images; they go only to models that do.`); setImages([...images, ...files]) } }}><I n="image" />Images</button>
-                  <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
+                  <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId ?? `chat:${session.parentId ?? session.id}`)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
                   <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ page: 'extensions' }) }}><I n="plug" />Connectors</button>
                 </div>
               )}

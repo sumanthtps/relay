@@ -6,7 +6,7 @@ import { ArtifactsPage, ExtensionsPage, Onboarding, Palette, ProjectsPage, Sched
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
 import { FileViewer } from './files'
-import { api, getState, handleEvent, loadState, newChat, openProject, set, useStore } from './store'
+import { api, getState, goBack, goForward, handleEvent, loadState, newChat, openProject, set, useStore } from './store'
 import type { Settings } from '../../shared/types'
 
 function useSystem(query: string): boolean {
@@ -37,10 +37,24 @@ function appearance(s: Settings | null, sysDark: boolean, sysReduce: boolean, sy
   return { cls: cls.join(' '), style: vars as React.CSSProperties }
 }
 
+function TitleNav() {
+  const canBack = useStore((s) => s.canBack)
+  const canForward = useStore((s) => s.canForward)
+  const hidden = useStore((s) => s.sidebarHidden)
+  return (
+    <div className="titlenav nodrag">
+      <button type="button" className="ib" title="Toggle sidebar ⌘B" aria-label="Toggle sidebar" onClick={() => set({ sidebarHidden: !hidden })}><I n="sidebar" s={17} /></button>
+      <button type="button" className="ib" title="Back ⌘[" aria-label="Back" disabled={!canBack} onClick={goBack}><I n="back" s={18} /></button>
+      <button type="button" className="ib" title="Forward ⌘]" aria-label="Forward" disabled={!canForward} onClick={goForward}><I n="chevr" s={18} /></button>
+    </div>
+  )
+}
+
 export function App() {
   const ready = useStore((s) => s.ready)
   const settings = useStore((s) => s.settings)
   const page = useStore((s) => s.page)
+  const sidebarHidden = useStore((s) => s.sidebarHidden)
   const toastMsg = useStore((s) => s.toast)
   const sessionId = useStore((s) => s.currentSessionId)
   const session = useStore((s) => s.sessions.find((x) => x.id === s.currentSessionId))
@@ -59,9 +73,24 @@ export function App() {
         if (plan) void api.call('approvePlan', plan.id)
         return
       }
+      if (e.metaKey && e.key === '[') {
+        e.preventDefault()
+        goBack()
+        return
+      }
+      if (e.metaKey && e.key === ']') {
+        e.preventDefault()
+        goForward()
+        return
+      }
       if ((e.metaKey || e.ctrlKey) && e.key === ',') {
         e.preventDefault()
         set({ settingsOpen: true })
+        return
+      }
+      if (e.metaKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault()
+        set({ sidebarHidden: !getState().sidebarHidden })
         return
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -113,7 +142,8 @@ export function App() {
 
   return (
     <div className={`app ${cls}`} style={style}>
-      <Sidebar />
+      <TitleNav />
+      {!sidebarHidden && <Sidebar />}
       <main style={{ flexGrow: 1, minWidth: 0, display: 'flex', borderLeft: '1px solid var(--ln)' }}>
         <div style={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           {page === 'extensions' && <ExtensionsPage />}

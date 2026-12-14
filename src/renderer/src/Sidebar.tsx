@@ -138,7 +138,7 @@ export function Sidebar() {
 
   return (
     <aside style={{ width: 256, flexShrink: 0, background: 'var(--sb)', display: 'flex', flexDirection: 'column', padding: '10px 8px', gap: 2 }}>
-      <div className="drag" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '26px 6px 8px' }}>
+      <div className="drag" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '40px 6px 8px' }}>
         <I n="logo" s={19} color="var(--ac)" />
         <span style={{ fontWeight: 650, fontSize: 15, flexGrow: 1 }}>Relay</span>
       </div>

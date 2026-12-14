@@ -139,3 +139,7 @@ div.erow{cursor:default}div.erow:hover{background:none}
 .limitbar{display:flex;align-items:center;gap:8px;padding:7px 12px;margin-bottom:6px;border-radius:10px;font-size:12.5px;background:var(--hv);color:var(--tx2)}
 .limitbar.warn{background:rgba(240,194,122,.12);color:var(--wn)}
 .limitbar.bad{background:rgba(244,155,155,.13);color:var(--bd)}
+
+.titlenav{position:fixed;top:8px;left:78px;z-index:60;display:flex;gap:2px;-webkit-app-region:no-drag}
+.titlenav .ib{min-width:28px;height:28px;padding:0 4px;color:var(--tx3)}
+.titlenav .ib:hover:not(:disabled){color:var(--tx)}

@@ -374,7 +374,9 @@ export class Relay extends EventEmitter {
   }
 
   private contextItems(session: Session): { kind: string; path: string }[] {
-    return this.db.listPinned(session.projectId).filter((i) => existsSync(i.path))
+    const own = this.db.listPinned(`chat:${session.parentId ?? session.id}`)
+    const proj = session.projectId ? this.db.listPinned(session.projectId) : []
+    return [...proj, ...own].filter((i) => existsSync(i.path))
   }
 
   private contextDirs(session: Session): string[] {
