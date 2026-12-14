@@ -200,7 +200,7 @@ function Environment({ session }: { session: Session }) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, outline: over ? '2px dashed var(--ac)' : 'none', borderRadius: 10 }} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
         <div className="it" style={{ gap: 8 }} title="Runs on this Mac with your signed-in Claude Code and Codex">
           <I n="terminal" s={14} />
-          <span style={{ fontWeight: 600, color: 'var(--tx)' }}>This computer</span>
+          <span style={{ fontWeight: 600, color: 'var(--tx)', whiteSpace: 'nowrap' }}>This computer</span>
           <span className="mono" style={{ color: 'var(--tx3)', flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textAlign: 'right' }}>{ctx ? home(ctx.project.path) : '~'}</span>
           {ctx?.branch && <span className="pill mono" style={{ height: 20 }}>{ctx.branch}</span>}
           <span className="dot" style={{ background: 'var(--ok)' }} />

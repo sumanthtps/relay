@@ -71,13 +71,13 @@ export function ModelPicker({ session, onPick, label }: { session: Pick<Session,
   )
 }
 
-export function EffortPicker({ value, efforts, onPick, compact }: { value: Effort; efforts: Effort[]; onPick: (e: Effort) => void; compact?: boolean }) {
+export function EffortPicker({ value, efforts, onPick, compact, iconOnly }: { value: Effort; efforts: Effort[]; onPick: (e: Effort) => void; compact?: boolean; iconOnly?: boolean }) {
   const [open, setOpen] = useState(false)
   return (
     <span style={{ position: 'relative' }}>
       <button type="button" className="ib" style={{ fontSize: compact ? 12 : 13, color: 'var(--tx3)', height: compact ? 24 : 30 }} aria-haspopup="menu" aria-expanded={open} title="Reasoning effort" onClick={() => setOpen(!open)}>
-        <I n="bolt" s={compact ? 11 : 13} />
-        {EFFORT_LABEL[value]}
+        <I n="bolt" s={compact ? 14 : 16} />
+        {!iconOnly && EFFORT_LABEL[value]}
       </button>
       {open && (
         <div className="pop rise" role="menu" style={{ bottom: compact ? 28 : 36, left: 0, minWidth: 170 }} onMouseLeave={() => setOpen(false)}>
@@ -101,15 +101,15 @@ export const PERM_MODES: { id: PermMode; label: string; icon: string; hint: stri
   { id: 'auto', label: 'Auto-approve', icon: 'rocket', hint: 'No prompts, except destructive commands and files outside the project' }
 ]
 
-export function PermPicker({ session }: { session: Session }) {
+export function PermPicker({ session, iconOnly }: { session: Session; iconOnly?: boolean }) {
   const [open, setOpen] = useState(false)
   const cur = PERM_MODES.find((m) => m.id === session.permMode) ?? PERM_MODES[0]
   const danger = cur.id === 'auto'
   return (
     <span style={{ position: 'relative' }}>
       <button type="button" className="ib" style={{ fontSize: 13, color: danger ? 'var(--wn)' : 'var(--tx3)' }} aria-haspopup="menu" aria-expanded={open} title={`Permissions: ${cur.hint} (⇧⇥ to switch)`} onClick={() => setOpen(!open)}>
-        <I n={cur.icon} s={13} />
-        {cur.label}
+        <I n={cur.icon} s={16} />
+        {!iconOnly && cur.label}
       </button>
       {open && (
         <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 280 }} onMouseLeave={() => setOpen(false)}>
@@ -251,9 +251,9 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
                 </button>
               ))}
             </div>}
-            <PermPicker session={session} />
+            <PermPicker session={session} iconOnly={compact} />
             <ModelPicker session={session} label={session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
-            <EffortPicker value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />
+            <EffortPicker iconOnly={compact} value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />
             <div style={{ flexGrow: 1 }} />
             <Ring fraction={left > 0 ? est[1] / left : 1} danger={est[1] > left || st?.state === 'exhausted'} tip={ringTip} />
             {busy ? (
