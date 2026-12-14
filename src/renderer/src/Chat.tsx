@@ -81,6 +81,51 @@ export function ToolEvents({ events, limit = 8 }: { events: RelayEvent[]; limit?
   )
 }
 
+const VERBS = ['Thinking', 'Pondering', 'Tinkering', 'Untangling', 'Noodling', 'Puzzling', 'Brewing', 'Wrangling', 'Mulling', 'Sleuthing', 'Conjuring', 'Dilly-dallying']
+
+export function ActivityLine({ events, engine, since }: { events: RelayEvent[]; engine?: string; since?: number }) {
+  const [i, setI] = useState(() => Math.floor(Math.random() * VERBS.length))
+  useEffect(() => {
+    const t = setInterval(() => setI((x) => (x + 1) % VERBS.length), 3000)
+    return () => clearInterval(t)
+  }, [])
+  const last = [...events].reverse().find((e) => e.kind === 'tool_call' && (!since || e.at >= since))
+  const current = last ? `${toolVerb(String(last.payload.tool))} ${summarizeInput(last.payload.input)}`.trim() : ''
+  const color = engine === 'codex' ? 'var(--cx)' : engine === 'claude' ? 'var(--cl)' : 'var(--ac)'
+  return (
+    <div className="activity" role="status" aria-live="polite">
+      <span className="dots" style={{ color }}><i /><i /><i /></span>
+      <span style={{ color: 'var(--tx2)' }}>{VERBS[i]}</span>
+      {current && <span className="mono" style={{ color: 'var(--tx3)', fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>· {current}</span>}
+    </div>
+  )
+}
+
+function toolVerb(tool: string): string {
+  if (tool === 'Bash') return 'Running'
+  if (tool === 'Read') return 'Reading'
+  if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') return 'Editing'
+  if (tool === 'Grep' || tool === 'Glob' || tool === 'WebSearch') return 'Searching'
+  if (tool === 'WebFetch') return 'Fetching'
+  if (tool.startsWith('mcp__')) return tool.split('__')[1] ?? 'Using'
+  return tool
+}
+
+export function StepsRow({ events }: { events: RelayEvent[] }) {
+  const [open, setOpen] = useState(false)
+  const n = events.filter((e) => e.kind === 'tool_call' || e.kind === 'diff').length
+  if (!n) return null
+  return (
+    <div>
+      <button type="button" className="steps-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <I n="chevr" s={14} style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }} />
+        {n} step{n === 1 ? '' : 's'}
+      </button>
+      {open && <ToolEvents events={events} limit={200} />}
+    </div>
+  )
+}
+
 function summarizeInput(input: unknown): string {
   if (!input || typeof input !== 'object') return ''
   const o = input as Record<string, unknown>
@@ -219,7 +264,7 @@ function ReviewCard({ m, session }: { m: ChatMessage; session: Session }) {
   )
 }
 
-function MessageView({ m, session, plans }: { m: ChatMessage; session: Session; plans: Plan[] }) {
+function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Session; plans: Plan[]; until?: number }) {
   const meta = (m.meta ?? {}) as Record<string, any>
   const isFinal = meta.kind === 'final'
   const lane = useStore((s) => s.lanes[laneKey(session.id, isFinal ? '__final__' : null)])
@@ -246,10 +291,10 @@ function MessageView({ m, session, plans }: { m: ChatMessage; session: Session; 
   const text = streaming ? (lane?.text ?? '') : m.content
   return (
     <div className="msg" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      {streaming && !isFinal && lane && <ToolEvents events={lane.events.filter((e) => e.at >= m.createdAt)} />}
-      {text ? <Markdown text={text} /> : streaming ? <span style={{ color: 'var(--tx3)', display: 'inline-flex', alignItems: 'center', gap: 8 }}><span className="dot pulse" style={{ background: 'var(--ac)' }} />{lane?.thinking ? 'Thinking…' : 'Working…'}</span> : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
+      {!streaming && !isFinal && lane && <StepsRow events={lane.events.filter((e) => e.at >= m.createdAt && (!until || e.at < until))} />}
+      {text ? <Markdown text={text} /> : streaming ? null : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
       {meta.error && !streaming && <div style={{ color: 'var(--bd)', fontSize: 12.5 }}>{String(meta.error).slice(0, 400)}</div>}
-      {streaming && text && <span className="dot pulse" style={{ background: 'var(--ac)' }} aria-label="Still writing" role="img" />}
+      {streaming && <ActivityLine events={(lane?.events ?? []).filter((e) => e.at >= m.createdAt)} engine={meta.engine} />}
       {!streaming && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {meta.model && (
@@ -369,7 +414,7 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
           )}
           {messages.length === 0 && compact && <div className="empty">Ask about the quoted text without adding to the main chat.</div>}
           {virtual && <button type="button" className="btn gh" style={{ alignSelf: 'center' }} onClick={() => setShowAll(true)}>Show {messages.length - 60} earlier messages</button>}
-          {shown.map((m) => <div key={m.id} id={`msg-${m.id}`}><MessageView m={m} session={session} plans={plans} /></div>)}
+          {shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`}><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} /></div>)}
           {approvals.filter((a) => !a.subtaskId).map((a) => <ApprovalCard key={a.id} a={a} />)}
           {approvals.some((a) => a.subtaskId) && (
             <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel' })}><I n="shield" />A step needs your approval</button>

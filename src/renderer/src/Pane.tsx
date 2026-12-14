@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { I } from './icons'
 import { Markdown } from './md'
-import { ApprovalCard, ToolEvents, estLine, fmtPct } from './Chat'
+import { ActivityLine, ApprovalCard, StepsRow, estLine, fmtPct } from './Chat'
 import { engineColor, EffortPicker } from './Composer'
 import { api, laneKey, safe, set, useStore } from './store'
 import { ChatView } from './Chat'
@@ -63,9 +63,9 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
             {r.assignment.reason}
             {r.attempts > 1 ? ` · attempt ${r.attempts}` : ''}
           </div>
-          {lane && <ToolEvents events={lane.events} limit={12} />}
+          {lane && r.status === 'running' ? <ActivityLine events={lane.events} engine={r.assignment.engine} /> : lane ? <StepsRow events={lane.events} /> : null}
           {approvals.map((a) => <div key={a.id} style={{ margin: '6px 0' }}><ApprovalCard a={a} /></div>)}
-          {lane?.text ? <Markdown text={lane.text.slice(-6000)} /> : r.resultSummary ? <Markdown text={r.resultSummary} /> : r.status === 'running' ? <span className="pulse">Working…</span> : null}
+          {lane?.text ? <Markdown text={lane.text.slice(-6000)} /> : r.resultSummary ? <Markdown text={r.resultSummary} /> : null}
         </div>
       )}
     </div>

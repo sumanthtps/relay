@@ -113,3 +113,11 @@ button,input,textarea,select{font:inherit;color:inherit}
 .selpop button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border:0;border-radius:8px;background:none;color:var(--tx);font-size:13px;cursor:pointer;white-space:nowrap}
 .selpop button:hover{background:var(--hv2)}
 .md,.msg{user-select:text;-webkit-user-select:text}
+
+.activity{display:flex;align-items:center;gap:10px;font-size:14px;min-height:24px}
+.dots{display:inline-flex;gap:4px}
+.dots i{width:5px;height:5px;border-radius:9px;background:currentColor;display:inline-block;animation:dotbounce 1.2s ease-in-out infinite}
+.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
+@keyframes dotbounce{0%,80%,100%{opacity:.3;transform:translateY(0)}40%{opacity:1;transform:translateY(-2px)}}
+.steps-toggle{display:inline-flex;align-items:center;gap:4px;border:0;background:none;color:var(--tx3);font-size:12.5px;padding:2px 4px 2px 0;cursor:pointer;border-radius:6px}
+.steps-toggle:hover{color:var(--tx)}
