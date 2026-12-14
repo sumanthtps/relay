@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { I } from './icons'
-import { api, newChat, openProject, openSession, safe, set, useStore } from './store'
+import { api, newChat, openProjectChat, openProject, openSession, safe, set, useStore } from './store'
 import type { EngineStatus, Project, Session } from '../../shared/types'
 
 export function leftPercent(e: EngineStatus | undefined): number | null {
@@ -96,7 +96,7 @@ function PinnedSection() {
       {items.map((i) => (
         <div key={i.key} draggable onDragStart={() => setDrag(i.key)} onDragOver={(e) => e.preventDefault()} onDrop={() => drop(i.key)} style={{ opacity: drag === i.key ? 0.5 : 1 }}>
           {i.p ? (
-            <button type="button" className={`si ${currentProjectId === i.p.id && page === 'chat' ? 'on' : ''}`} onClick={() => set({ currentProjectId: i.p!.id, currentSessionId: null, page: 'chat' })} onContextMenu={(e) => { e.preventDefault(); togglePinProject(i.p!) }} title="Right-click to unpin">
+            <button type="button" className={`si ${currentProjectId === i.p.id && page === 'chat' ? 'on' : ''}`} onClick={() => void openProjectChat(i.p!.id)} onContextMenu={(e) => { e.preventDefault(); togglePinProject(i.p!) }} title="Right-click to unpin">
               <ProjectGlyph p={i.p} /><span className="tx">{i.p.name}</span>
               {sessions.some((s) => s.projectId === i.p!.id && s.status !== 'idle') && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}
             </button>

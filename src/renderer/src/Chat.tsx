@@ -40,7 +40,7 @@ export function ApprovalCard({ a }: { a: ApprovalRequest }) {
       </div>
       <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
         <button type="button" className="btn dn" onClick={() => decide('deny')}>Deny</button>
-        <button type="button" className="btn gh" onClick={() => decide('always')} title="Save as a rule">Always</button>
+        <button type="button" className="btn gh" onClick={() => decide('always')} title="Always allow this in this project">Always</button>
         <button type="button" className="btn gh" onClick={() => decide('allow_session')}>This chat</button>
         <button type="button" className="btn pr" onClick={() => decide('allow_once')}>Allow</button>
       </div>

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Sidebar } from './Sidebar'
-import { ChatView, Home } from './Chat'
+import { ChatView } from './Chat'
 import { Pane } from './Pane'
 import { ArtifactsPage, ExtensionsPage, Onboarding, Palette, ProjectsPage, ScheduledPage, UsagePage } from './Pages'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
-import { api, getState, handleEvent, loadState, set, useStore } from './store'
+import { api, getState, handleEvent, loadState, openProjectChat, set, useStore } from './store'
 import type { Settings } from '../../shared/types'
 
 function useSystem(query: string): boolean {
@@ -88,6 +88,11 @@ export function App() {
     }
   }, [])
 
+  const projectId = useStore((s) => s.currentProjectId)
+  useEffect(() => {
+    if (ready && settings?.onboarded && page === 'chat' && !session) void openProjectChat(projectId)
+  }, [ready, settings?.onboarded, page, session?.id, projectId])
+
   useEffect(() => {
     document.documentElement.style.colorScheme = cls.startsWith('lt') ? 'light' : 'dark'
     ;(document.body.style as any).zoom = settings ? String(settings.zoom / 100) : '1'
@@ -120,7 +125,7 @@ export function App() {
           {page === 'projects' && <ProjectsPage />}
           {page === 'artifacts' && <ArtifactsPage />}
           {page === 'scheduled' && <ScheduledPage />}
-          {page === 'chat' && (session ? <ChatView key={session.id} session={session} /> : sessionId ? null : <Home />)}
+          {page === 'chat' && (session ? <ChatView key={session.id} session={session} /> : null)}
         </div>
         {page === 'chat' && session && <Pane session={session} />}
       </main>

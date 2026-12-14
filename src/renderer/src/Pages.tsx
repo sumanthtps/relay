@@ -4,7 +4,7 @@ import { ProviderCard } from './Providers'
 import { Dropdown } from './Dropdown'
 import { modelOptions, EFFORT_OPTIONS } from './Settings'
 import { Markdown } from './md'
-import { api, getState, newChat, openProject, openSession, safe, set, toast, useStore } from './store'
+import { api, getState, newChat, openProjectChat, openProject, openSession, safe, set, toast, useStore } from './store'
 import type { Effort, EngineId, OrchestratorMode, Settings, SubtaskKind } from '../../shared/types'
 import type { RoutingRule } from '../../core/router'
 
@@ -158,7 +158,7 @@ export function ProjectsPage() {
       {projects.map((p) => (
         <div key={p.id} className="row">
           <span className="bi" style={{ background: 'var(--acb)', color: 'var(--ac)' }}>{p.name.slice(0, 2).toUpperCase()}</span>
-          <button type="button" style={{ all: 'unset', cursor: 'pointer', flexGrow: 1 }} onClick={() => { set({ currentProjectId: p.id, page: 'chat', currentSessionId: null }) }}>
+          <button type="button" style={{ all: 'unset', cursor: 'pointer', flexGrow: 1 }} onClick={() => { void openProjectChat(p.id) }}>
             <div style={{ fontSize: 13.5 }}>{p.name}</div>
             <div className="mono" style={{ color: 'var(--tx3)', fontSize: 11.5 }}>{p.path.replace(/^\/Users\/[^/]+/, '~')}</div>
           </button>

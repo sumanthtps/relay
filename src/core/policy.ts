@@ -35,6 +35,23 @@ const DESTRUCTIVE = [
   /\bdrop\s+(table|database)\b/i
 ]
 
+const SAFE_CMDS = new Set(['ls', 'cat', 'pwd', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'which', 'echo', 'printf', 'stat', 'file', 'du', 'df', 'tree', 'sort', 'uniq', 'cut', 'diff', 'date', 'whoami', 'uname', 'env', 'true', 'basename', 'dirname', 'realpath', 'jq', 'node', 'python3', 'python'])
+const SAFE_PREFIXES = [/^git (status|diff|log|show|branch|rev-parse|ls-files|blame|remote -v)\b/, /^(npm|pnpm|yarn|bun) (test|run (test|lint|build|typecheck))\b/, /^npx (tsc|vitest|jest|eslint|prettier --check)\b/, /^(pytest|go test|cargo test|cargo check|make test)\b/, /^gh (pr (view|diff|list|checks)|issue (view|list)|repo view)\b/]
+
+export function isSafeCommand(cmd: string): boolean {
+  const c = cmd.trim()
+  if (!c || /[>`]|\$\(/.test(c.replace(/2>&1|>\s*\/dev\/null/g, ''))) return false
+  if (/\b(node|python3?)\b\s+(-e|-c)\b/.test(c)) return false
+  const parts = c.split(/&&|\|\||;|\|/).map((x) => x.trim()).filter(Boolean)
+  return parts.every((p) => {
+    if (SAFE_PREFIXES.some((r) => r.test(p))) return true
+    const first = p.split(/\s+/)[0]
+    if (first === 'node' || first === 'python3' || first === 'python') return /^(node|python3?) (--version|-V)$/.test(p)
+    if (first === 'find') return !/-(delete|exec)\b/.test(p)
+    return SAFE_CMDS.has(first)
+  })
+}
+
 export function isDestructiveCommand(cmd: string): boolean {
   return DESTRUCTIVE.some((r) => r.test(cmd))
 }
@@ -87,6 +104,7 @@ export function evaluatePolicy(p: PolicyInput): PolicyVerdict {
     const cmd = String(p.input?.command ?? '')
     if (isDestructiveCommand(cmd)) return { decision: 'ask', reason: 'destructive command' }
     if (p.untrustedSeen) return { decision: 'ask', reason: 'runs a command after reading untrusted content' }
+    if (isSafeCommand(cmd)) return { decision: 'allow', reason: 'read-only command' }
     if (matchesAllowed(p.tool, p.allowedTools)) return { decision: 'allow', reason: 'in the approved plan' }
     return { decision: 'ask', reason: 'command not in the plan' }
   }
@@ -102,7 +120,7 @@ export function evaluatePolicy(p: PolicyInput): PolicyVerdict {
     return { decision: 'ask', reason: 'edit not in the plan' }
   }
   if (effect === 'read') {
-    if (p.tool.startsWith('mcp__') && !matchesAllowed(p.tool, p.allowedTools)) return { decision: 'ask', reason: 'connector not in the plan' }
+    if (p.tool.startsWith('mcp__') && p.allowedTools.length && !matchesAllowed(p.tool, p.allowedTools)) return { decision: 'ask', reason: 'connector not in the plan' }
     return { decision: 'allow', reason: 'read-only' }
   }
   return matchesAllowed(p.tool, p.allowedTools) ? { decision: 'allow', reason: 'in the approved plan' } : { decision: 'ask', reason: 'unknown tool' }

@@ -140,6 +140,7 @@ const KINDS: SubtaskKind[] = ['connector_read', 'connector_write', 'search_code'
 
 function Orchestrator({ s, save }: { s: Settings; save: (p: Partial<Settings>) => void }) {
   const catalog = useStore((st) => st.catalog)
+  const projects = useStore((st) => st.projects)
   const [rules, setRules] = useState<RoutingRule[]>([])
   const [allow, setAllow] = useState<string[]>([])
   const [draft, setDraft] = useState<{ kind: SubtaskKind | ''; connector: string; model: string }>({ kind: '', connector: '', model: '' })
@@ -185,9 +186,11 @@ function Orchestrator({ s, save }: { s: Settings; save: (p: Partial<Settings>) =
       {allow.length > 0 && (
         <>
           <H>Always allowed</H>
+          <div style={{ fontSize: 12.5, color: 'var(--tx3)', marginBottom: 4 }}>Saved when you press Always on a prompt. Destructive commands always ask.</div>
           {allow.map((k) => (
             <div key={k} className="row" style={{ padding: '6px 2px' }}>
-              <span className="mono" style={{ flexGrow: 1 }}>{k}</span>
+              <span className="mono" style={{ flexGrow: 1 }}>{k.includes('|') ? k.split('|').slice(1).join('|') : k}</span>
+              <span style={{ fontSize: 11.5, color: 'var(--tx3)' }}>{k.includes('|') ? (k.startsWith('*|') ? 'all chats' : (projects.find((p) => k.startsWith(p.id + '|'))?.name ?? 'project')) : 'all chats'}</span>
               <button type="button" className="ib" aria-label={`Remove ${k}`} onClick={() => void safe(api.call('removeAllowRule', k)).then(load)}><I n="trash" s={13} /></button>
             </div>
           ))}

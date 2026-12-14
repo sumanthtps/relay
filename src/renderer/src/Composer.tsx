@@ -95,8 +95,8 @@ export function EffortPicker({ value, efforts, onPick, compact, iconOnly }: { va
 }
 
 export const PERM_MODES: { id: PermMode; label: string; icon: string; hint: string }[] = [
-  { id: 'manual', label: 'Ask first', icon: 'hand', hint: 'Asks before edits and commands' },
-  { id: 'acceptEdits', label: 'Accept edits', icon: 'accept', hint: 'Edits files in the project without asking; commands still ask' },
+  { id: 'manual', label: 'Ask first', icon: 'hand', hint: 'Asks before every edit and command that changes something' },
+  { id: 'acceptEdits', label: 'Auto (safe)', icon: 'accept', hint: 'Reads, search, web, read-only connectors, read-only commands and edits in the project run without asking. Other commands, connector writes and outside files ask.' },
   { id: 'plan', label: 'Plan mode', icon: 'map', hint: 'Read-only: looks around and proposes a plan, changes nothing' },
   { id: 'auto', label: 'Auto-approve', icon: 'rocket', hint: 'No prompts, except destructive commands and files outside the project' }
 ]

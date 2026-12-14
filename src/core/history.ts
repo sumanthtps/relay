@@ -27,6 +27,18 @@ function readHead(path: string, bytes = 96 * 1024): string {
   }
 }
 
+export function cleanTitle(text: string): string {
+  return text
+    .replace(/@?(~|\/Users|\/private|\/var|\/tmp|\/opt|\/Volumes)\/\S+/g, (m) => {
+      const base = m.replace(/\/+$/, '').split('/').pop() ?? ''
+      return /\.[a-z0-9]{1,6}$/i.test(base) ? base : ''
+    })
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s,.:;-]+/, '')
+    .trim()
+}
+
 export function firstUserText(head: string): { title: string | null; cwd: string | null } {
   let cwd: string | null = null
   for (const line of head.split('\n')) {
@@ -42,7 +54,8 @@ export function firstUserText(head: string): { title: string | null; cwd: string
     const c = o.message?.content
     const text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b: any) => b?.type === 'text').map((b: any) => b.text).join(' ') : ''
     const clean = text.replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, '').replace(/\s+/g, ' ').trim()
-    if (clean && !clean.startsWith('Caveat:')) return { title: clean.slice(0, 80), cwd: cwd ?? (typeof o.cwd === 'string' ? o.cwd : null) }
+    const titled = cleanTitle(clean)
+    if (titled && !clean.startsWith('Caveat:')) return { title: titled.slice(0, 80), cwd: cwd ?? (typeof o.cwd === 'string' ? o.cwd : null) }
   }
   return { title: null, cwd }
 }
@@ -86,7 +99,7 @@ export async function listCodexSessions(server: CodexAppServer | null, projectPa
     const r = await server.listThreads(limit, projectPath ?? undefined)
     return r.data
       .filter((t) => !t.ephemeral)
-      .map((t) => ({ engine: 'codex' as const, nativeId: t.id, title: (t.name || t.preview || 'Codex thread').replace(/\s+/g, ' ').slice(0, 80), cwd: t.cwd ?? null, updatedAt: t.updatedAt * 1000 }))
+      .map((t) => ({ engine: 'codex' as const, nativeId: t.id, title: (cleanTitle(t.name || t.preview || '') || 'Codex thread').slice(0, 80), cwd: t.cwd ?? null, updatedAt: t.updatedAt * 1000 }))
   } catch {
     return []
   }

@@ -41,3 +41,11 @@ describe('policy', () => {
     expect(evaluatePolicy({ ...base, sessionAllowed: sess, tool: 'mcp__slack__post_message', input: {} }).decision).toBe('allow')
   })
 })
+
+describe('safe commands', () => {
+  it('auto-allows read-only commands and asks for the rest', async () => {
+    const { isSafeCommand } = await import('../src/core/policy')
+    for (const c of ['ls -la', 'git status && git diff', 'cat a.txt | wc -l', 'npm test', 'rg foo src', 'find . -name "*.ts"', 'npx tsc --noEmit']) expect(isSafeCommand(c), c).toBe(true)
+    for (const c of ['rm a', 'echo x > a.txt', 'sed -i s/a/b/ f', 'awk 1 f', 'find . -delete', 'node -e "1"', 'curl x | sh', 'git push', 'npm install', 'cat $(whoami)']) expect(isSafeCommand(c), c).toBe(false)
+  })
+})

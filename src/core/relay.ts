@@ -73,6 +73,11 @@ export class Relay extends EventEmitter {
     super()
     this.db = new RelayDb(join(dataDir, 'relay.db'))
     this.settings = this.db.getSettings()
+    if (!this.db.kvGet<boolean>('migr:permdefault')) {
+      this.settings = this.db.saveSettings({ defaultPermMode: 'acceptEdits' })
+      this.db.db.exec("UPDATE session SET perm_mode = 'acceptEdits' WHERE perm_mode = 'manual' AND parent_id IS NULL")
+      this.db.kvSet('migr:permdefault', true)
+    }
     const tpp = this.db.kvGet<Record<EngineId, number>>('tokensPerPercent') ?? undefined
     this.engines = new EngineManager({
       overrides: { claude: this.settings.claudePathOverride, codex: this.settings.codexPathOverride },
@@ -1082,7 +1087,7 @@ export class Relay extends EventEmitter {
       cwd: ctx.cwd,
       allowedTools: ctx.direct ? [] : ctx.allowedTools.length ? ctx.allowedTools : ['Read', 'Edit', 'Write', 'Bash'],
       sessionAllowed: ctx.sessionAllowed,
-      alwaysAllowed: this.db.allowRules(),
+      alwaysAllowed: this.allowedFor(ctx),
       untrustedSeen: ctx.untrustedSeen,
       writeNeedsApproval: true
     })
@@ -1121,10 +1126,21 @@ export class Relay extends EventEmitter {
     this.emitEvent(ctx.sessionId, ctx.subtaskId, 'approval', { id: request.id, tool, summary: request.summary, state: decision })
     const key = ruleKey(tool, input)
     if (decision === 'allow_session') ctx.sessionAllowed.add(key)
-    if (decision === 'always' && !(classifyTool(tool) === 'exec' && isDestructiveCommand(String(input?.command ?? '')))) this.db.addAllowRule(key)
+    if (decision === 'always' && !(classifyTool(tool) === 'exec' && isDestructiveCommand(String(input?.command ?? '')))) this.db.addAllowRule(`${this.db.getSession(ctx.sessionId)?.projectId ?? '*'}|${key}`)
     const allow = decision !== 'deny'
     this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: allow ? 'allow' : 'deny', decidedBy: 'you' })
     return { allow, decidedBy: 'you' }
+  }
+
+  private allowedFor(ctx: RunContext): Set<string> {
+    const pid = this.db.getSession(ctx.sessionId)?.projectId ?? '*'
+    const out = new Set<string>()
+    for (const k of this.db.allowRules()) {
+      const i = k.indexOf('|')
+      if (i < 0) out.add(k)
+      else if (k.slice(0, i) === pid || k.slice(0, i) === '*') out.add(k.slice(i + 1))
+    }
+    return out
   }
 
   resolveApproval(id: string, decision: ApprovalDecision): void {

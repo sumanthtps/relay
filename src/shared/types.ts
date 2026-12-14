@@ -215,7 +215,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultModel: 'sonnet',
   defaultEngine: 'claude',
   defaultEffort: 'medium',
-  defaultPermMode: 'manual',
+  defaultPermMode: 'acceptEdits',
   autoApprove: true,
   autoApproveDelaySec: 3,
   nearLimitPercent: 80,

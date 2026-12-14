@@ -3,7 +3,7 @@ import { I } from './icons'
 import { Markdown } from './md'
 import { ActivityLine, ApprovalCard, StepsRow, estLine, fmtPct } from './Chat'
 import { engineColor, EffortPicker } from './Composer'
-import { api, laneKey, safe, set, useStore } from './store'
+import { api, laneKey, openSession, safe, set, useStore } from './store'
 import { ChatView } from './Chat'
 import { Dropdown } from './Dropdown'
 import { modelOptions } from './Settings'
@@ -324,13 +324,31 @@ function ProjectThreads({ session }: { session: Session }) {
   const needs = plans.filter((p) => p.status === 'draft' || (p.status === 'running' && approvals.some((a) => a.subtaskId && p.rows.some((r) => r.id === a.subtaskId)))).reverse()
   const running = plans.filter((p) => p.status === 'running' && !needs.includes(p)).reverse()
   const finished = plans.filter((p) => !['running', 'draft'].includes(p.status)).reverse()
-  if (!plans.length) return <div className="empty">Threads appear here when a task is planned. Switch the composer to Plan, or ask for work with connectors or several steps.</div>
   return (
     <div>
+      {!plans.length && <div className="empty" style={{ padding: '16px 8px' }}>Threads appear here when a task is planned.</div>}
       {needs.length > 0 && <Sec title="Needs you" count={needs.length}>{needs.map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
       <Sec title="Background" count={running.length}>{running.length ? running.map((p) => <TaskRow key={p.id} p={p} />) : <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Nothing running.</div>}</Sec>
       <Sec title="Finished" count={finished.length}>{finished.length ? finished.slice(0, 30).map((p) => <TaskRow key={p.id} p={p} />) : <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Nothing finished yet.</div>}</Sec>
+      <EarlierSessions projectId={session.projectId} />
     </div>
+  )
+}
+
+function EarlierSessions({ projectId }: { projectId: string | null }) {
+  const [list, setList] = useState<Awaited<ReturnType<typeof api.call<'externalSessions'>>>>([])
+  useEffect(() => void api.call('externalSessions', projectId).then(setList).catch(() => setList([])), [projectId])
+  if (!list.length) return null
+  return (
+    <Sec title="Earlier in Claude Code and Codex" count={list.length} defaultOpen={false}>
+      {list.slice(0, 20).map((e) => (
+        <button key={e.nativeId} type="button" className="si" title="Continue in Relay" onClick={async () => { const s = await safe(api.call('importSession', { engine: e.engine, nativeId: e.nativeId, title: e.title }, projectId)); if (s) await openSession(s.id) }}>
+          <span className="dot" style={{ background: engineColor(e.engine) }} />
+          <span className="tx">{e.title}</span>
+          <span style={{ fontSize: 11.5, color: 'var(--tx3)' }}>{new Date(e.updatedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>
+        </button>
+      ))}
+    </Sec>
   )
 }
 

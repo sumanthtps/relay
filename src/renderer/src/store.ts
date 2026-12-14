@@ -119,6 +119,8 @@ export async function loadState(): Promise<void> {
 
 export async function openSession(id: string | null): Promise<void> {
   set({ currentSessionId: id, page: 'chat', openPlanId: null })
+  const sess = state.sessions.find((x) => x.id === id)
+  if (id && sess && !sess.parentId) localStorage.setItem(`relay.last.${sess.projectId ?? 'none'}`, id)
   if (id) await loadSessionData(id)
 }
 
@@ -257,10 +259,20 @@ export async function newChat(projectId = state.currentProjectId): Promise<void>
 export async function openProject(): Promise<void> {
   const p = await safe(api.call('openProject'))
   if (p) {
-    set((s) => ({ projects: upsert(s.projects, p, true), currentProjectId: p.id, currentSessionId: null, page: 'chat' }))
+    set((s) => ({ projects: upsert(s.projects, p, true) }))
+    await openProjectChat(p.id)
   }
 }
 
 export function modelInfo(id: string | undefined): ModelInfo | undefined {
   return state.catalog.find((m) => m.id === id)
+}
+
+export async function openProjectChat(projectId: string | null): Promise<void> {
+  const last = localStorage.getItem(`relay.last.${projectId ?? 'none'}`)
+  const candidates = state.sessions.filter((x) => !x.parentId && x.projectId === projectId)
+  const pick = candidates.find((x) => x.id === last) ?? candidates[0]
+  set({ currentProjectId: projectId })
+  if (pick) await openSession(pick.id)
+  else await newChat(projectId)
 }
