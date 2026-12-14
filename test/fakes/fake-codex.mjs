@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+import readline from 'node:readline'
+import { randomUUID } from 'node:crypto'
+const args = process.argv.slice(2)
+if (args[0] === '--version') { console.log('codex-cli 0.174.0'); process.exit(0) }
+if (args[0] === 'mcp') process.exit(0)
+if (args[0] !== 'app-server') process.exit(2)
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
+let nextServerId = 1000
+const waiting = new Map()
+const threads = new Map()
+let used = 10
+const snapshot = () => ({ limitId: 'codex', limitName: null, normalModelSlug: null, primary: { usedPercent: used, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 3600 }, secondary: { usedPercent: 3, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 86400 }, credits: null, individualLimit: null, spendControlReached: null, planType: 'plus', rateLimitReachedType: null })
+const models = [['gpt-6.2-sol', 'GPT-6.2-Sol', true], ['gpt-6.2-astra', 'GPT-6.2-Astra', false], ['gpt-6-luna', 'GPT-6-Luna', false]].map(([id, displayName, isDefault]) => ({ id, model: id, displayName, description: '', hidden: false, isDefault, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'].map((e) => ({ reasoningEffort: e, description: '' })), inputModalities: ['text', 'image'] }))
+function ask(method, params) { const id = nextServerId++; out({ id, method, params }); return new Promise((r) => waiting.set(id, r)) }
+async function turn(threadId, turnId, params) {
+  const text = params.input.filter((i) => i.type === 'text').map((i) => i.text).join('\n')
+  const t = threads.get(threadId)
+  out({ method: 'turn/started', params: { threadId, turn: { id: turnId, items: [], status: 'inProgress' } } })
+  let reply = `codex[${params.model ?? t.model}/${params.effort}]: ${text.slice(0, 60)}`
+  if (text.includes('LIMIT') && !text.includes('Continue this conversation')) {
+    out({ method: 'error', params: { threadId, turnId, willRetry: false, error: { message: 'You have hit your usage limit', codexErrorInfo: 'usageLimitExceeded' } } })
+    out({ method: 'turn/completed', params: { threadId, turn: { id: turnId, items: [], status: 'failed', error: { message: 'usage limit' } } } })
+    return
+  }
+  if (params.outputSchema) reply = JSON.stringify({ title: 'Codex plan', needs_plan: true, direct_answer: null, subtasks: [{ id: 's1', title: 'Summarise', kind: 'summarize', goal: 'sum', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }] })
+  if (text.includes('CMD')) {
+    out({ method: 'item/started', params: { threadId, turnId, item: { type: 'commandExecution', id: 'c1', command: 'git push --force', cwd: '/tmp' } } })
+    const res = await ask('item/commandExecution/requestApproval', { threadId, turnId, itemId: 'c1', command: 'git push --force', cwd: '/tmp', kind: 'command', startedAtMs: Date.now(), environmentId: null })
+    reply += ` decision=${res.decision}`
+    out({ method: 'item/completed', params: { threadId, turnId, item: { type: 'commandExecution', id: 'c1', command: 'git push --force', cwd: '/tmp', aggregatedOutput: res.decision, exitCode: res.decision === 'accept' ? 0 : 1 } } })
+  }
+  for (const part of reply.match(/.{1,12}/g)) out({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'm1', delta: part } })
+  out({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'm1', text: reply, phase: 'final_answer' } } })
+  t.total += 2000
+  out({ method: 'thread/tokenUsage/updated', params: { threadId, turnId, tokenUsage: { total: { totalTokens: t.total, inputTokens: t.total, cachedInputTokens: t.total / 2, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 0 }, last: { totalTokens: 2000, inputTokens: 2000, cachedInputTokens: 1000, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 0 }, modelContextWindow: null } } })
+  used += 1
+  out({ method: 'account/rateLimits/updated', params: { rateLimits: snapshot() } })
+  out({ method: 'turn/completed', params: { threadId, turn: { id: turnId, items: [], status: 'completed', error: null } } })
+}
+const rl = readline.createInterface({ input: process.stdin })
+rl.on('line', (line) => {
+  const msg = JSON.parse(line)
+  if (msg.id !== undefined && msg.method === undefined) { waiting.get(msg.id)?.(msg.result); waiting.delete(msg.id); return }
+  if (msg.id === undefined) return
+  const reply = (result) => out({ id: msg.id, result })
+  const p = msg.params ?? {}
+  switch (msg.method) {
+    case 'initialize': return reply({ userAgent: 'fake' })
+    case 'account/read': return reply({ account: { type: 'chatgpt', email: 'cx@example.com', planType: 'plus', workspaceName: null }, userId: 'u', requiresOpenaiAuth: true })
+    case 'model/list': return reply({ data: models, nextCursor: null })
+    case 'account/rateLimits/read': return reply({ ordinaryUsageAllowed: true, rateLimits: snapshot(), rateLimitsByLimitId: null, rateLimitResetCredits: null, accountId: null, rateLimitUpsell: null })
+    case 'account/login/start': return reply({ type: 'chatgpt', loginId: 'L1', authUrl: 'https://auth.openai.com/fake' })
+    case 'thread/start': { const id = randomUUID(); threads.set(id, { model: p.model, total: 0 }); return reply({ thread: { id, turns: [] }, model: p.model, reasoningEffort: null }) }
+    case 'thread/resume': { if (!threads.has(p.threadId)) threads.set(p.threadId, { model: p.model, total: 5000 }); return reply({ thread: { id: p.threadId, turns: [] }, model: p.model }) }
+    case 'turn/start': { const turnId = randomUUID(); reply({ turn: { id: turnId, items: [], status: 'inProgress' } }); setTimeout(() => turn(p.threadId, turnId, p), 5); return }
+    case 'turn/interrupt': return reply({})
+    default: out({ id: msg.id, error: { code: -32601, message: 'unknown ' + msg.method } })
+  }
+})
+rl.on('close', () => process.exit(0))

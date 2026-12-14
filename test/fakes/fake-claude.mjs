@@ -1,0 +1,77 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import readline from 'node:readline'
+
+const args = process.argv.slice(2)
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
+const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null }
+
+if (args[0] === '--version') { console.log('2.1.345 (Claude Code)'); process.exit(0) }
+if (args[0] === 'auth' && args[1] === 'status') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: 'test@example.com', subscriptionType: 'max' })); process.exit(0) }
+if (args[0] === 'auth') process.exit(0)
+if (args[0] === 'mcp') process.exit(0)
+
+if (process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY) { out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'API KEY LEAKED INTO ENV', session_id: 'x', usage: {} }); process.exit(1) }
+
+const sessionId = flag('--resume') ?? randomUUID()
+const schema = flag('--json-schema')
+const model = flag('--model')
+const effort = flag('--effort')
+const mcpPath = flag('--mcp-config')
+const promptTool = flag('--permission-prompt-tool')
+
+async function askApproval(toolName, input) {
+  const cfg = JSON.parse(readFileSync(mcpPath, 'utf8'))
+  const url = cfg.mcpServers.relay.url
+  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
+  const post = async (body) => (await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) })).json()
+  await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake', version: '1' } } })
+  const name = promptTool.split('__')[2]
+  const res = await post({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: { tool_name: toolName, input, tool_use_id: 't1' } } })
+  return JSON.parse(res.result.content[0].text)
+}
+
+function plan(text) {
+  if (text.includes('NOPLAN')) return { title: 'Quick answer', needs_plan: false, direct_answer: 'Direct from planner', subtasks: [{ id: 'a', title: 'Answer', kind: 'answer', goal: 'answer', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }] }
+  if (text.includes('BADPLAN') && !text.includes('not a valid plan')) return { nope: true }
+  return {
+    title: 'Fix and report', needs_plan: true, direct_answer: null, subtasks: [
+      { id: 's1', title: 'Read the issue', kind: 'connector_read', goal: 'Read REL-1', inputs: [], depends_on: [], tools_needed: ['mcp__linear__*'], difficulty: 1, acceptance: 'issue text', suggested_tier: 'light' },
+      { id: 's2', title: text.includes('FAILSTEP') ? 'FAILSTEP edit' : 'Fix the code', kind: 'edit_small', goal: 'Fix it', inputs: [], depends_on: ['s1'], tools_needed: ['Edit'], difficulty: 3, acceptance: 'tests pass', suggested_tier: 'mid' }
+    ]
+  }
+}
+
+const rl = readline.createInterface({ input: process.stdin })
+rl.on('line', async (line) => {
+  const msg = JSON.parse(line)
+  const content = msg.message.content
+  const text = Array.isArray(content) ? content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : String(content)
+  out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: ['Read', 'Bash'], mcp_servers: [{ name: 'relay', status: 'connected' }], permissionMode: 'default' })
+  const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0 }
+  if (text.includes('LIMIT') && !text.includes('Continue this conversation')) {
+    out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 3600, rateLimitType: 'five_hour' } })
+    out({ type: 'result', subtype: 'success', is_error: true, result: `Claude AI usage limit reached|${Math.floor(Date.now() / 1000) + 3600}`, session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
+  if (schema) {
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: plan(text), session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
+  let reply = `echo[${model}/${effort}]: ${text.slice(0, 60)}`
+  if (text.includes('FAILSTEP') && model === 'sonnet') {
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'tests failed', session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
+  if (text.includes('USE_BASH')) {
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'rm -rf build' } }] }, session_id: sessionId, parent_tool_use_id: null })
+    const answer = await askApproval('Bash', { command: 'rm -rf build' })
+    reply += ` approval=${answer.behavior}`
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: answer.behavior === 'allow' ? 'done' : answer.message, is_error: answer.behavior !== 'allow' }] }, session_id: sessionId })
+  }
+  for (const part of reply.match(/.{1,10}/g)) out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: part } }, session_id: sessionId, parent_tool_use_id: null })
+  out({ type: 'assistant', message: { content: [{ type: 'text', text: reply }] }, session_id: sessionId, parent_tool_use_id: null })
+  out({ type: 'result', subtype: 'success', is_error: false, result: reply, session_id: sessionId, usage, total_cost_usd: 0.001, num_turns: 1, duration_ms: 5 })
+})
+rl.on('close', () => process.exit(0))

@@ -1,0 +1,304 @@
+import { EventEmitter } from 'node:events'
+import type { ChildProcess } from 'node:child_process'
+import { CodexAppServer, codexLimitWindows } from './codex/engine'
+import { claudeAuthStatus, claudeLogin, claudeLogout } from './claude/engine'
+import { locateCli, compareVersions, MIN_VERSIONS, type CliInfo } from './env'
+import { CLAUDE_CATALOG, FALLBACK_CODEX_CATALOG, codexCatalog } from './catalog'
+import { DEFAULT_TOKENS_PER_PERCENT, TokensPerPercentCalibrator } from './estimator'
+import type { EngineId, EngineState, EngineStatus, LimitWindow, ModelInfo } from '../shared/types'
+
+export interface EngineManagerOptions {
+  overrides: { claude: string | null; codex: string | null }
+  nearLimitPercent: number
+  initialTokensPerPercent?: Partial<Record<EngineId, number>>
+  onLimitSnapshot?: (engine: EngineId, w: LimitWindow) => void
+}
+
+interface ClaudeLimitState {
+  windows: Map<string, LimitWindow>
+  exhaustedUntil: number | null
+}
+
+export class EngineManager extends EventEmitter {
+  claudeCli: CliInfo = { name: 'claude', path: null, version: null, source: 'missing' }
+  codexCli: CliInfo = { name: 'codex', path: null, version: null, source: 'missing' }
+  codex: CodexAppServer | null = null
+  catalog: ModelInfo[] = [...CLAUDE_CATALOG, ...FALLBACK_CODEX_CATALOG]
+  private status: Record<EngineId, EngineStatus>
+  private claudeLimits: ClaudeLimitState = { windows: new Map(), exhaustedUntil: null }
+  private codexExhaustedUntil: number | null = null
+  readonly calibrators: Record<EngineId, TokensPerPercentCalibrator>
+  private claudeLoginProc: ChildProcess | null = null
+
+  constructor(private opts: EngineManagerOptions) {
+    super()
+    const blank = (engine: EngineId): EngineStatus => ({
+      engine,
+      cliPath: null,
+      cliVersion: null,
+      cliSource: 'missing',
+      signedIn: false,
+      account: null,
+      plan: null,
+      state: 'missing',
+      resetsAt: null,
+      windows: [],
+      error: null
+    })
+    this.status = { claude: blank('claude'), codex: blank('codex') }
+    this.calibrators = {
+      claude: new TokensPerPercentCalibrator(opts.initialTokensPerPercent?.claude ?? DEFAULT_TOKENS_PER_PERCENT.claude),
+      codex: new TokensPerPercentCalibrator(opts.initialTokensPerPercent?.codex ?? DEFAULT_TOKENS_PER_PERCENT.codex)
+    }
+  }
+
+  setNearLimit(p: number): void {
+    this.opts.nearLimitPercent = p
+    this.recompute('claude')
+    this.recompute('codex')
+  }
+
+  setOverrides(o: { claude: string | null; codex: string | null }): void {
+    this.opts.overrides = o
+  }
+
+  getStatus(): EngineStatus[] {
+    return [this.status.claude, this.status.codex]
+  }
+
+  statusOf(e: EngineId): EngineStatus {
+    return this.status[e]
+  }
+
+  tokensPerPercent(): Record<EngineId, number> {
+    return { claude: this.calibrators.claude.value, codex: this.calibrators.codex.value }
+  }
+
+  async refreshAll(): Promise<EngineStatus[]> {
+    await Promise.all([this.refreshClaude(), this.refreshCodex()])
+    return this.getStatus()
+  }
+
+  async refreshClaude(): Promise<EngineStatus> {
+    const st = this.status.claude
+    this.claudeCli = await locateCli('claude', this.opts.overrides.claude)
+    st.cliPath = this.claudeCli.path
+    st.cliVersion = this.claudeCli.version
+    st.cliSource = this.claudeCli.source
+    st.error = null
+    if (!this.claudeCli.path) {
+      st.signedIn = false
+      this.recompute('claude')
+      return st
+    }
+    if (this.claudeCli.version && compareVersions(this.claudeCli.version, MIN_VERSIONS.claude) < 0) st.error = `Claude Code ${this.claudeCli.version} is older than the tested ${MIN_VERSIONS.claude}`
+    try {
+      const auth = await claudeAuthStatus(this.claudeCli.path)
+      const subscription = auth.loggedIn && auth.authMethod !== 'api_key' && auth.apiProvider !== 'console'
+      st.signedIn = subscription
+      st.account = auth.email ?? null
+      st.plan = auth.subscriptionType ? cap(auth.subscriptionType) : auth.loggedIn ? 'Claude plan' : null
+      if (auth.loggedIn && !subscription) st.error = 'Signed in with an API key. Relay only uses your Claude plan: sign in with Claude.'
+    } catch (e) {
+      st.signedIn = false
+      st.error = `Could not read sign-in state: ${(e as Error).message.slice(0, 200)}`
+    }
+    st.windows = [...this.claudeLimits.windows.values()]
+    this.recompute('claude')
+    return st
+  }
+
+  async refreshCodex(): Promise<EngineStatus> {
+    const st = this.status.codex
+    this.codexCli = await locateCli('codex', this.opts.overrides.codex)
+    st.cliPath = this.codexCli.path
+    st.cliVersion = this.codexCli.version
+    st.cliSource = this.codexCli.source
+    st.error = null
+    if (!this.codexCli.path) {
+      st.signedIn = false
+      this.recompute('codex')
+      return st
+    }
+    if (this.codexCli.version && compareVersions(this.codexCli.version, MIN_VERSIONS.codex) < 0) st.error = `Codex ${this.codexCli.version} is older than the tested ${MIN_VERSIONS.codex}`
+    try {
+      const server = await this.ensureCodex()
+      const acct = await server.readAccount()
+      const a = acct.account
+      st.signedIn = a?.type === 'chatgpt'
+      st.account = a?.type === 'chatgpt' ? a.email : null
+      st.plan = a?.type === 'chatgpt' ? `ChatGPT ${cap(String(a.planType))}` : null
+      if (a && a.type !== 'chatgpt') st.error = 'Codex is signed in with an API key. Relay only uses your ChatGPT plan.'
+      if (st.signedIn) {
+        try {
+          const models = await server.listModels()
+          const cx = codexCatalog(models as any)
+          if (cx.length) this.catalog = [...CLAUDE_CATALOG, ...cx]
+        } catch {
+          void 0
+        }
+        await this.refreshCodexLimits()
+      }
+    } catch (e) {
+      st.signedIn = false
+      st.error = `Codex app-server failed: ${(e as Error).message.slice(0, 200)}`
+    }
+    this.recompute('codex')
+    return st
+  }
+
+  async ensureCodex(): Promise<CodexAppServer> {
+    if (!this.codexCli.path) throw new Error('codex is not installed')
+    if (!this.codex) {
+      this.codex = new CodexAppServer(this.codexCli.path)
+      this.codex.on('notification', (method: string, params: any) => this.onCodexNotification(method, params))
+      this.codex.on('exit', () => this.emit('codex-exit'))
+    }
+    await this.codex.start()
+    return this.codex
+  }
+
+  async refreshCodexLimits(): Promise<void> {
+    if (!this.codex) return
+    try {
+      const rl = await this.codex.readRateLimits()
+      this.applyCodexSnapshot(rl.rateLimits)
+    } catch (e) {
+      this.status.codex.error = `Could not read Codex limits: ${(e as Error).message.slice(0, 120)}`
+    }
+  }
+
+  private applyCodexSnapshot(snapshot: any): void {
+    const prev = this.status.codex.windows
+    const fresh = codexLimitWindows(snapshot)
+    const merged = fresh.length ? fresh : prev
+    this.status.codex.windows = merged
+    const primary = merged[0]
+    if (primary) {
+      this.calibrators.codex.observePercent(primary.usedPercent)
+      this.opts.onLimitSnapshot?.('codex', primary)
+    }
+    if (snapshot?.rateLimitReachedType) {
+      const reset = merged.filter((w) => w.usedPercent >= 100).map((w) => w.resetsAt ?? 0)
+      this.codexExhaustedUntil = reset.length ? Math.max(...reset) : Date.now() + 15 * 60_000
+    }
+    this.recompute('codex')
+  }
+
+  private onCodexNotification(method: string, params: any): void {
+    if (method === 'account/rateLimits/updated') this.applyCodexSnapshot(params?.rateLimits)
+    else if (method === 'account/updated') void this.refreshCodex().then(() => this.emit('status', this.getStatus()))
+    else if (method === 'account/login/completed') {
+      this.emit('codex-login', params)
+      void this.refreshCodex().then(() => this.emit('status', this.getStatus()))
+    }
+    this.emit('codex-notification', method, params)
+  }
+
+  recordClaudeRateLimit(info: { status: string; resetsAt: number | null; limitType: string | null; utilization: number | null }): void {
+    const label = info.limitType === 'seven_day' || info.limitType?.includes('week') ? 'Weekly' : info.limitType === 'five_hour' ? '5-hour' : (info.limitType ?? '5-hour')
+    const pct = info.utilization !== null ? (info.utilization <= 1 ? info.utilization * 100 : info.utilization) : info.status === 'rejected' ? 100 : info.status === 'allowed_warning' ? Math.max(this.opts.nearLimitPercent, this.claudeLimits.windows.get(label)?.usedPercent ?? 0) : (this.claudeLimits.windows.get(label)?.usedPercent ?? 0)
+    const w: LimitWindow = { label, usedPercent: Math.round(pct), resetsAt: info.resetsAt, windowMins: label === 'Weekly' ? 10080 : 300, exact: info.utilization !== null }
+    this.claudeLimits.windows.set(label, w)
+    if (info.status === 'rejected') this.claudeLimits.exhaustedUntil = info.resetsAt ?? Date.now() + 30 * 60_000
+    if (w.exact) this.calibrators.claude.observePercent(w.usedPercent)
+    this.opts.onLimitSnapshot?.('claude', w)
+    this.status.claude.windows = [...this.claudeLimits.windows.values()]
+    this.recompute('claude')
+  }
+
+  markExhausted(engine: EngineId, resetsAt: number | null): void {
+    const until = resetsAt ?? Date.now() + 30 * 60_000
+    if (engine === 'claude') this.claudeLimits.exhaustedUntil = until
+    else this.codexExhaustedUntil = until
+    this.recompute(engine)
+  }
+
+  addEstimatedClaudeUsage(heavyEq: number): void {
+    this.calibrators.claude.addUsage(heavyEq)
+    const w = this.claudeLimits.windows.get('5-hour')
+    if (w && !w.exact) {
+      w.usedPercent = Math.min(100, w.usedPercent + heavyEq / this.calibrators.claude.value)
+      this.status.claude.windows = [...this.claudeLimits.windows.values()]
+    } else if (!w) {
+      this.claudeLimits.windows.set('5-hour', { label: '5-hour', usedPercent: heavyEq / this.calibrators.claude.value, resetsAt: null, windowMins: 300, exact: false })
+      this.status.claude.windows = [...this.claudeLimits.windows.values()]
+    }
+    this.recompute('claude')
+  }
+
+  private recompute(engine: EngineId): void {
+    const st = this.status[engine]
+    const until = engine === 'claude' ? this.claudeLimits.exhaustedUntil : this.codexExhaustedUntil
+    let state: EngineState
+    if (!st.cliPath) state = 'missing'
+    else if (!st.signedIn) state = 'signed_out'
+    else if (until && until > Date.now()) state = 'exhausted'
+    else {
+      const maxUsed = Math.max(0, ...st.windows.map((w) => w.usedPercent))
+      state = maxUsed >= 100 ? 'exhausted' : maxUsed >= this.opts.nearLimitPercent ? 'near_limit' : 'available'
+    }
+    if (until && until <= Date.now()) {
+      if (engine === 'claude') this.claudeLimits.exhaustedUntil = null
+      else this.codexExhaustedUntil = null
+    }
+    st.state = state
+    st.resetsAt = state === 'exhausted' ? (until ?? Math.min(...st.windows.filter((w) => w.usedPercent >= 100 && w.resetsAt).map((w) => w.resetsAt as number), Infinity)) : null
+    if (st.resetsAt === Infinity) st.resetsAt = null
+    this.emit('status', this.getStatus())
+  }
+
+  async startClaudeLogin(onUrl: (url: string) => void, onText: (t: string) => void): Promise<boolean> {
+    if (!this.claudeCli.path) await this.refreshClaude()
+    if (!this.claudeCli.path) throw new Error('Claude Code is not installed')
+    this.claudeLoginProc?.kill()
+    const { proc, output } = claudeLogin(this.claudeCli.path)
+    this.claudeLoginProc = proc
+    output.on('url', onUrl)
+    output.on('text', onText)
+    return new Promise((resolve) => {
+      proc.on('exit', async () => {
+        this.claudeLoginProc = null
+        const st = await this.refreshClaude()
+        resolve(st.signedIn)
+      })
+    })
+  }
+
+  submitClaudeLoginCode(code: string): void {
+    this.claudeLoginProc?.stdin?.write(code.trim() + '\n')
+  }
+
+  cancelClaudeLogin(): void {
+    this.claudeLoginProc?.kill()
+    this.claudeLoginProc = null
+  }
+
+  async logout(engine: EngineId): Promise<void> {
+    if (engine === 'claude' && this.claudeCli.path) await claudeLogout(this.claudeCli.path)
+    if (engine === 'codex' && this.codex) await this.codex.logout()
+    if (engine === 'claude') await this.refreshClaude()
+    else await this.refreshCodex()
+  }
+
+  async startCodexLogin(deviceCode = false): Promise<{ loginId: string; url: string; code: string | null }> {
+    const s = await this.ensureCodex()
+    const r = await s.startLogin(deviceCode ? 'chatgptDeviceCode' : 'chatgpt')
+    if (r.type === 'chatgpt') return { loginId: r.loginId, url: r.authUrl, code: null }
+    if (r.type === 'chatgptDeviceCode') return { loginId: r.loginId, url: r.verificationUrl, code: r.userCode }
+    throw new Error(`unexpected login response ${r.type}`)
+  }
+
+  async cancelCodexLogin(loginId: string): Promise<void> {
+    if (this.codex) await this.codex.cancelLogin(loginId).catch(() => undefined)
+  }
+
+  async shutdown(): Promise<void> {
+    this.claudeLoginProc?.kill()
+    await this.codex?.stop()
+  }
+}
+
+function cap(s: string): string {
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s
+}

@@ -1,0 +1,340 @@
+import { DatabaseSync } from 'node:sqlite'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import type { ChatMessage, Plan, Project, RelayEvent, Session, Settings } from '../shared/types'
+import { DEFAULT_SETTINGS } from '../shared/types'
+import type { RoutingRule } from './router'
+import type { HistorySample } from './estimator'
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS project (id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE, pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS session (
+  id TEXT PRIMARY KEY, project_id TEXT, title TEXT NOT NULL, mode TEXT NOT NULL, model TEXT NOT NULL, engine TEXT NOT NULL, effort TEXT NOT NULL,
+  status TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0, native_session_id TEXT, orchestrator_session_id TEXT,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, meta TEXT, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS message_session ON message(session_id, created_at);
+CREATE TABLE IF NOT EXISTS plan (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, version INTEGER NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, approved_at INTEGER);
+CREATE INDEX IF NOT EXISTS plan_session ON plan(session_id, created_at);
+CREATE TABLE IF NOT EXISTS event (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, subtask_id TEXT, kind TEXT NOT NULL, at INTEGER NOT NULL, payload TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS event_session ON event(session_id, at);
+CREATE TABLE IF NOT EXISTS usage (id TEXT PRIMARY KEY, session_id TEXT, project_id TEXT, subtask_id TEXT, kind TEXT, engine TEXT NOT NULL, model TEXT NOT NULL, tier TEXT NOT NULL,
+  input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, heavy_eq REAL NOT NULL, role TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
+CREATE TABLE IF NOT EXISTS engine_session (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, subtask_id TEXT, engine TEXT NOT NULL, native_id TEXT NOT NULL, model TEXT, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS limit_snapshot (id TEXT PRIMARY KEY, engine TEXT NOT NULL, window TEXT NOT NULL, used_pct REAL NOT NULL, resets_at INTEGER, exact INTEGER NOT NULL, read_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS routing_rule (id TEXT PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS allow_rule (key TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tool_call (id TEXT PRIMARY KEY, session_id TEXT, subtask_id TEXT, engine TEXT, tool TEXT NOT NULL, side_effect TEXT, decision TEXT NOT NULL, decided_by TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pinned_item (id TEXT PRIMARY KEY, project_id TEXT, kind TEXT NOT NULL, path TEXT NOT NULL, created_at INTEGER NOT NULL);
+`
+
+const json = (v: unknown) => JSON.stringify(v)
+
+export class RelayDb {
+  readonly db: DatabaseSync
+
+  constructor(path: string) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
+    this.db = new DatabaseSync(path)
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
+    this.db.exec(SCHEMA)
+  }
+
+  close(): void {
+    this.db.close()
+  }
+
+  getSettings(): Settings {
+    const row = this.db.prepare('SELECT value FROM kv WHERE key = ?').get('settings') as { value: string } | undefined
+    return { ...DEFAULT_SETTINGS, ...(row ? JSON.parse(row.value) : {}) }
+  }
+
+  saveSettings(patch: Partial<Settings>): Settings {
+    const next = { ...this.getSettings(), ...patch }
+    this.db.prepare('INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('settings', json(next))
+    return next
+  }
+
+  kvGet<T>(key: string): T | null {
+    const row = this.db.prepare('SELECT value FROM kv WHERE key = ?').get(key) as { value: string } | undefined
+    return row ? (JSON.parse(row.value) as T) : null
+  }
+
+  kvSet(key: string, value: unknown): void {
+    this.db.prepare('INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, json(value))
+  }
+
+  addProject(path: string, name?: string): Project {
+    const existing = this.db.prepare('SELECT * FROM project WHERE path = ?').get(path) as any
+    if (existing) return this.rowToProject(existing)
+    const p: Project = { id: randomUUID(), name: name ?? path.split('/').filter(Boolean).pop() ?? path, path, pinned: false, createdAt: Date.now() }
+    this.db.prepare('INSERT INTO project(id, name, path, pinned, created_at) VALUES(?,?,?,?,?)').run(p.id, p.name, p.path, 0, p.createdAt)
+    return p
+  }
+
+  listProjects(): Project[] {
+    return (this.db.prepare('SELECT * FROM project ORDER BY pinned DESC, created_at DESC').all() as any[]).map((r) => this.rowToProject(r))
+  }
+
+  getProject(id: string | null): Project | null {
+    if (!id) return null
+    const r = this.db.prepare('SELECT * FROM project WHERE id = ?').get(id) as any
+    return r ? this.rowToProject(r) : null
+  }
+
+  updateProject(id: string, patch: Partial<Pick<Project, 'name' | 'pinned'>>): void {
+    if (patch.name !== undefined) this.db.prepare('UPDATE project SET name = ? WHERE id = ?').run(patch.name, id)
+    if (patch.pinned !== undefined) this.db.prepare('UPDATE project SET pinned = ? WHERE id = ?').run(patch.pinned ? 1 : 0, id)
+  }
+
+  removeProject(id: string): void {
+    this.db.prepare('DELETE FROM project WHERE id = ?').run(id)
+    this.db.prepare('UPDATE session SET project_id = NULL WHERE project_id = ?').run(id)
+  }
+
+  private rowToProject(r: any): Project {
+    return { id: r.id, name: r.name, path: r.path, pinned: !!r.pinned, createdAt: r.created_at }
+  }
+
+  createSession(s: Omit<Session, 'id' | 'createdAt' | 'updatedAt' | 'status' | 'pinned' | 'archived' | 'nativeSessionId'>): Session {
+    const now = Date.now()
+    const full: Session = { ...s, id: randomUUID(), status: 'idle', pinned: false, archived: false, nativeSessionId: null, createdAt: now, updatedAt: now }
+    this.db
+      .prepare('INSERT INTO session(id, project_id, title, mode, model, engine, effort, status, pinned, archived, native_session_id, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(full.id, full.projectId, full.title, full.mode, full.model, full.engine, full.effort, full.status, 0, 0, null, now, now)
+    return full
+  }
+
+  getSession(id: string): Session | null {
+    const r = this.db.prepare('SELECT * FROM session WHERE id = ?').get(id) as any
+    return r ? this.rowToSession(r) : null
+  }
+
+  listSessions(opts: { projectId?: string | null; archived?: boolean; search?: string } = {}): Session[] {
+    const where: string[] = ['archived = ?']
+    const args: any[] = [opts.archived ? 1 : 0]
+    if (opts.projectId !== undefined) {
+      if (opts.projectId === null) where.push('project_id IS NULL')
+      else {
+        where.push('project_id = ?')
+        args.push(opts.projectId)
+      }
+    }
+    if (opts.search) {
+      where.push('(title LIKE ? OR id IN (SELECT session_id FROM message WHERE content LIKE ?))')
+      args.push(`%${opts.search}%`, `%${opts.search}%`)
+    }
+    return (this.db.prepare(`SELECT * FROM session WHERE ${where.join(' AND ')} ORDER BY pinned DESC, updated_at DESC LIMIT 500`).all(...args) as any[]).map((r) =>
+      this.rowToSession(r)
+    )
+  }
+
+  updateSession(id: string, patch: Partial<Session> & { orchestratorSessionId?: string | null }): Session | null {
+    const cols: Record<string, string> = {
+      projectId: 'project_id',
+      title: 'title',
+      mode: 'mode',
+      model: 'model',
+      engine: 'engine',
+      effort: 'effort',
+      status: 'status',
+      pinned: 'pinned',
+      archived: 'archived',
+      nativeSessionId: 'native_session_id',
+      orchestratorSessionId: 'orchestrator_session_id'
+    }
+    const sets: string[] = []
+    const args: any[] = []
+    for (const [k, v] of Object.entries(patch)) {
+      const col = cols[k]
+      if (!col) continue
+      sets.push(`${col} = ?`)
+      args.push(typeof v === 'boolean' ? (v ? 1 : 0) : (v ?? null))
+    }
+    sets.push('updated_at = ?')
+    args.push(Date.now(), id)
+    this.db.prepare(`UPDATE session SET ${sets.join(', ')} WHERE id = ?`).run(...args)
+    return this.getSession(id)
+  }
+
+  orchestratorSessionId(id: string): string | null {
+    const r = this.db.prepare('SELECT orchestrator_session_id AS o FROM session WHERE id = ?').get(id) as any
+    return r?.o ?? null
+  }
+
+  deleteSession(id: string): void {
+    for (const t of ['message', 'plan', 'event']) this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(id)
+    this.db.prepare('DELETE FROM session WHERE id = ?').run(id)
+  }
+
+  private rowToSession(r: any): Session {
+    return {
+      id: r.id,
+      projectId: r.project_id,
+      title: r.title,
+      mode: r.mode,
+      model: r.model,
+      engine: r.engine,
+      effort: r.effort,
+      status: r.status,
+      pinned: !!r.pinned,
+      archived: !!r.archived,
+      nativeSessionId: r.native_session_id,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at
+    }
+  }
+
+  addMessage(m: Omit<ChatMessage, 'id' | 'createdAt'> & { id?: string; createdAt?: number }): ChatMessage {
+    const full: ChatMessage = { ...m, id: m.id ?? randomUUID(), createdAt: m.createdAt ?? Date.now() }
+    this.db.prepare('INSERT INTO message(id, session_id, role, content, meta, created_at) VALUES(?,?,?,?,?,?)').run(full.id, full.sessionId, full.role, full.content, full.meta ? json(full.meta) : null, full.createdAt)
+    this.db.prepare('UPDATE session SET updated_at = ? WHERE id = ?').run(full.createdAt, full.sessionId)
+    return full
+  }
+
+  updateMessage(id: string, content: string, meta?: Record<string, unknown> | null): void {
+    if (meta === undefined) this.db.prepare('UPDATE message SET content = ? WHERE id = ?').run(content, id)
+    else this.db.prepare('UPDATE message SET content = ?, meta = ? WHERE id = ?').run(content, meta ? json(meta) : null, id)
+  }
+
+  listMessages(sessionId: string): ChatMessage[] {
+    return (this.db.prepare('SELECT * FROM message WHERE session_id = ? ORDER BY created_at, rowid').all(sessionId) as any[]).map((r) => ({
+      id: r.id,
+      sessionId: r.session_id,
+      role: r.role,
+      content: r.content,
+      meta: r.meta ? JSON.parse(r.meta) : null,
+      createdAt: r.created_at
+    }))
+  }
+
+  savePlan(p: Plan): void {
+    this.db
+      .prepare('INSERT INTO plan(id, session_id, version, status, body, created_at, approved_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, body = excluded.body, approved_at = COALESCE(plan.approved_at, excluded.approved_at)')
+      .run(p.id, p.sessionId, p.version, p.status, json(p), p.createdAt, p.status === 'approved' || p.status === 'running' ? Date.now() : null)
+  }
+
+  getPlan(id: string): Plan | null {
+    const r = this.db.prepare('SELECT body FROM plan WHERE id = ?').get(id) as any
+    return r ? (JSON.parse(r.body) as Plan) : null
+  }
+
+  listPlans(sessionId: string): Plan[] {
+    return (this.db.prepare('SELECT body FROM plan WHERE session_id = ? ORDER BY created_at').all(sessionId) as any[]).map((r) => JSON.parse(r.body))
+  }
+
+  addEvent(e: RelayEvent): void {
+    this.db.prepare('INSERT INTO event(id, session_id, subtask_id, kind, at, payload) VALUES(?,?,?,?,?,?)').run(e.id, e.sessionId, e.subtaskId, e.kind, e.at, json(e.payload))
+  }
+
+  listEvents(sessionId: string, limit = 2000): RelayEvent[] {
+    return (this.db.prepare('SELECT * FROM event WHERE session_id = ? ORDER BY at, rowid LIMIT ?').all(sessionId, limit) as any[]).map((r) => ({
+      id: r.id,
+      sessionId: r.session_id,
+      subtaskId: r.subtask_id,
+      kind: r.kind,
+      at: r.at,
+      payload: JSON.parse(r.payload)
+    }))
+  }
+
+  addUsage(u: {
+    sessionId: string | null
+    projectId: string | null
+    subtaskId: string | null
+    kind: string | null
+    engine: string
+    model: string
+    tier: string
+    input: number
+    output: number
+    cacheRead: number
+    cacheWrite: number
+    heavyEq: number
+    role: 'orchestrator' | 'worker' | 'direct'
+  }): void {
+    this.db
+      .prepare('INSERT INTO usage(id, session_id, project_id, subtask_id, kind, engine, model, tier, input, output, cache_read, cache_write, heavy_eq, role, at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(randomUUID(), u.sessionId, u.projectId, u.subtaskId, u.kind, u.engine, u.model, u.tier, u.input, u.output, u.cacheRead, u.cacheWrite, u.heavyEq, u.role, Date.now())
+  }
+
+  history(): HistorySample[] {
+    return (this.db.prepare("SELECT kind, model, project_id, SUM(heavy_eq) AS h FROM usage WHERE role = 'worker' AND kind IS NOT NULL GROUP BY subtask_id, session_id ORDER BY MAX(at) DESC LIMIT 5000").all() as any[]).map((r) => ({
+      kind: r.kind,
+      model: r.model,
+      projectId: r.project_id,
+      heavyEq: r.h
+    }))
+  }
+
+  usageSummary(sinceMs: number): { engine: string; model: string; tier: string; heavyEq: number; tokens: number; runs: number }[] {
+    return (this.db
+      .prepare('SELECT engine, model, tier, SUM(heavy_eq) AS h, SUM(input + output) AS t, COUNT(*) AS n FROM usage WHERE at >= ? GROUP BY engine, model, tier ORDER BY h DESC')
+      .all(sinceMs) as any[]).map((r) => ({ engine: r.engine, model: r.model, tier: r.tier, heavyEq: r.h, tokens: r.t, runs: r.n }))
+  }
+
+  sessionUsage(sessionId: string): { engine: string; heavyEq: number; tokens: number }[] {
+    return (this.db.prepare('SELECT engine, SUM(heavy_eq) AS h, SUM(input + output + cache_read) AS t FROM usage WHERE session_id = ? GROUP BY engine').all(sessionId) as any[]).map((r) => ({
+      engine: r.engine,
+      heavyEq: r.h,
+      tokens: r.t
+    }))
+  }
+
+  addLimitSnapshot(engine: string, window: string, usedPct: number, resetsAt: number | null, exact: boolean): void {
+    this.db.prepare('INSERT INTO limit_snapshot(id, engine, window, used_pct, resets_at, exact, read_at) VALUES(?,?,?,?,?,?,?)').run(randomUUID(), engine, window, usedPct, resetsAt, exact ? 1 : 0, Date.now())
+  }
+
+  addEngineSession(sessionId: string, subtaskId: string | null, engine: string, nativeId: string, model: string | null): void {
+    this.db.prepare('INSERT INTO engine_session(id, session_id, subtask_id, engine, native_id, model, at) VALUES(?,?,?,?,?,?,?)').run(randomUUID(), sessionId, subtaskId, engine, nativeId, model, Date.now())
+  }
+
+  engineSessions(sessionId: string): { subtaskId: string | null; engine: string; nativeId: string; model: string | null }[] {
+    return (this.db.prepare('SELECT * FROM engine_session WHERE session_id = ? ORDER BY at').all(sessionId) as any[]).map((r) => ({ subtaskId: r.subtask_id, engine: r.engine, nativeId: r.native_id, model: r.model }))
+  }
+
+  listRules(): RoutingRule[] {
+    return (this.db.prepare('SELECT body FROM routing_rule').all() as any[]).map((r) => JSON.parse(r.body))
+  }
+
+  saveRule(rule: RoutingRule): void {
+    this.db.prepare('INSERT INTO routing_rule(id, body) VALUES(?, ?) ON CONFLICT(id) DO UPDATE SET body = excluded.body').run(rule.id, json(rule))
+  }
+
+  deleteRule(id: string): void {
+    this.db.prepare('DELETE FROM routing_rule WHERE id = ?').run(id)
+  }
+
+  allowRules(): Set<string> {
+    return new Set((this.db.prepare('SELECT key FROM allow_rule').all() as any[]).map((r) => r.key))
+  }
+
+  addAllowRule(key: string): void {
+    this.db.prepare('INSERT OR IGNORE INTO allow_rule(key, created_at) VALUES(?, ?)').run(key, Date.now())
+  }
+
+  removeAllowRule(key: string): void {
+    this.db.prepare('DELETE FROM allow_rule WHERE key = ?').run(key)
+  }
+
+  audit(c: { sessionId: string | null; subtaskId: string | null; engine: string; tool: string; sideEffect: string; decision: string; decidedBy: string }): void {
+    this.db
+      .prepare('INSERT INTO tool_call(id, session_id, subtask_id, engine, tool, side_effect, decision, decided_by, at) VALUES(?,?,?,?,?,?,?,?,?)')
+      .run(randomUUID(), c.sessionId, c.subtaskId, c.engine, c.tool, c.sideEffect, c.decision, c.decidedBy, Date.now())
+  }
+
+  pinItem(projectId: string | null, kind: string, path: string): void {
+    this.db.prepare('INSERT INTO pinned_item(id, project_id, kind, path, created_at) VALUES(?,?,?,?,?)').run(randomUUID(), projectId, kind, path, Date.now())
+  }
+
+  listPinned(projectId: string | null): { id: string; kind: string; path: string }[] {
+    return this.db.prepare('SELECT id, kind, path FROM pinned_item WHERE project_id IS ? ORDER BY created_at DESC').all(projectId) as any[]
+  }
+
+  unpinItem(id: string): void {
+    this.db.prepare('DELETE FROM pinned_item WHERE id = ?').run(id)
+  }
+}
