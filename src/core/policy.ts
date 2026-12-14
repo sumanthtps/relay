@@ -1,0 +1,128 @@
+import type { ApprovalDecision } from '../shared/types'
+
+export type SideEffect = 'read' | 'write' | 'exec' | 'unknown'
+
+const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch', 'TodoWrite', 'Task', 'NotebookRead', 'ToolSearch'])
+const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+const EXEC_TOOLS = new Set(['Bash', 'BashOutput', 'KillShell', 'PowerShell'])
+
+const MCP_WRITE_WORDS = /(create|post|send|update|delete|remove|write|merge|comment|reply|archive|move|assign|close|edit|add|set|publish|push|upload|invite|share|label)/i
+const MCP_READ_WORDS = /(get|list|search|read|fetch|find|query|view|show|describe|lookup|status)/i
+
+export function classifyTool(tool: string): SideEffect {
+  if (READ_TOOLS.has(tool)) return 'read'
+  if (WRITE_TOOLS.has(tool)) return 'write'
+  if (EXEC_TOOLS.has(tool)) return 'exec'
+  if (tool.startsWith('mcp__')) {
+    const name = tool.split('__').slice(2).join('__')
+    if (MCP_WRITE_WORDS.test(name)) return 'write'
+    if (MCP_READ_WORDS.test(name)) return 'read'
+    return 'unknown'
+  }
+  return 'unknown'
+}
+
+const DESTRUCTIVE = [
+  /\brm\s+(-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)\b/i,
+  /\bgit\s+push\b[^\n]*(--force|-f\b)/i,
+  /\bgit\s+reset\s+--hard\b/i,
+  /\bgit\s+clean\s+-[a-z]*f/i,
+  /\bsudo\b/,
+  /\bmkfs\b/,
+  /\bdd\s+if=/,
+  /\bchmod\s+-R\b/,
+  /\bcurl\b[^|]*\|\s*(ba)?sh\b/,
+  /\bdrop\s+(table|database)\b/i
+]
+
+export function isDestructiveCommand(cmd: string): boolean {
+  return DESTRUCTIVE.some((r) => r.test(cmd))
+}
+
+export interface PolicyInput {
+  tool: string
+  input: any
+  cwd: string
+  allowedTools: string[]
+  sessionAllowed: Set<string>
+  alwaysAllowed: Set<string>
+  untrustedSeen: boolean
+  writeNeedsApproval: boolean
+}
+
+export type PolicyVerdict = { decision: 'allow' | 'deny' | 'ask'; reason: string }
+
+export function ruleKey(tool: string, input: any): string {
+  if (tool === 'Bash' && typeof input?.command === 'string') {
+    const first = input.command.trim().split(/\s+/).slice(0, 2).join(' ')
+    return `Bash(${first})`
+  }
+  return tool
+}
+
+function matchesAllowed(tool: string, allowed: string[]): boolean {
+  return allowed.some((pattern) => {
+    if (pattern === tool) return true
+    if (pattern.endsWith('*')) return tool.startsWith(pattern.slice(0, -1))
+    const m = pattern.match(/^(\w+)\(/)
+    return m ? m[1] === tool && pattern.endsWith('(*)') : false
+  })
+}
+
+function pathInside(path: string, root: string): boolean {
+  if (!path) return true
+  const norm = (p: string) => p.replace(/\/+$/, '')
+  return norm(path) === norm(root) || norm(path).startsWith(norm(root) + '/') || !path.startsWith('/')
+}
+
+export function evaluatePolicy(p: PolicyInput): PolicyVerdict {
+  const key = ruleKey(p.tool, p.input)
+  const effect = classifyTool(p.tool)
+  if (p.alwaysAllowed.has(key) || p.alwaysAllowed.has(p.tool)) {
+    if (!(effect === 'exec' && isDestructiveCommand(String(p.input?.command ?? '')))) return { decision: 'allow', reason: 'always-allow rule' }
+  }
+  if (p.sessionAllowed.has(key) || p.sessionAllowed.has(p.tool)) return { decision: 'allow', reason: 'allowed for this session' }
+
+  if (effect === 'exec') {
+    const cmd = String(p.input?.command ?? '')
+    if (isDestructiveCommand(cmd)) return { decision: 'ask', reason: 'destructive command' }
+    if (p.untrustedSeen) return { decision: 'ask', reason: 'runs a command after reading untrusted content' }
+    if (matchesAllowed(p.tool, p.allowedTools)) return { decision: 'allow', reason: 'in the approved plan' }
+    return { decision: 'ask', reason: 'command not in the plan' }
+  }
+  if (effect === 'write') {
+    const file = String(p.input?.file_path ?? p.input?.notebook_path ?? '')
+    if (p.tool.startsWith('mcp__')) {
+      if (p.writeNeedsApproval || p.untrustedSeen) return { decision: 'ask', reason: 'writes to an outside system' }
+      return matchesAllowed(p.tool, p.allowedTools) ? { decision: 'allow', reason: 'write allowed by rule' } : { decision: 'ask', reason: 'write not in the plan' }
+    }
+    if (!pathInside(file, p.cwd)) return { decision: 'ask', reason: 'file outside the project' }
+    if (p.untrustedSeen) return { decision: 'ask', reason: 'edit after reading untrusted content' }
+    if (matchesAllowed(p.tool, p.allowedTools)) return { decision: 'allow', reason: 'in the approved plan' }
+    return { decision: 'ask', reason: 'edit not in the plan' }
+  }
+  if (effect === 'read') {
+    if (p.tool.startsWith('mcp__') && !matchesAllowed(p.tool, p.allowedTools)) return { decision: 'ask', reason: 'connector not in the plan' }
+    return { decision: 'allow', reason: 'read-only' }
+  }
+  return matchesAllowed(p.tool, p.allowedTools) ? { decision: 'allow', reason: 'in the approved plan' } : { decision: 'ask', reason: 'unknown tool' }
+}
+
+export function applyDecision(decision: ApprovalDecision, key: string, session: Set<string>, always: Set<string>): boolean {
+  if (decision === 'deny') return false
+  if (decision === 'allow_session') session.add(key)
+  if (decision === 'always') always.add(key)
+  return true
+}
+
+export function summarizeToolInput(tool: string, input: any): string {
+  if (!input || typeof input !== 'object') return tool
+  if (tool === 'Bash') return `Run: ${String(input.command ?? '').slice(0, 300)}`
+  if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') return `${tool === 'Write' ? 'Write' : 'Edit'} ${input.file_path ?? ''}`
+  if (tool === 'WebFetch') return `Fetch ${input.url ?? ''}`
+  if (tool.startsWith('mcp__')) {
+    const [, server, name] = tool.split('__')
+    return `${server}: ${name}`
+  }
+  return tool
+}
