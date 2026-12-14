@@ -173,6 +173,26 @@ export function autoDecide(text: string): AutoDecision {
   return { plan: false, reason: words <= 25 ? 'short ask' : 'single step' }
 }
 
+const WORK_VERBS = /^(please\s+)?(fix|implement|add|build|create|write|refactor|update|change|rename|remove|delete|migrate|debug|investigate|test|run|set up|setup|make|convert|port|upgrade|bump|optimi[sz]e|clean up|document|draft|generate|review|deploy|integrate|wire|hook up|move|split|merge)\b/i
+const QUESTION = /^(what|why|how|when|where|who|which|is|are|does|do|can|could|should|would|explain|tell me|describe)\b|\?\s*$/i
+
+export function isWork(text: string): boolean {
+  const t = text.trim()
+  if (QUESTION.test(t) && !WORK_VERBS.test(t)) return false
+  return WORK_VERBS.test(t) || t.split(/\s+/).length > 30
+}
+
+export function guessKind(text: string): SubtaskKind {
+  const t = text.toLowerCase()
+  if (/\b(debug|investigate|flaky|crash|why .* fail)/.test(t)) return 'debug_hard'
+  if (/\b(refactor|migrate|restructure|port)\b/.test(t)) return 'refactor'
+  if (/\b(test|spec)s?\b/.test(t) && /\b(write|add)\b/.test(t)) return 'test_write'
+  if (/\b(doc|readme|changelog|document)\b/.test(t)) return 'docs'
+  if (/\b(summari[sz]e|digest)\b/.test(t)) return 'summarize'
+  if (/\b(review)\b/.test(t)) return 'review'
+  return 'edit_small'
+}
+
 export function taskPacket(s: PlanSubtask, deps: { title: string; summary: string }[], untrusted: boolean): string {
   const parts = [
     `Task: ${s.title}`,

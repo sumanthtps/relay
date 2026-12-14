@@ -8,7 +8,7 @@ import { EngineManager } from './engines'
 import { ApprovalServer, type ApprovalAnswer, type ApprovalAsk } from './approval-server'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand } from './policy'
 import { runClaudeTurn, runCodexTurn, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
-import { autoDecide, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
+import { autoDecide, isWork, guessKind, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
 import { routePlan, failoverAssignment, escalateAssignment, pickEngine, type RouteContext, type RoutingRule } from './router'
 import { estimateSubtask, heavyEquivalent, sumRanges } from './estimator'
 import { findModel, preferredModel, effortForTier } from './catalog'
@@ -455,6 +455,25 @@ export class Relay extends EventEmitter {
     for (const t of this.schedules()) if (t.enabled && t.nextRun && t.nextRun <= now) void this.runSchedule(t.id).catch(() => undefined)
   }
 
+  chatOutputs(sessionId: string): { kind: 'file' | 'pr' | 'link'; label: string; target: string; at: number }[] {
+    const out: { kind: 'file' | 'pr' | 'link'; label: string; target: string; at: number }[] = []
+    const seen = new Set<string>()
+    for (const a of this.artifacts().filter((x) => x.sessionId === sessionId)) {
+      if (seen.has(a.path)) continue
+      seen.add(a.path)
+      out.push({ kind: 'file', label: a.path.split('/').pop() ?? a.path, target: a.path, at: a.at })
+    }
+    for (const m of this.db.listMessages(sessionId)) {
+      const urls = new Set<string>([...(m.content.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g) ?? []), ...(((m.meta as any)?.pr && [String((m.meta as any).pr)]) || [])])
+      for (const u of urls) {
+        if (seen.has(u)) continue
+        seen.add(u)
+        out.push({ kind: 'pr', label: u.replace('https://github.com/', '').replace('/pull/', ' #'), target: u, at: m.createdAt })
+      }
+    }
+    return out.sort((a, b) => b.at - a.at)
+  }
+
   artifacts(): ArtifactItem[] {
     const out: ArtifactItem[] = []
     const seen = new Set<string>()
@@ -472,9 +491,29 @@ export class Relay extends EventEmitter {
     return out
   }
 
+  chatInstructions(sessionId: string): string {
+    return this.db.kvGet<string>(`instructions:session:${sessionId}`) ?? ''
+  }
+
+  setChatInstructions(sessionId: string, text: string): void {
+    this.db.kvSet(`instructions:session:${sessionId}`, text)
+  }
+
+  setChatFolder(sessionId: string, path: string | null): void {
+    this.db.kvSet(`cwd:session:${sessionId}`, path)
+    this.db.updateSession(sessionId, { nativeSessionId: null })
+  }
+
+  private allInstructions(session: Session): string | undefined {
+    const parts = [this.projectInstructions(session.projectId), this.chatInstructions(session.parentId ?? session.id)].filter((x) => x.trim())
+    return parts.length ? parts.join('\n\n') : undefined
+  }
+
   private cwdFor(session: Session): string {
     const p = this.db.getProject(session.projectId)
     if (p && existsSync(p.path)) return p.path
+    const own = this.db.kvGet<string>(`cwd:session:${session.parentId ?? session.id}`)
+    if (own && existsSync(own)) return own
     return homedir()
   }
 
@@ -626,7 +665,7 @@ export class Relay extends EventEmitter {
   async send(sessionId: string, text: string, opts: SendOptions = {}): Promise<void> {
     let session = this.db.getSession(sessionId)
     if (!session) throw new Error('no such session')
-    if (this.isBusy(sessionId)) throw new Error('This chat is still running. Stop it or wait.')
+    if ((this.active.get(sessionId) ?? []).some((r) => r.planId === null) || (!session.projectId && this.isBusy(sessionId))) throw new Error('This chat is still running. Stop it or wait.')
     if (session.title === 'New chat' || (session.parentId && session.title === 'Side chat')) session = this.updateSession(sessionId, { title: titleFrom(text) }) ?? session
     const meta: Record<string, unknown> = {}
     if (opts.images?.length) meta.images = opts.images.length
@@ -642,10 +681,17 @@ export class Relay extends EventEmitter {
       await this.reviewPr(session, pr, text)
       return
     }
-    const mode = opts.forceMode ?? session.mode
+    const isProject = !!session.projectId && !session.parentId
+    const mode = isProject ? 'auto' : (opts.forceMode ?? session.mode)
     let plan = mode === 'on'
     let reason = mode === 'on' ? 'Orchestrator on' : 'Orchestrator off'
-    if (mode === 'auto') {
+    let quickThread = false
+    if (isProject) {
+      const d = autoDecide(text)
+      plan = d.plan || isWork(text)
+      quickThread = plan && !d.plan
+      reason = d.plan ? d.reason : plan ? 'task, runs as a thread' : 'question, answered here'
+    } else if (mode === 'auto') {
       const d = autoDecide(text)
       plan = d.plan
       reason = d.reason
@@ -664,8 +710,74 @@ export class Relay extends EventEmitter {
         return
       }
     }
-    if (plan) await this.planAndMaybeRun(session, text, reason, opts)
+    if (quickThread) await this.startThread(session, text, reason)
+    else if (plan) await this.planAndMaybeRun(session, text, reason, opts)
     else await this.direct(session, text, reason, opts)
+  }
+
+  private async startThread(session: Session, text: string, reason: string): Promise<void> {
+    const sub = { id: 't1', title: titleFrom(text), kind: guessKind(text), goal: text, inputs: [], dependsOn: [], toolsNeeded: ['Read', 'Edit', 'Write', 'Bash'], difficulty: 3, acceptance: '', suggestedTier: 'mid' as Tier }
+    const [a] = routePlan([sub], { ...this.routeContext(), preferEngine: session.engine })
+    const est = estimateSubtask({ kind: sub.kind, model: a.model, tier: a.tier, engine: a.engine, projectId: session.projectId, history: this.db.history(), tokensPerPercent: this.engines.tokensPerPercent() })
+    const plan: Plan = {
+      id: randomUUID(),
+      sessionId: session.id,
+      version: this.db.listPlans(session.id).length + 1,
+      title: sub.title,
+      status: 'draft',
+      rows: [{ ...sub, assignment: a, estimate: { claude: a.engine === 'claude' ? est : zeroRange(), codex: a.engine === 'codex' ? est : zeroRange() }, status: 'pending', resultSummary: null, attempts: 0 }],
+      planningUsage: null,
+      withinBudget: true,
+      autoApprove: this.settings.autoApprove,
+      createdAt: Date.now()
+    }
+    plan.withinBudget = this.withinBudget(plan)
+    this.savePlan(plan)
+    this.addMessage({ sessionId: session.id, role: 'assistant', content: '', meta: { kind: 'plan', planId: plan.id, reason, thread: true } })
+    if (plan.autoApprove && plan.withinBudget) this.scheduleAutoApprove(plan)
+  }
+
+  async steerThread(planId: string, text: string): Promise<void> {
+    const plan = this.db.getPlan(planId)
+    if (!plan) throw new Error('Thread not found')
+    const session = this.db.getSession(plan.sessionId)
+    if (!session) throw new Error('Chat not found')
+    const row = plan.rows[plan.rows.length - 1]
+    const native = this.db.engineSessions(session.id).filter((e) => e.subtaskId === row.id).pop()
+    const run = this.trackRun(session.id, plan.id)
+    plan.status = 'running'
+    row.status = 'running'
+    this.savePlan(plan)
+    this.emitEvent(session.id, row.id, 'status', { state: 'steer', text })
+    try {
+      const ctx = this.makeContext(session, row.id, row.assignment.engine, row.toolsNeeded, false)
+      const sink = { text: '' }
+      const res = await this.runTurn({
+        engine: row.assignment.engine,
+        model: row.assignment.model,
+        effort: row.assignment.effort,
+        cwd: ctx.cwd,
+        prompt: native ? text : this.withContext(session, `${taskPacket(row, [], true)}\n\nEarlier result:\n${row.resultSummary ?? ''}\n\nFollow-up from the user: ${text}`),
+        resumeId: native?.nativeId ?? null,
+        instructions: this.allInstructions(session),
+        addDirs: this.contextDirs(session),
+        ctx,
+        emit: this.makeEmit(session.id, row.id, sink),
+        signal: run.controller.signal,
+        name: `${session.title}: ${row.title}`
+      })
+      this.recordUsage(session, { id: row.id, kind: row.kind }, row.assignment.engine, row.assignment.model, res.usage, 'worker')
+      if (res.nativeId) this.db.addEngineSession(session.id, row.id, row.assignment.engine, res.nativeId, row.assignment.model)
+      const out = res.text || sink.text
+      if (out) this.emitEvent(session.id, row.id, 'text', { text: out, final: true })
+      row.status = res.ok ? 'done' : 'failed'
+      row.resultSummary = (out || res.error || '').slice(0, 3000)
+      plan.status = res.ok ? 'done' : 'failed'
+      this.savePlan(plan)
+    } finally {
+      this.untrackRun(session.id, run)
+      if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
+    }
   }
 
   private async direct(session: Session, text: string, reason: string, opts: SendOptions, handoff = false): Promise<void> {
@@ -683,7 +795,7 @@ export class Relay extends EventEmitter {
         prompt: this.withContext(session, [this.memoryPreamble(session, text), text].filter(Boolean).join('\n\n')),
         images: opts.images,
         resumeId: session.nativeSessionId,
-        instructions: this.projectInstructions(session.projectId) || undefined,
+        instructions: this.allInstructions(session),
         addDirs: this.contextDirs(session),
         ctx,
         emit: this.makeEmit(session.id, null, sink),
@@ -756,7 +868,7 @@ export class Relay extends EventEmitter {
           prompt,
           images: opts.images,
           resumeId: orchestratorId,
-          instructions: [plannerInstructions(connectors), this.projectInstructions(session.projectId)].filter(Boolean).join('\n\nProject instructions:\n'),
+          instructions: [plannerInstructions(connectors), this.allInstructions(session) ?? ''].filter(Boolean).join('\n\nUser instructions:\n'),
           jsonSchema: PLAN_JSON_SCHEMA,
           noTools: true,
           ctx,
@@ -965,8 +1077,11 @@ export class Relay extends EventEmitter {
     const anyFailed = plan.rows.some((r) => r.status === 'failed' || r.status === 'blocked')
     plan.status = anyFailed ? 'failed' : 'done'
     this.savePlan(plan)
-    await this.finalAnswer(session, plan)
-    this.setStatus(session.id, 'idle')
+    if (plan.rows.length === 1) {
+      const r = plan.rows[0]
+      this.addMessage({ sessionId: session.id, role: 'assistant', content: r.resultSummary ?? '', meta: { kind: 'final', planId: plan.id, engine: r.assignment.engine, model: r.assignment.model, thread: true } })
+    } else await this.finalAnswer(session, plan)
+    if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
   }
 
   private async runRow(session: Session, plan: Plan, row: PlanRow): Promise<void> {
@@ -1000,7 +1115,7 @@ export class Relay extends EventEmitter {
           effort: row.assignment.effort,
           cwd: ctx.cwd,
           prompt: this.withContext(session, taskPacket(row, deps, true) + (row.attempts > 1 && row.resultSummary ? `\n\nThe previous attempt failed: ${row.resultSummary}` : '')),
-          instructions: this.projectInstructions(session.projectId) || undefined,
+          instructions: this.allInstructions(session),
           addDirs: this.contextDirs(session),
           ctx,
           emit: this.makeEmit(session.id, row.id, sink),

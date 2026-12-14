@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { I } from './icons'
-import { api, newChat, openProjectChat, openProject, openSession, safe, set, useStore } from './store'
+import { usePopover } from './popover'
+import { api, newChat, openProjectChat, openThread, openProject, openSession, safe, set, useStore } from './store'
 import type { EngineStatus, Project, Session } from '../../shared/types'
 
 export function leftPercent(e: EngineStatus | undefined): number | null {
@@ -42,9 +43,10 @@ function ProjectGlyph({ p }: { p: Project }) {
 function SessionRow({ s, depth = 0 }: { s: Session; depth?: number }) {
   const current = useStore((st) => st.currentSessionId)
   const [menu, setMenu] = useState(false)
+  const mref = usePopover(menu, setMenu)
   const busy = s.status !== 'idle'
   return (
-    <div style={{ position: 'relative' }}>
+    <div ref={mref as React.RefObject<HTMLDivElement>} style={{ position: 'relative' }}>
       <div className={`si ${current === s.id ? 'on' : ''}`} role="button" tabIndex={0} style={{ paddingLeft: 10 + depth * 14 }} title={s.title} onClick={() => void openSession(s.id)} onKeyDown={(e) => e.key === 'Enter' && void openSession(s.id)} onContextMenu={(e) => { e.preventDefault(); setMenu(true) }}>
         {busy ? <span className="dot pulse" style={{ background: 'var(--ac)' }} aria-label="Working" role="img" /> : null}
         <span className="tx">{s.title}</span>
@@ -53,7 +55,7 @@ function SessionRow({ s, depth = 0 }: { s: Session; depth?: number }) {
         </button>
       </div>
       {menu && (
-        <div className="pop rise" style={{ right: 4, top: 30 }} onMouseLeave={() => setMenu(false)}>
+        <div className="pop rise" style={{ right: 4, top: 30 }}>
           <button type="button" onClick={() => { void safe(api.call('updateSession', s.id, { pinned: !s.pinned })); setMenu(false) }}><I n="pin" />{s.pinned ? 'Unpin' : 'Pin'}</button>
           <button type="button" onClick={() => { const t = prompt('Rename chat', s.title); if (t) void safe(api.call('updateSession', s.id, { title: t })); setMenu(false) }}><I n="edit" />Rename</button>
           <button type="button" onClick={() => { void safe(api.call('updateSession', s.id, { archived: true })).then(() => set((st) => ({ sessions: st.sessions.filter((x) => x.id !== s.id), currentSessionId: st.currentSessionId === s.id ? null : st.currentSessionId }))); setMenu(false) }}><I n="archive" />Archive</button>
@@ -117,6 +119,8 @@ export function Sidebar() {
   const currentProjectId = useStore((s) => s.currentProjectId)
   const settings = useStore((s) => s.settings)
   const profile = useStore((s) => s.profile)
+  const allPlans = useStore((s) => s.plans)
+  const openPlanId = useStore((s) => s.openPlanId)
   const [more, setMore] = useState(false)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const claude = engines.find((e) => e.engine === 'claude')
@@ -138,7 +142,7 @@ export function Sidebar() {
         <I n="logo" s={19} color="var(--ac)" />
         <span style={{ fontWeight: 650, fontSize: 15, flexGrow: 1 }}>Relay</span>
       </div>
-      <button type="button" className="si" style={{ background: 'var(--rs)' }} title="New chat ⌘N" onClick={() => void newChat()}>
+      <button type="button" className="si" style={{ background: 'var(--rs)' }} title="New chat ⌘N" onClick={() => void newChat(null)}>
         <I n="plus" /><span className="tx">New</span><span className="kbd">⌘N</span>
       </button>
       {nav('search', 'search', 'Search', () => set({ palette: true }), false, <span className="kbd">⌘K</span>)}
@@ -156,20 +160,30 @@ export function Sidebar() {
 
       <div className="scroll" style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 2, marginTop: 6 }}>
         <PinnedSection />
+        {projects.length > 0 && <div className="lbl" style={{ padding: '10px 10px 2px' }}>Projects</div>}
         {projects.map((p) => {
-          const chats = sessions.filter((s) => s.projectId === p.id && !s.pinned)
-          const isOpen = open[p.id] ?? (currentProjectId === p.id || chats.length < 6)
+          const projSessions = sessions.filter((s) => s.projectId === p.id)
+          const threads = projSessions.flatMap((s) => (allPlans[s.id] ?? []).map((pl) => ({ pl, sid: s.id }))).sort((x, y) => y.pl.createdAt - x.pl.createdAt)
+          const isOpen = open[p.id] ?? currentProjectId === p.id
+          const active = currentProjectId === p.id && page === 'chat'
+          const running = threads.some((t) => t.pl.status === 'running')
           return (
-            <div key={p.id} style={{ display: 'flex', flexDirection: 'column', gap: 1, marginTop: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center' }}>
-                <button type="button" className="si" style={{ color: 'var(--tx3)', fontSize: 12.5, flexGrow: 1 }} aria-expanded={isOpen} onClick={() => setOpen({ ...open, [p.id]: !isOpen })} onContextMenu={(e) => { e.preventDefault(); togglePinProject(p) }} title={`${p.path} · right-click to ${p.pinned ? 'unpin' : 'pin'}`}>
-                  <span className="tx">{p.name}</span>
-                  <I n="chev" s={11} w={2.4} style={{ transform: isOpen ? 'none' : 'rotate(-90deg)', transition: 'transform .15s' }} />
+            <div key={p.id} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <div className={`si ${active && !openPlanId ? 'on' : ''}`} role="button" tabIndex={0} title={p.path} onClick={() => void openProjectChat(p.id)} onKeyDown={(e) => e.key === 'Enter' && void openProjectChat(p.id)} onContextMenu={(e) => { e.preventDefault(); togglePinProject(p) }}>
+                <button type="button" className="ib" style={{ minWidth: 20, width: 20, height: 20, padding: 0 }} aria-label={isOpen ? 'Collapse' : 'Expand'} aria-expanded={isOpen} onClick={(e) => { e.stopPropagation(); setOpen({ ...open, [p.id]: !isOpen }) }}>
+                  <I n="chevr" s={14} style={{ transform: isOpen ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }} />
                 </button>
-                <button type="button" className="ib" style={{ width: 26, height: 26, minWidth: 26 }} title={`New chat in ${p.name}`} aria-label={`New chat in ${p.name}`} onClick={() => void newChat(p.id)}><I n="plus" s={13} /></button>
+                <I n="folder" s={16} />
+                <span className="tx">{p.name}</span>
+                {running && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}
               </div>
-              {isOpen && chats.map((s) => <SessionRow key={s.id} s={s} />)}
-              {isOpen && chats.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)', padding: '2px 10px' }}>No chats yet</div>}
+              {isOpen && threads.slice(0, 12).map(({ pl, sid }) => (
+                <button key={pl.id} type="button" className={`si ${openPlanId === pl.id ? 'on' : ''}`} style={{ paddingLeft: 40, minHeight: 28, fontSize: 13 }} title={pl.title} onClick={() => void openThread(sid, pl.id)}>
+                  {pl.status === 'running' ? <span className="dot pulse" style={{ background: 'var(--ac)' }} /> : <span className="dot" style={{ background: pl.status === 'done' ? 'var(--ok)' : pl.status === 'draft' ? 'var(--wn)' : 'var(--tx3)', opacity: 0.8 }} />}
+                  <span className="tx">{pl.title}</span>
+                </button>
+              ))}
+              {isOpen && threads.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)', padding: '2px 10px 4px 40px' }}>No threads yet</div>}
             </div>
           )
         })}

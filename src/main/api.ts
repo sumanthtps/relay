@@ -7,7 +7,7 @@ import { readConnectors, addConnector, removeConnector, PRIORITY_CONNECTORS } fr
 import { INSTALL_COMMANDS } from '../core/env'
 import { ghLogin, ghStatus } from '../core/review'
 import type { ApprovalDecision, Effort, EngineId, OrchestratorMode, Profile, Settings } from '../shared/types'
-import { hostname, platform, release, arch } from 'node:os'
+import { hostname, platform, release, arch, homedir } from 'node:os'
 import type { RoutingRule } from '../core/router'
 
 const run = promisify(execFile)
@@ -54,6 +54,17 @@ export function buildApi(relay: Relay, host: Host) {
       relay.db.deleteSession(id)
     },
     sessionDetail: (id: string) => relay.sessionDetail(id),
+    recentPlans: () => relay.db.recentPlans(),
+    chatInstructions: (id: string) => relay.chatInstructions(id),
+    setChatInstructions: (id: string, text: string) => relay.setChatInstructions(id, text),
+    chatFolder: (id: string) => relay.db.kvGet<string>(`cwd:session:${id}`) ?? homedir(),
+    pickChatFolder: async (id: string) => {
+      const p = await host.pickFolder()
+      if (p) relay.setChatFolder(id, p)
+      return p
+    },
+    chatOutputs: (id: string) => relay.chatOutputs(id),
+    openPath: (p: string) => host.reveal(p),
     externalSessions: (projectId: string | null) => relay.externalSessions(projectId),
     importSession: (e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null) => relay.importSession(e, projectId),
     send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null) => {
@@ -70,6 +81,10 @@ export function buildApi(relay: Relay, host: Host) {
     },
     cancelAutoApprove: (planId: string) => relay.cancelAutoApprove(planId),
     editPlanRow: (planId: string, rowId: string, patch: { model?: string; effort?: Effort; skip?: boolean }) => relay.editPlanRow(planId, rowId, patch),
+    steerThread: (planId: string, text: string) => {
+      relay.steerThread(planId, text).catch((e) => host.emit('error', { message: (e as Error).message }))
+      return true
+    },
     rememberPlan: (planId: string) => relay.rememberPlanChoices(planId),
     planOnOneModel: (planId: string, model: string) => relay.runPlanOnOneModel(planId, model),
     planTotals: (planId: string) => {

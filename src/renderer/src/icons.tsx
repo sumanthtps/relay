@@ -1,7 +1,7 @@
 import {
   Plus, Search, Folder, FileText, Puzzle, MoreHorizontal, Clock, LayoutGrid, Settings, Sun, Moon, ChevronDown, ChevronRight, ChevronLeft,
   ArrowUp, Square, PanelRight, ListTree, LayoutPanelLeft, X, Check, Play, Image, File, Copy, Pin, RefreshCw, ShieldCheck, Zap, Link, SquareTerminal,
-  Hash, Pencil, Trash2, Archive, Quote, Boxes, CalendarClock, GitPullRequest, Hand, FilePen, Map, Rocket, User, Brain, Keyboard, Palette, Cpu, type LucideIcon
+  Hash, Laptop, StickyNote, Pencil, Trash2, Archive, Quote, Boxes, CalendarClock, GitPullRequest, Hand, FilePen, Map, Rocket, User, Brain, Keyboard, Palette, Cpu, type LucideIcon
 } from 'lucide-react'
 import { siGithub, siGmail, siGooglechrome, siGooglecalendar, siGoogledrive, siLinear, siNotion } from 'simple-icons'
 
@@ -10,7 +10,7 @@ const MAP: Record<string, LucideIcon> = {
   sun: Sun, moon: Moon, chev: ChevronDown, chevr: ChevronRight, back: ChevronLeft, send: ArrowUp, stop: Square, pane: PanelRight, threads: ListTree,
   ctx: LayoutPanelLeft, close: X, check: Check, x: X, play: Play, image: Image, file: File, copy: Copy, pin: Pin, refresh: RefreshCw, shield: ShieldCheck,
   bolt: Zap, link: Link, terminal: SquareTerminal, edit: Pencil, trash: Trash2, archive: Archive, quote: Quote, artifacts: Boxes, scheduled: CalendarClock,
-  pr: GitPullRequest, hand: Hand, accept: FilePen, map: Map, rocket: Rocket, user: User, brain: Brain, keyboard: Keyboard, palette: Palette, cpu: Cpu
+  pr: GitPullRequest, laptop: Laptop, note: StickyNote, hand: Hand, accept: FilePen, map: Map, rocket: Rocket, user: User, brain: Brain, keyboard: Keyboard, palette: Palette, cpu: Cpu
 }
 
 export function I({ n, s = 15, w = 2, style, color }: { n: string; s?: number; w?: number; style?: React.CSSProperties; color?: string }) {

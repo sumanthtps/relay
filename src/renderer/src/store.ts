@@ -24,6 +24,7 @@ export interface State {
   quote: Record<string, string>
   sideChat: Record<string, string | null>
   settingsOpen: boolean
+  settingsTab: string | null
   openPlanId: string | null
   messages: Record<string, ChatMessage[]>
   plans: Record<string, Plan[]>
@@ -52,6 +53,7 @@ let state: State = {
   quote: {},
   sideChat: {},
   settingsOpen: false,
+  settingsTab: null,
   openPlanId: null,
   messages: {},
   plans: {},
@@ -113,14 +115,24 @@ export async function loadState(): Promise<void> {
   const s = await api.call('state')
   const firstProject = state.currentProjectId ?? s.projects[0]?.id ?? null
   void api.call('profile').then((profile) => set({ profile }))
+  void api.call('recentPlans').then((list) => {
+    const by: Record<string, import('../../shared/types').Plan[]> = {}
+    for (const p of [...list].reverse()) (by[p.sessionId] ??= []).push(p)
+    set((st) => ({ plans: { ...by, ...st.plans } }))
+  })
   void api.call('schedules').then((schedules) => set({ schedules }))
+  const lastAny = state.currentSessionId ? null : localStorage.getItem('relay.lastAny')
+  if (lastAny && s.sessions.some((x) => x.id === lastAny)) setTimeout(() => void openSession(lastAny), 0)
   set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, currentProjectId: firstProject })
 }
 
 export async function openSession(id: string | null): Promise<void> {
   set({ currentSessionId: id, page: 'chat', openPlanId: null })
   const sess = state.sessions.find((x) => x.id === id)
-  if (id && sess && !sess.parentId) localStorage.setItem(`relay.last.${sess.projectId ?? 'none'}`, id)
+  if (id && sess && !sess.parentId) {
+    localStorage.setItem(`relay.last.${sess.projectId ?? 'none'}`, id)
+    localStorage.setItem('relay.lastAny', id)
+  }
   if (id) await loadSessionData(id)
 }
 
@@ -239,7 +251,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
       void loadState()
       break
     case 'menu':
-      if (d === 'new-chat') void newChat()
+      if (d === 'new-chat') void newChat(null)
       if (d === 'open-project') void openProject()
       if (d === 'settings') set({ settingsOpen: true })
       if (d === 'search') set({ palette: true })
@@ -248,7 +260,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
   }
 }
 
-export async function newChat(projectId = state.currentProjectId): Promise<void> {
+export async function newChat(projectId: string | null = null): Promise<void> {
   const s = await safe(api.call('createSession', { projectId }))
   if (s) {
     set((st) => ({ sessions: upsert(st.sessions, s, true) }))
@@ -275,4 +287,9 @@ export async function openProjectChat(projectId: string | null): Promise<void> {
   set({ currentProjectId: projectId })
   if (pick) await openSession(pick.id)
   else await newChat(projectId)
+}
+
+export async function openThread(sessionId: string, planId: string): Promise<void> {
+  if (state.currentSessionId !== sessionId) await openSession(sessionId)
+  set({ openPlanId: planId, pane: 'panel' })
 }

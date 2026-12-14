@@ -5,7 +5,7 @@ import { Pane } from './Pane'
 import { ArtifactsPage, ExtensionsPage, Onboarding, Palette, ProjectsPage, ScheduledPage, UsagePage } from './Pages'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
-import { api, getState, handleEvent, loadState, openProjectChat, set, useStore } from './store'
+import { api, getState, handleEvent, loadState, newChat, openProject, set, useStore } from './store'
 import type { Settings } from '../../shared/types'
 
 function useSystem(query: string): boolean {
@@ -88,11 +88,6 @@ export function App() {
     }
   }, [])
 
-  const projectId = useStore((s) => s.currentProjectId)
-  useEffect(() => {
-    if (ready && settings?.onboarded && page === 'chat' && !session) void openProjectChat(projectId)
-  }, [ready, settings?.onboarded, page, session?.id, projectId])
-
   useEffect(() => {
     document.documentElement.style.colorScheme = cls.startsWith('lt') ? 'light' : 'dark'
     ;(document.body.style as any).zoom = settings ? String(settings.zoom / 100) : '1'
@@ -125,7 +120,16 @@ export function App() {
           {page === 'projects' && <ProjectsPage />}
           {page === 'artifacts' && <ArtifactsPage />}
           {page === 'scheduled' && <ScheduledPage />}
-          {page === 'chat' && (session ? <ChatView key={session.id} session={session} /> : null)}
+          {page === 'chat' && (session ? <ChatView key={session.id} session={session} /> : (
+            <div className="drag" style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: 'var(--tx3)' }}>
+              <I n="logo" s={34} color="var(--ac)" />
+              <div style={{ fontSize: 18, color: 'var(--tx)', fontWeight: 600 }}>Start a chat or open a project</div>
+              <div className="nodrag" style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="btn pr" onClick={() => void newChat(null)}><I n="plus" />New chat</button>
+                <button type="button" className="btn" onClick={() => void openProject()}><I n="folder" />Open project</button>
+              </div>
+            </div>
+          ))}
         </div>
         {page === 'chat' && session && <Pane session={session} />}
       </main>

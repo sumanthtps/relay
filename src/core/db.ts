@@ -224,6 +224,10 @@ export class RelayDb {
       .run(p.id, p.sessionId, p.version, p.status, json(p), p.createdAt, p.status === 'approved' || p.status === 'running' ? Date.now() : null)
   }
 
+  recentPlans(limit = 300): Plan[] {
+    return (this.db.prepare('SELECT body FROM plan ORDER BY created_at DESC LIMIT ?').all(limit) as any[]).map((r) => JSON.parse(r.body))
+  }
+
   getPlan(id: string): Plan | null {
     const r = this.db.prepare('SELECT body FROM plan WHERE id = ?').get(id) as any
     return r ? (JSON.parse(r.body) as Plan) : null

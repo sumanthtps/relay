@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { I } from './icons'
+import { usePopover } from './popover'
 import { api, getState, safe, set, toast, useStore } from './store'
 import type { Effort, ModelInfo, OrchestratorMode, PermMode, Session } from '../../shared/types'
 
@@ -28,20 +29,21 @@ export function ModelPicker({ session, onPick, label }: { session: Pick<Session,
   const catalog = useStore((s) => s.catalog)
   const engines = useStore((s) => s.engines)
   const [open, setOpen] = useState(false)
+  const pref = usePopover(open, setOpen)
   const current = catalog.find((m) => m.id === session.model)
   const groups: { engine: 'claude' | 'codex'; name: string }[] = [
     { engine: 'claude', name: 'Claude Code' },
     { engine: 'codex', name: 'Codex' }
   ]
   return (
-    <span style={{ position: 'relative' }}>
+    <span ref={pref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
       <button type="button" className="ib" style={{ color: 'var(--tx2)', fontSize: 13 }} aria-haspopup="menu" aria-expanded={open} title={label ?? 'Model'} onClick={() => setOpen(!open)}>
         <span className="dot" style={{ background: engineColor(session.engine) }} />
         {current?.label ?? session.model}
         <I n="chev" s={11} w={2.4} />
       </button>
       {open && (
-        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 250 }} onMouseLeave={() => setOpen(false)}>
+        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 250 }}>
           {label && <div className="ph">{label}</div>}
           {groups.map((g) => {
             const st = engines.find((e) => e.engine === g.engine)
@@ -73,14 +75,15 @@ export function ModelPicker({ session, onPick, label }: { session: Pick<Session,
 
 export function EffortPicker({ value, efforts, onPick, compact, iconOnly }: { value: Effort; efforts: Effort[]; onPick: (e: Effort) => void; compact?: boolean; iconOnly?: boolean }) {
   const [open, setOpen] = useState(false)
+  const pref = usePopover(open, setOpen)
   return (
-    <span style={{ position: 'relative' }}>
+    <span ref={pref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
       <button type="button" className="ib" style={{ fontSize: compact ? 12 : 13, color: 'var(--tx3)', height: compact ? 24 : 30 }} aria-haspopup="menu" aria-expanded={open} title="Reasoning effort" onClick={() => setOpen(!open)}>
         <I n="bolt" s={compact ? 14 : 16} />
         {!iconOnly && EFFORT_LABEL[value]}
       </button>
       {open && (
-        <div className="pop rise" role="menu" style={{ bottom: compact ? 28 : 36, left: 0, minWidth: 170 }} onMouseLeave={() => setOpen(false)}>
+        <div className="pop rise" role="menu" style={{ bottom: compact ? 28 : 36, left: 0, minWidth: 170 }}>
           <div className="ph">Effort</div>
           {efforts.map((e) => (
             <button key={e} type="button" role="menuitemradio" aria-checked={e === value} className={e === value ? 'ck' : ''} onClick={() => { onPick(e); setOpen(false) }}>
@@ -103,16 +106,17 @@ export const PERM_MODES: { id: PermMode; label: string; icon: string; hint: stri
 
 export function PermPicker({ session, iconOnly }: { session: Session; iconOnly?: boolean }) {
   const [open, setOpen] = useState(false)
+  const pref = usePopover(open, setOpen)
   const cur = PERM_MODES.find((m) => m.id === session.permMode) ?? PERM_MODES[0]
   const danger = cur.id === 'auto'
   return (
-    <span style={{ position: 'relative' }}>
+    <span ref={pref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
       <button type="button" className="ib" style={{ fontSize: 13, color: danger ? 'var(--wn)' : 'var(--tx3)' }} aria-haspopup="menu" aria-expanded={open} title={`Permissions: ${cur.hint} (⇧⇥ to switch)`} onClick={() => setOpen(!open)}>
         <I n={cur.icon} s={16} />
         {!iconOnly && cur.label}
       </button>
       {open && (
-        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 280 }} onMouseLeave={() => setOpen(false)}>
+        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 280 }}>
           <div className="ph">Permissions · ⇧⇥</div>
           {PERM_MODES.map((m) => (
             <button key={m.id} type="button" role="menuitemradio" aria-checked={m.id === cur.id} className={m.id === cur.id ? 'ck' : ''} style={{ alignItems: 'flex-start', padding: '7px 10px' }} onClick={() => { void safe(api.call('updateSession', session.id, { permMode: m.id })); setOpen(false) }}>
@@ -136,10 +140,13 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   const quote = useStore((s) => s.quote[session.id] ?? null)
   const catalog = useStore((s) => s.catalog)
   const engines = useStore((s) => s.engines)
-  const busy = session.status !== 'idle' && session.status !== 'awaiting_approval'
+  const project = useStore((s) => s.projects.find((p) => p.id === session.projectId))
+  const isProject = !!project && !session.parentId
+  const busy = !isProject && session.status !== 'idle' && session.status !== 'awaiting_approval'
   const [text, setText] = useState('')
   const [images, setImages] = useState<string[]>([])
   const [plus, setPlus] = useState(false)
+  const plusRef = usePopover(plus, setPlus)
   const [dropping, setDropping] = useState(false)
   const ta = useRef<HTMLTextAreaElement>(null)
   const model = catalog.find((m) => m.id === session.model)
@@ -215,7 +222,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             ref={ta}
             rows={1}
             value={text}
-            placeholder={compact ? 'Ask in this side chat…' : 'Ask Relay a question or start a task…'}
+            placeholder={compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Relay a question or start a task…'}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Tab' && e.shiftKey) {
@@ -234,17 +241,17 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             style={{ width: '100%', resize: 'none', border: 0, outline: 'none', background: 'none', fontSize: 14.5, lineHeight: 1.5, minHeight: 24, maxHeight: 220, padding: '2px 0' }}
           />
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 6 }}>
-            <span style={{ position: 'relative' }}>
+            <span ref={plusRef as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
               <button type="button" className="ib" title="Add" aria-label="Add images" aria-expanded={plus} onClick={() => setPlus(!plus)}><I n="plus" s={16} /></button>
               {plus && (
-                <div className="pop rise" role="menu" style={{ bottom: 36, left: 0 }} onMouseLeave={() => setPlus(false)}>
+                <div className="pop rise" role="menu" style={{ bottom: 36, left: 0 }}>
                   <button type="button" role="menuitem" onClick={async () => { setPlus(false); const files = await safe(api.call('pickImages')); if (files?.length) { if (model && !model.images) toast(`${model.label} does not read images; they go only to models that do.`); setImages([...images, ...files]) } }}><I n="image" />Images</button>
                   <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
                   <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ page: 'extensions' }) }}><I n="plug" />Connectors</button>
                 </div>
               )}
             </span>
-            {!compact && <div className="seg" role="radiogroup" aria-label="Orchestrator">
+            {!compact && !isProject && <div className="seg" role="radiogroup" aria-label="Orchestrator">
               {(['off', 'auto', 'on'] as OrchestratorMode[]).map((m) => (
                 <button key={m} type="button" role="radio" aria-checked={session.mode === m} className={session.mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'off' ? 'Off · one model, no plan' : m === 'auto' ? 'Auto · plan only when it saves usage' : 'Plan · always plan and route'}>
                   {m === 'off' ? 'Off' : m === 'auto' ? 'Auto' : 'Plan'}
@@ -252,7 +259,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
               ))}
             </div>}
             <PermPicker session={session} iconOnly={compact} />
-            <ModelPicker session={session} label={session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
+            <ModelPicker session={session} label={isProject ? 'Coordinator model' : session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
             <EffortPicker iconOnly={compact} value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />
             <div style={{ flexGrow: 1 }} />
             <Ring fraction={left > 0 ? est[1] / left : 1} danger={est[1] > left || st?.state === 'exhausted'} tip={ringTip} />

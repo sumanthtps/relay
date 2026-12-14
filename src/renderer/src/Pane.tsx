@@ -365,6 +365,94 @@ function ThreadDetail({ session }: { session: Session }) {
         <span className="pill">v{open.version}</span>
       </div>
       <PlanCard plan={open} session={session} />
+      <Steer plan={open} />
+    </div>
+  )
+}
+
+function Steer({ plan }: { plan: Plan }) {
+  const [t, setT] = useState('')
+  const busy = plan.status === 'running' || plan.status === 'draft'
+  const send = () => {
+    if (!t.trim() || busy) return
+    void safe(api.call('steerThread', plan.id, t.trim()))
+    setT('')
+  }
+  return (
+    <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 6px 6px 12px', borderRadius: 12 }}>
+      <input aria-label="Steer this thread" placeholder={busy ? 'Wait for the thread to finish to follow up' : 'Follow up in this thread…'} disabled={busy} value={t} onChange={(e) => setT(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} style={{ flexGrow: 1, border: 0, outline: 'none', background: 'none', fontSize: 13.5 }} />
+      <button type="button" className="ib" style={{ background: t.trim() && !busy ? 'var(--sendb)' : 'var(--hv2)', color: t.trim() && !busy ? 'var(--sendf)' : 'var(--tx3)', width: 30, height: 30 }} aria-label="Send to thread" disabled={!t.trim() || busy} onClick={send}><I n="send" s={15} /></button>
+    </div>
+  )
+}
+
+function ChatEnvironment({ session }: { session: Session }) {
+  const memories = useStore((st) => st.memories)
+  const [folder, setFolder] = useState<string>('')
+  const [instr, setInstr] = useState('')
+  const [editing, setEditing] = useState(false)
+  useEffect(() => {
+    void api.call('chatFolder', session.id).then(setFolder)
+    void api.call('chatInstructions', session.id).then(setInstr)
+    void api.call('memories').then((m) => set({ memories: m }))
+  }, [session.id])
+  const home = (p: string) => p.replace(/^\/Users\/[^/]+/, '~')
+  const name = folder.split('/').filter(Boolean).pop() ?? '~'
+  return (
+    <div className="sec" style={{ paddingTop: 8 }}>
+      <div className="sech" style={{ cursor: 'default' }}>Environment</div>
+      <div className="erow" title="Runs on this Mac with your signed-in Claude Code and Codex"><I n="laptop" s={17} /><span className="tx">Local</span><span className="erow-r">This Mac</span></div>
+      <button type="button" className="erow" title="Change the folder this chat works in" onClick={() => void safe(api.call('pickChatFolder', session.id)).then((p) => p && setFolder(p))}>
+        <I n="folder" s={17} /><span className="tx">{name} <span style={{ color: 'var(--tx3)' }}>· {home(folder)}</span></span><span className="erow-r">Change</span>
+      </button>
+      <button type="button" className="erow" onClick={() => setEditing(!editing)}>
+        <I n="note" s={17} /><span className="tx">Instructions{instr ? <span style={{ color: 'var(--tx3)' }}> · {instr.slice(0, 40)}</span> : null}</span><span className="erow-r">{instr ? 'Edit' : 'Add'}</span>
+      </button>
+      {editing && (
+        <div style={{ padding: '2px 4px 8px 32px' }}>
+          <textarea autoFocus className="inp" style={{ height: 84, padding: 8, resize: 'vertical' }} placeholder="Instructions for this chat, e.g. answer in bullet points" value={instr} onChange={(e) => setInstr(e.target.value)} />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 6 }}>
+            <button type="button" className="btn gh" onClick={() => setEditing(false)}>Cancel</button>
+            <button type="button" className="btn" onClick={() => { void safe(api.call('setChatInstructions', session.id, instr)); setEditing(false) }}>Save</button>
+          </div>
+        </div>
+      )}
+      <button type="button" className="erow" onClick={() => set({ settingsOpen: true, settingsTab: 'personal' })}>
+        <I n="brain" s={17} /><span className="tx">Memory</span><span className="erow-r">{memories.length ? `${memories.length} saved` : ''}</span>
+      </button>
+    </div>
+  )
+}
+
+function ConnectorsRow({ session }: { session: Session }) {
+  const [conn, setConn] = useState<Awaited<ReturnType<typeof api.call<'connectors'>>> | null>(null)
+  useEffect(() => void api.call('connectors', session.projectId).then(setConn), [session.projectId])
+  const n = conn?.installed.length ?? 0
+  return (
+    <div className="sec">
+      <button type="button" className="erow" style={{ fontWeight: 600, color: 'var(--tx)' }} onClick={() => set({ page: 'extensions' })}>
+        <span className="tx">Connectors <I n="chevr" s={14} style={{ verticalAlign: -2 }} /></span>
+        <span className="erow-r" style={{ fontWeight: 400 }}>{n ? `${n} active` : 'None'}</span>
+      </button>
+    </div>
+  )
+}
+
+function Outputs({ session, tick }: { session: Session; tick: number }) {
+  const [items, setItems] = useState<Awaited<ReturnType<typeof api.call<'chatOutputs'>>>>([])
+  const [more, setMore] = useState(false)
+  useEffect(() => void api.call('chatOutputs', session.id).then(setItems), [session.id, tick])
+  const shown = more ? items : items.slice(0, 4)
+  return (
+    <div className="sec">
+      <div className="sech" style={{ cursor: 'default' }}>Outputs</div>
+      {items.length === 0 && <div style={{ fontSize: 12.5, color: 'var(--tx3)', padding: '0 4px 6px' }}>Files and pull requests from this chat show up here.</div>}
+      {shown.map((o) => (
+        <button key={o.target} type="button" className="erow" title={o.target} onClick={() => (o.kind === 'file' ? void api.call('openPath', o.target) : void api.call('openExternal', o.target))}>
+          <I n={o.kind === 'pr' ? 'pr' : 'note'} s={17} /><span className="tx">{o.label}</span><span className="erow-r">{o.kind === 'pr' ? 'Pull request' : 'File'}</span>
+        </button>
+      ))}
+      {items.length > 4 && <button type="button" className="erow" style={{ color: 'var(--tx3)' }} onClick={() => setMore(!more)}>{more ? 'Show less' : 'Show more'}</button>}
     </div>
   )
 }
@@ -377,14 +465,11 @@ function Panel({ session }: { session: Session }) {
   const finished = plans.filter((p) => !(p.status === 'running' || p.status === 'draft')).reverse()
   return (
     <div>
-      <Environment session={session} />
-      <ContextSec session={session} tick={tick} />
-      <Sec title="Background tasks" count={background.length}>
-        {background.length === 0 ? <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Plans you run appear here while they work.</div> : background.map((p) => <TaskRow key={p.id} p={p} />)}
-      </Sec>
-      <Sec title="Finished tasks" count={finished.length} defaultOpen={finished.length > 0}>
-        {finished.length === 0 ? <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Nothing finished yet.</div> : finished.slice(0, 20).map((p) => <TaskRow key={p.id} p={p} />)}
-      </Sec>
+      <ChatEnvironment session={session} />
+      <ConnectorsRow session={session} />
+      <Outputs session={session} tick={tick} />
+      {background.length > 0 && <Sec title="Background tasks" count={background.length}>{background.map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
+      {finished.length > 0 && <Sec title="Finished tasks" count={finished.length} defaultOpen={false}>{finished.slice(0, 20).map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
       <UsageSec session={session} tick={tick} />
     </div>
   )

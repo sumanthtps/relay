@@ -179,13 +179,14 @@ function PlanDecision({ plan }: { plan: Plan }) {
   const doneCount = plan.rows.filter((r) => r.status === 'done').length
   return (
     <div className="card rise" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px 10px 14px' }}>
-      <span className="dot" style={{ background: plan.status === 'draft' ? 'var(--wn)' : plan.status === 'running' ? 'var(--ac)' : plan.status === 'done' ? 'var(--ok)' : 'var(--bd)' }} />
+      {plan.status === 'running' ? <span className="dot pulse" style={{ background: 'var(--ac)' }} /> : <span className="dot" style={{ background: plan.status === 'draft' ? 'var(--wn)' : plan.status === 'done' ? 'var(--ok)' : 'var(--bd)' }} />}
+      <I n="threads" s={15} style={{ color: 'var(--tx3)' }} />
       <button type="button" style={{ all: 'unset', cursor: 'pointer', flexGrow: 1, minWidth: 0 }} onClick={() => set({ openPlanId: plan.id, pane: 'panel' })}>
         <div style={{ fontWeight: 600, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-          {plan.status === 'draft' ? `Run the plan for ${plan.title}?` : plan.title}
+          {plan.status === 'draft' ? (plan.rows.length === 1 ? `Start thread: ${plan.title}?` : `Run the plan for ${plan.title}?`) : plan.title}
         </div>
         <div style={{ fontSize: 12, color: 'var(--tx3)' }} title="Estimated share of each plan's 5-hour window, as a range">
-          {plan.rows.length} steps · {plan.status === 'draft' ? estLine(plan) : `${statusText[plan.status] ?? plan.status} · ${doneCount}/${plan.rows.length}`}
+          {plan.rows.length === 1 ? `Thread · ${plan.rows[0].assignment.model}` : `${plan.rows.length} steps`} · {plan.status === 'draft' ? estLine(plan) : `${statusText[plan.status] ?? plan.status} · ${doneCount}/${plan.rows.length}`}
           {plan.status === 'draft' && !plan.withinBudget && <span style={{ color: 'var(--wn)' }}> · over budget</span>}
           {counting && <span style={{ color: 'var(--ac)' }}> · starting in {Math.ceil((autoAt - now) / 1000)}s</span>}
         </div>
@@ -394,10 +395,20 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
     <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
       {!compact && (
         <header className="drag" style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '0 10px 0 20px' }}>
-          {project && <span className="bi" style={{ background: 'var(--acb)', color: 'var(--ac)' }} aria-hidden="true">{project.name.slice(0, 2).toUpperCase()}</span>}
-          {busy && <span className="dot pulse" style={{ background: 'var(--ac)' }} aria-label="Working" role="img" />}
-          <span style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{session.title}</span>
-          {project && <span style={{ color: 'var(--tx3)', fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} className="mono">{project.path.replace(/^\/Users\/[^/]+/, '~')}</span>}
+          {project ? (
+            <>
+              <span className="bi" style={{ background: 'var(--acb)', color: 'var(--ac)', width: 26, height: 26 }} aria-hidden="true"><I n="folder" s={15} /></span>
+              <span style={{ fontWeight: 650, fontSize: 15, whiteSpace: 'nowrap' }}>{project.name}</span>
+              <span className="pill" style={{ height: 22 }}>Project</span>
+              <span style={{ color: 'var(--tx3)', fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} className="mono">{project.path.replace(/^\/Users\/[^/]+/, '~')}</span>
+              {plans.some((p) => p.status === 'running') && <span className="pill" style={{ height: 22 }}><span className="dot pulse" style={{ background: 'var(--ac)' }} />{plans.filter((p) => p.status === 'running').length} running</span>}
+            </>
+          ) : (
+            <>
+              {busy && <span className="dot pulse" style={{ background: 'var(--ac)' }} aria-label="Working" role="img" />}
+              <span style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{session.title}</span>
+            </>
+          )}
           <div style={{ flexGrow: 1 }} />
           <button type="button" className={`ib nodrag ${pane ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-label="Toggle workspace panel" onClick={() => set({ pane: pane ? null : 'panel' })}><I n="pane" s={16} /></button>
         </header>
@@ -408,8 +419,8 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
           {messages.length === 0 && !compact && (
             <div style={{ marginTop: '18vh', textAlign: 'center', color: 'var(--tx3)' }}>
               <I n="logo" s={34} color="var(--ac)" />
-              <div style={{ fontSize: 20, color: 'var(--tx)', fontWeight: 600, marginTop: 10 }}>What should we work on?</div>
-              <div style={{ fontSize: 13, marginTop: 4 }}>Auto plans connector and multi-step work, and answers short asks directly. Paste a GitHub PR link to review it.</div>
+              <div style={{ fontSize: 20, color: 'var(--tx)', fontWeight: 600, marginTop: 10 }}>{project ? `What should we do in ${project.name}?` : 'What should we work on?'}</div>
+              <div style={{ fontSize: 13, marginTop: 4 }}>{project ? 'Tasks start as threads that run in parallel, each its own Claude Code or Codex session. Questions are answered here.' : 'A single conversation. Auto plans multi-step work and answers short asks directly. Paste a GitHub PR link to review it.'}</div>
             </div>
           )}
           {messages.length === 0 && compact && <div className="empty">Ask about the quoted text without adding to the main chat.</div>}

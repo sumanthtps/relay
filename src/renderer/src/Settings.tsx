@@ -365,7 +365,14 @@ const SHORTCUTS: [string, string][] = [
 export function SettingsModal() {
   const open = useStore((st) => st.settingsOpen)
   const s = useStore((st) => st.settings)
+  const want = useStore((st) => st.settingsTab)
   const [tab, setTab] = useState<Tab>('general')
+  useEffect(() => {
+    if (open && want) {
+      setTab(want as Tab)
+      set({ settingsTab: null })
+    }
+  }, [open, want])
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && set({ settingsOpen: false })

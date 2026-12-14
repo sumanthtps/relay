@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { I } from './icons'
+import { usePopover } from './popover'
 
 export interface Option<T extends string | number> {
   value: T
@@ -49,12 +50,8 @@ export function Dropdown<T extends string | number>({
     const r = btn.current?.getBoundingClientRect()
     if (up === undefined && r) setDropUp(window.innerHeight - r.bottom < 320 && r.top > 320)
     setActive(Math.max(0, shown.findIndex((o) => o.value === value)))
-    const onDown = (e: MouseEvent) => {
-      if (root.current && !root.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
   }, [open])
+  const pref = usePopover(open, setOpen)
 
   const pick = (o: Option<T>) => {
     if (o.disabled) return
@@ -91,7 +88,7 @@ export function Dropdown<T extends string | number>({
 
   let lastGroup: string | undefined
   return (
-    <span ref={root} style={{ position: 'relative', display: 'inline-flex' }} onKeyDown={onKey}>
+    <span ref={(el) => { root.current = el; pref.current = el }} style={{ position: 'relative', display: 'inline-flex' }} onKeyDown={onKey}>
       <button ref={btn} type="button" className={`dd ${compact ? 'dd-sm' : ''}`} aria-haspopup="listbox" aria-expanded={open} aria-label={`${label}: ${current?.label ?? value}`} disabled={disabled} onClick={() => setOpen(!open)}>
         {trigger ?? (
           <>
