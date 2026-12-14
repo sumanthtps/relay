@@ -1,0 +1,67 @@
+import { describe, it, expect } from 'vitest'
+import { routeSubtask, routePlan, failoverAssignment, escalateAssignment, type RouteContext } from '../src/core/router'
+import { CLAUDE_CATALOG, FALLBACK_CODEX_CATALOG, codexCatalog, codexTier } from '../src/core/catalog'
+import type { PlanSubtask } from '../src/shared/types'
+
+const st = (o: Partial<PlanSubtask>): PlanSubtask => ({ id: 's1', title: 't', kind: 'edit_small', goal: 'g', inputs: [], dependsOn: [], toolsNeeded: [], difficulty: 3, acceptance: '', suggestedTier: 'mid', ...o })
+const ctx = (o: Partial<RouteContext> = {}): RouteContext => ({
+  catalog: [...CLAUDE_CATALOG, ...FALLBACK_CODEX_CATALOG],
+  engines: [{ engine: 'claude', state: 'available', usedPercent: 10 }, { engine: 'codex', state: 'available', usedPercent: 10 }],
+  rules: [],
+  preferEngine: 'claude',
+  ...o
+})
+
+describe('router', () => {
+  it('routes connector reads to the light tier with low effort', () => {
+    const a = routeSubtask(st({ kind: 'connector_read', toolsNeeded: ['mcp__linear__*'], difficulty: 1 }), ctx())
+    expect(a).toMatchObject({ engine: 'claude', model: 'haiku', tier: 'light', effort: 'low' })
+    expect(a.reason).toContain('connector')
+  })
+  it('routes hard work to heavy with high effort and difficulty 5 to xhigh', () => {
+    expect(routeSubtask(st({ kind: 'debug_hard', difficulty: 4 }), ctx())).toMatchObject({ model: 'opus', effort: 'high' })
+    expect(routeSubtask(st({ kind: 'refactor', difficulty: 5 }), ctx())).toMatchObject({ model: 'opus', effort: 'xhigh' })
+  })
+  it('keeps Chrome work at mid tier', () => {
+    expect(routeSubtask(st({ kind: 'connector_read', toolsNeeded: ['mcp__chrome__*'] }), ctx()).tier).toBe('mid')
+  })
+  it('moves work to the other plan when one is exhausted or much fuller', () => {
+    const ex = ctx({ engines: [{ engine: 'claude', state: 'exhausted', usedPercent: 100 }, { engine: 'codex', state: 'available', usedPercent: 5 }] })
+    expect(routeSubtask(st({ kind: 'connector_read' }), ex)).toMatchObject({ engine: 'codex', model: 'gpt-6-luna' })
+    const full = ctx({ engines: [{ engine: 'claude', state: 'available', usedPercent: 70 }, { engine: 'codex', state: 'available', usedPercent: 10 }] })
+    expect(routeSubtask(st({ kind: 'edit_small' }), full)).toMatchObject({ engine: 'codex', model: 'gpt-6.2-sol' })
+  })
+  it('applies user rules first', () => {
+    const a = routeSubtask(st({ kind: 'connector_read', toolsNeeded: ['mcp__linear__list'] }), ctx({ rules: [{ id: 'r', match: { connector: 'linear' }, engine: 'codex', modelId: 'gpt-6-luna', tier: 'light', priority: 1 }] }))
+    expect(a).toMatchObject({ engine: 'codex', model: 'gpt-6-luna', reason: 'your rule' })
+  })
+  it('reviews on the other tool than the one that wrote the code', () => {
+    const plan = routePlan([st({ id: 'a', kind: 'edit_multi' }), st({ id: 'b', kind: 'review', dependsOn: ['a'] })], ctx())
+    expect(plan[0].engine).toBe('claude')
+    expect(plan[1].engine).toBe('codex')
+    expect(plan[1].reason).toContain('other tool reviews')
+  })
+  it('honours pinned engines', () => {
+    const a = routeSubtask(st({ kind: 'review' }), ctx({ pinnedEngine: () => 'codex' }))
+    expect(a).toMatchObject({ engine: 'codex', pinned: true })
+  })
+  it('fails over to the same tier on the other tool', () => {
+    const a = routeSubtask(st({ kind: 'edit_small' }), ctx())
+    const moved = failoverAssignment(a, ctx())
+    expect(moved).toMatchObject({ engine: 'codex', model: 'gpt-6.2-sol', tier: 'mid' })
+    expect(failoverAssignment(a, ctx({ engines: [{ engine: 'claude', state: 'available', usedPercent: 0 }, { engine: 'codex', state: 'exhausted', usedPercent: 100 }] }))).toBeNull()
+  })
+  it('escalates one tier and stops at heavy', () => {
+    const a = routeSubtask(st({ kind: 'summarize' }), ctx())
+    const up = escalateAssignment(a, ctx())!
+    expect(up).toMatchObject({ tier: 'mid', model: 'sonnet' })
+    expect(escalateAssignment(escalateAssignment(up, ctx())!, ctx())).toBeNull()
+  })
+  it('maps codex model ids to tiers and builds a catalog from model/list', () => {
+    expect(codexTier('gpt-6-luna')).toBe('light')
+    expect(codexTier('gpt-6.2-sol')).toBe('mid')
+    expect(codexTier('gpt-6.2-astra')).toBe('heavy')
+    const cat = codexCatalog([{ id: 'gpt-6-luna', displayName: 'GPT-6-Luna', hidden: false, isDefault: false, defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'ultra' }], inputModalities: ['text', 'image'] }])
+    expect(cat[0]).toMatchObject({ id: 'gpt-6-luna', tier: 'light', efforts: ['low'], images: true })
+  })
+})

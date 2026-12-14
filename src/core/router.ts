@@ -1,0 +1,198 @@
+import type { Assignment, EngineId, EngineState, ModelInfo, PlanSubtask, SubtaskKind, Tier } from '../shared/types'
+import { compareTier, effortForTier, preferredModel, tierUp } from './catalog'
+
+export interface RoutingRule {
+  id: string
+  match: { kind?: SubtaskKind; connector?: string; keyword?: string }
+  engine: EngineId | null
+  modelId: string | null
+  tier: Tier | null
+  priority: number
+}
+
+export interface EngineView {
+  engine: EngineId
+  state: EngineState
+  usedPercent: number
+}
+
+export interface RouteContext {
+  catalog: ModelInfo[]
+  engines: EngineView[]
+  rules: RoutingRule[]
+  preferEngine: EngineId
+  needsImages?: (s: PlanSubtask) => boolean
+  pinnedEngine?: (s: PlanSubtask) => EngineId | null
+  writerEngine?: EngineId | null
+}
+
+export const KIND_DEFAULT_TIER: Record<SubtaskKind, Tier> = {
+  connector_read: 'light',
+  connector_write: 'light',
+  search_code: 'light',
+  summarize: 'light',
+  extract: 'light',
+  edit_small: 'mid',
+  edit_multi: 'heavy',
+  refactor: 'heavy',
+  debug_hard: 'heavy',
+  test_write: 'mid',
+  docs: 'mid',
+  review: 'heavy',
+  answer: 'mid'
+}
+
+const CONNECTOR_NAMES = ['github', 'slack', 'linear', 'notion', 'gmail', 'drive', 'calendar', 'chrome', 'google']
+
+export function connectorsOf(s: PlanSubtask): string[] {
+  const out = new Set<string>()
+  for (const t of s.toolsNeeded) {
+    const lower = t.toLowerCase()
+    for (const c of CONNECTOR_NAMES) if (lower.includes(c)) out.add(c)
+  }
+  return [...out]
+}
+
+export function baseTier(s: PlanSubtask): Tier {
+  let tier = KIND_DEFAULT_TIER[s.kind] ?? s.suggestedTier ?? 'mid'
+  if (s.difficulty >= 4 && compareTier(tier, 'mid') < 0) tier = 'mid'
+  if (s.difficulty >= 5) tier = 'heavy'
+  if (s.difficulty <= 1 && tier === 'mid' && (s.kind === 'docs' || s.kind === 'answer')) tier = 'light'
+  if (connectorsOf(s).includes('chrome') && tier === 'light') tier = 'mid'
+  return tier
+}
+
+function usable(view: EngineView | undefined): boolean {
+  return !!view && (view.state === 'available' || view.state === 'near_limit')
+}
+
+export function pickEngine(ctx: RouteContext, tier: Tier, avoid: EngineId | null = null): EngineId | null {
+  const views = ctx.engines.filter((v) => usable(v) && preferredModel(ctx.catalog, v.engine, tier))
+  if (!views.length) return null
+  const ranked = [...views].sort((a, b) => {
+    if (avoid) {
+      if (a.engine === avoid && b.engine !== avoid) return 1
+      if (b.engine === avoid && a.engine !== avoid) return -1
+    }
+    const an = a.state === 'near_limit' ? 1 : 0
+    const bn = b.state === 'near_limit' ? 1 : 0
+    if (an !== bn) return an - bn
+    if (tier !== 'heavy' && Math.abs(a.usedPercent - b.usedPercent) >= 25) return a.usedPercent - b.usedPercent
+    if (a.engine === ctx.preferEngine) return -1
+    if (b.engine === ctx.preferEngine) return 1
+    return 0
+  })
+  return ranked[0].engine
+}
+
+function ruleMatches(rule: RoutingRule, s: PlanSubtask): boolean {
+  if (rule.match.kind && rule.match.kind !== s.kind) return false
+  if (rule.match.connector && !connectorsOf(s).includes(rule.match.connector.toLowerCase())) return false
+  if (rule.match.keyword && !`${s.title} ${s.goal}`.toLowerCase().includes(rule.match.keyword.toLowerCase())) return false
+  return true
+}
+
+export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
+  const rule = [...ctx.rules].sort((a, b) => b.priority - a.priority).find((r) => ruleMatches(r, s))
+  let tier = baseTier(s)
+  const reasons: string[] = []
+  if (rule?.tier) {
+    tier = rule.tier
+    reasons.push('your rule')
+  } else reasons.push(reasonForKind(s, tier))
+
+  const pinned = ctx.pinnedEngine?.(s) ?? null
+  let engine: EngineId | null = null
+  if (rule?.engine && usable(ctx.engines.find((e) => e.engine === rule.engine))) engine = rule.engine
+  if (pinned) {
+    engine = pinned
+    reasons.push(`needs ${pinned === 'claude' ? 'Claude Code' : 'Codex'}`)
+  }
+  if (!engine) {
+    const avoid = s.kind === 'review' ? (ctx.writerEngine ?? null) : null
+    engine = pickEngine(ctx, tier, avoid)
+    if (avoid && engine && engine !== avoid) reasons.push('other tool reviews')
+  }
+  if (!engine) engine = ctx.engines.find((e) => e.state !== 'missing' && e.state !== 'signed_out')?.engine ?? ctx.preferEngine
+
+  let model =
+    (rule?.modelId && rule.engine === engine ? ctx.catalog.find((m) => m.id === rule.modelId) : null) ?? preferredModel(ctx.catalog, engine, tier)
+  if (!model) {
+    let t: Tier | null = tier
+    while (t && !model) {
+      t = tierUp(t)
+      if (t) model = preferredModel(ctx.catalog, engine, t)
+    }
+    model = model ?? ctx.catalog.find((m) => m.engine === engine) ?? ctx.catalog[0]
+    tier = model.tier
+  }
+  if (ctx.needsImages?.(s) && !model.images) {
+    const alt = ctx.catalog.find((m) => m.engine === engine && m.tier === tier && m.images)
+    if (alt) model = alt
+  }
+  return {
+    subtaskId: s.id,
+    engine,
+    model: model.id,
+    effort: effortForTier(tier, s.difficulty),
+    tier,
+    reason: reasons.filter(Boolean).join(', '),
+    pinned: !!pinned
+  }
+}
+
+function reasonForKind(s: PlanSubtask, tier: Tier): string {
+  switch (s.kind) {
+    case 'connector_read':
+      return 'connector lookup, no reasoning'
+    case 'connector_write':
+      return 'connector write, asks first'
+    case 'search_code':
+    case 'summarize':
+    case 'extract':
+      return 'read and summarise'
+    case 'review':
+      return 'final review'
+    default:
+      return tier === 'heavy' ? 'hard step' : tier === 'mid' ? 'routine edit' : 'small step'
+  }
+}
+
+export function routePlan(subtasks: PlanSubtask[], ctx: RouteContext): Assignment[] {
+  const out: Assignment[] = []
+  let writer: EngineId | null = ctx.writerEngine ?? null
+  for (const s of subtasks) {
+    const a = routeSubtask(s, { ...ctx, writerEngine: writer })
+    if (['edit_small', 'edit_multi', 'refactor', 'debug_hard', 'test_write'].includes(s.kind)) writer = a.engine
+    out.push(a)
+  }
+  return out
+}
+
+export const FAILOVER_PAIRS: Record<string, string> = {
+  haiku: 'gpt-6-luna',
+  sonnet: 'gpt-6.2-sol',
+  opus: 'gpt-6.2-astra',
+  'gpt-6-luna': 'haiku',
+  'gpt-6.2-sol': 'sonnet',
+  'gpt-6.1-terra': 'sonnet',
+  'gpt-6.2-astra': 'opus',
+  'gpt-6.3-astra': 'opus'
+}
+
+export function failoverAssignment(a: Assignment, ctx: RouteContext): Assignment | null {
+  const other: EngineId = a.engine === 'claude' ? 'codex' : 'claude'
+  if (!usable(ctx.engines.find((e) => e.engine === other))) return null
+  const pairId = FAILOVER_PAIRS[a.model]
+  const model = (pairId && ctx.catalog.find((m) => m.id === pairId)) || preferredModel(ctx.catalog, other, a.tier)
+  if (!model) return null
+  return { ...a, engine: other, model: model.id, reason: `moved: ${a.engine === 'claude' ? 'Claude' : 'Codex'} limit reached`, pinned: false }
+}
+
+export function escalateAssignment(a: Assignment, ctx: RouteContext): Assignment | null {
+  const next = tierUp(a.tier)
+  if (!next) return null
+  const model = preferredModel(ctx.catalog, a.engine, next)
+  if (!model) return null
+  return { ...a, tier: next, model: model.id, effort: effortForTier(next, 3), reason: `escalated from ${a.model}` }
+}
