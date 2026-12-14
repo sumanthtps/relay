@@ -41,6 +41,9 @@ export class RelayDb {
     this.db = new DatabaseSync(path)
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
     this.db.exec(SCHEMA)
+    const cols = (this.db.prepare('PRAGMA table_info(session)').all() as any[]).map((c) => c.name)
+    if (!cols.includes('parent_id')) this.db.exec('ALTER TABLE session ADD COLUMN parent_id TEXT')
+    if (!cols.includes('perm_mode')) this.db.exec("ALTER TABLE session ADD COLUMN perm_mode TEXT NOT NULL DEFAULT 'manual'")
   }
 
   close(): void {
@@ -99,12 +102,12 @@ export class RelayDb {
     return { id: r.id, name: r.name, path: r.path, pinned: !!r.pinned, createdAt: r.created_at }
   }
 
-  createSession(s: Omit<Session, 'id' | 'createdAt' | 'updatedAt' | 'status' | 'pinned' | 'archived' | 'nativeSessionId'>): Session {
+  createSession(s: Omit<Session, 'id' | 'createdAt' | 'updatedAt' | 'status' | 'pinned' | 'archived' | 'nativeSessionId' | 'parentId' | 'permMode'> & { parentId?: string | null; permMode?: Session['permMode'] }): Session {
     const now = Date.now()
-    const full: Session = { ...s, id: randomUUID(), status: 'idle', pinned: false, archived: false, nativeSessionId: null, createdAt: now, updatedAt: now }
+    const full: Session = { ...s, permMode: s.permMode ?? 'manual', parentId: s.parentId ?? null, id: randomUUID(), status: 'idle', pinned: false, archived: false, nativeSessionId: null, createdAt: now, updatedAt: now }
     this.db
-      .prepare('INSERT INTO session(id, project_id, title, mode, model, engine, effort, status, pinned, archived, native_session_id, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(full.id, full.projectId, full.title, full.mode, full.model, full.engine, full.effort, full.status, 0, 0, null, now, now)
+      .prepare('INSERT INTO session(id, project_id, title, mode, model, engine, effort, status, pinned, archived, native_session_id, parent_id, perm_mode, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(full.id, full.projectId, full.title, full.mode, full.model, full.engine, full.effort, full.status, 0, 0, null, full.parentId, full.permMode, now, now)
     return full
   }
 
@@ -113,9 +116,10 @@ export class RelayDb {
     return r ? this.rowToSession(r) : null
   }
 
-  listSessions(opts: { projectId?: string | null; archived?: boolean; search?: string } = {}): Session[] {
-    const where: string[] = ['archived = ?']
+  listSessions(opts: { projectId?: string | null; archived?: boolean; search?: string; parentId?: string } = {}): Session[] {
+    const where: string[] = ['archived = ?', opts.parentId ? 'parent_id = ?' : 'parent_id IS NULL']
     const args: any[] = [opts.archived ? 1 : 0]
+    if (opts.parentId) args.push(opts.parentId)
     if (opts.projectId !== undefined) {
       if (opts.projectId === null) where.push('project_id IS NULL')
       else {
@@ -140,6 +144,7 @@ export class RelayDb {
       model: 'model',
       engine: 'engine',
       effort: 'effort',
+      permMode: 'perm_mode',
       status: 'status',
       pinned: 'pinned',
       archived: 'archived',
@@ -183,6 +188,8 @@ export class RelayDb {
       pinned: !!r.pinned,
       archived: !!r.archived,
       nativeSessionId: r.native_session_id,
+      parentId: r.parent_id ?? null,
+      permMode: r.perm_mode ?? 'manual',
       createdAt: r.created_at,
       updatedAt: r.updated_at
     }
@@ -296,10 +303,29 @@ export class RelayDb {
     return (this.db.prepare('SELECT * FROM engine_session WHERE session_id = ? ORDER BY at').all(sessionId) as any[]).map((r) => ({ subtaskId: r.subtask_id, engine: r.engine, nativeId: r.native_id, model: r.model }))
   }
 
+  searchMessages(words: string[], excludeSession: string, limit: number): ChatMessage[] {
+    if (!words.length) return []
+    const where = words.map(() => 'content LIKE ?').join(' OR ')
+    return (this.db.prepare(`SELECT * FROM message WHERE session_id != ? AND role != 'system' AND (${where}) ORDER BY created_at DESC LIMIT ?`).all(excludeSession, ...words.map((w) => `%${w}%`), limit) as any[]).map((r) => ({
+      id: r.id,
+      sessionId: r.session_id,
+      role: r.role,
+      content: r.content,
+      meta: null,
+      createdAt: r.created_at
+    }))
+  }
+
   allNativeIds(): Set<string> {
     const a = (this.db.prepare('SELECT native_id AS n FROM engine_session').all() as any[]).map((r) => r.n)
     const b = (this.db.prepare('SELECT native_session_id AS n FROM session WHERE native_session_id IS NOT NULL UNION SELECT orchestrator_session_id FROM session WHERE orchestrator_session_id IS NOT NULL').all() as any[]).map((r) => r.n)
     return new Set([...a, ...b])
+  }
+
+  artifacts(limit = 200): { id: string; sessionId: string; sessionTitle: string; kind: string; payload: any; at: number }[] {
+    return (this.db
+      .prepare("SELECT e.id, e.session_id, s.title, e.kind, e.payload, e.at FROM event e JOIN session s ON s.id = e.session_id WHERE e.kind = 'diff' OR (e.kind = 'tool_call' AND (e.payload LIKE '%\"tool\":\"Write\"%' OR e.payload LIKE '%\"tool\":\"Edit\"%' OR e.payload LIKE '%\"tool\":\"MultiEdit\"%')) ORDER BY e.at DESC LIMIT ?")
+      .all(limit) as any[]).map((r) => ({ id: r.id, sessionId: r.session_id, sessionTitle: r.title, kind: r.kind, payload: JSON.parse(r.payload), at: r.at }))
   }
 
   listRules(): RoutingRule[] {

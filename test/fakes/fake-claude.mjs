@@ -60,6 +60,7 @@ rl.on('line', async (line) => {
     return
   }
   let reply = `echo[${model}/${effort}]: ${text.slice(0, 60)}`
+  if (text.includes('TABLE')) reply = '| Aspect | Score |\n|---|---|\n| **Design** | 9/10 |\n| Tests | `8/10` |\n\n```ts\nconst x: number = 1\n```'
   if (text.includes('FAILSTEP') && model === 'sonnet') {
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'tests failed', session_id: sessionId, usage, num_turns: 1 })
     return

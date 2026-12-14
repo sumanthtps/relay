@@ -2,6 +2,7 @@ export type EngineId = 'claude' | 'codex'
 export type Tier = 'light' | 'mid' | 'heavy'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type OrchestratorMode = 'off' | 'auto' | 'on'
+export type PermMode = 'manual' | 'acceptEdits' | 'plan' | 'auto'
 
 export interface ModelInfo {
   engine: EngineId
@@ -154,10 +155,12 @@ export interface Session {
   model: string
   engine: EngineId
   effort: Effort
+  permMode: PermMode
   status: 'idle' | 'planning' | 'awaiting_approval' | 'running' | 'error'
   pinned: boolean
   archived: boolean
   nativeSessionId: string | null
+  parentId: string | null
   createdAt: number
   updatedAt: number
 }
@@ -176,6 +179,7 @@ export interface Settings {
   defaultModel: string
   defaultEngine: EngineId
   defaultEffort: Effort
+  defaultPermMode: PermMode
   autoApprove: boolean
   autoApproveDelaySec: number
   nearLimitPercent: number
@@ -185,6 +189,25 @@ export interface Settings {
   claudePathOverride: string | null
   codexPathOverride: string | null
   onboarded: boolean
+  interfaceFont: 'system' | 'inter' | 'serif' | 'mono'
+  responseFont: 'match' | 'system' | 'inter' | 'serif' | 'mono'
+  transcriptWidth: 'narrow' | 'medium' | 'wide'
+  zoom: number
+  motion: 'system' | 'reduce' | 'full'
+  contrast: 'system' | 'more' | 'normal'
+  popups: 'auto' | 'keep'
+  virtualization: boolean
+  scrollOnSend: boolean
+  singleKey: boolean
+  codeThemeLight: string
+  codeThemeDark: string
+  codeFont: string
+  codeFontSize: number
+  failover: boolean
+  globalInstructions: string
+  memorySearch: boolean
+  memoryGenerate: boolean
+  memorySensitive: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -192,6 +215,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultModel: 'sonnet',
   defaultEngine: 'claude',
   defaultEffort: 'medium',
+  defaultPermMode: 'manual',
   autoApprove: true,
   autoApproveDelaySec: 3,
   nearLimitPercent: 80,
@@ -200,5 +224,66 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
   claudePathOverride: null,
   codexPathOverride: null,
-  onboarded: false
+  onboarded: false,
+  interfaceFont: 'system',
+  responseFont: 'match',
+  transcriptWidth: 'medium',
+  zoom: 100,
+  motion: 'system',
+  contrast: 'system',
+  popups: 'auto',
+  virtualization: true,
+  scrollOnSend: true,
+  singleKey: true,
+  codeThemeLight: 'relay-paper',
+  codeThemeDark: 'relay-night',
+  codeFont: '',
+  codeFontSize: 13,
+  failover: true,
+  globalInstructions: '',
+  memorySearch: false,
+  memoryGenerate: false,
+  memorySensitive: false
+}
+
+export interface MemoryItem {
+  id: string
+  text: string
+  source: 'you' | 'chat' | 'import'
+  sessionId: string | null
+  createdAt: number
+}
+
+export interface ScheduledTask {
+  id: string
+  title: string
+  prompt: string
+  projectId: string | null
+  model: string
+  effort: Effort
+  mode: OrchestratorMode
+  every: 'hourly' | 'daily' | 'weekdays'
+  time: string
+  enabled: boolean
+  sessionId: string | null
+  lastRun: number | null
+  nextRun: number | null
+}
+
+export interface ArtifactItem {
+  id: string
+  sessionId: string
+  sessionTitle: string
+  kind: 'diff' | 'file'
+  path: string
+  at: number
+  diff: string | null
+}
+
+export interface Profile {
+  name: string
+  callName: string
+  greeting: boolean
+  work: string
+  photo: string | null
 }

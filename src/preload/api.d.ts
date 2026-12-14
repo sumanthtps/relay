@@ -10,6 +10,7 @@ declare global {
       call<K extends keyof RelayApi>(name: K, ...args: Parameters<RelayApi[K]>): Promise<Awaited<ReturnType<RelayApi[K]>>>
       on(fn: (msg: { type: string; data: any }) => void): () => void
       platform: string
+      pathForFile(f: File): string
     }
   }
 }

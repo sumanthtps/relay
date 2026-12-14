@@ -174,3 +174,29 @@ describe('Relay backend with fake CLIs', () => {
     expect(relay.db.listPlans(s.id)[0].status).toBe('cancelled')
   })
 })
+
+describe('permission modes', () => {
+  it('auto-approve still asks for destructive commands; plan mode denies writes without asking', async () => {
+    const s = relay.createSession({ projectId: null, mode: 'off', model: 'sonnet' })
+    relay.updateSession(s.id, { permMode: 'auto' })
+    let asked = 0
+    relay.on('approval', (r: ApprovalRequest) => { asked++; relay.resolveApproval(r.id, 'deny') })
+    await relay.send(s.id, 'USE_BASH please')
+    expect(asked).toBe(1)
+    relay.updateSession(s.id, { permMode: 'plan' })
+    await relay.send(s.id, 'USE_BASH again')
+    expect(asked).toBe(1)
+    expect(relay.sessionDetail(s.id).messages.filter((m) => m.role === 'assistant').pop()!.content).toContain('approval=deny')
+  })
+  it('side chats start in plan mode and quotes reach the model', async () => {
+    const parent = relay.createSession({ projectId: null, mode: 'off', model: 'haiku' })
+    await relay.send(parent.id, 'hello')
+    const side = relay.createSideChat(parent.id)
+    expect(side.permMode).toBe('plan')
+    expect(relay.db.listSessions({}).some((x) => x.id === side.id)).toBe(false)
+    await relay.send(side.id, 'what?', { quote: 'echo text' })
+    const msgs = relay.sessionDetail(side.id).messages
+    expect((msgs[0].meta as any).quote).toBe('echo text')
+    expect(msgs[1].content).toContain('This is a side chat')
+  })
+})

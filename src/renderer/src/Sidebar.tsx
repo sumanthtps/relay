@@ -20,7 +20,7 @@ function EngineBar({ e, color, name }: { e: EngineStatus | undefined; color: str
         ? `${name}: signed out`
         : `${name} · ${e.plan ?? ''} · ${w ? `${w.label} window${w.exact ? '' : ', estimated'}` : 'no limit reading yet'}${e.state === 'exhausted' && e.resetsAt ? ` · resets ${new Date(e.resetsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}`
   return (
-    <button type="button" className="nodrag" title={tip} onClick={() => set({ page: 'settings' })} style={{ display: 'flex', flexDirection: 'column', gap: 4, border: 0, background: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}>
+    <button type="button" className="nodrag" title={tip} onClick={() => set({ settingsOpen: true })} style={{ display: 'flex', flexDirection: 'column', gap: 4, border: 0, background: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--tx3)', width: '100%' }}>
         <span>{name}</span>
         <span style={{ color: e?.state === 'exhausted' ? 'var(--bd)' : e?.state === 'near_limit' ? 'var(--wn)' : undefined }}>
@@ -45,10 +45,9 @@ function SessionRow({ s, depth = 0 }: { s: Session; depth?: number }) {
   const busy = s.status !== 'idle'
   return (
     <div style={{ position: 'relative' }}>
-      <div className={`si ${current === s.id ? 'on' : ''}`} role="button" tabIndex={0} style={{ paddingLeft: 10 + depth * 14 }} title={s.title} onClick={() => void openSession(s.id)} onKeyDown={(e) => e.key === 'Enter' && void openSession(s.id)}>
-        {busy ? <I n="refresh" s={12} style={{ color: 'var(--ac)' }} /> : null}
+      <div className={`si ${current === s.id ? 'on' : ''}`} role="button" tabIndex={0} style={{ paddingLeft: 10 + depth * 14 }} title={s.title} onClick={() => void openSession(s.id)} onKeyDown={(e) => e.key === 'Enter' && void openSession(s.id)} onContextMenu={(e) => { e.preventDefault(); setMenu(true) }}>
+        {busy ? <span className="dot pulse" style={{ background: 'var(--ac)' }} aria-label="Working" role="img" /> : null}
         <span className="tx">{s.title}</span>
-        {s.pinned ? <I n="pin" s={11} style={{ color: 'var(--tx3)' }} /> : null}
         <button type="button" className="ib more" style={{ width: 22, height: 22, minWidth: 22, padding: 0 }} aria-label="Chat actions" onClick={(e) => { e.stopPropagation(); setMenu(!menu) }}>
           <I n="dots" s={13} />
         </button>
@@ -65,24 +64,76 @@ function SessionRow({ s, depth = 0 }: { s: Session; depth?: number }) {
   )
 }
 
+function togglePinProject(p: Project): void {
+  void safe(api.call('updateProject', p.id, { pinned: !p.pinned })).then(() => set((st) => ({ projects: st.projects.map((x) => (x.id === p.id ? { ...x, pinned: !p.pinned } : x)) })))
+}
+
+function PinnedSection() {
+  const projects = useStore((s) => s.projects).filter((p) => p.pinned)
+  const sessions = useStore((s) => s.sessions).filter((x) => x.pinned && !x.parentId)
+  const page = useStore((s) => s.page)
+  const currentProjectId = useStore((s) => s.currentProjectId)
+  const [order, setOrder] = useState<string[]>(() => JSON.parse(localStorage.getItem('relay.pinOrder') ?? '[]'))
+  const [drag, setDrag] = useState<string | null>(null)
+  const items = [...projects.map((p) => ({ key: `p:${p.id}`, p, s: null as Session | null })), ...sessions.map((s) => ({ key: `s:${s.id}`, p: null as Project | null, s }))]
+  items.sort((a, b) => {
+    const ia = order.indexOf(a.key)
+    const ib = order.indexOf(b.key)
+    return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib)
+  })
+  if (!items.length) return null
+  const drop = (target: string) => {
+    if (!drag || drag === target) return
+    const keys = items.map((i) => i.key).filter((k) => k !== drag)
+    keys.splice(keys.indexOf(target), 0, drag)
+    setOrder(keys)
+    localStorage.setItem('relay.pinOrder', JSON.stringify(keys))
+    setDrag(null)
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 1, marginBottom: 4 }}>
+      <div className="lbl" style={{ padding: '6px 10px 2px' }}>Pinned</div>
+      {items.map((i) => (
+        <div key={i.key} draggable onDragStart={() => setDrag(i.key)} onDragOver={(e) => e.preventDefault()} onDrop={() => drop(i.key)} style={{ opacity: drag === i.key ? 0.5 : 1 }}>
+          {i.p ? (
+            <button type="button" className={`si ${currentProjectId === i.p.id && page === 'chat' ? 'on' : ''}`} onClick={() => set({ currentProjectId: i.p!.id, currentSessionId: null, page: 'chat' })} onContextMenu={(e) => { e.preventDefault(); togglePinProject(i.p!) }} title="Right-click to unpin">
+              <ProjectGlyph p={i.p} /><span className="tx">{i.p.name}</span>
+              {sessions.some((s) => s.projectId === i.p!.id && s.status !== 'idle') && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}
+            </button>
+          ) : (
+            <SessionRow s={i.s!} />
+          )}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function Sidebar() {
   const projects = useStore((s) => s.projects)
-  const sessions = useStore((s) => s.sessions)
+  const sessions = useStore((s) => s.sessions).filter((x) => !x.parentId)
   const engines = useStore((s) => s.engines)
   const page = useStore((s) => s.page)
   const currentProjectId = useStore((s) => s.currentProjectId)
   const settings = useStore((s) => s.settings)
+  const profile = useStore((s) => s.profile)
   const [more, setMore] = useState(false)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const claude = engines.find((e) => e.engine === 'claude')
   const codex = engines.find((e) => e.engine === 'codex')
   const pinnedProjects = projects.filter((p) => p.pinned)
   const theme = settings?.theme ?? 'dark'
-  const plans = [claude?.plan, codex?.plan].filter(Boolean).map((p) => String(p).replace(/^ChatGPT /, '')).join(' + ')
-  const loose = sessions.filter((s) => !s.projectId)
+  const plans = [claude?.signedIn && claude.plan, codex?.signedIn && codex.plan].filter(Boolean).map((p) => String(p).replace(/^ChatGPT /, '')).join(' + ')
+  const loose = sessions.filter((s) => !s.projectId && !s.pinned)
+  const name = profile?.name || claude?.account?.split('@')[0] || 'You'
+  const nav = (id: string, icon: string, label: string, onClick: () => void, on: boolean, extra?: React.ReactNode) => (
+    <button key={id} type="button" className={`si ${on ? 'on' : ''}`} onClick={onClick}>
+      <I n={icon} /><span className="tx">{label}</span>{extra}
+    </button>
+  )
 
   return (
-    <aside style={{ width: 256, flexShrink: 0, background: 'var(--sb)', display: 'flex', flexDirection: 'column', padding: '10px 8px', gap: 3 }}>
+    <aside style={{ width: 256, flexShrink: 0, background: 'var(--sb)', display: 'flex', flexDirection: 'column', padding: '10px 8px', gap: 2 }}>
       <div className="drag" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '26px 6px 8px' }}>
         <I n="logo" s={19} color="var(--ac)" />
         <span style={{ fontWeight: 650, fontSize: 15, flexGrow: 1 }}>Relay</span>
@@ -90,32 +141,28 @@ export function Sidebar() {
       <button type="button" className="si" style={{ background: 'var(--rs)' }} title="New chat ⌘N" onClick={() => void newChat()}>
         <I n="plus" /><span className="tx">New</span><span className="kbd">⌘N</span>
       </button>
-      <button type="button" className="si" title="Search ⌘K" onClick={() => set({ palette: true })}><I n="search" /><span className="tx">Search</span></button>
-      <button type="button" className={`si ${page === 'projects' ? 'on' : ''}`} onClick={() => set({ page: 'projects' })}><I n="folder" /><span className="tx">Projects</span></button>
-      <button type="button" className={`si ${page === 'usage' ? 'on' : ''}`} onClick={() => set({ page: 'usage' })}><I n="doc" /><span className="tx">Usage</span></button>
-      <button type="button" className={`si ${page === 'extensions' ? 'on' : ''}`} onClick={() => set({ page: 'extensions' })}><I n="plug" /><span className="tx">Plugins</span></button>
-      <button type="button" className="si" aria-expanded={more} onClick={() => setMore(!more)}><I n="dots" /><span className="tx">More</span></button>
+      {nav('search', 'search', 'Search', () => set({ palette: true }), false, <span className="kbd">⌘K</span>)}
+      {nav('projects', 'folder', 'Projects', () => set({ page: 'projects' }), page === 'projects')}
+      {nav('artifacts', 'artifacts', 'Artifacts', () => set({ page: 'artifacts' }), page === 'artifacts')}
+      {nav('plugins', 'plug', 'Plugins', () => set({ page: 'extensions' }), page === 'extensions')}
+      {nav('scheduled', 'scheduled', 'Scheduled', () => set({ page: 'scheduled' }), page === 'scheduled')}
+      <button type="button" className="si" aria-expanded={more} onClick={() => setMore(!more)}><I n="dots" /><span className="tx">More</span><I n="chev" s={11} style={{ transform: more ? 'none' : 'rotate(-90deg)' }} /></button>
       {more && (
         <>
-          <button type="button" className="si" style={{ paddingLeft: 30 }} onClick={() => void openProject()}><I n="folder" /><span className="tx">Open folder…</span></button>
-          <button type="button" className="si" style={{ paddingLeft: 30 }} onClick={() => set({ page: 'settings' })}><I n="gear" /><span className="tx">Routing rules</span></button>
+          {nav('usage', 'doc', 'Usage', () => set({ page: 'usage' }), page === 'usage')}
+          {nav('open', 'folder', 'Open folder…', () => void openProject(), false)}
         </>
       )}
 
       <div className="scroll" style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 2, marginTop: 6 }}>
-        {pinnedProjects.length > 0 && <div className="lbl" style={{ padding: '6px 10px 2px' }}>Pinned</div>}
-        {pinnedProjects.map((p) => (
-          <button key={p.id} type="button" className={`si ${currentProjectId === p.id && page === 'chat' ? 'on' : ''}`} onClick={() => set({ currentProjectId: p.id, currentSessionId: null, page: 'chat' })}>
-            <ProjectGlyph p={p} /><span className="tx">{p.name}</span>
-          </button>
-        ))}
+        <PinnedSection />
         {projects.map((p) => {
-          const chats = sessions.filter((s) => s.projectId === p.id)
+          const chats = sessions.filter((s) => s.projectId === p.id && !s.pinned)
           const isOpen = open[p.id] ?? (currentProjectId === p.id || chats.length < 6)
           return (
             <div key={p.id} style={{ display: 'flex', flexDirection: 'column', gap: 1, marginTop: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center' }}>
-                <button type="button" className="si" style={{ color: 'var(--tx3)', fontSize: 12.5, flexGrow: 1 }} aria-expanded={isOpen} onClick={() => setOpen({ ...open, [p.id]: !isOpen })} title={p.path}>
+                <button type="button" className="si" style={{ color: 'var(--tx3)', fontSize: 12.5, flexGrow: 1 }} aria-expanded={isOpen} onClick={() => setOpen({ ...open, [p.id]: !isOpen })} onContextMenu={(e) => { e.preventDefault(); togglePinProject(p) }} title={`${p.path} · right-click to ${p.pinned ? 'unpin' : 'pin'}`}>
                   <span className="tx">{p.name}</span>
                   <I n="chev" s={11} w={2.4} style={{ transform: isOpen ? 'none' : 'rotate(-90deg)', transition: 'transform .15s' }} />
                 </button>
@@ -137,25 +184,19 @@ export function Sidebar() {
         )}
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10 }}>
-        <EngineBar e={claude} color="var(--cl)" name="Claude" />
-        <EngineBar e={codex} color="var(--cx)" name="Codex" />
-      </div>
-      <div style={{ display: 'flex', gap: 2, padding: '0 4px' }}>
-        <button type="button" className={`ib ${page === 'extensions' ? 'on' : ''}`} title="Extensions" aria-label="Extensions" onClick={() => set({ page: 'extensions' })}><I n="grid" s={16} /></button>
-        <button type="button" className={`ib ${page === 'settings' ? 'on' : ''}`} title="Settings ⌘," aria-label="Settings" onClick={() => set({ page: 'settings' })}><I n="gear" s={16} /></button>
-        <div style={{ flexGrow: 1 }} />
-        <button type="button" className="ib" title="Toggle theme" aria-label="Toggle theme" onClick={() => void safe(api.call('saveSettings', { theme: theme === 'dark' ? 'light' : 'dark' }))}>
-          <I n={theme === 'dark' ? 'sun' : 'moon'} s={16} />
-        </button>
-      </div>
-      <div style={{ borderTop: '1px solid var(--ln)', margin: '6px -8px -10px', padding: '10px 12px', display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span style={{ width: 26, height: 26, borderRadius: 99, background: '#6D5BD0', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600 }} aria-hidden="true">
-          {(claude?.account ?? codex?.account ?? 'Y').charAt(0).toUpperCase()}
-        </span>
+      <div style={{ borderTop: '1px solid var(--ln)', margin: '6px -8px -10px', padding: '8px 8px 10px 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
+        {profile?.photo ? (
+          <img src={profile.photo} alt="" style={{ width: 26, height: 26, borderRadius: 99, objectFit: 'cover' }} />
+        ) : (
+          <span style={{ width: 26, height: 26, borderRadius: 99, background: '#6D5BD0', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600, flexShrink: 0 }} aria-hidden="true">{name.charAt(0).toUpperCase()}</span>
+        )}
         <span style={{ flexGrow: 1, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={[claude?.account, codex?.account].filter(Boolean).join(' · ')}>
-          You {plans && <span style={{ color: 'var(--tx3)' }}>· {plans}</span>}
+          {name} {plans && <span style={{ color: 'var(--tx3)' }}>· {plans}</span>}
         </span>
+        <button type="button" className="ib" style={{ minWidth: 28, height: 28 }} title={theme === 'dark' ? 'Light mode' : 'Dark mode'} aria-label="Toggle dark and light mode" onClick={() => void safe(api.call('saveSettings', { theme: theme === 'dark' ? 'light' : 'dark' }))}>
+          <I n={theme === 'dark' ? 'sun' : 'moon'} s={15} />
+        </button>
+        <button type="button" className="ib" style={{ minWidth: 28, height: 28 }} title="Settings ⌘," aria-label="Settings" onClick={() => set({ settingsOpen: true })}><I n="gear" s={15} /></button>
       </div>
     </aside>
   )

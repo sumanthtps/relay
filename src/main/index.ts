@@ -77,13 +77,21 @@ function buildMenu(): void {
 app.whenReady().then(async () => {
   buildMenu()
   relay = new Relay(dataDir)
-  for (const ev of ['event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve']) {
+  for (const ev of ['event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   const api: RelayApi = buildApi(relay, {
     pickFolder: async () => {
       const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'] })
       return r.canceled ? null : r.filePaths[0]
+    },
+    saveFile: async (name: string) => {
+      const r = await dialog.showSaveDialog(win!, { defaultPath: join(app.getPath('downloads'), name) })
+      return r.canceled || !r.filePath ? null : r.filePath
+    },
+    pickContext: async () => {
+      const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'openDirectory', 'multiSelections'] })
+      return r.canceled ? [] : r.filePaths
     },
     pickFiles: async () => {
       const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }] })

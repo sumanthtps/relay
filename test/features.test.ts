@@ -1,0 +1,75 @@
+import { describe, it, expect } from 'vitest'
+import { parsePrUrl, changedLines, parseFindings, trimDiff, reviewBody } from '../src/core/review'
+import { applyBlock, parseImport, BLOCK_START, searchHistory, keywords } from '../src/core/memory'
+import { nextRunAt } from '../src/core/relay'
+
+const DIFF = `diff --git a/src/a.ts b/src/a.ts
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -10,3 +10,4 @@ fn
+ keep
+-old
++new1
++new2
+ tail
+`
+
+describe('PR review helpers', () => {
+  it('finds PR links in text', () => {
+    expect(parsePrUrl('please review https://github.com/acme/app/pull/128 thanks')).toEqual({ owner: 'acme', repo: 'app', number: 128, url: 'https://github.com/acme/app/pull/128' })
+    expect(parsePrUrl('https://github.com/acme/app/issues/3')).toBeNull()
+  })
+  it('maps new-side line numbers so only valid lines get inline comments', () => {
+    const m = changedLines(DIFF)
+    expect([...m.get('src/a.ts')!]).toEqual([10, 11, 12, 13])
+  })
+  it('parses and cleans findings', () => {
+    const r = parseFindings('```json\n{"summary":"ok","findings":[{"file":"src/a.ts","line":11,"severity":"high","title":"Bug","detail":"d","suggestion":null},{"file":"x","line":"7","severity":"weird","title":"T","detail":""}]}\n```')
+    expect(r.summary).toBe('ok')
+    expect(r.findings[0]).toMatchObject({ file: 'src/a.ts', line: 11, severity: 'high' })
+    expect(r.findings[1]).toMatchObject({ line: null, severity: 'low' })
+  })
+  it('trims very large diffs per file', () => {
+    const big = DIFF + 'diff --git a/b b/b\n' + '+x\n'.repeat(80000)
+    const t = trimDiff(big, 5000)
+    expect(t.truncated).toBe(true)
+    expect(t.text).toContain('left out')
+  })
+  it('lists findings that cannot be inline in the review body', () => {
+    expect(reviewBody('s', [], [{ file: 'f', line: 99, severity: 'low', title: 'T', detail: 'D' }])).toContain('f:99')
+  })
+})
+
+describe('memory and instructions', () => {
+  it('writes and replaces a marked block without touching the rest', () => {
+    const once = applyBlock('# Mine\nkeep me\n', 'be brief')
+    expect(once).toContain('keep me')
+    expect(once).toContain(BLOCK_START)
+    const twice = applyBlock(once, 'be very brief')
+    expect(twice.match(new RegExp(BLOCK_START, 'g'))!.length).toBe(1)
+    expect(twice).toContain('be very brief')
+    expect(applyBlock(twice, '')).toBe('# Mine\nkeep me\n')
+  })
+  it('imports one fact per line', () => {
+    expect(parseImport('- Likes terse replies\n2. Uses TypeScript\n\nok')).toEqual(['Likes terse replies', 'Uses TypeScript'])
+  })
+  it('finds related past messages', () => {
+    const msgs = [
+      { id: '1', sessionId: 'a', role: 'user' as const, content: 'set up the postgres migration for billing', meta: null, createdAt: 1 },
+      { id: '2', sessionId: 'a', role: 'user' as const, content: 'lunch plans', meta: null, createdAt: 2 }
+    ]
+    expect(keywords('the postgres billing migration')).toEqual(['postgres', 'billing', 'migration'])
+    expect(searchHistory('fix the billing migration', msgs).map((m) => m.id)).toEqual(['1'])
+  })
+})
+
+describe('schedules', () => {
+  it('computes the next run', () => {
+    const from = new Date('2026-12-14T10:30:00').getTime()
+    expect(new Date(nextRunAt({ every: 'daily', time: '09:00' }, from)).getDate()).toBe(15)
+    expect(new Date(nextRunAt({ every: 'daily', time: '11:00' }, from)).getHours()).toBe(11)
+    expect(new Date(nextRunAt({ every: 'hourly', time: '00:15' }, from)).getHours()).toBe(11)
+    const fri = new Date('2026-12-18T10:00:00').getTime()
+    expect(new Date(nextRunAt({ every: 'weekdays', time: '09:00' }, fri)).getDay()).toBe(1)
+  })
+})

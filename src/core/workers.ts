@@ -16,6 +16,7 @@ export interface RunContext {
   sessionAllowed: Set<string>
   untrustedSeen: boolean
   direct: boolean
+  permMode: 'manual' | 'acceptEdits' | 'plan' | 'auto'
 }
 
 export type Emit = (kind: RelayEventKind, payload: Record<string, unknown>) => void
@@ -29,6 +30,7 @@ export interface TurnRequest {
   images?: { mediaType: string; base64: string; path?: string }[]
   resumeId?: string | null
   instructions?: string
+  addDirs?: string[]
   jsonSchema?: object | null
   noTools?: boolean
   persist?: boolean
@@ -75,13 +77,14 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     effort: req.effort,
     resume: req.resumeId ?? null,
     appendSystemPrompt: req.instructions,
+    addDirs: req.addDirs,
     jsonSchema: req.jsonSchema ?? null,
     tools: req.noTools ? [''] : null,
     allowedTools: req.noTools ? [] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite'],
     mcpConfigPath: mcpPath,
     strictMcpConfig: false,
     permissionPromptTool: APPROVAL_TOOL,
-    permissionMode: req.noTools ? undefined : 'manual',
+    permissionMode: req.noTools ? undefined : req.ctx.permMode === 'plan' ? 'plan' : 'manual',
     persistSession: req.persist !== false,
     name: req.name
   })
@@ -168,17 +171,17 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   let threadId: string
   try {
     if (req.resumeId) {
-      const r = await s.resumeThread(req.resumeId, { model: req.model, cwd: req.cwd, approvalPolicy: 'on-request', sandbox: req.sandbox ?? 'workspace-write', excludeTurns: true } as any)
+      const r = await s.resumeThread(req.resumeId, { model: req.model, cwd: req.cwd, approvalPolicy: 'on-request', sandbox: req.ctx.permMode === 'plan' ? 'read-only' : (req.sandbox ?? 'workspace-write'), excludeTurns: true, ...(req.instructions ? { developerInstructions: req.instructions } : {}) } as any)
       threadId = r.thread.id
     } else {
       const r = await s.startThread({
         model: req.model,
         cwd: req.cwd,
         approvalPolicy: 'on-request',
-        sandbox: req.noTools ? 'read-only' : (req.sandbox ?? 'workspace-write'),
+        sandbox: req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : (req.sandbox ?? 'workspace-write'),
         developerInstructions: req.instructions ?? null,
         ephemeral: req.persist === false,
-        config: req.mcpServers && Object.keys(req.mcpServers).length ? { mcp_servers: req.mcpServers as any } : null
+        config: codexConfig(req)
       })
       threadId = r.thread.id
     }
@@ -317,4 +320,11 @@ export function subtractUsage(a: Usage, b: Usage): Usage {
 
 function limitFromError(msg: string): { resetsAt: number | null } | null {
   return /usage limit|rate limit|usageLimitExceeded/i.test(msg) ? { resetsAt: null } : null
+}
+
+function codexConfig(req: TurnRequest): Record<string, any> | null {
+  const cfg: Record<string, any> = {}
+  if (req.mcpServers && Object.keys(req.mcpServers).length) cfg.mcp_servers = req.mcpServers
+  if (req.addDirs?.length) cfg['sandbox_workspace_write.writable_roots'] = req.addDirs
+  return Object.keys(cfg).length ? cfg : null
 }

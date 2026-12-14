@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { ApprovalRequest, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
 
-export type Page = 'chat' | 'settings' | 'extensions' | 'usage' | 'projects'
+export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | 'artifacts' | 'scheduled'
 
 export interface LaneState {
   text: string
@@ -20,7 +20,10 @@ export interface State {
   currentProjectId: string | null
   currentSessionId: string | null
   page: Page
-  pane: 'threads' | 'context' | null
+  pane: 'panel' | null
+  quote: Record<string, string>
+  sideChat: Record<string, string | null>
+  settingsOpen: boolean
   openPlanId: string | null
   messages: Record<string, ChatMessage[]>
   plans: Record<string, Plan[]>
@@ -29,6 +32,9 @@ export interface State {
   toast: string | null
   login: { engine: string; url?: string; text?: string; done?: boolean; ok?: boolean; error?: string } | null
   palette: boolean
+  profile: import('../../shared/types').Profile | null
+  memories: import('../../shared/types').MemoryItem[]
+  schedules: import('../../shared/types').ScheduledTask[]
 }
 
 let state: State = {
@@ -42,7 +48,10 @@ let state: State = {
   currentProjectId: null,
   currentSessionId: null,
   page: 'chat',
-  pane: 'threads',
+  pane: 'panel',
+  quote: {},
+  sideChat: {},
+  settingsOpen: false,
   openPlanId: null,
   messages: {},
   plans: {},
@@ -50,7 +59,10 @@ let state: State = {
   autoApprove: {},
   toast: null,
   login: null,
-  palette: false
+  palette: false,
+  profile: null,
+  memories: [],
+  schedules: []
 }
 
 const listeners = new Set<() => void>()
@@ -81,7 +93,7 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null
 export function toast(msg: string): void {
   set({ toast: msg })
   if (toastTimer) clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => set({ toast: null }), 4500)
+  if (state.settings?.popups !== 'keep') toastTimer = setTimeout(() => set({ toast: null }), 4500)
 }
 
 export async function safe<T>(p: Promise<T>): Promise<T | null> {
@@ -100,11 +112,17 @@ export function laneKey(sessionId: string, subtaskId: string | null): string {
 export async function loadState(): Promise<void> {
   const s = await api.call('state')
   const firstProject = state.currentProjectId ?? s.projects[0]?.id ?? null
+  void api.call('profile').then((profile) => set({ profile }))
+  void api.call('schedules').then((schedules) => set({ schedules }))
   set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, currentProjectId: firstProject })
 }
 
 export async function openSession(id: string | null): Promise<void> {
   set({ currentSessionId: id, page: 'chat', openPlanId: null })
+  if (id) await loadSessionData(id)
+}
+
+export async function loadSessionData(id: string): Promise<void> {
   if (!id) return
   const d = await api.call('sessionDetail', id)
   if (!d.session) return
@@ -116,13 +134,14 @@ export async function openSession(id: string | null): Promise<void> {
     else lanes[k] = { ...lane, events: [...lane.events, e] }
   }
   const lastPlan = d.plans[d.plans.length - 1]
+  const isSide = !!d.session.parentId
   set((st) => ({
     messages: { ...st.messages, [id]: d.messages },
     plans: { ...st.plans, [id]: d.plans },
     lanes,
-    currentProjectId: d.session!.projectId ?? st.currentProjectId,
+    currentProjectId: isSide ? st.currentProjectId : (d.session!.projectId ?? st.currentProjectId),
     approvals: [...st.approvals.filter((a) => a.sessionId !== id), ...d.approvals],
-    openPlanId: lastPlan && ['draft', 'running'].includes(lastPlan.status) ? lastPlan.id : null
+    openPlanId: isSide ? st.openPlanId : lastPlan && ['draft', 'running'].includes(lastPlan.status) ? lastPlan.id : null
   }))
 }
 
@@ -140,7 +159,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
   const d = msg.data
   switch (msg.type) {
     case 'session':
-      set((s) => ({ sessions: upsert(s.sessions, d as Session, true).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt) }))
+      set((s) => ({ sessions: upsert(s.sessions, d as Session, !(d as Session).parentId).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt) }))
       break
     case 'message': {
       const m = d as ChatMessage
@@ -164,7 +183,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
       set((s) => ({
         plans: { ...s.plans, [p.sessionId]: upsert(s.plans[p.sessionId] ?? [], p) },
         openPlanId: s.currentSessionId === p.sessionId && (p.status === 'draft' || s.openPlanId === null) ? p.id : s.openPlanId,
-        pane: s.currentSessionId === p.sessionId && p.status === 'draft' ? 'threads' : s.pane
+        pane: s.currentSessionId === p.sessionId && p.status === 'draft' ? 'panel' : s.pane
       }))
       break
     }
@@ -199,6 +218,15 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'login':
       set((s) => ({ login: { ...(s.login && s.login.engine === d.engine ? s.login : { engine: d.engine }), ...d } }))
       break
+    case 'profile':
+      set({ profile: d })
+      break
+    case 'memories':
+      set({ memories: d })
+      break
+    case 'schedules':
+      set({ schedules: d })
+      break
     case 'error':
       toast(d.message)
       break
@@ -211,9 +239,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'menu':
       if (d === 'new-chat') void newChat()
       if (d === 'open-project') void openProject()
-      if (d === 'settings') set({ page: 'settings' })
+      if (d === 'settings') set({ settingsOpen: true })
       if (d === 'search') set({ palette: true })
-      if (d === 'toggle-pane') set((s) => ({ pane: s.pane ? null : 'threads' }))
+      if (d === 'toggle-pane') set((s) => ({ pane: s.pane ? null : 'panel' }))
       break
   }
 }

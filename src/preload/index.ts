@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 const call = async (name: string, ...args: unknown[]) => {
   const r = await ipcRenderer.invoke(`relay:${name}`, ...args)
@@ -13,5 +13,6 @@ contextBridge.exposeInMainWorld('relay', {
     ipcRenderer.on('relay:event', listener)
     return () => ipcRenderer.removeListener('relay:event', listener)
   },
-  platform: process.platform
+  platform: process.platform,
+  pathForFile: (f: File) => webUtils.getPathForFile(f)
 })

@@ -4,10 +4,13 @@ import { Markdown } from './md'
 import { ApprovalCard, ToolEvents, estLine, fmtPct } from './Chat'
 import { engineColor, EffortPicker } from './Composer'
 import { api, laneKey, safe, set, useStore } from './store'
+import { ChatView } from './Chat'
+import { Dropdown } from './Dropdown'
+import { modelOptions } from './Settings'
 import type { Effort, Plan, PlanRow, Session } from '../../shared/types'
 
 function StepIcon({ r }: { r: PlanRow }) {
-  if (r.status === 'running') return <I n="refresh" s={14} style={{ color: 'var(--ac)' }} />
+  if (r.status === 'running') return <Pulse />
   if (r.status === 'done') return <I n="check" s={14} style={{ color: 'var(--ok)' }} />
   if (r.status === 'failed' || r.status === 'blocked') return <I n="x" s={14} style={{ color: 'var(--bd)' }} />
   if (r.status === 'skipped') return <span style={{ width: 14, textAlign: 'center', color: 'var(--tx3)' }}>–</span>
@@ -44,10 +47,7 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingLeft: 22 }}>
-          <span className="dot" style={{ background: engineColor(r.assignment.engine) }} />
-          <select className="ms" aria-label={`Model for ${r.title}`} value={r.assignment.model} disabled={!editable} onChange={(e) => void safe(api.call('editPlanRow', plan.id, r.id, { model: e.target.value }))}>
-            {catalog.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-          </select>
+          <Dropdown label={`Model for ${r.title}`} compact disabled={!editable} value={r.assignment.model} onChange={(model) => void safe(api.call('editPlanRow', plan.id, r.id, { model }))} options={modelOptions(catalog)} />
           {editable ? (
             <EffortPicker compact value={r.assignment.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort: Effort) => void safe(api.call('editPlanRow', plan.id, r.id, { effort }))} />
           ) : (
@@ -138,111 +138,290 @@ function PlanCard({ plan, session }: { plan: Plan; session: Session }) {
   )
 }
 
-function Threads({ session }: { session: Session }) {
-  const plans = useStore((s) => s.plans[session.id]) ?? []
-  const openPlanId = useStore((s) => s.openPlanId)
-  const open = plans.find((p) => p.id === openPlanId)
-  if (open)
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button type="button" className="ib" title="All threads" aria-label="All threads" onClick={() => set({ openPlanId: null })}><I n="back" /></button>
-          <span style={{ fontWeight: 600, flexGrow: 1 }}>Thread</span>
-          <span className="pill">v{open.version}</span>
-        </div>
-        <PlanCard plan={open} session={session} />
-      </div>
-    )
-  if (!plans.length) return <div className="empty">Plans appear here as threads. Switch the composer to Plan, or ask for something with connectors or several steps.</div>
+function Sec({ title, count, children, defaultOpen = true, action }: { title: string; count?: number; children: React.ReactNode; defaultOpen?: boolean; action?: React.ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen)
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      {[...plans].reverse().map((p) => (
-        <button key={p.id} type="button" className="si" style={{ alignItems: 'flex-start', padding: '8px 10px' }} onClick={() => set({ openPlanId: p.id })}>
-          <span className="dot" style={{ marginTop: 7, background: p.status === 'done' ? 'var(--ok)' : p.status === 'running' ? 'var(--ac)' : p.status === 'draft' ? 'var(--wn)' : 'var(--bd)' }} />
-          <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flexGrow: 1 }}>
-            <span className="tx" style={{ color: 'var(--tx)' }}>{p.title}</span>
-            <span style={{ fontSize: 12, color: 'var(--tx3)' }}>{p.rows.length} steps · {p.status} · {new Date(p.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
-          </span>
+    <div className="sec">
+      <div style={{ display: 'flex', alignItems: 'center' }}>
+        <button type="button" className="sech" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <I n="chev" s={11} w={2.4} style={{ transform: open ? 'none' : 'rotate(-90deg)', transition: 'transform .15s' }} />
+          {title}
+          {count !== undefined && count > 0 && <span style={{ color: 'var(--tx3)', fontWeight: 500 }}>· {count}</span>}
         </button>
-      ))}
+        {action}
+      </div>
+      {open && <div style={{ padding: '2px 4px 8px' }}>{children}</div>}
     </div>
   )
 }
 
-function Context({ session }: { session: Session }) {
+export function Pulse({ color = 'var(--ac)' }: { color?: string }) {
+  return <span className="dot pulse" style={{ background: color }} aria-label="In progress" role="img" />
+}
+
+function TaskRow({ p }: { p: Plan }) {
+  const done = p.rows.filter((r) => r.status === 'done').length
+  const live = p.status === 'running' || p.status === 'draft'
+  const color = p.status === 'done' ? 'var(--ok)' : p.status === 'running' ? 'var(--ac)' : p.status === 'draft' ? 'var(--wn)' : 'var(--bd)'
+  return (
+    <button type="button" className="si" style={{ alignItems: 'flex-start', padding: '7px 8px' }} onClick={() => set({ openPlanId: p.id })}>
+      <span style={{ marginTop: 7 }}>{p.status === 'running' ? <Pulse /> : <span className="dot" style={{ background: color }} />}</span>
+      <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flexGrow: 1 }}>
+        <span className="tx" style={{ color: 'var(--tx)' }}>{p.title}</span>
+        <span style={{ fontSize: 12, color: 'var(--tx3)' }}>
+          {live ? (p.status === 'draft' ? `Waiting for you · ${estLine(p)}` : `${done} of ${p.rows.length} steps`) : `${p.status === 'done' ? 'Done' : p.status === 'cancelled' ? 'Cancelled' : 'Problems'} · ${new Date(p.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
+        </span>
+      </span>
+      <I n="chevr" s={13} style={{ color: 'var(--tx3)', marginTop: 4 }} />
+    </button>
+  )
+}
+
+function Environment({ session }: { session: Session }) {
   const [ctx, setCtx] = useState<Awaited<ReturnType<typeof api.call<'projectContext'>>> | null>(null)
-  const [conn, setConn] = useState<Awaited<ReturnType<typeof api.call<'connectors'>>> | null>(null)
+  const [items, setItems] = useState<{ id: string; kind: string; path: string }[]>([])
+  const [instr, setInstr] = useState<string>('')
+  const [editing, setEditing] = useState(false)
   useEffect(() => {
     void api.call('projectContext', session.projectId).then(setCtx)
-    void api.call('connectors', session.projectId).then(setConn)
+    void api.call('contextItems', session.projectId).then(setItems)
+    void api.call('instructions', session.projectId).then(setInstr)
   }, [session.projectId])
+  const home = (p: string) => p.replace(/^\/Users\/[^/]+/, '~')
+  const [over, setOver] = useState(false)
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault()
+    setOver(false)
+    const paths = [...e.dataTransfer.files].map((f) => window.relay.pathForFile(f)).filter(Boolean)
+    if (paths.length) void safe(api.call('addContextPaths', session.projectId, paths)).then((r) => r && setItems(r))
+  }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {!ctx && <div className="empty">This chat has no project folder. Start a chat from a project to give it files and memory.</div>}
-      {ctx && (
-        <>
-          <div className="card" style={{ padding: '10px 12px', display: 'flex', gap: 8, alignItems: 'center' }}>
-            <I n="folder" />
-            <span style={{ fontWeight: 600 }}>This computer</span>
-            <span className="mono" style={{ color: 'var(--tx3)', flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ctx.project.path.replace(/^\/Users\/[^/]+/, '~')}</span>
-            {ctx.branch && <span className="pill mono">{ctx.branch}</span>}
-          </div>
-          <div>
-            <div className="lbl" style={{ marginBottom: 6 }}>Instructions</div>
-            {ctx.memory.length === 0 && <div style={{ fontSize: 12.5, color: 'var(--tx3)' }}>No CLAUDE.md or AGENTS.md in this folder.</div>}
-            {ctx.memory.map((m) => (
-              <details key={m.name} className="card" style={{ padding: '8px 12px', marginBottom: 6 }}>
-                <summary style={{ cursor: 'pointer', fontSize: 13 }}>{m.name}</summary>
-                <pre className="mono" style={{ whiteSpace: 'pre-wrap', fontSize: 11.5, color: 'var(--tx2)', maxHeight: 220, overflow: 'auto' }}>{m.text}</pre>
-              </details>
-            ))}
-          </div>
-          <div>
-            <div className="lbl" style={{ marginBottom: 6 }}>Files</div>
-            {ctx.files.slice(0, 40).map((f) => (
-              <div key={f.name} className="row" style={{ padding: '5px 2px' }}>
-                <I n={f.isDir ? 'folder' : 'file'} s={13} style={{ color: 'var(--tx3)' }} />
-                <span style={{ flexGrow: 1, fontSize: 13 }}>{f.name}</span>
-                <span style={{ fontSize: 11.5, color: 'var(--tx3)' }}>{new Date(f.mtime).toLocaleDateString()}</span>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-      {conn && (
+    <Sec title="Environment">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, outline: over ? '2px dashed var(--ac)' : 'none', borderRadius: 10 }} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
+        <div className="it" style={{ gap: 8 }} title="Runs on this Mac with your signed-in Claude Code and Codex">
+          <I n="terminal" s={14} />
+          <span style={{ fontWeight: 600, color: 'var(--tx)' }}>This computer</span>
+          <span className="mono" style={{ color: 'var(--tx3)', flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textAlign: 'right' }}>{ctx ? home(ctx.project.path) : '~'}</span>
+          {ctx?.branch && <span className="pill mono" style={{ height: 20 }}>{ctx.branch}</span>}
+          <span className="dot" style={{ background: 'var(--ok)' }} />
+        </div>
         <div>
-          <div className="lbl" style={{ marginBottom: 6 }}>Connectors</div>
-          {conn.installed.length === 0 && <div style={{ fontSize: 12.5, color: 'var(--tx3)' }}>None yet. Add them in Plugins.</div>}
-          {conn.installed.map((c) => (
-            <div key={c.name} className="row" style={{ padding: '5px 2px' }}>
-              <I n="plug" s={13} style={{ color: 'var(--tx3)' }} />
-              <span style={{ flexGrow: 1, fontSize: 13 }}>{c.name}</span>
-              <span className="pill" style={{ height: 20, fontSize: 11 }}>{[c.inClaude && 'CC', c.inCodex && 'CX'].filter(Boolean).join(' · ')}</span>
+          <div style={{ display: 'flex', alignItems: 'center' }}>
+            <span className="lbl" style={{ flexGrow: 1 }}>Files and folders</span>
+            <button type="button" className="ib" style={{ height: 24 }} title="Add files or folders to this chat's context" aria-label="Add files or folders" onClick={() => void safe(api.call('addContext', session.projectId)).then((r) => r && setItems(r))}><I n="plus" s={13} /></button>
+          </div>
+          {items.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Add or drop files and folders the models should look at.</div>}
+          {items.map((i) => (
+            <div key={i.id} className="it">
+              <I n={i.kind === 'folder' ? 'folder' : 'file'} s={13} style={{ color: 'var(--tx3)' }} />
+              <span className="mono" style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 11.5 }} title={i.path}>{home(i.path)}</span>
+              <button type="button" className="ib" style={{ width: 22, height: 22, minWidth: 22, padding: 0 }} aria-label={`Remove ${i.path}`} onClick={() => void safe(api.call('unpin', i.id)).then(() => setItems(items.filter((x) => x.id !== i.id)))}><I n="x" s={11} /></button>
             </div>
           ))}
         </div>
-      )}
+        <div>
+          <div className="lbl" style={{ marginBottom: 4 }}>Instructions</div>
+          {editing ? (
+            <textarea
+              autoFocus
+              className="inp"
+              style={{ height: 90, padding: 8, resize: 'vertical' }}
+              value={instr}
+              placeholder="How models should work in this project, e.g. Small PRs. Tests must pass."
+              onChange={(e) => setInstr(e.target.value)}
+              onBlur={() => {
+                setEditing(false)
+                void safe(api.call('setInstructions', session.projectId, instr))
+              }}
+            />
+          ) : (
+            <button type="button" className="card" style={{ width: '100%', textAlign: 'left', padding: '8px 10px', cursor: 'text', fontSize: 12.5, color: instr ? 'var(--tx2)' : 'var(--tx3)', whiteSpace: 'pre-wrap', background: 'var(--pn)' }} onClick={() => setEditing(true)}>
+              {instr || 'Add instructions for every model in this project'}
+            </button>
+          )}
+        </div>
+        <div>
+          <div className="lbl" style={{ marginBottom: 4 }}>Memory</div>
+          {!ctx?.memory.length && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>No CLAUDE.md or AGENTS.md in this folder.</div>}
+          {ctx?.memory.map((m) => (
+            <details key={m.name} style={{ marginBottom: 4 }}>
+              <summary style={{ cursor: 'pointer', fontSize: 13, color: 'var(--tx2)' }}>{m.name} <span style={{ color: 'var(--tx3)', fontSize: 11.5 }}>· {m.name === 'CLAUDE.md' ? 'Claude Code' : 'Codex'}</span></summary>
+              <pre className="mono" style={{ whiteSpace: 'pre-wrap', fontSize: 11.5, color: 'var(--tx2)', maxHeight: 200, overflow: 'auto', margin: '4px 0' }}>{m.text}</pre>
+            </details>
+          ))}
+        </div>
+      </div>
+    </Sec>
+  )
+}
+
+function ContextSec({ session, tick }: { session: Session; tick: number }) {
+  const [conn, setConn] = useState<Awaited<ReturnType<typeof api.call<'connectors'>>> | null>(null)
+  const [stats, setStats] = useState<Awaited<ReturnType<typeof api.call<'sessionStats'>>> | null>(null)
+  const catalog = useStore((s) => s.catalog)
+  useEffect(() => {
+    void api.call('connectors', session.projectId).then(setConn)
+  }, [session.projectId])
+  useEffect(() => {
+    void api.call('sessionStats', session.id).then(setStats)
+  }, [session.id, tick])
+  const model = catalog.find((m) => m.id === session.model)
+  return (
+    <Sec title="Context">
+      <div className="it"><span className="dot" style={{ background: engineColor(session.engine) }} /><span style={{ flexGrow: 1 }}>{model?.label ?? session.model}</span><span style={{ color: 'var(--tx3)', fontSize: 12 }}>{session.effort} effort · {session.mode === 'off' ? 'direct' : session.mode === 'on' ? 'plan' : 'auto'}</span></div>
+      {stats?.lastContextTokens ? <div className="it"><I n="doc" s={13} style={{ color: 'var(--tx3)' }} /><span style={{ flexGrow: 1 }}>Last turn context</span><span style={{ color: 'var(--tx3)', fontSize: 12 }}>{Math.round(stats.lastContextTokens / 1000)}k tokens</span></div> : null}
+      <div className="lbl" style={{ margin: '6px 0 2px' }}>Connectors</div>
+      {conn?.installed.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>None yet. Add them in Plugins.</div>}
+      {conn?.installed.map((c) => (
+        <div key={c.name} className="it">
+          <I n="plug" s={13} style={{ color: 'var(--tx3)' }} />
+          <span style={{ flexGrow: 1 }}>{c.name}</span>
+          <span style={{ fontSize: 11, color: 'var(--tx3)' }}>{[c.inClaude && 'CC', c.inCodex && 'CX'].filter(Boolean).join(' · ')}</span>
+        </div>
+      ))}
+    </Sec>
+  )
+}
+
+function UsageSec({ session, tick }: { session: Session; tick: number }) {
+  const [stats, setStats] = useState<Awaited<ReturnType<typeof api.call<'sessionStats'>>> | null>(null)
+  const engines = useStore((s) => s.engines)
+  useEffect(() => {
+    void api.call('sessionStats', session.id).then(setStats)
+  }, [session.id, tick])
+  return (
+    <Sec title="Usage">
+      {(stats?.usage ?? []).length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Nothing used in this chat yet.</div>}
+      {stats?.usage.map((u) => (
+        <div key={u.engine} className="it" title={`${Math.round(u.tokens / 1000)}k tokens`}>
+          <span className="dot" style={{ background: engineColor(u.engine) }} />
+          <span style={{ flexGrow: 1 }}>This chat on {u.engine === 'claude' ? 'Claude' : 'Codex'}</span>
+          <span style={{ fontSize: 12, color: 'var(--tx2)' }}>≈{fmtPct(u.percent)}% of 5-hour</span>
+        </div>
+      ))}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+        {engines.filter((e) => e.signedIn).map((e) => {
+          const w = e.windows[0]
+          const left = w ? Math.max(0, 100 - w.usedPercent) : 100
+          return (
+            <div key={e.engine}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--tx3)' }}>
+                <span>{e.engine === 'claude' ? 'Claude' : 'Codex'} plan{w && !w.exact ? ' ≈' : ''}</span>
+                <span>{Math.round(left)}% left{w?.resetsAt ? ` · resets ${new Date(w.resetsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}</span>
+              </div>
+              <div className="bar"><i style={{ width: `${left}%`, background: engineColor(e.engine) }} /></div>
+            </div>
+          )
+        })}
+      </div>
+    </Sec>
+  )
+}
+
+function ProjectThreads({ session }: { session: Session }) {
+  const plans = useStore((s) => s.plans[session.id]) ?? []
+  const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id)
+  const needs = plans.filter((p) => p.status === 'draft' || (p.status === 'running' && approvals.some((a) => a.subtaskId && p.rows.some((r) => r.id === a.subtaskId)))).reverse()
+  const running = plans.filter((p) => p.status === 'running' && !needs.includes(p)).reverse()
+  const finished = plans.filter((p) => !['running', 'draft'].includes(p.status)).reverse()
+  if (!plans.length) return <div className="empty">Threads appear here when a task is planned. Switch the composer to Plan, or ask for work with connectors or several steps.</div>
+  return (
+    <div>
+      {needs.length > 0 && <Sec title="Needs you" count={needs.length}>{needs.map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
+      <Sec title="Background" count={running.length}>{running.length ? running.map((p) => <TaskRow key={p.id} p={p} />) : <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Nothing running.</div>}</Sec>
+      <Sec title="Finished" count={finished.length}>{finished.length ? finished.slice(0, 30).map((p) => <TaskRow key={p.id} p={p} />) : <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Nothing finished yet.</div>}</Sec>
+    </div>
+  )
+}
+
+function ThreadDetail({ session }: { session: Session }) {
+  const plans = useStore((s) => s.plans[session.id]) ?? []
+  const openPlanId = useStore((s) => s.openPlanId)
+  const open = plans.find((p) => p.id === openPlanId)
+  if (!open) return null
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <button type="button" className="ib" title="Back" aria-label="Back" onClick={() => set({ openPlanId: null })}><I n="back" s={16} /></button>
+        <span style={{ fontWeight: 600, flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{open.title}</span>
+        <span className="pill">v{open.version}</span>
+      </div>
+      <PlanCard plan={open} session={session} />
+    </div>
+  )
+}
+
+function Panel({ session }: { session: Session }) {
+  const plans = useStore((s) => s.plans[session.id]) ?? []
+  const msgCount = useStore((s) => (s.messages[session.id] ?? []).length)
+  const tick = msgCount + plans.filter((p) => p.status === 'done').length + (session.status === 'idle' ? 1 : 0)
+  const background = plans.filter((p) => p.status === 'running' || p.status === 'draft').reverse()
+  const finished = plans.filter((p) => !(p.status === 'running' || p.status === 'draft')).reverse()
+  return (
+    <div>
+      <Environment session={session} />
+      <ContextSec session={session} tick={tick} />
+      <Sec title="Background tasks" count={background.length}>
+        {background.length === 0 ? <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Plans you run appear here while they work.</div> : background.map((p) => <TaskRow key={p.id} p={p} />)}
+      </Sec>
+      <Sec title="Finished tasks" count={finished.length} defaultOpen={finished.length > 0}>
+        {finished.length === 0 ? <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Nothing finished yet.</div> : finished.slice(0, 20).map((p) => <TaskRow key={p.id} p={p} />)}
+      </Sec>
+      <UsageSec session={session} tick={tick} />
     </div>
   )
 }
 
 export function Pane({ session }: { session: Session }) {
   const pane = useStore((s) => s.pane)
-  const pendingSteps = useStore((s) => s.approvals.filter((a) => a.sessionId === session.id && a.subtaskId).length)
+  const sideId = useStore((s) => s.sideChat[session.id] ?? null)
+  const side = useStore((s) => s.sessions.find((x) => x.id === sideId))
+  const openPlanId = useStore((s) => s.openPlanId)
+  const plans = useStore((s) => s.plans[session.id]) ?? []
+  const needCount = useStore((s) => s.approvals.filter((a) => a.sessionId === session.id && a.subtaskId).length) + plans.filter((p) => p.status === 'draft').length
+  const isProject = !!session.projectId
+  const [tab, setTab] = useState<'threads' | 'context' | 'overview' | 'side'>(isProject ? 'threads' : 'overview')
+  useEffect(() => {
+    if (sideId) setTab('side')
+  }, [sideId])
+  useEffect(() => {
+    if (openPlanId && tab === 'side') setTab(isProject ? 'threads' : 'overview')
+  }, [openPlanId])
+  useEffect(() => {
+    setTab(isProject ? 'threads' : 'overview')
+  }, [session.id])
   if (!pane) return null
+  const cur = tab === 'side' && !side ? (isProject ? 'threads' : 'overview') : tab
+  const showDetail = !!openPlanId && plans.some((p) => p.id === openPlanId) && cur !== 'side'
+  const tabs: { id: typeof tab; label: string; icon: string; badge?: number }[] = isProject
+    ? [{ id: 'threads', label: 'Threads', icon: 'threads', badge: needCount }, { id: 'context', label: 'Context', icon: 'ctx' }]
+    : [{ id: 'overview', label: 'Overview', icon: 'ctx', badge: needCount }]
   return (
-    <aside className="rise" style={{ width: 440, flexShrink: 0, borderLeft: '1px solid var(--ln)', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
-      <div className="drag" style={{ height: 48, display: 'flex', alignItems: 'center', gap: 4, padding: '0 10px', flexShrink: 0 }} role="tablist" aria-label="Pane">
-        <button type="button" role="tab" aria-selected={pane === 'threads'} className={`tabi nodrag ${pane === 'threads' ? 'on' : ''}`} onClick={() => set({ pane: 'threads' })}>
-          <I n="threads" s={13} />Threads{pendingSteps ? <span className="dot" style={{ background: 'var(--wn)' }} /> : null}
-        </button>
-        <button type="button" role="tab" aria-selected={pane === 'context'} className={`tabi nodrag ${pane === 'context' ? 'on' : ''}`} onClick={() => set({ pane: 'context' })}><I n="ctx" s={13} />Context</button>
+    <aside className="rise" style={{ width: 380, flexShrink: 0, borderLeft: '1px solid var(--ln)', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
+      <div className="drag" style={{ height: 48, display: 'flex', alignItems: 'center', gap: 2, padding: '0 8px', flexShrink: 0 }} role="tablist" aria-label="Pane">
+        {tabs.map((t) => (
+          <button key={t.id} type="button" role="tab" aria-selected={cur === t.id} className={`tabi nodrag ${cur === t.id ? 'on' : ''}`} onClick={() => { setTab(t.id); set({ openPlanId: null }) }}>
+            <I n={t.icon} s={16} />{t.label}{t.badge ? <span className="dot" style={{ background: 'var(--wn)' }} /> : null}
+          </button>
+        ))}
+        {side && (
+          <span style={{ display: 'inline-flex', alignItems: 'center' }} className="nodrag">
+            <button type="button" role="tab" aria-selected={cur === 'side'} className={`tabi ${cur === 'side' ? 'on' : ''}`} onClick={() => setTab('side')}><I n="quote" s={16} />Side chat{side.status !== 'idle' && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}</button>
+            <button type="button" className="ib" style={{ minWidth: 28, height: 28 }} title="Close side chat" aria-label="Close side chat" onClick={() => { set((s) => ({ sideChat: { ...s.sideChat, [session.id]: null } })); setTab(isProject ? 'threads' : 'overview') }}><I n="x" s={14} /></button>
+          </span>
+        )}
         <div style={{ flexGrow: 1 }} />
-        <button type="button" className="ib nodrag" title="Close pane" aria-label="Close pane" onClick={() => set({ pane: null })}><I n="close" s={14} /></button>
+        <button type="button" className="ib nodrag" style={{ minWidth: 28, height: 28 }} title="Close pane" aria-label="Close pane" onClick={() => set({ pane: null })}><I n="close" s={16} /></button>
       </div>
-      <div className="scroll" style={{ flexGrow: 1, minHeight: 0, padding: '4px 14px 16px' }}>
-        {pane === 'threads' ? <Threads session={session} /> : <Context session={session} />}
-      </div>
+      {cur === 'side' && side ? (
+        <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+          <ChatView session={side} compact />
+        </div>
+      ) : (
+        <div className="scroll" style={{ flexGrow: 1, minHeight: 0, padding: '0 12px 16px' }}>
+          {showDetail ? <ThreadDetail session={session} /> : cur === 'threads' ? <ProjectThreads session={session} /> : cur === 'context' ? <><Environment session={session} /><ContextSec session={session} tick={0} /></> : <Panel session={session} />}
+        </div>
+      )}
     </aside>
   )
 }

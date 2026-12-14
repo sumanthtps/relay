@@ -2,39 +2,83 @@ import { useEffect, useState } from 'react'
 import { Sidebar } from './Sidebar'
 import { ChatView, Home } from './Chat'
 import { Pane } from './Pane'
-import { ExtensionsPage, Onboarding, Palette, ProjectsPage, SettingsPage, UsagePage } from './Pages'
-import { api, getState, handleEvent, loadState, useStore } from './store'
+import { ArtifactsPage, ExtensionsPage, Onboarding, Palette, ProjectsPage, ScheduledPage, UsagePage } from './Pages'
+import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
+import { I } from './icons'
+import { api, getState, handleEvent, loadState, set, useStore } from './store'
+import type { Settings } from '../../shared/types'
 
-function useTheme(theme: string | undefined): string {
-  const [sys, setSys] = useState(window.matchMedia('(prefers-color-scheme: dark)').matches)
+function useSystem(query: string): boolean {
+  const [v, setV] = useState(window.matchMedia(query).matches)
   useEffect(() => {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const fn = () => setSys(mq.matches)
+    const mq = window.matchMedia(query)
+    const fn = () => setV(mq.matches)
     mq.addEventListener('change', fn)
     return () => mq.removeEventListener('change', fn)
-  }, [])
-  if (theme === 'light') return 'lt'
-  if (theme === 'system') return sys ? 'dk' : 'lt'
-  return 'dk'
+  }, [query])
+  return v
+}
+
+function appearance(s: Settings | null, sysDark: boolean, sysReduce: boolean, sysContrast: boolean): { cls: string; style: React.CSSProperties } {
+  const dark = !s || s.theme === 'dark' || (s.theme === 'system' && sysDark)
+  const cls = [dark ? 'dk' : 'lt']
+  if (s?.motion === 'reduce' || (s?.motion !== 'full' && sysReduce)) cls.push('reduce-motion')
+  if (s?.contrast === 'more' || (s?.contrast !== 'normal' && sysContrast)) cls.push('hc')
+  const code = CODE_THEMES[dark ? (s?.codeThemeDark ?? 'relay-night') : (s?.codeThemeLight ?? 'relay-paper')] ?? CODE_THEMES['relay-night']
+  const vars: Record<string, string> = {
+    '--font': FONTS[s?.interfaceFont ?? 'system'],
+    '--rfont': s && s.responseFont !== 'match' ? FONTS[s.responseFont] : FONTS[s?.interfaceFont ?? 'system'],
+    '--tw': s?.transcriptWidth === 'narrow' ? '640px' : s?.transcriptWidth === 'wide' ? '980px' : '780px',
+    '--cfont': s?.codeFont ? `"${s.codeFont}", ui-monospace, Menlo, monospace` : 'ui-monospace, "JetBrains Mono", SFMono-Regular, Menlo, monospace',
+    '--cfs': `${s?.codeFontSize ?? 13}px`
+  }
+  for (const [k, v] of Object.entries(code.vars)) vars[`--h${k}`] = v
+  return { cls: cls.join(' '), style: vars as React.CSSProperties }
 }
 
 export function App() {
   const ready = useStore((s) => s.ready)
   const settings = useStore((s) => s.settings)
   const page = useStore((s) => s.page)
-  const toast = useStore((s) => s.toast)
+  const toastMsg = useStore((s) => s.toast)
   const sessionId = useStore((s) => s.currentSessionId)
   const session = useStore((s) => s.sessions.find((x) => x.id === s.currentSessionId))
-  const theme = useTheme(settings?.theme)
+  const sysDark = useSystem('(prefers-color-scheme: dark)')
+  const sysReduce = useSystem('(prefers-reduced-motion: reduce)')
+  const sysContrast = useSystem('(prefers-contrast: more)')
+  const { cls, style } = appearance(settings, sysDark, sysReduce, sysContrast)
 
   useEffect(() => {
     const off = window.relay.on(handleEvent)
     void loadState()
     const onKey = (e: KeyboardEvent) => {
+      const st = getState()
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-        const st = getState()
         const plan = st.currentSessionId ? (st.plans[st.currentSessionId] ?? []).find((p) => p.status === 'draft') : null
         if (plan) void api.call('approvePlan', plan.id)
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault()
+        set({ settingsOpen: true })
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        set({ palette: true })
+        return
+      }
+      if (!st.settings?.singleKey || e.metaKey || e.ctrlKey || e.altKey || st.palette || st.settingsOpen) return
+      const t = e.target as HTMLElement
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable || t.tagName === 'SELECT')) return
+      if (e.key === '/') {
+        e.preventDefault()
+        set({ palette: true })
+        return
+      }
+      if (e.key.length === 1 && /\S/.test(e.key)) {
+        const box = document.getElementById('composer') as HTMLTextAreaElement | null
+        if (box) box.focus()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -45,34 +89,44 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    document.documentElement.style.colorScheme = theme === 'lt' ? 'light' : 'dark'
-  }, [theme])
+    document.documentElement.style.colorScheme = cls.startsWith('lt') ? 'light' : 'dark'
+    ;(document.body.style as any).zoom = settings ? String(settings.zoom / 100) : '1'
+  }, [cls, settings?.zoom])
 
-  if (!ready || !settings) return <div className={`app ${theme}`} style={{ alignItems: 'center', justifyContent: 'center', color: 'var(--tx3)' }}>Starting Relay…</div>
+  const toast = toastMsg && (
+    <div className="toast rise" role="status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+      <span style={{ flexGrow: 1 }}>{toastMsg}</span>
+      {settings?.popups === 'keep' && <button type="button" className="ib" style={{ minWidth: 24, height: 24 }} aria-label="Dismiss" onClick={() => set({ toast: null })}><I n="x" s={14} /></button>}
+    </div>
+  )
+
+  if (!ready || !settings) return <div className={`app ${cls}`} style={{ ...style, alignItems: 'center', justifyContent: 'center', color: 'var(--tx3)' }}>Starting Relay…</div>
 
   if (!settings.onboarded)
     return (
-      <div className={`app ${theme}`}>
+      <div className={`app ${cls}`} style={style}>
         <Onboarding />
-        {toast && <div className="toast rise">{toast}</div>}
+        {toast}
       </div>
     )
 
   return (
-    <div className={`app ${theme}`}>
+    <div className={`app ${cls}`} style={style}>
       <Sidebar />
       <main style={{ flexGrow: 1, minWidth: 0, display: 'flex', borderLeft: '1px solid var(--ln)' }}>
         <div style={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          {page === 'settings' && <SettingsPage />}
           {page === 'extensions' && <ExtensionsPage />}
           {page === 'usage' && <UsagePage />}
           {page === 'projects' && <ProjectsPage />}
+          {page === 'artifacts' && <ArtifactsPage />}
+          {page === 'scheduled' && <ScheduledPage />}
           {page === 'chat' && (session ? <ChatView key={session.id} session={session} /> : sessionId ? null : <Home />)}
         </div>
         {page === 'chat' && session && <Pane session={session} />}
       </main>
       <Palette />
-      {toast && <div className="toast rise" role="status">{toast}</div>}
+      <SettingsModal />
+      {toast}
     </div>
   )
 }

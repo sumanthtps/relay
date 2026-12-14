@@ -1,7 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { I } from './icons'
+import { I, ConnectorIcon } from './icons'
 import { ProviderCard } from './Providers'
-import { api, newChat, openProject, openSession, safe, set, toast, useStore } from './store'
+import { Dropdown } from './Dropdown'
+import { modelOptions, EFFORT_OPTIONS } from './Settings'
+import { Markdown } from './md'
+import { api, getState, newChat, openProject, openSession, safe, set, toast, useStore } from './store'
 import type { Effort, EngineId, OrchestratorMode, Settings, SubtaskKind } from '../../shared/types'
 import type { RoutingRule } from '../../core/router'
 
@@ -46,141 +49,15 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 const KINDS: SubtaskKind[] = ['connector_read', 'connector_write', 'search_code', 'summarize', 'extract', 'edit_small', 'edit_multi', 'refactor', 'debug_hard', 'test_write', 'docs', 'review', 'answer']
 const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
-export function SettingsPage() {
-  const s = useStore((st) => st.settings)
-  const engines = useStore((st) => st.engines)
-  const catalog = useStore((st) => st.catalog)
-  const [rules, setRules] = useState<RoutingRule[]>([])
-  const [allow, setAllow] = useState<string[]>([])
-  const [draft, setDraft] = useState<{ kind: SubtaskKind | ''; connector: string; model: string }>({ kind: '', connector: '', model: '' })
-  const load = () => {
-    void api.call('rules').then(setRules)
-    void api.call('allowRules').then(setAllow)
-  }
-  useEffect(load, [])
-  if (!s) return null
-  const save = (patch: Partial<Settings>) => void safe(api.call('saveSettings', patch))
+export function ExtensionsPage() {
   return (
-    <Page title="Settings" action={<button type="button" className="btn gh" onClick={() => void safe(api.call('refreshEngines'))}><I n="refresh" />Recheck tools</button>}>
-      <Section title="Providers" hint="Relay drives the official Claude Code and Codex programs on this Mac. Each signs in on its maker's page and keeps its own tokens; Relay never sees them.">
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-          <ProviderCard e={engines.find((e) => e.engine === 'claude')} />
-          <ProviderCard e={engines.find((e) => e.engine === 'codex')} />
-        </div>
-      </Section>
-
-      <Section title="Defaults for new chats">
-        <div>
-          <Field label="Orchestrator" hint="Auto plans only when a plan is likely to save usage">
-            <div className="seg">
-              {(['off', 'auto', 'on'] as OrchestratorMode[]).map((m) => (
-                <button key={m} type="button" className={s.defaultMode === m ? 'on' : ''} onClick={() => save({ defaultMode: m })}>{m === 'off' ? 'Off' : m === 'auto' ? 'Auto' : 'Plan'}</button>
-              ))}
-            </div>
-          </Field>
-          <Field label="Model" hint="Chat model, and the planner when a plan is made">
-            <select className="ms" value={s.defaultModel} onChange={(e) => { const m = catalog.find((x) => x.id === e.target.value); save({ defaultModel: e.target.value, defaultEngine: (m?.engine ?? s.defaultEngine) as EngineId }) }}>
-              {catalog.map((m) => <option key={m.id} value={m.id}>{m.label} · {m.engine === 'claude' ? 'Claude Code' : 'Codex'}</option>)}
-            </select>
-          </Field>
-          <Field label="Effort">
-            <select className="ms" value={s.defaultEffort} onChange={(e) => save({ defaultEffort: e.target.value as Effort })}>
-              {EFFORTS.map((e) => <option key={e} value={e}>{e}</option>)}
-            </select>
-          </Field>
-        </div>
-      </Section>
-
-      <Section title="Approvals and budgets" hint="Plans within budget can start on their own. Writes to outside systems, destructive commands and files outside the project always ask.">
-        <div>
-          <Field label="Auto-approve plans within budget">
-            <label className="sw"><input type="checkbox" checked={s.autoApprove} onChange={(e) => save({ autoApprove: e.target.checked })} /><span className="tr"><span className="kn" /></span></label>
-          </Field>
-          <Field label="Countdown before an auto-approved plan starts" hint="Seconds">
-            <input className="inp" style={{ width: 80 }} type="number" min={0} max={30} value={s.autoApproveDelaySec} onChange={(e) => save({ autoApproveDelaySec: Number(e.target.value) })} />
-          </Field>
-          <Field label="Budget per plan" hint="Highest share of a 5-hour window one plan may use before it asks">
-            <input className="inp" style={{ width: 80 }} type="number" min={1} max={100} value={s.budgetPercentPerPlan} onChange={(e) => save({ budgetPercentPerPlan: Number(e.target.value) })} />
-          </Field>
-          <Field label="Near-limit threshold" hint="Above this, routing moves work to the other plan">
-            <input className="inp" style={{ width: 80 }} type="number" min={10} max={99} value={s.nearLimitPercent} onChange={(e) => save({ nearLimitPercent: Number(e.target.value) })} />
-          </Field>
-          <Field label="Workers per tool" hint="Parallel steps on one plan. Keep it low to stay human-paced.">
-            <input className="inp" style={{ width: 80 }} type="number" min={1} max={4} value={s.maxWorkersPerEngine} onChange={(e) => save({ maxWorkersPerEngine: Math.max(1, Math.min(4, Number(e.target.value))) })} />
-          </Field>
-        </div>
-        {allow.length > 0 && (
-          <div>
-            <div className="lbl" style={{ margin: '6px 0' }}>Always allowed</div>
-            {allow.map((k) => (
-              <div key={k} className="row" style={{ padding: '6px 2px' }}>
-                <span className="mono" style={{ flexGrow: 1 }}>{k}</span>
-                <button type="button" className="ib" aria-label={`Remove ${k}`} onClick={() => void safe(api.call('removeAllowRule', k)).then(load)}><I n="trash" s={13} /></button>
-              </div>
-            ))}
-          </div>
-        )}
-      </Section>
-
-      <Section title="Routing rules" hint="Your rules come first, then the defaults by kind of step: connector reads and summaries on a light model, routine edits on mid, hard work on heavy.">
-        {rules.map((r) => (
-          <div key={r.id} className="row" style={{ padding: '6px 2px' }}>
-            <span style={{ flexGrow: 1, fontSize: 13 }}>
-              {r.match.kind ? `Kind ${r.match.kind}` : ''}{r.match.connector ? `Connector ${r.match.connector}` : ''}{r.match.keyword ? `Words “${r.match.keyword}”` : ''} → {catalog.find((m) => m.id === r.modelId)?.label ?? r.tier ?? r.engine}
-            </span>
-            <button type="button" className="ib" aria-label="Delete rule" onClick={() => void safe(api.call('deleteRule', r.id)).then(load)}><I n="trash" s={13} /></button>
-          </div>
-        ))}
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <select className="ms" style={{ maxWidth: 200 }} value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as SubtaskKind })} aria-label="Step kind">
-            <option value="">Any kind</option>
-            {KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
-          </select>
-          <input className="inp" style={{ width: 160 }} placeholder="Connector, e.g. linear" value={draft.connector} onChange={(e) => setDraft({ ...draft, connector: e.target.value })} />
-          <select className="ms" style={{ maxWidth: 200 }} value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} aria-label="Model">
-            <option value="">Pick a model</option>
-            {catalog.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
-          </select>
-          <button
-            type="button"
-            className="btn"
-            disabled={!draft.model || (!draft.kind && !draft.connector)}
-            onClick={() => {
-              const m = catalog.find((x) => x.id === draft.model)!
-              void safe(api.call('saveRule', { id: crypto.randomUUID(), match: { kind: draft.kind || undefined, connector: draft.connector || undefined }, engine: m.engine, modelId: m.id, tier: m.tier, priority: 20 })).then(() => {
-                setDraft({ kind: '', connector: '', model: '' })
-                load()
-              })
-            }}
-          >
-            Add rule
-          </button>
-        </div>
-      </Section>
-
-      <Section title="Advanced">
-        <div>
-          <Field label="claude program" hint="Leave empty to find it on your PATH or in the Claude app">
-            <input className="inp" style={{ width: 320 }} placeholder={engines.find((e) => e.engine === 'claude')?.cliPath ?? 'claude'} defaultValue={s.claudePathOverride ?? ''} onBlur={(e) => save({ claudePathOverride: e.target.value.trim() || null })} />
-          </Field>
-          <Field label="codex program">
-            <input className="inp" style={{ width: 320 }} placeholder={engines.find((e) => e.engine === 'codex')?.cliPath ?? 'codex'} defaultValue={s.codexPathOverride ?? ''} onBlur={(e) => save({ codexPathOverride: e.target.value.trim() || null })} />
-          </Field>
-          <Field label="Theme">
-            <div className="seg">
-              {(['dark', 'light', 'system'] as const).map((t) => <button key={t} type="button" className={s.theme === t ? 'on' : ''} onClick={() => save({ theme: t })}>{t}</button>)}
-            </div>
-          </Field>
-          <Field label="Show onboarding again">
-            <button type="button" className="btn gh" onClick={() => save({ onboarded: false })}>Open</button>
-          </Field>
-        </div>
-      </Section>
+    <Page title="Plugins and connectors">
+      <ExtensionsBody />
     </Page>
   )
 }
 
-export function ExtensionsPage() {
+export function ExtensionsBody() {
   const projectId = useStore((s) => s.currentProjectId)
   const engines = useStore((s) => s.engines)
   const [data, setData] = useState<Awaited<ReturnType<typeof api.call<'connectors'>>> | null>(null)
@@ -198,12 +75,12 @@ export function ExtensionsPage() {
     load()
   }
   return (
-    <Page title="Plugins and connectors" action={<button type="button" className="btn gh" onClick={load}><I n="refresh" />Reload</button>}>
+    <>
       <Section title="Active" hint="MCP servers configured in Claude Code (CC) and Codex (CX). Relay reads and writes the tools' own config, so you set each up once.">
         {data?.installed.length === 0 && <div style={{ fontSize: 13, color: 'var(--tx3)' }}>No connectors yet.</div>}
         {data?.installed.map((c) => (
           <div key={c.name} className="row">
-            <span className="bi" style={{ background: 'var(--hv2)' }}>{c.name.slice(0, 2).toUpperCase()}</span>
+            <ConnectorIcon name={c.name} />
             <div style={{ flexGrow: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13.5 }}>{c.name}</div>
               <div className="mono" style={{ color: 'var(--tx3)', fontSize: 11.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.transport} · {c.target}</div>
@@ -222,7 +99,7 @@ export function ExtensionsPage() {
           .filter((c) => !installedNames.has(c.id))
           .map((c) => (
             <div key={c.id} className="row">
-              <span className="bi" style={{ background: 'var(--hv2)' }}>{c.label.slice(0, 2).toUpperCase()}</span>
+              <ConnectorIcon name={c.id} />
               <div style={{ flexGrow: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 13.5 }}>{c.label} <span style={{ color: 'var(--tx3)', fontSize: 12 }}>· {c.tier} tier</span></div>
                 <div style={{ color: c.needsSetup ? 'var(--wn)' : 'var(--tx3)', fontSize: 12 }}>{c.needsSetup ?? (c.url ?? c.command?.join(' '))}</div>
@@ -239,7 +116,7 @@ export function ExtensionsPage() {
       <Section title="Skills, commands and hooks" hint="Both tools load their own skills, slash commands, hooks and subagents when Relay starts them. Manage them in each tool for now.">
         <div style={{ fontSize: 12.5, color: 'var(--tx3)' }}>A combined list with Copy to Claude Code and Copy to Codex is planned for the next phase.</div>
       </Section>
-    </Page>
+    </>
   )
 }
 
@@ -338,9 +215,13 @@ export function Onboarding() {
 
 export function Palette() {
   const open = useStore((s) => s.palette)
-  const sessions = useStore((s) => s.sessions)
+  const sessions = useStore((s) => s.sessions).filter((x) => !x.parentId)
   const projects = useStore((s) => s.projects)
+  const currentId = useStore((s) => s.currentSessionId)
+  const msgs = useStore((s) => (s.currentSessionId ? s.messages[s.currentSessionId] : null)) ?? []
   const [q, setQ] = useState('')
+  const outline = /^(outline|conversation outline)/i.test(q.trim()) && !!currentId
+  const userMsgs = msgs.filter((m) => m.role === 'user')
   const [hits, setHits] = useState(sessions)
   useEffect(() => {
     if (!open) return
@@ -348,6 +229,7 @@ export function Palette() {
       setHits(sessions.slice(0, 20))
       return
     }
+    if (/^outline/i.test(q.trim())) return
     const t = setTimeout(() => void api.call('sessions', { search: q }).then((r) => setHits(r.slice(0, 30))), 120)
     return () => clearTimeout(t)
   }, [q, open, sessions])
@@ -365,15 +247,93 @@ export function Palette() {
           <span className="kbd">esc</span>
         </div>
         <div className="scroll" style={{ padding: 6 }}>
-          {hits.map((s) => (
+          {!q && currentId && <button type="button" className="si" onClick={() => setQ('outline')}><I n="threads" /><span className="tx">Conversation outline</span></button>}
+          {outline && userMsgs.map((m) => (
+            <button key={m.id} type="button" className="si" onClick={() => { set({ settings: { ...getState().settings!, virtualization: false } }); close(); setTimeout(() => document.getElementById(`msg-${m.id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 80) }}>
+              <I n="chevr" /><span className="tx">{m.content.slice(0, 90)}</span><span style={{ color: 'var(--tx3)', fontSize: 12 }}>{new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+            </button>
+          ))}
+          {!outline && hits.map((s) => (
             <button key={s.id} type="button" className="si" onClick={() => { void openSession(s.id); close() }}>
               <span className="tx">{s.title}</span>
               <span style={{ color: 'var(--tx3)', fontSize: 12 }}>{projects.find((p) => p.id === s.projectId)?.name ?? ''}</span>
             </button>
           ))}
-          {hits.length === 0 && <div className="empty">Nothing found</div>}
+          {!outline && hits.length === 0 && <div className="empty">Nothing found</div>}
         </div>
       </div>
     </div>
+  )
+}
+
+export function ArtifactsPage() {
+  const [items, setItems] = useState<Awaited<ReturnType<typeof api.call<'artifacts'>>>>([])
+  const [open, setOpen] = useState<string | null>(null)
+  useEffect(() => void api.call('artifacts').then(setItems), [])
+  const home = (p: string) => p.replace(/^\/Users\/[^/]+/, '~')
+  return (
+    <Page title="Artifacts">
+      <div style={{ fontSize: 12.5, color: 'var(--tx3)' }}>Files that Claude Code and Codex created or changed in your chats.</div>
+      {items.length === 0 && <div className="empty">Nothing yet. Files written or edited in chats show up here.</div>}
+      <div>
+        {items.map((a) => (
+          <div key={a.id}>
+            <div className="row" style={{ cursor: 'pointer' }} role="button" tabIndex={0} onClick={() => setOpen(open === a.id ? null : a.id)}>
+              <I n={a.kind === 'diff' ? 'edit' : 'file'} s={16} style={{ color: 'var(--tx3)' }} />
+              <div style={{ flexGrow: 1, minWidth: 0 }}>
+                <div className="mono" style={{ fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{home(a.path)}</div>
+                <div style={{ fontSize: 12, color: 'var(--tx3)' }}>{a.sessionTitle} · {new Date(a.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div>
+              </div>
+              <button type="button" className="ib" title="Show in Finder" aria-label="Show in Finder" onClick={(e) => { e.stopPropagation(); void api.call('reveal', a.path) }}><I n="folder" s={16} /></button>
+              <button type="button" className="ib" title="Open chat" aria-label="Open chat" onClick={(e) => { e.stopPropagation(); void openSession(a.sessionId) }}><I n="chevr" s={16} /></button>
+            </div>
+            {open === a.id && a.diff && <div style={{ padding: '6px 0 10px' }}><Markdown text={'```diff\n' + a.diff.slice(0, 20000) + '\n```'} /></div>}
+          </div>
+        ))}
+      </div>
+    </Page>
+  )
+}
+
+export function ScheduledPage() {
+  const schedules = useStore((s) => s.schedules)
+  const projects = useStore((s) => s.projects)
+  const catalog = useStore((s) => s.catalog)
+  const blank = { title: '', prompt: '', projectId: null as string | null, model: catalog.find((m) => m.tier === 'light')?.id ?? 'haiku', effort: 'low' as Effort, every: 'daily' as const, time: '09:00', mode: 'auto' as OrchestratorMode }
+  const [draft, setDraft] = useState<typeof blank | null>(null)
+  return (
+    <Page title="Scheduled" action={<button type="button" className="btn" onClick={() => setDraft(blank)}><I n="plus" />New task</button>}>
+      <div style={{ fontSize: 12.5, color: 'var(--tx3)' }}>Recurring tasks run while Relay is open, on the model you pick. Light models keep them cheap on your limits.</div>
+      {draft && (
+        <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <input className="inp" placeholder="Name, e.g. Daily Slack digest" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+          <textarea className="inp" style={{ height: 80, padding: 8 }} placeholder="What should run, e.g. Summarise unread messages in #eng-updates" value={draft.prompt} onChange={(e) => setDraft({ ...draft, prompt: e.target.value })} />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <Dropdown label="How often" value={draft.every} onChange={(every) => setDraft({ ...draft, every: every as any })} options={[{ value: 'hourly', label: 'Every hour' }, { value: 'daily', label: 'Every day' }, { value: 'weekdays', label: 'Weekdays' }]} />
+            <input className="inp" style={{ width: 100 }} type="time" value={draft.time} onChange={(e) => setDraft({ ...draft, time: e.target.value })} aria-label="Time" />
+            <Dropdown label="Project" value={draft.projectId ?? ''} onChange={(v) => setDraft({ ...draft, projectId: v || null })} options={[{ value: '', label: 'No project' }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} />
+            <Dropdown label="Model" value={draft.model} onChange={(model) => setDraft({ ...draft, model })} options={modelOptions(catalog)} />
+            <Dropdown label="Effort" value={draft.effort} onChange={(effort) => setDraft({ ...draft, effort })} options={EFFORT_OPTIONS} />
+            <div style={{ flexGrow: 1 }} />
+            <button type="button" className="btn gh" onClick={() => setDraft(null)}>Cancel</button>
+            <button type="button" className="btn pr" disabled={!draft.prompt.trim()} onClick={() => void safe(api.call('saveSchedule', { ...draft, title: draft.title || undefined })).then(() => setDraft(null))}>Save</button>
+          </div>
+        </div>
+      )}
+      {schedules.length === 0 && !draft && <div className="empty">No scheduled tasks yet.</div>}
+      {schedules.map((t) => (
+        <div key={t.id} className="row">
+          <I n="scheduled" s={18} style={{ color: t.enabled ? 'var(--ac)' : 'var(--tx3)' }} />
+          <div style={{ flexGrow: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 13.5 }}>{t.title}</div>
+            <div style={{ fontSize: 12, color: 'var(--tx3)' }}>{t.every === 'hourly' ? `Hourly at :${t.time.split(':')[1]}` : `${t.every === 'weekdays' ? 'Weekdays' : 'Daily'} at ${t.time}`} · {catalog.find((m) => m.id === t.model)?.label ?? t.model}{t.nextRun ? ` · next ${new Date(t.nextRun).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}{t.lastRun ? ` · last ${new Date(t.lastRun).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}</div>
+          </div>
+          <label className="sw" aria-label={`Enable ${t.title}`}><input type="checkbox" checked={t.enabled} onChange={(e) => void safe(api.call('saveSchedule', { ...t, enabled: e.target.checked }))} /><span className="tr"><span className="kn" /></span></label>
+          <button type="button" className="ib" title="Run now" aria-label="Run now" onClick={() => void safe(api.call('runSchedule', t.id))}><I n="play" s={16} /></button>
+          {t.sessionId && <button type="button" className="ib" title="Open chat" aria-label="Open chat" onClick={() => void openSession(t.sessionId)}><I n="chevr" s={16} /></button>}
+          <button type="button" className="ib" title="Delete" aria-label="Delete" onClick={() => { if (confirm(`Delete “${t.title}”?`)) void safe(api.call('deleteSchedule', t.id)) }}><I n="trash" s={16} /></button>
+        </div>
+      ))}
+    </Page>
   )
 }

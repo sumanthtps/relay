@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { I } from './icons'
 import { Markdown } from './md'
 import { Composer, engineColor } from './Composer'
-import { api, laneKey, modelInfo, newChat, openSession, safe, set, useStore } from './store'
+import { api, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, useStore } from './store'
 
 const modelLabel = (id: string) => modelInfo(id)?.label ?? id
 import type { ApprovalRequest, ChatMessage, Plan, RelayEvent, Session } from '../../shared/types'
@@ -93,10 +93,30 @@ function summarizeInput(input: unknown): string {
   }
 }
 
-function MsgActions({ text }: { text: string }) {
+export function quoteSelection(sessionId: string, fallback: string): string {
+  const sel = window.getSelection()?.toString().trim()
+  return (sel && fallback.includes(sel.slice(0, 40)) ? sel : fallback).slice(0, 2000)
+}
+
+export async function askInSideChat(session: Session, text: string): Promise<void> {
+  const st = getState()
+  let sideId = st.sideChat[session.id] ?? null
+  if (!sideId) {
+    const side = await safe(api.call('createSideChat', session.id))
+    if (!side) return
+    sideId = side.id
+    set((s) => ({ sessions: [...s.sessions.filter((x) => x.id !== side.id), side] }))
+  }
+  set((s) => ({ sideChat: { ...s.sideChat, [session.id]: sideId }, quote: { ...s.quote, [sideId!]: text }, pane: 'panel' }))
+}
+
+function MsgActions({ text, session }: { text: string; session: Session }) {
+  const sm = { width: 26, height: 26, minWidth: 26 }
   return (
     <div className="acts">
-      <button type="button" className="ib" style={{ width: 26, height: 26, minWidth: 26 }} title="Copy" aria-label="Copy" onClick={() => void navigator.clipboard.writeText(text)}><I n="copy" s={13} /></button>
+      <button type="button" className="ib" style={sm} title="Quote and ask here" aria-label="Quote and ask here" onClick={() => set((s) => ({ quote: { ...s.quote, [session.id]: quoteSelection(session.id, text) } }))}><I n="quote" s={13} /></button>
+      {!session.parentId && <button type="button" className="ib" style={sm} title="Ask in a side chat" aria-label="Ask in a side chat" onClick={() => void askInSideChat(session, quoteSelection(session.id, text))}><I n="threads" s={13} /></button>}
+      <button type="button" className="ib" style={sm} title="Copy" aria-label="Copy" onClick={() => void navigator.clipboard.writeText(text)}><I n="copy" s={13} /></button>
     </div>
   )
 }
@@ -115,7 +135,7 @@ function PlanDecision({ plan }: { plan: Plan }) {
   return (
     <div className="card rise" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px 10px 14px' }}>
       <span className="dot" style={{ background: plan.status === 'draft' ? 'var(--wn)' : plan.status === 'running' ? 'var(--ac)' : plan.status === 'done' ? 'var(--ok)' : 'var(--bd)' }} />
-      <button type="button" style={{ all: 'unset', cursor: 'pointer', flexGrow: 1, minWidth: 0 }} onClick={() => set({ openPlanId: plan.id, pane: 'threads' })}>
+      <button type="button" style={{ all: 'unset', cursor: 'pointer', flexGrow: 1, minWidth: 0 }} onClick={() => set({ openPlanId: plan.id, pane: 'panel' })}>
         <div style={{ fontWeight: 600, fontSize: 13.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           {plan.status === 'draft' ? `Run the plan for ${plan.title}?` : plan.title}
         </div>
@@ -130,12 +150,71 @@ function PlanDecision({ plan }: { plan: Plan }) {
           {counting ? (
             <button type="button" className="btn gh" onClick={() => void safe(api.call('cancelAutoApprove', plan.id))}>Cancel</button>
           ) : (
-            <button type="button" className="btn gh" onClick={() => set({ openPlanId: plan.id, pane: 'threads' })}>Review</button>
+            <button type="button" className="btn gh" onClick={() => set({ openPlanId: plan.id, pane: 'panel' })}>Review</button>
           )}
           <button type="button" className="btn pr" onClick={() => void safe(api.call('approvePlan', plan.id))}>Run</button>
         </>
       )}
       {plan.status !== 'draft' && <I n="chevr" s={14} style={{ color: 'var(--tx3)' }} />}
+    </div>
+  )
+}
+
+function ReviewCard({ m, session }: { m: ChatMessage; session: Session }) {
+  const meta = (m.meta ?? {}) as Record<string, any>
+  const findings: any[] = meta.findings ?? []
+  const [sel, setSel] = useState<number[]>(() => findings.map((_, i) => i))
+  const [posting, setPosting] = useState(false)
+  useEffect(() => setSel(findings.map((_, i) => i)), [findings.length])
+  const sev: Record<string, string> = { high: 'var(--bd)', medium: 'var(--wn)', low: 'var(--tx3)' }
+  const stageText: Record<string, string> = { fetching: 'Reading the pull request', first: 'First pass on a light model', verify: `Verifying on ${meta.verifyModel ?? 'a heavy model'}` }
+  return (
+    <div className="card rise" style={{ overflow: 'hidden' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderBottom: '1px solid var(--ln)' }}>
+        <I n="pr" s={18} style={{ color: 'var(--ac)' }} />
+        <div style={{ flexGrow: 1, minWidth: 0 }}>
+          <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta.info?.title ?? 'Pull request review'}</div>
+          <a href={meta.pr} className="mono" style={{ fontSize: 11.5, color: 'var(--tx3)' }} onClick={(e) => { e.preventDefault(); void api.call('openExternal', meta.pr) }}>{String(meta.pr).replace('https://github.com/', '')}</a>
+          {meta.info && <span style={{ fontSize: 11.5, color: 'var(--tx3)' }}> · {meta.info.author} · +{meta.info.additions} −{meta.info.deletions} in {meta.info.changedFiles} files</span>}
+        </div>
+      </div>
+      {meta.stage !== 'done' && meta.stage !== 'error' && (
+        <div style={{ padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 8, color: 'var(--tx2)', fontSize: 13 }}><span className="dot pulse" style={{ background: 'var(--ac)' }} />{stageText[meta.stage] ?? 'Working'}…</div>
+      )}
+      {meta.stage === 'error' && <div style={{ padding: '12px 14px', color: 'var(--bd)', fontSize: 13 }}>{meta.error}</div>}
+      {meta.stage === 'done' && (
+        <div style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <Markdown text={meta.summary || ''} />
+          {meta.truncated && <div style={{ fontSize: 12, color: 'var(--wn)' }}>The diff was large, so part of it was left out of the review.</div>}
+          {findings.length === 0 && <div style={{ color: 'var(--ok)', fontSize: 13 }}>No problems found.</div>}
+          {findings.map((f, i) => (
+            <label key={i} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 0', borderTop: '1px solid var(--ln)', cursor: meta.posted ? 'default' : 'pointer' }}>
+              {!meta.posted && <input type="checkbox" checked={sel.includes(i)} onChange={(e) => setSel(e.target.checked ? [...sel, i] : sel.filter((x) => x !== i))} style={{ marginTop: 4 }} aria-label={`Include ${f.title}`} />}
+              <div style={{ flexGrow: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: sev[f.severity] }}>{f.severity}</span>
+                  <span style={{ fontWeight: 600, fontSize: 13.5 }}>{f.title}</span>
+                  <span className="mono" style={{ fontSize: 11.5, color: 'var(--tx3)' }}>{f.file}{f.line ? `:${f.line}` : ''}</span>
+                </div>
+                <div style={{ fontSize: 13, color: 'var(--tx2)', marginTop: 2 }}><Markdown text={f.detail + (f.suggestion ? `\n\n**Suggestion:** ${f.suggestion}` : '')} /></div>
+              </div>
+            </label>
+          ))}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, borderTop: '1px solid var(--ln)', paddingTop: 10 }}>
+            <span style={{ fontSize: 12, color: 'var(--tx3)', flexGrow: 1 }}>{meta.firstModel} first pass · verified by {meta.verifyModel}</span>
+            {meta.posted ? (
+              <button type="button" className="btn gh" onClick={() => void api.call('openExternal', meta.posted)}><I n="link" s={14} />Posted {meta.postedCount} comment{meta.postedCount === 1 ? '' : 's'}</button>
+            ) : (
+              <button type="button" className="btn pr" disabled={posting} onClick={async () => {
+                if (!confirm(`Post a review with ${sel.length} finding${sel.length === 1 ? '' : 's'} to ${String(meta.pr).replace('https://github.com/', '')}? It is posted as you and others on the PR will see it.`)) return
+                setPosting(true)
+                await safe(api.call('postReview', session.id, m.id, sel))
+                setPosting(false)
+              }}>{posting ? 'Posting…' : `Post to GitHub${findings.length ? ` (${sel.length})` : ''}`}</button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -146,7 +225,8 @@ function MessageView({ m, session, plans }: { m: ChatMessage; session: Session; 
   const lane = useStore((s) => s.lanes[laneKey(session.id, isFinal ? '__final__' : null)])
   if (m.role === 'user')
     return (
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+      <div className="msg" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
+        {(m.meta as any)?.quote && <div style={{ fontSize: 12, color: 'var(--tx3)', borderLeft: '2px solid var(--ln2)', paddingLeft: 8, maxWidth: '80%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{String((m.meta as any).quote)}</div>}
         <div style={{ background: 'var(--rs)', borderRadius: 16, padding: '9px 14px', maxWidth: '80%', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.content}</div>
       </div>
     )
@@ -157,6 +237,7 @@ function MessageView({ m, session, plans }: { m: ChatMessage; session: Session; 
         {m.content}
       </div>
     )
+  if (meta.kind === 'review') return <ReviewCard m={m} session={session} />
   if (meta.kind === 'plan') {
     const plan = plans.find((p) => p.id === meta.planId)
     return plan ? <PlanDecision plan={plan} /> : null
@@ -166,8 +247,9 @@ function MessageView({ m, session, plans }: { m: ChatMessage; session: Session; 
   return (
     <div className="msg" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       {streaming && !isFinal && lane && <ToolEvents events={lane.events.filter((e) => e.at >= m.createdAt)} />}
-      {text ? <Markdown text={text} /> : streaming ? <span className="pulse" style={{ color: 'var(--tx3)' }}>{lane?.thinking ? 'Thinking…' : 'Working…'}</span> : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
+      {text ? <Markdown text={text} /> : streaming ? <span style={{ color: 'var(--tx3)', display: 'inline-flex', alignItems: 'center', gap: 8 }}><span className="dot pulse" style={{ background: 'var(--ac)' }} />{lane?.thinking ? 'Thinking…' : 'Working…'}</span> : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
       {meta.error && !streaming && <div style={{ color: 'var(--bd)', fontSize: 12.5 }}>{String(meta.error).slice(0, 400)}</div>}
+      {streaming && text && <span className="dot pulse" style={{ background: 'var(--ac)' }} aria-label="Still writing" role="img" />}
       {!streaming && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {meta.model && (
@@ -178,60 +260,86 @@ function MessageView({ m, session, plans }: { m: ChatMessage; session: Session; 
               {meta.usage ? ` · ${Math.round((meta.usage.inputTokens + meta.usage.cacheReadTokens + meta.usage.outputTokens) / 100) / 10}k tokens` : ''}
             </span>
           )}
-          <MsgActions text={m.content} />
+          <MsgActions text={m.content} session={session} />
         </div>
       )}
     </div>
   )
 }
 
-export function ChatView({ session }: { session: Session }) {
+export function ChatView({ session, compact }: { session: Session; compact?: boolean }) {
   const messages = useStore((s) => s.messages[session.id]) ?? []
   const plans = useStore((s) => s.plans[session.id]) ?? []
   const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id)
   const project = useStore((s) => s.projects.find((p) => p.id === session.projectId))
   const pane = useStore((s) => s.pane)
+  const settings = useStore((s) => s.settings)
   const mainLane = useStore((s) => s.lanes[laneKey(session.id, null)])
+  const scroller = useRef<HTMLDivElement>(null)
   const end = useRef<HTMLDivElement>(null)
+  const [showAll, setShowAll] = useState(false)
+  const stick = useRef(true)
   const lastLen = (mainLane?.text.length ?? 0) + messages.length + approvals.length
+  const lastUserId = [...messages].reverse().find((m) => m.role === 'user')?.id
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end' })
+    if (!messages.length && !compact) void loadSessionData(session.id)
+  }, [session.id])
+  useEffect(() => {
+    if (stick.current) end.current?.scrollIntoView({ block: 'end' })
   }, [lastLen, session.id])
+  useEffect(() => {
+    if (lastUserId && settings?.scrollOnSend !== false) {
+      stick.current = true
+      end.current?.scrollIntoView({ block: 'end' })
+    }
+  }, [lastUserId])
+  const onScroll = () => {
+    const el = scroller.current
+    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+  }
+  const virtual = settings?.virtualization !== false && !showAll && messages.length > 60
+  const shown = virtual ? messages.slice(-60) : messages
+  const busy = session.status !== 'idle' && session.status !== 'awaiting_approval'
 
   return (
     <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-      <header className="drag" style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '0 10px 0 20px' }}>
-        {project && <span className="bi" style={{ background: 'var(--acb)', color: 'var(--ac)' }} aria-hidden="true">{project.name.slice(0, 2).toUpperCase()}</span>}
-        <span style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{session.title}</span>
-        {project && <span style={{ color: 'var(--tx3)', fontSize: 12.5 }} className="mono">{project.path.replace(/^\/Users\/[^/]+/, '~')}</span>}
-        <div style={{ flexGrow: 1 }} />
-        <button type="button" className={`ib nodrag ${pane ? 'on' : ''}`} title="Threads and context ⌘\" aria-label="Toggle threads and context" onClick={() => set({ pane: pane ? null : 'threads' })}><I n="pane" s={16} /></button>
-      </header>
-      <div className="scroll" style={{ flexGrow: 1, minHeight: 0, padding: '8px 24px 24px', display: 'flex', justifyContent: 'center' }}>
-        <div style={{ width: '100%', maxWidth: 760, display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {messages.length === 0 && (
+      {!compact && (
+        <header className="drag" style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '0 10px 0 20px' }}>
+          {project && <span className="bi" style={{ background: 'var(--acb)', color: 'var(--ac)' }} aria-hidden="true">{project.name.slice(0, 2).toUpperCase()}</span>}
+          {busy && <span className="dot pulse" style={{ background: 'var(--ac)' }} aria-label="Working" role="img" />}
+          <span style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{session.title}</span>
+          {project && <span style={{ color: 'var(--tx3)', fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} className="mono">{project.path.replace(/^\/Users\/[^/]+/, '~')}</span>}
+          <div style={{ flexGrow: 1 }} />
+          <button type="button" className={`ib nodrag ${pane ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-label="Toggle workspace panel" onClick={() => set({ pane: pane ? null : 'panel' })}><I n="pane" s={16} /></button>
+        </header>
+      )}
+      <div ref={scroller} onScroll={onScroll} className="scroll" style={{ flexGrow: 1, minHeight: 0, padding: compact ? '8px 14px 14px' : '8px 24px 24px', display: 'flex', justifyContent: 'center' }}>
+        <div style={{ width: '100%', maxWidth: 'var(--tw)', display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {messages.length === 0 && !compact && (
             <div style={{ marginTop: '18vh', textAlign: 'center', color: 'var(--tx3)' }}>
               <I n="logo" s={34} color="var(--ac)" />
               <div style={{ fontSize: 20, color: 'var(--tx)', fontWeight: 600, marginTop: 10 }}>What should we work on?</div>
-              <div style={{ fontSize: 13, marginTop: 4 }}>Auto plans connector and multi-step work, and answers short asks directly.</div>
+              <div style={{ fontSize: 13, marginTop: 4 }}>Auto plans connector and multi-step work, and answers short asks directly. Paste a GitHub PR link to review it.</div>
             </div>
           )}
-          {messages.map((m) => <MessageView key={m.id} m={m} session={session} plans={plans} />)}
+          {messages.length === 0 && compact && <div className="empty">Ask about the quoted text without adding to the main chat.</div>}
+          {virtual && <button type="button" className="btn gh" style={{ alignSelf: 'center' }} onClick={() => setShowAll(true)}>Show {messages.length - 60} earlier messages</button>}
+          {shown.map((m) => <div key={m.id} id={`msg-${m.id}`}><MessageView m={m} session={session} plans={plans} /></div>)}
           {approvals.filter((a) => !a.subtaskId).map((a) => <ApprovalCard key={a.id} a={a} />)}
           {approvals.some((a) => a.subtaskId) && (
-            <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'threads' })}><I n="shield" />A step needs your approval</button>
+            <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel' })}><I n="shield" />A step needs your approval</button>
           )}
           <div ref={end} />
         </div>
       </div>
-      <Composer session={session} />
+      <Composer session={session} compact={compact} />
     </div>
   )
 }
 
 export function Home() {
   const project = useStore((s) => s.projects.find((p) => p.id === s.currentProjectId))
-  const sessions = useStore((s) => s.sessions).filter((s) => s.projectId === (project?.id ?? null))
+  const sessions = useStore((s) => s.sessions).filter((s) => !s.parentId && s.projectId === (project?.id ?? null))
   const plansBySession = useStore((s) => s.plans)
   const recent = useMemo(() => sessions.slice(0, 12), [sessions])
   const [external, setExternal] = useState<Awaited<ReturnType<typeof api.call<'externalSessions'>>>>([])
@@ -242,7 +350,7 @@ export function Home() {
     <div style={{ flexGrow: 1, display: 'flex', flexDirection: 'column' }}>
       <header className="drag" style={{ height: 48, flexShrink: 0 }} />
       <div className="scroll" style={{ flexGrow: 1, display: 'flex', justifyContent: 'center', padding: 24 }}>
-        <div style={{ width: '100%', maxWidth: 680, marginTop: '10vh' }}>
+        <div style={{ width: '100%', maxWidth: 'var(--tw)', marginTop: '10vh' }}>
           <div style={{ fontSize: 22, fontWeight: 650 }}>{project ? project.name : 'Relay'}</div>
           <div style={{ color: 'var(--tx3)', fontSize: 13, marginBottom: 18 }} className="mono">{project ? project.path.replace(/^\/Users\/[^/]+/, '~') : 'Chats without a project run in your home folder.'}</div>
           <button type="button" className="btn pr" onClick={() => void newChat(project?.id ?? null)}><I n="plus" />New chat</button>

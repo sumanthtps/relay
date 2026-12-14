@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { I } from './icons'
 import { api, getState, safe, set, toast, useStore } from './store'
-import type { Effort, ModelInfo, OrchestratorMode, Session } from '../../shared/types'
+import type { Effort, ModelInfo, OrchestratorMode, PermMode, Session } from '../../shared/types'
 
 const EFFORT_LABEL: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
 const TIER_LABEL = { light: 'Light', mid: 'Mid', heavy: 'Heavy' }
@@ -94,15 +94,53 @@ export function EffortPicker({ value, efforts, onPick, compact }: { value: Effor
   )
 }
 
+export const PERM_MODES: { id: PermMode; label: string; icon: string; hint: string }[] = [
+  { id: 'manual', label: 'Ask first', icon: 'hand', hint: 'Asks before edits and commands' },
+  { id: 'acceptEdits', label: 'Accept edits', icon: 'accept', hint: 'Edits files in the project without asking; commands still ask' },
+  { id: 'plan', label: 'Plan mode', icon: 'map', hint: 'Read-only: looks around and proposes a plan, changes nothing' },
+  { id: 'auto', label: 'Auto-approve', icon: 'rocket', hint: 'No prompts, except destructive commands and files outside the project' }
+]
+
+export function PermPicker({ session }: { session: Session }) {
+  const [open, setOpen] = useState(false)
+  const cur = PERM_MODES.find((m) => m.id === session.permMode) ?? PERM_MODES[0]
+  const danger = cur.id === 'auto'
+  return (
+    <span style={{ position: 'relative' }}>
+      <button type="button" className="ib" style={{ fontSize: 13, color: danger ? 'var(--wn)' : 'var(--tx3)' }} aria-haspopup="menu" aria-expanded={open} title={`Permissions: ${cur.hint} (⇧⇥ to switch)`} onClick={() => setOpen(!open)}>
+        <I n={cur.icon} s={13} />
+        {cur.label}
+      </button>
+      {open && (
+        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 280 }} onMouseLeave={() => setOpen(false)}>
+          <div className="ph">Permissions · ⇧⇥</div>
+          {PERM_MODES.map((m) => (
+            <button key={m.id} type="button" role="menuitemradio" aria-checked={m.id === cur.id} className={m.id === cur.id ? 'ck' : ''} style={{ alignItems: 'flex-start', padding: '7px 10px' }} onClick={() => { void safe(api.call('updateSession', session.id, { permMode: m.id })); setOpen(false) }}>
+              <I n={m.icon} s={14} style={{ marginTop: 3, color: m.id === 'auto' ? 'var(--wn)' : undefined }} />
+              <span style={{ display: 'flex', flexDirection: 'column', flexGrow: 1 }}>
+                <span>{m.label}</span>
+                <span style={{ fontSize: 11.5, color: 'var(--tx3)' }}>{m.hint}</span>
+              </span>
+              {m.id === cur.id && <I n="check" s={13} style={{ marginTop: 3 }} />}
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
+  )
+}
+
 const DIRECT_ESTIMATE: Record<string, [number, number]> = { light: [0.05, 0.4], mid: [0.3, 2], heavy: [1, 6] }
 
-export function Composer({ session }: { session: Session }) {
+export function Composer({ session, compact }: { session: Session; compact?: boolean }) {
+  const quote = useStore((s) => s.quote[session.id] ?? null)
   const catalog = useStore((s) => s.catalog)
   const engines = useStore((s) => s.engines)
   const busy = session.status !== 'idle' && session.status !== 'awaiting_approval'
   const [text, setText] = useState('')
   const [images, setImages] = useState<string[]>([])
   const [plus, setPlus] = useState(false)
+  const [dropping, setDropping] = useState(false)
   const ta = useRef<HTMLTextAreaElement>(null)
   const model = catalog.find((m) => m.id === session.model)
   const st = engines.find((e) => e.engine === session.engine)
@@ -113,7 +151,7 @@ export function Composer({ session }: { session: Session }) {
 
   useEffect(() => {
     ta.current?.focus()
-  }, [session.id])
+  }, [session.id, quote])
 
   useEffect(() => {
     const el = ta.current
@@ -128,14 +166,23 @@ export function Composer({ session }: { session: Session }) {
     setText('')
     const imgs = images
     setImages([])
-    await safe(api.call('send', session.id, t, imgs))
+    const q = quote
+    set((s) => ({ quote: { ...s.quote, [session.id]: '' } }))
+    await safe(api.call('send', session.id, t, imgs, undefined, q || null))
   }
 
   const setMode = (mode: OrchestratorMode) => void safe(api.call('updateSession', session.id, { mode }))
 
   return (
-    <div style={{ padding: '0 24px 18px', display: 'flex', justifyContent: 'center' }}>
-      <div style={{ width: '100%', maxWidth: 760 }}>
+    <div style={{ padding: compact ? '0 12px 12px' : '0 24px 18px', display: 'flex', justifyContent: 'center' }}>
+      <div style={{ width: '100%', maxWidth: 'var(--tw)' }}>
+        {quote && (
+          <div className="rise" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', marginBottom: 6, borderRadius: 10, background: 'var(--hv)', fontSize: 12.5, color: 'var(--tx2)' }}>
+            <I n="quote" s={13} />
+            <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{quote}</span>
+            <button type="button" className="ib" style={{ width: 22, height: 22, minWidth: 22, padding: 0 }} title="Remove quote" aria-label="Remove quote" onClick={() => set((s) => ({ quote: { ...s.quote, [session.id]: '' } }))}><I n="x" s={11} /></button>
+          </div>
+        )}
         {images.length > 0 && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
             {images.map((p) => (
@@ -147,16 +194,38 @@ export function Composer({ session }: { session: Session }) {
             ))}
           </div>
         )}
-        <div className="card" style={{ borderRadius: 18, padding: '10px 10px 8px 14px', boxShadow: 'var(--sh)' }}>
+        <div
+          className="card"
+          style={{ borderRadius: 18, padding: '10px 10px 8px 14px', boxShadow: 'var(--sh)', outline: dropping ? '2px dashed var(--ac)' : 'none' }}
+          onDragOver={(e) => { e.preventDefault(); setDropping(true) }}
+          onDragLeave={() => setDropping(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            setDropping(false)
+            const paths = [...e.dataTransfer.files].map((f) => window.relay.pathForFile(f)).filter(Boolean)
+            const imgs = paths.filter((p) => /\.(png|jpe?g|gif|webp)$/i.test(p))
+            const rest = paths.filter((p) => !imgs.includes(p))
+            if (imgs.length) setImages([...images, ...imgs.filter((p) => !images.includes(p))])
+            if (rest.length) void safe(api.call('addContextPaths', session.projectId, rest)).then((r) => r && toast(`Added ${rest.length} item${rest.length > 1 ? 's' : ''} to context`))
+          }}
+        >
           <label htmlFor="composer" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Message</label>
           <textarea
             id="composer"
             ref={ta}
             rows={1}
             value={text}
-            placeholder="Ask Relay a question or start a task…"
+            placeholder={compact ? 'Ask in this side chat…' : 'Ask Relay a question or start a task…'}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
+              if (e.key === 'Tab' && e.shiftKey) {
+                e.preventDefault()
+                const i = PERM_MODES.findIndex((m) => m.id === session.permMode)
+                const next = PERM_MODES[(i + 1) % PERM_MODES.length]
+                void safe(api.call('updateSession', session.id, { permMode: next.id }))
+                toast(`${next.label}: ${next.hint}`)
+                return
+              }
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
                 void send()
@@ -170,17 +239,19 @@ export function Composer({ session }: { session: Session }) {
               {plus && (
                 <div className="pop rise" role="menu" style={{ bottom: 36, left: 0 }} onMouseLeave={() => setPlus(false)}>
                   <button type="button" role="menuitem" onClick={async () => { setPlus(false); const files = await safe(api.call('pickImages')); if (files?.length) { if (model && !model.images) toast(`${model.label} does not read images; they go only to models that do.`); setImages([...images, ...files]) } }}><I n="image" />Images</button>
+                  <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
                   <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ page: 'extensions' }) }}><I n="plug" />Connectors</button>
                 </div>
               )}
             </span>
-            <div className="seg" role="radiogroup" aria-label="Orchestrator">
+            {!compact && <div className="seg" role="radiogroup" aria-label="Orchestrator">
               {(['off', 'auto', 'on'] as OrchestratorMode[]).map((m) => (
                 <button key={m} type="button" role="radio" aria-checked={session.mode === m} className={session.mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'off' ? 'Off · one model, no plan' : m === 'auto' ? 'Auto · plan only when it saves usage' : 'Plan · always plan and route'}>
                   {m === 'off' ? 'Off' : m === 'auto' ? 'Auto' : 'Plan'}
                 </button>
               ))}
-            </div>
+            </div>}
+            <PermPicker session={session} />
             <ModelPicker session={session} label={session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
             <EffortPicker value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />
             <div style={{ flexGrow: 1 }} />
@@ -192,7 +263,7 @@ export function Composer({ session }: { session: Session }) {
             )}
           </div>
         </div>
-        <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--tx3)', marginTop: 6, minHeight: 16 }}>
+        <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--tx3)', marginTop: 6, minHeight: compact ? 0 : 16, display: compact ? 'none' : 'block' }}>
           {getState().engines.every((e) => !e.signedIn) ? 'Sign in to Claude Code or Codex in Settings to start.' : session.status === 'planning' ? 'Planning…' : session.status === 'awaiting_approval' ? 'A plan is waiting for you.' : ''}
         </div>
       </div>

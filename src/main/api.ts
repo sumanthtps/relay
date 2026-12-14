@@ -5,13 +5,17 @@ import { promisify } from 'node:util'
 import type { Relay } from '../core/relay'
 import { readConnectors, addConnector, removeConnector, PRIORITY_CONNECTORS } from '../core/connectors'
 import { INSTALL_COMMANDS } from '../core/env'
-import type { ApprovalDecision, Effort, EngineId, OrchestratorMode, Settings } from '../shared/types'
+import { ghLogin, ghStatus } from '../core/review'
+import type { ApprovalDecision, Effort, EngineId, OrchestratorMode, Profile, Settings } from '../shared/types'
+import { hostname, platform, release, arch } from 'node:os'
 import type { RoutingRule } from '../core/router'
 
 const run = promisify(execFile)
 
 export interface Host {
+  saveFile: (name: string) => Promise<string | null>
   pickFolder: () => Promise<string | null>
+  pickContext: () => Promise<string[]>
   pickFiles: () => Promise<string[]>
   openExternal: (url: string) => void
   reveal: (path: string) => void
@@ -52,11 +56,11 @@ export function buildApi(relay: Relay, host: Host) {
     sessionDetail: (id: string) => relay.sessionDetail(id),
     externalSessions: (projectId: string | null) => relay.externalSessions(projectId),
     importSession: (e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null) => relay.importSession(e, projectId),
-    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode) => {
+    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null) => {
       const images = imagePaths
         .filter((p) => existsSync(p) && MIME[extname(p).toLowerCase()])
         .map((p) => ({ path: p, mediaType: MIME[extname(p).toLowerCase()], base64: readFileSync(p).toString('base64') }))
-      relay.send(id, text, { images, forceMode }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
+      relay.send(id, text, { images, forceMode, quote }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
       return true
     },
     stop: (id: string) => relay.stop(id),
@@ -138,6 +142,76 @@ export function buildApi(relay: Relay, host: Host) {
     pin: (projectId: string | null, path: string) => relay.db.pinItem(projectId, statSync(path).isDirectory() ? 'folder' : 'file', path),
     unpin: (id: string) => relay.db.unpinItem(id),
     pickImages: () => host.pickFiles(),
+    addContext: async (projectId: string | null) => {
+      const paths = await host.pickContext()
+      const have = new Set(relay.db.listPinned(projectId).map((i) => i.path))
+      for (const p of paths) if (!have.has(p)) relay.db.pinItem(projectId, statSync(p).isDirectory() ? 'folder' : 'file', p)
+      return relay.db.listPinned(projectId)
+    },
+    contextItems: (projectId: string | null) => relay.db.listPinned(projectId),
+    addContextPaths: (projectId: string | null, paths: string[]) => {
+      const have = new Set(relay.db.listPinned(projectId).map((i) => i.path))
+      for (const p of paths) if (p && existsSync(p) && !have.has(p)) relay.db.pinItem(projectId, statSync(p).isDirectory() ? 'folder' : 'file', p)
+      return relay.db.listPinned(projectId)
+    },
+    instructions: (projectId: string | null) => relay.projectInstructions(projectId),
+    setInstructions: (projectId: string | null, text: string) => relay.setProjectInstructions(projectId, text),
+    createSideChat: (parentId: string) => relay.createSideChat(parentId),
+    sideChats: (parentId: string) => relay.listSideChats(parentId),
+    schedules: () => relay.schedules(),
+    saveSchedule: (t: Parameters<Relay['saveSchedule']>[0]) => relay.saveSchedule(t),
+    deleteSchedule: (id: string) => relay.deleteSchedule(id),
+    runSchedule: (id: string) => {
+      void relay.runSchedule(id)
+      return true
+    },
+    artifacts: () => relay.artifacts(),
+    postReview: (sessionId: string, messageId: string, include: number[]) => relay.postPrReview(sessionId, messageId, include),
+    githubStatus: () => ghStatus(),
+    githubLogin: () => {
+      const ev = ghLogin()
+      ev.on('code', (code: string, url: string) => {
+        host.emit('login', { engine: 'github', code, url })
+        host.openExternal(url)
+      })
+      ev.on('done', (ok: boolean, error: string | null) => host.emit('login', { engine: 'github', done: true, ok, error }))
+      return true
+    },
+    memories: () => relay.memories(),
+    addMemory: (text: string) => relay.addMemory(text, 'you'),
+    editMemory: (id: string, text: string) => relay.editMemory(id, text),
+    deleteMemory: (id: string) => relay.deleteMemory(id),
+    importMemory: (text: string) => relay.importMemory(text),
+    importMemoryFromTools: () => relay.importMemoryFromTools(),
+    exportMemory: async () => {
+      const target = await host.saveFile('relay-memory.zip')
+      if (!target) return null
+      await relay.exportMemory(target)
+      host.reveal(target)
+      return target
+    },
+    setGlobalInstructions: (text: string) => relay.setGlobalInstructions(text),
+    profile: () => relay.profile(),
+    saveProfile: (p: Partial<Profile>) => relay.saveProfile(p),
+    pickPhoto: async () => {
+      const files = await host.pickFiles()
+      const f = files[0]
+      if (!f) return null
+      const mime = MIME[extname(f).toLowerCase()]
+      if (!mime || mime === 'image/gif') throw new Error('Use a PNG, JPEG or WebP image')
+      if (statSync(f).size > 10 * 1024 * 1024) throw new Error('The photo must be 10 MB or smaller')
+      return relay.saveProfile({ photo: `data:${mime};base64,${readFileSync(f).toString('base64')}` })
+    },
+    device: () => ({ name: hostname(), platform: `${platform()} ${release()}`, arch: arch(), engines: relay.engines.getStatus().map((e) => ({ engine: e.engine, version: e.cliVersion, path: e.cliPath, source: e.cliSource })) }),
+    deleteAllLocalData: () => relay.deleteAllLocalData(),
+    sessionStats: (id: string) => {
+      const tpp = relay.engines.tokensPerPercent()
+      const usage = relay.db.sessionUsage(id).map((u) => ({ ...u, percent: u.heavyEq / (tpp[u.engine as 'claude' | 'codex'] || 1) }))
+      const msgs = relay.db.listMessages(id).filter((m) => m.role === 'assistant' && (m.meta as any)?.usage)
+      const last = msgs[msgs.length - 1]
+      const lu = (last?.meta as any)?.usage
+      return { usage, lastContextTokens: lu ? lu.inputTokens + lu.cacheReadTokens + lu.cacheWriteTokens : null, lastModel: (last?.meta as any)?.model ?? null }
+    },
     openExternal: (url: string) => host.openExternal(url),
     reveal: (path: string) => host.reveal(path)
   }
