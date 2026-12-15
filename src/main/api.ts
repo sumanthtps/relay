@@ -145,7 +145,9 @@ export function buildApi(relay: Relay, host: Host) {
       const s = sessionId ? relay.db.getSession(sessionId) : null
       const proj = s ? relay.db.getProject(s.projectId) : null
       const bases = [proj?.path, s ? (relay.db.kvGet<string>(`cwd:session:${s.parentId ?? s.id}`) ?? null) : null, homedir()].filter(Boolean) as string[]
-      const candidates = clean.startsWith('/') ? [clean] : clean.startsWith('~/') ? [join(homedir(), clean.slice(2))] : bases.map((b) => join(b, clean))
+      const rel = clean.replace(/^\.?\//, '')
+      const direct = clean.startsWith('/') ? [clean, ...bases.map((b) => join(b, rel))] : clean.startsWith('~/') ? [join(homedir(), clean.slice(2))] : bases.map((b) => join(b, clean))
+      const candidates = [...direct, ...direct.flatMap((c) => (extname(c) ? [] : [`${c}.md`, `${c}.mdx`, join(c, 'index.md')]))]
       return candidates.find((c) => existsSync(c)) ?? null
     },
     externalSessions: (projectId: string | null) => relay.externalSessions(projectId),

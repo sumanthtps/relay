@@ -12,3 +12,5 @@ This file checks **Markdown** rendering.
 ```ts
 const x: number = 1
 ```
+
+See [the table](sample.csv) for the data.

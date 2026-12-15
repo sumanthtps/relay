@@ -129,7 +129,7 @@ function Body({ data, path, name, view }: { data: FileData; path: string; name: 
     const md = /\.(md|markdown|mdx)$/i.test(path)
     return (
       <div style={{ padding: '14px 18px' }}>
-        {md && view === 'preview' ? <Markdown text={data.text ?? ''} /> : <Markdown text={'```' + (md ? 'markdown' : langOf(path)) + '\n' + (data.text ?? '').replace(/```/g, '`\u200b``') + '\n```'} />}
+        {md && view === 'preview' ? <Markdown text={data.text ?? ''} base={path.split('/').slice(0, -1).join('/')} /> : <Markdown text={'```' + (md ? 'markdown' : langOf(path)) + '\n' + (data.text ?? '').replace(/```/g, '`\u200b``') + '\n```'} />}
         {data.truncated && <div style={{ color: 'var(--wn)', fontSize: 12.5 }}>Showing the first 2 MB.</div>}
       </div>
     )

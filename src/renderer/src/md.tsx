@@ -3,7 +3,37 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import { openBrowser } from './Browser'
-import { looksLikePath, PathChip } from './files'
+import { looksLikePath, PathChip, openFile } from './files'
+import { api, getState, toast } from './store'
+
+function safeUrl(url: string): string {
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(url)?.[1]?.toLowerCase()
+  return !scheme || ['http', 'https', 'mailto', 'tel', 'file'].includes(scheme) ? url : ''
+}
+
+function linkTitle(href?: string): string | undefined {
+  if (!href) return undefined
+  if (/^https?:/i.test(href)) return `${href}\nClick to open in Relay's browser · ⌘-click for your default browser`
+  return href.replace(/^file:\/\//, '')
+}
+
+export function followLink(href: string | undefined, base?: string, external = false): void {
+  if (!href || href.startsWith('#')) return
+  if (/^https?:\/\//i.test(href)) {
+    if (external) void api.call('openExternal', href)
+    else openBrowser(href)
+    return
+  }
+  if (/^(mailto|tel):/i.test(href)) { void api.call('openExternal', href); return }
+  let p = href.replace(/^file:\/\//i, '').replace(/[?#].*$/, '')
+  try { p = decodeURIComponent(p) } catch { }
+  if (!p) return
+  if (base && !p.startsWith('/') && !p.startsWith('~')) p = `${base.replace(/\/$/, '')}/${p}`
+  void api.call('resolvePath', getState().currentSessionId, p).then((abs) => {
+    if (abs) openFile(abs)
+    else toast(`Could not find ${p}`)
+  })
+}
 
 function CodeBlock({ children, ...rest }: React.HTMLAttributes<HTMLPreElement>) {
   const copy = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -18,21 +48,16 @@ function CodeBlock({ children, ...rest }: React.HTMLAttributes<HTMLPreElement>) 
   )
 }
 
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text, base }: { text: string; base?: string }) {
   return (
     <div className="md">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        urlTransform={safeUrl}
         rehypePlugins={[[rehypeHighlight, { detect: true, ignoreMissing: true }]]}
         components={{
           a: ({ href, children }) => (
-            <a
-              href={href}
-              onClick={(e) => {
-                e.preventDefault()
-                if (href && /^https?:\/\//.test(href)) openBrowser(href)
-              }}
-            >
+            <a href={href} title={linkTitle(href)} onClick={(e) => { e.preventDefault(); followLink(href, base, e.metaKey) }}>
               {children}
             </a>
           ),
