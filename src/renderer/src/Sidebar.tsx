@@ -1,3 +1,4 @@
+import { Resizer, usePanelWidth } from './resize'
 import { useState } from 'react'
 import { I } from './icons'
 import { usePopover } from './popover'
@@ -123,6 +124,7 @@ function PinnedSection() {
 }
 
 export function Sidebar() {
+  const [sbw, setSbw] = usePanelWidth('sidebar', 256)
   const projects = useStore((s) => s.projects)
   const sessions = useStore((s) => s.sessions).filter((x) => !x.parentId)
   const engines = useStore((s) => s.engines)
@@ -148,7 +150,7 @@ export function Sidebar() {
   )
 
   return (
-    <aside style={{ width: 256, flexShrink: 0, background: 'var(--sb)', display: 'flex', flexDirection: 'column', padding: '10px 8px', gap: 2 }}>
+    <aside style={{ width: sbw, position: 'relative', flexShrink: 0, background: 'var(--sb)', display: 'flex', flexDirection: 'column', padding: '10px 8px', gap: 2 }}>
       <div className="drag" style={{ height: 36, flexShrink: 0 }} />
       <button type="button" className="si" style={{ background: 'var(--rs)' }} title="New chat ⌘N" onClick={() => void newChat(null)}>
         <I n="plus" /><span className="tx">New</span><span className="kbd">⌘N</span>
@@ -220,6 +222,7 @@ export function Sidebar() {
         </button>
         <button type="button" className="ib" style={{ minWidth: 28, height: 28 }} title="Settings ⌘," aria-label="Settings" onClick={() => set({ settingsOpen: true })}><I n="gear" s={15} /></button>
       </div>
+      <Resizer side="right" label="Resize sidebar" width={sbw} setWidth={setSbw} min={200} max={() => Math.min(440, window.innerWidth * 0.4)} def={256} />
     </aside>
   )
 }

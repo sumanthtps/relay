@@ -1,3 +1,4 @@
+import { Resizer, usePanelWidth } from './resize'
 import { useEffect, useRef, useState } from 'react'
 import { addQuote, api, safe, set, useStore } from './store'
 import { I } from './icons'
@@ -11,6 +12,7 @@ export function openBrowser(url?: string) {
 }
 
 export function BrowserPane() {
+  const [bww, setBww] = usePanelWidth('browser', Math.round(window.innerWidth * 0.42))
   const info = useStore((s) => s.browser)
   const hidden = useStore((s) => !!(s.settingsOpen || s.palette || s.viewer))
   const session = useStore((s) => s.currentSessionId)
@@ -32,7 +34,8 @@ export function BrowserPane() {
     update()
     return () => { ro.disconnect(); window.removeEventListener('resize', update); void act({ kind: 'hide' }) }
   }, [hidden, info.url, info.loading, info.error])
-  return <aside className="web-pane" aria-label="Chromium browser">
+  return <aside className="web-pane" aria-label="Chromium browser" style={{ width: bww, maxWidth: '92vw' }}>
+    <Resizer side="left" label="Resize browser" width={bww} setWidth={setBww} min={365} max={() => Math.min(1400, window.innerWidth * 0.92 - (window.innerWidth >= 1180 ? 420 : 0))} def={Math.round(window.innerWidth * 0.42)} />
     <div className="drag web-head"><strong>Browser</strong><span>Chromium</span>
       <div style={{ flex: 1 }} />
       {session && <button className="ib nodrag" title="Add selected page text to chat" onClick={async () => {

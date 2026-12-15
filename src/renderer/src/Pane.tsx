@@ -1,3 +1,4 @@
+import { Resizer, usePanelWidth } from './resize'
 import { useEffect, useRef, useState } from 'react'
 import { I } from './icons'
 import { Markdown } from './md'
@@ -577,6 +578,7 @@ function Panel({ session }: { session: Session }) {
 }
 
 export function Pane({ session }: { session: Session }) {
+  const [pnw, setPnw] = usePanelWidth('pane', 380)
   const pane = useStore((s) => s.pane)
   const sideId = useStore((s) => s.sideChat[session.id] ?? null)
   const side = useStore((s) => s.sessions.find((x) => x.id === sideId))
@@ -602,7 +604,7 @@ export function Pane({ session }: { session: Session }) {
     ? [{ id: 'threads', label: 'Threads', icon: 'threads', badge: needCount }, { id: 'context', label: 'Context', icon: 'ctx' }]
     : [{ id: 'overview', label: 'Overview', icon: 'ctx', badge: needCount }]
   return (
-    <aside className="rise pane" style={{ width: 380, flexShrink: 0, borderLeft: '1px solid var(--ln)', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
+    <aside className="rise pane" style={{ width: pnw, maxWidth: '92vw', flexShrink: 0, borderLeft: '1px solid var(--ln)', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
       <div className="drag" style={{ height: 48, display: 'flex', alignItems: 'center', gap: 2, padding: '0 8px', flexShrink: 0 }} role="tablist" aria-label="Pane">
         {tabs.map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={cur === t.id} className={`tabi nodrag ${cur === t.id ? 'on' : ''}`} onClick={() => { setTab(t.id); set({ openPlanId: null }) }}>
@@ -628,6 +630,7 @@ export function Pane({ session }: { session: Session }) {
         </div>
       )}
       <footer className="usage-dock scroll"><UsageSec session={cur === 'side' && side ? side : session} /></footer>
+      <Resizer side="left" label="Resize right panel" width={pnw} setWidth={setPnw} min={300} max={() => Math.min(760, window.innerWidth * 0.92 - (window.innerWidth >= 1180 ? 600 : 0))} def={380} />
     </aside>
   )
 }
