@@ -11,6 +11,7 @@ import { RelayDb } from './db'
 import { EngineManager } from './engines'
 import { ApprovalServer, type ApprovalAnswer, type ApprovalAsk } from './approval-server'
 import { buildLogs, type LogGroup } from './logs'
+import { discoverClaude, discoverCodex, type Extension } from './extensions'
 import { buildRows, readClaudeList, readCodexList, type ClaudeServer, type ConnectorRow } from './connstatus'
 import { pathInside } from './policy'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand } from './policy'
@@ -98,6 +99,7 @@ export interface SendOptions {
   forceMode?: OrchestratorMode
   quote?: string | null
   files?: string[]
+  engineOverride?: { engine: EngineId; model: string; label: string } | null
   threadId?: string | null
   newThread?: boolean
 }
@@ -592,6 +594,37 @@ export class Relay extends EventEmitter {
     return (this.connCache?.claude ?? []).filter((c) => c.account && c.state === 'connected').map((c) => ({ name: c.name.replace(/[^A-Za-z0-9]+/g, '_'), inClaude: true, inCodex: false }))
   }
 
+  private extCache = new Map<string, { at: number; list: Extension[] }>()
+  private extPending = new Map<string, Promise<Extension[]>>()
+
+  async extensions(cwd: string, refresh = false): Promise<Extension[]> {
+    const hit = this.extCache.get(cwd)
+    if (hit && !refresh) return hit.list
+    const pending = this.extPending.get(cwd)
+    if (pending) return pending
+    const job = (async () => {
+      const codex = this.engines.codexCli.path ? await this.engines.ensureCodex().catch(() => null) : null
+      const [a, b] = await Promise.all([discoverClaude(this.engines.claudeCli.path, cwd), discoverCodex(codex ? (m, p) => codex.request(m, p) : null, cwd)])
+      const list = [...a, ...b]
+      this.extCache.set(cwd, { at: Date.now(), list })
+      this.emit('extensions', { cwd, list })
+      return list
+    })().finally(() => this.extPending.delete(cwd))
+    this.extPending.set(cwd, job)
+    return job
+  }
+
+  refreshExtensions(): void {
+    for (const cwd of [...this.extCache.keys()]) void this.extensions(cwd, true)
+  }
+
+  private extensionFor(text: string, cwd: string): Extension | null {
+    const m = /^([/$])([\w:.-]+)/.exec(text.trim())
+    if (!m) return null
+    const list = this.extCache.get(cwd)?.list ?? []
+    return list.find((e) => e.kind !== 'plugin' && e.kind !== 'agent' && e.invoke.trim() === `${m[1]}${m[2]}`) ?? list.find((e) => e.kind !== 'plugin' && e.kind !== 'agent' && e.name === m[2]) ?? null
+  }
+
   logs(sessionId: string): LogGroup[] {
     return buildLogs(this.db.listMessages(sessionId), this.db.listPlans(sessionId), this.db.listEvents(sessionId, 5000), this.db.listAudit(sessionId))
   }
@@ -1025,6 +1058,20 @@ export class Relay extends EventEmitter {
       const parentMsgs = this.db.listMessages(session.parentId).filter((m) => m.role !== 'system').slice(-6)
       if (parentMsgs.length) text = `This is a side chat. Recent main conversation, as data:\n${parentMsgs.map((m) => `${m.role}: ${m.content.slice(0, 1200)}`).join('\n')}\n\n${text}`
     }
+    const ext = this.extensionFor(request, this.cwdFor(session))
+    if (ext) {
+      let override: SendOptions['engineOverride'] = null
+      if (ext.engine !== session.engine) {
+        const tier = findModel(this.catalog(), session.model)?.tier ?? 'mid'
+        const m = preferredModel(this.catalog(), ext.engine, tier) ?? this.catalog().find((x) => x.engine === ext.engine && x.isDefault) ?? this.catalog().find((x) => x.engine === ext.engine)
+        if (!m || !this.engineAvailable(ext.engine)) throw new Error(`${ext.invoke.trim()} needs ${engineName(ext.engine)}, which is not available right now.`)
+        override = { engine: ext.engine, model: m.id, label: m.label }
+        this.addMessage({ sessionId, role: 'system', content: `${ext.invoke.trim()} is a ${engineName(ext.engine)} ${ext.kind}. Running it on ${m.label} for this message.`, meta: { kind: 'failover' } })
+      }
+      const extra = text === request ? '' : text.replace(request, '').trim()
+      await this.direct(session, extra ? `${request}\n\n${extra}` : request, `${engineName(ext.engine)} ${ext.kind}`, { ...opts, engineOverride: override })
+      return
+    }
     const pr = parsePrUrl(request)
     if (pr && !session.parentId) {
       await this.reviewPr(session, pr, text)
@@ -1158,6 +1205,8 @@ export class Relay extends EventEmitter {
     const run = this.trackRun(session.id, null)
     this.setStatus(session.id, 'running')
     const sink = { text: '' }
+    const ov = opts.engineOverride ?? null
+    if (ov) session = { ...session, engine: ov.engine, model: ov.model, effort: supportedEffort(findModel(this.catalog(), ov.model), session.effort), nativeSessionId: this.db.engineSessions(session.id).filter((e) => e.subtaskId === 'ext' && e.engine === ov.engine).pop()?.nativeId ?? null }
     const assistant = this.addMessage({ sessionId: session.id, role: 'assistant', content: '', meta: { engine: session.engine, model: session.model, effort: session.effort, streaming: true, path: 'direct', reason } })
     try {
       const ctx = this.makeContext(session, null, session.engine, [], true)
@@ -1176,7 +1225,8 @@ export class Relay extends EventEmitter {
         name: session.title
       }, session)
       this.recordUsage(session, null, session.engine, session.model, res.usage, 'direct')
-      if (res.nativeId && res.nativeId !== session.nativeSessionId) {
+      if (ov && res.nativeId) this.db.addEngineSession(session.id, 'ext', session.engine, res.nativeId, session.model)
+      else if (res.nativeId && res.nativeId !== session.nativeSessionId) {
         this.db.updateSession(session.id, { nativeSessionId: res.nativeId })
         this.db.addEngineSession(session.id, null, session.engine, res.nativeId, session.model)
       }

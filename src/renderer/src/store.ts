@@ -43,6 +43,7 @@ export interface State {
   plans: Record<string, Plan[]>
   lanes: Record<string, LaneState>
   newThreadTick?: number
+  extVersion?: number
   autoApprove: Record<string, number>
   toast: string | null
   login: { engine: string; url?: string; text?: string; done?: boolean; ok?: boolean; error?: string } | null
@@ -312,6 +313,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'open-thread':
       void (async () => { if (getState().currentSessionId !== d.sessionId) await openSession(d.sessionId); set({ openPlanId: d.planId, pane: 'panel', browsing: false }) })()
+      break
+    case 'extensions':
+      set((s) => ({ extVersion: (s.extVersion ?? 0) + 1 }))
       break
     case 'project-meta':
       set((s) => ({ projectMeta: { ...s.projectMeta, [d.projectId]: d.meta } }))

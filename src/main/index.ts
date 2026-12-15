@@ -243,9 +243,20 @@ else app.whenReady().then(async () => {
     send('open-thread', { planId: r.planId, sessionId: r.sessionId, reminder: true })
   })
   relay.restoreReminders()
+  {
+    const { watch, existsSync: ex } = await import('node:fs')
+    const home = app.getPath('home')
+    let t: ReturnType<typeof setTimeout> | null = null
+    const bump = () => { if (t) clearTimeout(t); t = setTimeout(() => relay?.refreshExtensions(), 3000) }
+    for (const d of ['.claude/skills', '.claude/commands', '.claude/plugins', '.claude/agents', '.codex/skills', '.codex/prompts', '.codex/plugins']) {
+      const p = join(home, d)
+      if (ex(p)) try { watch(p, { recursive: true }, bump) } catch { }
+    }
+    setTimeout(() => void relay?.extensions(home).catch(() => {}), 6000)
+  }
   if (app.isPackaged) app.setAsDefaultProtocolClient('relay')
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['project-meta', 'plan-deleted', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  for (const ev of ['extensions', 'project-meta', 'plan-deleted', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   const api: RelayApi = buildApi(relay, {

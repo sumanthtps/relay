@@ -209,6 +209,13 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   const sending = useRef(false)
   const [images, setImages] = useState<string[]>([])
   const [files, setFiles] = useState<string[]>([])
+  const [exts, setExts] = useState<Awaited<ReturnType<typeof api.call<'extensions'>>>>([])
+  const [slashIdx, setSlashIdx] = useState(0)
+  const extVersion = useStore((s) => s.extVersion)
+  useEffect(() => { void api.call('extensions', session.id, false).then(setExts).catch(() => {}) }, [session.id, extVersion])
+  const slashQ = /^[/$]([\w:.-]*)$/.exec(text)?.[1]
+  const slashList = slashQ !== undefined ? exts.filter((e) => e.kind !== 'plugin' && (e.invoke.startsWith(text[0]!) || text[0] === '/') && (e.name.toLowerCase().includes(slashQ.toLowerCase()) || e.description.toLowerCase().includes(slashQ.toLowerCase()))).slice(0, 40) : []
+  const pickSlash = (i: number) => { const e = slashList[i]; if (!e) return; setText(e.invoke.endsWith(' ') ? e.invoke : `${e.invoke} `); setSlashIdx(0); ta.current?.focus() }
   const IMG = /\.(png|jpe?g|gif|webp)$/i
   const attach = (paths: string[]) => {
     const imgs = paths.filter((p) => IMG.test(p))
@@ -333,7 +340,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
         )}
         <div
           className="card"
-          style={{ borderRadius: 18, padding: '10px 10px 8px 14px', boxShadow: 'var(--sh)', outline: dropping ? '2px dashed var(--ac)' : 'none' }}
+          style={{ position: 'relative', borderRadius: 18, padding: '10px 10px 8px 14px', boxShadow: 'var(--sh)', outline: dropping ? '2px dashed var(--ac)' : 'none' }}
           onDragOver={(e) => { e.preventDefault(); setDropping(true) }}
           onDragLeave={() => setDropping(false)}
           onDrop={(e) => {
@@ -343,6 +350,18 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             attach(paths)
           }}
         >
+          {slashList.length > 0 && (
+            <div className="slash-pop" role="listbox" aria-label="Skills and commands">
+              {slashList.map((e, i) => (
+                <button key={`${e.engine}:${e.kind}:${e.name}`} type="button" role="option" aria-selected={i === slashIdx} className={i === slashIdx ? 'on' : ''} onMouseEnter={() => setSlashIdx(i)} onMouseDown={(ev) => { ev.preventDefault(); pickSlash(i) }}>
+                  <span className="dot" style={{ background: engineColor(e.engine), width: 7, height: 7 }} title={e.engine === 'claude' ? 'Claude Code' : 'Codex'} />
+                  <span className="slash-name">{e.invoke.trim()}</span>
+                  <span className="slash-kind">{e.kind}</span>
+                  <span className="slash-desc">{e.description}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <label htmlFor={composerId} style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Message</label>
           <textarea
             id={composerId}
@@ -353,6 +372,12 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => void onPaste(e)}
             onKeyDown={(e) => {
+              if (slashList.length) {
+                if (e.key === 'ArrowDown') { e.preventDefault(); setSlashIdx((slashIdx + 1) % slashList.length); return }
+                if (e.key === 'ArrowUp') { e.preventDefault(); setSlashIdx((slashIdx - 1 + slashList.length) % slashList.length); return }
+                if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); pickSlash(slashIdx); return }
+                if (e.key === 'Escape') { e.preventDefault(); setText(text + ' '); return }
+              }
               if (e.key === 'Tab' && e.shiftKey) {
                 e.preventDefault()
                 const i = PERM_MODES.findIndex((m) => m.id === session.permMode)

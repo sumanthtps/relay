@@ -162,6 +162,12 @@ export function buildApi(relay: Relay, host: Host) {
     },
     readSheet: (p: string, index: number) => readSheet(p, index),
     logs: (sessionId: string) => relay.logs(sessionId),
+    extensions: async (sessionId: string | null, refresh = false) => {
+      const s = sessionId ? relay.db.getSession(sessionId) : null
+      let cwd = homedir()
+      try { if (s) cwd = relay.chatFolder(s.id) } catch { }
+      return relay.extensions(cwd, refresh)
+    },
     react: (sessionId: string, messageId: string, emoji: string) => relay.react(sessionId, messageId, emoji),
     updateThread: (planId: string, patch: { title?: string; pinned?: boolean; resolved?: boolean; remindAt?: number | null }) => relay.updateThread(planId, patch),
     deleteThread: (planId: string) => relay.deleteThread(planId),

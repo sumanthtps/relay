@@ -113,6 +113,7 @@ export function ExtensionsBody() {
         <input className="inp" placeholder="Custom MCP URL (https://…)" value={custom.url} onChange={(e) => setCustom({ ...custom, url: e.target.value })} />
         <button type="button" className="btn sm" disabled={!/^[a-z0-9_-]+$/i.test(custom.name) || !/^https:\/\//.test(custom.url)} onClick={() => void safe(api.call('addCustomConnector', custom.name, custom.url, targets)).then(() => { setCustom({ name: '', url: '' }); load(true) })}>Add</button>
       </div>
+      <ExtensionList />
     </>
   )
 }
@@ -357,5 +358,44 @@ export function ScheduledPage() {
         </div>
       ))}
     </Page>
+  )
+}
+
+function ExtensionList() {
+  const [list, setList] = useState<Awaited<ReturnType<typeof api.call<'extensions'>>> | null>(null)
+  const [q, setQ] = useState('')
+  const [eng, setEng] = useState<'all' | 'claude' | 'codex'>('all')
+  const extVersion = useStore((s) => s.extVersion)
+  const sid = useStore((s) => s.currentSessionId)
+  const load = (refresh = false) => void api.call('extensions', sid, refresh).then(setList).catch(() => setList([]))
+  useEffect(() => load(), [sid, extVersion])
+  const shown = (list ?? []).filter((e) => (eng === 'all' || e.engine === eng) && (!q || `${e.name} ${e.description}`.toLowerCase().includes(q.toLowerCase())))
+  const groups: [string, typeof shown][] = [['Skills', shown.filter((e) => e.kind === 'skill')], ['Commands and prompts', shown.filter((e) => e.kind === 'command' || e.kind === 'prompt')], ['Plugins', shown.filter((e) => e.kind === 'plugin')], ['Subagents', shown.filter((e) => e.kind === 'agent')]]
+  return (
+    <>
+      <div className="conn-head" style={{ marginTop: 18 }}>
+        <span>Skills, commands and plugins</span>
+        <button type="button" className="ib sm" title="Check again" aria-label="Check skills again" onClick={() => load(true)}><I n="refresh" s={13} /></button>
+        <span style={{ flex: 1 }} />
+        <div className="seg">{(['all', 'claude', 'codex'] as const).map((x) => <button key={x} type="button" className={eng === x ? 'on' : ''} onClick={() => setEng(x)}>{x === 'all' ? 'All' : x === 'claude' ? 'Claude Code' : 'Codex'}</button>)}</div>
+        <input className="inp" style={{ width: 160, height: 28, fontSize: 12.5 }} placeholder="Filter" aria-label="Filter skills" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      <div className="srow-d" style={{ marginTop: -4 }}>Picked up from Claude Code and Codex automatically. Type / or $ in the composer to use one; Relay runs it on the tool that owns it.</div>
+      {!list && <div className="conn-empty">Reading Claude Code and Codex…</div>}
+      {groups.filter(([, g]) => g.length).map(([title, g]) => (
+        <div key={title} style={{ marginTop: 6 }}>
+          <div className="lbl" style={{ padding: '4px 2px' }}>{title} · {g.length}</div>
+          <div className="conn-list">
+            {g.slice(0, 200).map((e) => (
+              <div key={`${e.engine}:${e.kind}:${e.name}`} className="conn-row" title={e.description || e.name}>
+                <span className="dot" style={{ background: e.engine === 'claude' ? 'var(--cl)' : 'var(--cx)' }} title={e.engine === 'claude' ? 'Claude Code' : 'Codex'} />
+                <span className="conn-name mono" style={{ flex: 'none', maxWidth: 280, fontSize: 12.5 }}>{e.invoke.trim() || e.name}</span>
+                <span className="slash-desc">{e.description}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </>
   )
 }
