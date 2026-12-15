@@ -402,7 +402,7 @@ function ConnectorsRow({ session }: { session: Session }) {
   const on = (rows ?? []).filter((r) => r.claude.state === 'connected' || r.codex.state === 'connected')
   return (
     <div className="sec">
-      <button type="button" className="erow" style={{ fontWeight: 600, color: 'var(--tx)' }} title={on.map((r) => r.label).join(', ')} onClick={() => set({ page: 'extensions' })}>
+      <button type="button" className="erow" style={{ fontWeight: 600, color: 'var(--tx)' }} title={on.map((r) => r.label).join(', ')} onClick={() => set({ settingsOpen: true, settingsTab: 'connectors' })}>
         <span className="tx">Connectors <I n="chevr" s={14} style={{ verticalAlign: -2 }} /></span>
         <span className="erow-r" style={{ fontWeight: 400, display: 'inline-flex', gap: 3, alignItems: 'center' }}>{rows ? (on.length ? <>{on.slice(0, 5).map((r) => <ConnectorIcon key={r.id} name={r.id} size={16} />)}{on.length > 5 ? ` +${on.length - 5}` : ''}</> : 'None') : '…'}</span>
       </button>

@@ -407,7 +407,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
                 <div className="pop rise" role="menu" style={{ bottom: 36, left: 0 }}>
                   <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickImages')); if (picked?.length) attach(picked) }}><I n="image" />Images</button>
                   <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId ?? `chat:${session.parentId ?? session.id}`)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
-                  <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ page: 'extensions' }) }}><I n="plug" />Connectors</button>
+                  <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ settingsOpen: true, settingsTab: 'connectors' }) }}><I n="plug" />Connectors</button>
                 </div>
               )}
             </span>

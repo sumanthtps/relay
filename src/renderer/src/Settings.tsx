@@ -34,7 +34,7 @@ const NAV: ({ id: Tab; label: string; icon: string; keys: string } | 'sep')[] = 
   { id: 'orchestrator', label: 'Orchestrator', icon: 'threads', keys: 'orchestrator default model effort routing rules workers near-limit' },
   { id: 'notifications', label: 'Notifications', icon: 'bell', keys: 'notifications finished approval' },
   'sep',
-  { id: 'connectors', label: 'Connectors', icon: 'plug', keys: 'connectors mcp github slack linear notion gmail drive calendar chrome' },
+  { id: 'connectors', label: 'Plugins', icon: 'plug', keys: 'plugins connectors skills commands mcp github slack linear notion gmail drive calendar chrome' },
   { id: 'code', label: 'Code', icon: 'code', keys: 'code theme font size claude program codex program' },
   { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard', keys: 'keyboard shortcuts' }
 ]

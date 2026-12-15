@@ -307,7 +307,7 @@ function SidePanel({ cfg, setCfg }: { cfg: Config; setCfg: (p: Partial<Config>) 
             <span className="crs-cname">{k === 'notion' ? 'Notion' : 'Slack'}</span>
             <span className="crs-hint">{k === 'notion' ? 'specs as context' : 'share summaries'}</span>
             <span style={{ flex: 1 }} />
-            {conns[k] ? <span className="crs-on"><I n="check" s={12} />On</span> : <button type="button" className="btn sm" onClick={() => set({ page: 'extensions' })}>Connect</button>}
+            {conns[k] ? <span className="crs-on"><I n="check" s={12} />On</span> : <button type="button" className="btn sm" onClick={() => set({ settingsOpen: true, settingsTab: 'connectors' })}>Connect</button>}
           </div>
         ))}
         {conns.notion && <Chips items={cfg.notionLinks} placeholder="Paste a Notion page link" onRemove={(v) => setCfg({ notionLinks: cfg.notionLinks.filter((x) => x !== v) })} onAdd={(v) => /^https:\/\//.test(v) && setCfg({ notionLinks: [...cfg.notionLinks, v] })} />}
