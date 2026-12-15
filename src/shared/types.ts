@@ -2,7 +2,7 @@ export type EngineId = 'claude' | 'codex'
 export type Tier = 'light' | 'mid' | 'heavy'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type OrchestratorMode = 'off' | 'auto' | 'on'
-export type PermMode = 'manual' | 'acceptEdits' | 'plan' | 'auto'
+export type PermMode = 'manual' | 'acceptEdits' | 'plan' | 'auto' | 'full'
 
 export interface ModelInfo {
   engine: EngineId
@@ -215,7 +215,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultModel: 'sonnet',
   defaultEngine: 'claude',
   defaultEffort: 'medium',
-  defaultPermMode: 'acceptEdits',
+  defaultPermMode: 'auto',
   autoApprove: true,
   autoApproveDelaySec: 3,
   nearLimitPercent: 80,

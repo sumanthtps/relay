@@ -11,16 +11,12 @@ export function engineColor(engine: string): string {
   return engine === 'claude' ? 'var(--cl)' : 'var(--cx)'
 }
 
-function Ring({ fraction, danger, tip, used = 0 }: { fraction: number; danger: boolean; tip: string; used?: number }) {
-  const r = 7
-  const c = 2 * Math.PI * r
-  const f = Math.max(0, Math.min(1, fraction))
+function Ring({ tip, used = 0, danger }: { fraction?: number; danger: boolean; tip: string; used?: number }) {
+  const color = danger || used >= 90 ? 'var(--bd)' : used >= 75 ? 'var(--wn)' : 'var(--ok)'
   return (
-    <span title={tip} role="img" aria-label={tip} style={{ display: 'inline-flex', width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}>
-      <svg width="18" height="18" viewBox="0 0 18 18" className="ring">
-        <circle cx="9" cy="9" r={r} fill="none" stroke="var(--hv2)" strokeWidth="2.4" />
-        <circle cx="9" cy="9" r={r} fill="none" strokeOpacity={1} stroke={danger || used >= 90 ? 'var(--bd)' : used >= 75 ? 'var(--wn)' : used >= 50 ? 'var(--ac)' : 'var(--ok)'} strokeWidth="2.4" strokeDasharray={`${f * c} ${c}`} strokeLinecap="round" />
-      </svg>
+    <span className="meter" title={tip} role="img" aria-label={tip}>
+      <span className="meter-bar"><i style={{ width: `${Math.max(3, Math.min(100, used))}%`, background: color }} /></span>
+      <span style={{ color: used >= 75 ? color : 'var(--tx3)' }}>{Math.round(used)}%</span>
     </span>
   )
 }
@@ -98,17 +94,17 @@ export function EffortPicker({ value, efforts, onPick, compact, iconOnly }: { va
 }
 
 export const PERM_MODES: { id: PermMode; label: string; icon: string; hint: string }[] = [
-  { id: 'manual', label: 'Ask first', icon: 'hand', hint: 'Asks before every edit and command that changes something' },
-  { id: 'acceptEdits', label: 'Auto (safe)', icon: 'accept', hint: 'Reads, search, web, read-only connectors, read-only commands and edits in the project run without asking. Other commands, connector writes and outside files ask.' },
-  { id: 'plan', label: 'Plan mode', icon: 'map', hint: 'Read-only: looks around and proposes a plan, changes nothing' },
-  { id: 'auto', label: 'Auto-approve', icon: 'rocket', hint: 'No prompts, except destructive commands and files outside the project' }
+  { id: 'manual', label: 'Ask', icon: 'hand', hint: 'Asks before edits and commands. Reads and searches run freely.' },
+  { id: 'auto', label: 'Auto-run', icon: 'accept', hint: 'Runs everything in the project. Asks only for destructive commands, files outside the project and posting to connectors.' },
+  { id: 'plan', label: 'Read-only', icon: 'map', hint: 'Read-only. Looks around and proposes a plan; changes nothing.' },
+  { id: 'full', label: 'Full access', icon: 'rocket', hint: 'Never asks. Commands, edits and connector writes all run without approval, outside the sandbox.' }
 ]
 
 export function PermPicker({ session, iconOnly }: { session: Session; iconOnly?: boolean }) {
   const [open, setOpen] = useState(false)
   const pref = usePopover(open, setOpen)
-  const cur = PERM_MODES.find((m) => m.id === session.permMode) ?? PERM_MODES[0]
-  const danger = cur.id === 'auto'
+  const cur = PERM_MODES.find((m) => m.id === (session.permMode === 'acceptEdits' ? 'auto' : session.permMode)) ?? PERM_MODES[1]
+  const danger = cur.id === 'full'
   return (
     <span ref={pref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
       <button type="button" className="ib" style={{ fontSize: 13, color: danger ? 'var(--wn)' : 'var(--tx3)' }} aria-haspopup="menu" aria-expanded={open} title={`Permissions: ${cur.hint} (⇧⇥ to switch)`} onClick={() => setOpen(!open)}>
@@ -116,16 +112,13 @@ export function PermPicker({ session, iconOnly }: { session: Session; iconOnly?:
         {!iconOnly && cur.label}
       </button>
       {open && (
-        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 280 }}>
+        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 180 }}>
           <div className="ph">Permissions · ⇧⇥</div>
           {PERM_MODES.map((m) => (
-            <button key={m.id} type="button" role="menuitemradio" aria-checked={m.id === cur.id} className={m.id === cur.id ? 'ck' : ''} style={{ alignItems: 'flex-start', padding: '7px 10px' }} onClick={() => { void safe(api.call('updateSession', session.id, { permMode: m.id })); setOpen(false) }}>
-              <I n={m.icon} s={14} style={{ marginTop: 3, color: m.id === 'auto' ? 'var(--wn)' : undefined }} />
-              <span style={{ display: 'flex', flexDirection: 'column', flexGrow: 1 }}>
-                <span>{m.label}</span>
-                <span style={{ fontSize: 11.5, color: 'var(--tx3)' }}>{m.hint}</span>
-              </span>
-              {m.id === cur.id && <I n="check" s={13} style={{ marginTop: 3 }} />}
+            <button key={m.id} type="button" role="menuitemradio" aria-checked={m.id === cur.id} className={m.id === cur.id ? 'ck' : ''} title={m.hint} onClick={() => { void safe(api.call('updateSession', session.id, { permMode: m.id })); setOpen(false) }}>
+              <I n={m.icon} s={16} style={{ color: m.id === 'full' ? 'var(--wn)' : undefined }} />
+              <span style={{ flexGrow: 1 }}>{m.label}</span>
+              {m.id === cur.id && <I n="check" s={14} />}
             </button>
           ))}
         </div>
@@ -286,8 +279,8 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             </span>
             {!compact && !isProject && <div className="seg" role="radiogroup" aria-label="Orchestrator">
               {(['off', 'auto', 'on'] as OrchestratorMode[]).map((m) => (
-                <button key={m} type="button" role="radio" aria-checked={session.mode === m} className={session.mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'off' ? 'Off · one model, no plan' : m === 'auto' ? 'Auto · plan only when it saves usage' : 'Plan · always plan and route'}>
-                  {m === 'off' ? 'Off' : m === 'auto' ? 'Auto' : 'Plan'}
+                <button key={m} type="button" role="radio" aria-checked={session.mode === m} className={session.mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'off' ? 'Direct: one model answers, no plan' : m === 'auto' ? 'Auto: plans only when splitting the work saves usage' : 'Plan: always split into steps and route each to the lightest model'}>
+                  {m === 'off' ? 'Direct' : m === 'auto' ? 'Auto' : 'Plan'}
                 </button>
               ))}
             </div>}

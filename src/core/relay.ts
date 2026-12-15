@@ -8,11 +8,12 @@ import { EngineManager } from './engines'
 import { ApprovalServer, type ApprovalAnswer, type ApprovalAsk } from './approval-server'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand } from './policy'
 import { runClaudeTurn, runCodexTurn, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
-import { autoDecide, isWork, guessKind, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
+import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
 import { routePlan, failoverAssignment, escalateAssignment, pickEngine, type RouteContext, type RoutingRule } from './router'
 import { estimateSubtask, heavyEquivalent, sumRanges } from './estimator'
 import { findModel, preferredModel, effortForTier } from './catalog'
 import { readConnectors } from './connectors'
+import { RemoteControl } from './remote'
 import { parsePrUrl, fetchPr, trimDiff, firstPassPrompt, verifyPrompt, FINDINGS_SCHEMA, parseFindings, postReview, type PrRef, type Finding } from './review'
 import { exportZip, keywords, memoryExtractionPrompt, newMemory, parseImport, searchHistory, syncGlobalInstructions, userLevelMemoryLines } from './memory'
 import type {
@@ -43,6 +44,7 @@ const MAX_ATTEMPTS = 3
 interface PendingApproval {
   request: ApprovalRequest
   resolve: (d: ApprovalDecision) => void
+  runId: string
 }
 
 interface ActiveRun {
@@ -54,12 +56,15 @@ export interface SendOptions {
   images?: { mediaType: string; base64: string; path?: string }[]
   forceMode?: OrchestratorMode
   quote?: string | null
+  threadId?: string | null
+  newThread?: boolean
 }
 
 export class Relay extends EventEmitter {
   readonly db: RelayDb
   readonly engines: EngineManager
   readonly approvals: ApprovalServer
+  readonly remote = new RemoteControl()
   private claudeRuns = new Map<string, RunContext>()
   private codexThreads = new Map<string, RunContext>()
   private sessionAllowed = new Map<string, Set<string>>()
@@ -73,6 +78,12 @@ export class Relay extends EventEmitter {
     super()
     this.db = new RelayDb(join(dataDir, 'relay.db'))
     this.settings = this.db.getSettings()
+    if (!this.db.kvGet<boolean>('migr:permauto')) {
+      this.settings = this.db.saveSettings({ defaultPermMode: 'auto' })
+      this.db.db.exec("UPDATE session SET perm_mode = 'auto' WHERE perm_mode IN ('acceptEdits', 'manual') AND parent_id IS NULL")
+      this.db.kvSet('migr:permauto', true)
+      this.db.kvSet('migr:permdefault', true)
+    }
     if (!this.db.kvGet<boolean>('migr:permdefault')) {
       this.settings = this.db.saveSettings({ defaultPermMode: 'acceptEdits' })
       this.db.db.exec("UPDATE session SET perm_mode = 'acceptEdits' WHERE perm_mode = 'manual' AND parent_id IS NULL")
@@ -105,7 +116,28 @@ export class Relay extends EventEmitter {
     server.serverRequestHandler = (req) => this.onCodexServerRequest(req.method, req.params)
   }
 
+  remoteState(sessionId: string) {
+    return this.remote.state(sessionId)
+  }
+
+  setRemote(sessionId: string, on: boolean) {
+    const session = this.db.getSession(sessionId)
+    if (!session) throw new Error('no such chat')
+    if (!on) return this.remote.stop(sessionId)
+    const bin = this.engines.claudeCli.path
+    if (!bin || !this.engines.statusOf('claude').signedIn) throw new Error('Remote Control needs Claude Code signed in')
+    const mode = session.permMode === 'full' ? 'bypassPermissions' : session.permMode === 'plan' ? 'plan' : session.permMode === 'manual' ? 'default' : 'acceptEdits'
+    return this.remote.start(sessionId, bin, this.cwdFor(session), `Relay · ${session.title}`.slice(0, 60), mode)
+  }
+
+  folderForRemote(sessionId: string): string {
+    const session = this.db.getSession(sessionId)
+    if (!session) throw new Error('no such chat')
+    return this.cwdFor(session)
+  }
+
   async shutdown(): Promise<void> {
+    this.remote.stopAll()
     for (const runs of this.active.values()) for (const r of runs) r.controller.abort()
     for (const t of this.autoTimers.values()) clearTimeout(t)
     if (this.scheduleTimer) clearInterval(this.scheduleTimer)
@@ -590,6 +622,14 @@ export class Relay extends EventEmitter {
   }
 
   private async runTurn(req: TurnRequest): Promise<TurnResult> {
+    try {
+      return await this.runTurnInner(req)
+    } finally {
+      for (const p of [...this.pending.values()]) if (p.runId === req.ctx.runId) p.resolve('deny')
+    }
+  }
+
+  private async runTurnInner(req: TurnRequest): Promise<TurnResult> {
     if (req.engine === 'claude') {
       const bin = this.engines.claudeCli.path
       if (!bin) return failed('Claude Code is not installed')
@@ -661,7 +701,7 @@ export class Relay extends EventEmitter {
       set = new Set()
       this.sessionAllowed.set(session.id, set)
     }
-    return { runId: randomUUID(), sessionId: session.id, subtaskId, engine, cwd: this.cwdFor(session), allowedTools, sessionAllowed: set, untrustedSeen: false, direct, permMode: direct ? session.permMode : session.permMode === 'plan' ? 'plan' : 'manual' }
+    return { runId: randomUUID(), sessionId: session.id, subtaskId, engine, cwd: this.cwdFor(session), allowedTools, sessionAllowed: set, untrustedSeen: false, direct, permMode: session.permMode === 'acceptEdits' ? 'auto' : session.permMode }
   }
 
   async send(sessionId: string, text: string, opts: SendOptions = {}): Promise<void> {
@@ -688,6 +728,15 @@ export class Relay extends EventEmitter {
     let plan = mode === 'on'
     let reason = mode === 'on' ? 'Orchestrator on' : 'Orchestrator off'
     let quickThread = false
+    if (isProject && !opts.newThread) {
+      const threads = this.db.listPlans(session.id).filter((p) => p.rows.length === 1 && p.status !== 'cancelled').map((p) => ({ id: p.id, title: p.title, goal: p.rows[0].goal, status: p.status, createdAt: p.createdAt }))
+      const target = opts.threadId ? threads.find((t) => t.id === opts.threadId) ?? null : matchThread(text, threads)
+      if (target && target.status !== 'running' && target.status !== 'draft') {
+        this.addMessage({ sessionId, role: 'system', content: `Sent to thread “${target.title}”`, meta: { kind: 'routed', planId: target.id } })
+        await this.steerThread(target.id, text)
+        return
+      }
+    }
     if (isProject) {
       const d = autoDecide(text)
       plan = d.plan || isWork(text)
@@ -1210,13 +1259,20 @@ export class Relay extends EventEmitter {
     })
     const sideEffect = classifyTool(tool)
     const destructive = sideEffect === 'exec' && isDestructiveCommand(String(input?.command ?? ''))
+    if (ctx.permMode === 'full') {
+      this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: 'full mode' })
+      return { allow: true, decidedBy: 'full mode' }
+    }
+    if (tool === 'ExitPlanMode' || tool === 'TodoWrite' || tool === 'Task' || tool === 'Skill') return { allow: true, decidedBy: 'harmless tool' }
+    if (tool === 'AskUserQuestion') return { allow: false, decidedBy: 'ask in reply' }
     if (ctx.permMode === 'plan' && (sideEffect === 'write' || sideEffect === 'exec')) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: 'plan mode' })
       return { allow: false, decidedBy: 'plan mode' }
     }
-    if (verdict.decision === 'ask' && !destructive && !ctx.untrustedSeen) {
-      const inProject = sideEffect === 'write' && !tool.startsWith('mcp__') && verdict.reason !== 'file outside the project'
-      if ((ctx.permMode === 'acceptEdits' && inProject) || (ctx.permMode === 'auto' && verdict.reason !== 'file outside the project')) verdict.decision = 'allow'
+    if (verdict.decision === 'ask' && !destructive && ctx.permMode === 'auto') {
+      const connectorWrite = tool.startsWith('mcp__') && sideEffect === 'write'
+      const outside = verdict.reason === 'file outside the project'
+      if (!connectorWrite && !outside) verdict.decision = 'allow'
     }
     if (verdict.decision === 'allow') {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: verdict.reason })
@@ -1234,7 +1290,7 @@ export class Relay extends EventEmitter {
       createdAt: Date.now()
     }
     const decision = await new Promise<ApprovalDecision>((resolve) => {
-      this.pending.set(request.id, { request, resolve })
+      this.pending.set(request.id, { request, resolve, runId: ctx.runId })
       this.emitEvent(ctx.sessionId, ctx.subtaskId, 'approval', { id: request.id, tool, summary: request.summary, state: 'asked' })
       this.emit('approval', request)
     })
@@ -1346,8 +1402,8 @@ export function engineName(e: EngineId): string {
 
 export function titleFrom(text: string): string {
   const clean = text.replace(/\s+/g, ' ').trim()
-  const words = clean.split(' ').slice(0, 7).join(' ')
-  return (words.length > 48 ? words.slice(0, 48) + '…' : words) || 'New chat'
+  const words = clean.split(' ').slice(0, 10).join(' ')
+  return (words.length > 60 ? words.slice(0, 60) + '…' : words) || 'New chat'
 }
 
 export function nextRunAt(t: Pick<ScheduledTask, 'every' | 'time'>, from: number): number {

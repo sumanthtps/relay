@@ -16,7 +16,7 @@ export interface RunContext {
   sessionAllowed: Set<string>
   untrustedSeen: boolean
   direct: boolean
-  permMode: 'manual' | 'acceptEdits' | 'plan' | 'auto'
+  permMode: 'manual' | 'acceptEdits' | 'plan' | 'auto' | 'full'
 }
 
 export type Emit = (kind: RelayEventKind, payload: Record<string, unknown>) => void
@@ -86,7 +86,7 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     mcpConfigPath: mcpPath,
     strictMcpConfig: false,
     permissionPromptTool: APPROVAL_TOOL,
-    permissionMode: req.noTools ? undefined : req.ctx.permMode === 'plan' ? 'plan' : 'manual',
+    permissionMode: req.noTools ? undefined : req.ctx.permMode === 'plan' ? 'plan' : req.ctx.permMode === 'full' ? 'bypassPermissions' : 'manual',
     persistSession: req.persist !== false,
     name: req.name
   })
@@ -173,14 +173,14 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   let threadId: string
   try {
     if (req.resumeId) {
-      const r = await s.resumeThread(req.resumeId, { model: req.model, cwd: req.cwd, approvalPolicy: 'on-request', sandbox: req.ctx.permMode === 'plan' ? 'read-only' : (req.sandbox ?? 'workspace-write'), excludeTurns: true, ...(req.instructions ? { developerInstructions: req.instructions } : {}) } as any)
+      const r = await s.resumeThread(req.resumeId, { model: req.model, cwd: req.cwd, approvalPolicy: req.ctx.permMode === 'full' ? 'never' : req.ctx.permMode === 'manual' ? 'untrusted' : 'on-request', sandbox: req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'), excludeTurns: true, ...(req.instructions ? { developerInstructions: req.instructions } : {}) } as any)
       threadId = r.thread.id
     } else {
       const r = await s.startThread({
         model: req.model,
         cwd: req.cwd,
-        approvalPolicy: req.noTools ? 'untrusted' : 'on-request',
-        sandbox: req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : (req.sandbox ?? 'workspace-write'),
+        approvalPolicy: req.noTools || req.ctx.permMode === 'manual' ? 'untrusted' : req.ctx.permMode === 'full' ? 'never' : 'on-request',
+        sandbox: req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'),
         developerInstructions: req.noTools ? [req.instructions, NO_TOOLS_NOTE].filter(Boolean).join('\n\n') : (req.instructions ?? null),
         ephemeral: req.persist === false,
         config: codexConfig(req)

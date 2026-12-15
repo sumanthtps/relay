@@ -214,3 +214,30 @@ export function finalAnswerPrompt(task: string, results: { title: string; status
     'Write the final answer for the user: lead with the outcome, then anything they need to do. Be brief. Do not call tools.'
   ].join('\n\n')
 }
+
+const FOLLOW = /^(also|and|now|then|next|plus|same|again|instead|actually|wait|but|ok|okay|great|thanks?|can you also|could you also|please also|make it|change it|fix it|undo|revert|update it|rename it|do the same|that|this|it)\b/i
+
+export interface ThreadRef {
+  id: string
+  title: string
+  goal: string
+  status: string
+  createdAt: number
+}
+
+export function matchThread(text: string, threads: ThreadRef[], now = Date.now()): ThreadRef | null {
+  if (!threads.length) return null
+  const t = text.trim().toLowerCase()
+  const words = new Set((t.match(/[a-z0-9_.-]{3,}/g) ?? []).filter((w) => !['the', 'and', 'for', 'with', 'this', 'that', 'also', 'please', 'can', 'you', 'now', 'then', 'make', 'into', 'from'].includes(w)))
+  let best: { th: ThreadRef; score: number } | null = null
+  for (const th of threads) {
+    const tw = new Set((`${th.title} ${th.goal}`.toLowerCase().match(/[a-z0-9_.-]{3,}/g) ?? []))
+    let score = 0
+    for (const w of words) if (tw.has(w)) score += /\.[a-z]{1,5}$/.test(w) ? 2 : 1
+    if (!best || score > best.score) best = { th, score }
+  }
+  if (best && best.score >= 2) return best.th
+  const latest = [...threads].sort((a, b) => b.createdAt - a.createdAt)[0]
+  if (FOLLOW.test(t) && now - latest.createdAt < 60 * 60_000) return latest
+  return null
+}

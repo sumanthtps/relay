@@ -1,3 +1,5 @@
+import { realpathSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
 import type { ApprovalDecision } from '../shared/types'
 
 export type SideEffect = 'read' | 'write' | 'exec' | 'unknown'
@@ -36,7 +38,7 @@ const DESTRUCTIVE = [
 ]
 
 const SAFE_CMDS = new Set(['ls', 'cat', 'pwd', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'which', 'echo', 'printf', 'stat', 'file', 'du', 'df', 'tree', 'sort', 'uniq', 'cut', 'diff', 'date', 'whoami', 'uname', 'env', 'true', 'basename', 'dirname', 'realpath', 'jq', 'node', 'python3', 'python'])
-const SAFE_PREFIXES = [/^git (status|diff|log|show|branch|rev-parse|ls-files|blame|remote -v)\b/, /^(npm|pnpm|yarn|bun) (test|run (test|lint|build|typecheck))\b/, /^npx (tsc|vitest|jest|eslint|prettier --check)\b/, /^(pytest|go test|cargo test|cargo check|make test)\b/, /^gh (pr (view|diff|list|checks)|issue (view|list)|repo view)\b/]
+const SAFE_PREFIXES = [/^[\w.-]+ (--version|-v|-V|version)$/, /^git (status|diff|log|show|branch|rev-parse|ls-files|blame|remote -v)\b/, /^(npm|pnpm|yarn|bun) (test|run (test|lint|build|typecheck))\b/, /^npx (tsc|vitest|jest|eslint|prettier --check)\b/, /^(pytest|go test|cargo test|cargo check|make test)\b/, /^gh (pr (view|diff|list|checks)|issue (view|list)|repo view)\b/]
 
 export function isSafeCommand(cmd: string): boolean {
   const c = cmd.trim()
@@ -86,10 +88,25 @@ function matchesAllowed(tool: string, allowed: string[]): boolean {
   })
 }
 
-function pathInside(path: string, root: string): boolean {
-  if (!path) return true
-  const norm = (p: string) => p.replace(/\/+$/, '')
-  return norm(path) === norm(root) || norm(path).startsWith(norm(root) + '/') || !path.startsWith('/')
+function real(p: string): string {
+  let cur = p.replace(/\/+$/, '')
+  const tail: string[] = []
+  for (let i = 0; i < 40 && cur; i++) {
+    try {
+      return [realpathSync(cur), ...tail].join('/')
+    } catch {
+      tail.unshift(basename(cur))
+      cur = dirname(cur)
+    }
+  }
+  return p
+}
+
+export function pathInside(path: string, root: string): boolean {
+  if (!path || !path.startsWith('/')) return true
+  const a = real(path)
+  const b = real(root)
+  return a === b || a.startsWith(b + '/')
 }
 
 export function evaluatePolicy(p: PolicyInput): PolicyVerdict {

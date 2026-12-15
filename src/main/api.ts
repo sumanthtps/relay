@@ -13,6 +13,7 @@ import type { RoutingRule } from '../core/router'
 const run = promisify(execFile)
 
 export interface Host {
+  openTerminal: (dir: string) => void
   openPathDefault: (p: string) => void
   saveFile: (name: string) => Promise<string | null>
   pickFolder: () => Promise<string | null>
@@ -56,6 +57,10 @@ export function buildApi(relay: Relay, host: Host) {
     },
     sessionDetail: (id: string) => relay.sessionDetail(id),
     recentPlans: () => relay.db.recentPlans(),
+    remoteState: (id: string) => relay.remoteState(id),
+    setRemote: (id: string, on: boolean) => relay.setRemote(id, on),
+    answerRemote: (id: string, yes: boolean) => relay.remote.answer(id, yes),
+    openTerminalHere: (id: string) => host.openTerminal(relay.folderForRemote(id)),
     chatInstructions: (id: string) => relay.chatInstructions(id),
     setChatInstructions: (id: string, text: string) => relay.setChatInstructions(id, text),
     chatFolder: (id: string) => relay.db.kvGet<string>(`cwd:session:${id}`) ?? homedir(),

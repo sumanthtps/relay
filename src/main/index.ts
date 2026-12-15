@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, nativeTheme, Menu } from 'electron'
 import { join } from 'node:path'
+import { execFile } from 'node:child_process'
 import { Relay } from '../core/relay'
 import { buildApi, type RelayApi } from './api'
 
@@ -78,6 +79,7 @@ function buildMenu(): void {
 app.whenReady().then(async () => {
   buildMenu()
   relay = new Relay(dataDir)
+  relay.remote.on('state', (st: unknown) => send('remote', st))
   for (const ev of ['event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
@@ -103,6 +105,7 @@ app.whenReady().then(async () => {
     },
     reveal: (path: string) => shell.showItemInFolder(path),
     openPathDefault: (path: string) => void shell.openPath(path),
+    openTerminal: (dir: string) => { execFile('/usr/bin/open', ['-a', 'Terminal', dir]) },
     emit: send
   })
   for (const [name, fn] of Object.entries(api)) {

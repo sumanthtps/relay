@@ -27,6 +27,7 @@ export interface State {
   settingsTab: string | null
   viewer: string | null
   canBack: boolean
+  remote: Record<string, { key: string; running: boolean; url: string | null; output: string; error: string | null; question: string | null }>
   canForward: boolean
   sidebarHidden: boolean
   openPlanId: string | null
@@ -60,6 +61,7 @@ let state: State = {
   settingsTab: null,
   viewer: null,
   canBack: false,
+  remote: {},
   canForward: false,
   sidebarHidden: false,
   openPlanId: null,
@@ -272,6 +274,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'login':
       set((s) => ({ login: { ...(s.login && s.login.engine === d.engine ? s.login : { engine: d.engine }), ...d } }))
+      break
+    case 'remote':
+      set((st) => ({ remote: { ...st.remote, [d.key]: d } }))
       break
     case 'profile':
       set({ profile: d })

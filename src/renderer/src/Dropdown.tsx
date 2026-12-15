@@ -118,13 +118,11 @@ export function Dropdown<T extends string | number>({
                   autoFocus={!filterable && i === active}
                   onMouseEnter={() => setActive(i)}
                   onClick={() => pick(o)}
-                  style={{ alignItems: o.hint ? 'flex-start' : 'center', padding: o.hint ? '6px 10px' : undefined, opacity: o.disabled ? 0.5 : 1 }}
+                  title={o.hint}
+                  style={{ opacity: o.disabled ? 0.5 : 1 }}
                 >
-                  {o.icon && <span style={{ display: 'inline-flex', marginTop: o.hint ? 2 : 0 }}>{o.icon}</span>}
-                  <span style={{ display: 'flex', flexDirection: 'column', flexGrow: 1, minWidth: 0 }}>
-                    <span>{o.label}</span>
-                    {o.hint && <span style={{ fontSize: 11.5, color: 'var(--tx3)' }}>{o.hint}</span>}
-                  </span>
+                  {o.icon && <span style={{ display: 'inline-flex' }}>{o.icon}</span>}
+                  <span style={{ flexGrow: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.label}</span>
                   {o.right}
                   <span style={{ width: 14, display: 'inline-flex' }}>{o.value === value && <I n="check" s={13} />}</span>
                 </button>

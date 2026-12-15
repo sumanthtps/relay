@@ -73,3 +73,21 @@ describe('schedules', () => {
     expect(new Date(nextRunAt({ every: 'weekdays', time: '09:00' }, fri)).getDay()).toBe(1)
   })
 })
+
+describe('thread routing', async () => {
+  const { matchThread } = await import('../src/core/planner')
+  const now = Date.now()
+  const threads = [
+    { id: 'a', title: 'Fix the login bug in auth.ts', goal: 'Fix the login bug in auth.ts', status: 'done', createdAt: now - 3600_000 * 3 },
+    { id: 'b', title: 'Add dark mode to settings page', goal: 'Add dark mode', status: 'done', createdAt: now - 60_000 }
+  ]
+  it('routes by shared words and file names', () => {
+    expect(matchThread('the login bug still happens in auth.ts on refresh', threads, now)?.id).toBe('a')
+  })
+  it('routes continuation phrases to the latest thread', () => {
+    expect(matchThread('also make the toggle remember the choice', threads, now)?.id).toBe('b')
+  })
+  it('starts new work otherwise', () => {
+    expect(matchThread('write a release note for v2', threads, now)).toBeNull()
+  })
+})

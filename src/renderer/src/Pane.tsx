@@ -57,6 +57,7 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
           <span style={{ fontSize: 11.5, color: 'var(--tx3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>· {r.assignment.reason}</span>
         </div>
       </div>
+      {approvals.map((a) => <div key={a.id} style={{ margin: '4px 12px 8px' }}><ApprovalCard a={a} /></div>)}
       {open && (
         <div className="lane">
           <div style={{ color: 'var(--tx3)', marginBottom: 4 }}>{r.goal}</div>
@@ -65,7 +66,6 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
             {r.attempts > 1 ? ` · attempt ${r.attempts}` : ''}
           </div>
           {lane && r.status === 'running' ? <ActivityLine events={lane.events} engine={r.assignment.engine} /> : lane ? <StepsRow events={lane.events} /> : null}
-          {approvals.map((a) => <div key={a.id} style={{ margin: '6px 0' }}><ApprovalCard a={a} /></div>)}
           {lane?.text ? <Markdown text={lane.text.slice(-6000)} /> : r.resultSummary ? <Markdown text={r.resultSummary} /> : null}
         </div>
       )}
@@ -409,6 +409,43 @@ function ProjectFiles({ session }: { session: Session }) {
   )
 }
 
+function RemoteRow({ session }: { session: Session }) {
+  const st = useStore((s) => s.remote[session.id])
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    void api.call('remoteState', session.id).then((r) => set((s) => ({ remote: { ...s.remote, [session.id]: r } })))
+  }, [session.id])
+  const on = !!st?.running
+  return (
+    <>
+      <div className="erow" title="Control this folder from claude.ai/code or the Claude app, through Claude Code's Remote Control">
+        <I n="monitor" s={17} />
+        <span className="tx">Remote Control</span>
+        <label className="sw" aria-label="Remote Control">
+          <input type="checkbox" checked={on} disabled={busy} onChange={async (e) => { setBusy(true); const r = await safe(api.call('setRemote', session.id, e.target.checked)); if (r) set((s) => ({ remote: { ...s.remote, [session.id]: r } })); setBusy(false) }} />
+          <span className="tr"><span className="kn" /></span>
+        </label>
+      </div>
+      {on && st?.question && (
+        <div style={{ fontSize: 12.5, color: 'var(--tx2)', padding: '0 4px 8px 33px', display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
+          <span>Claude Code asks: {st.question} Your other devices can then control sessions in this folder.</span>
+          <span style={{ display: 'flex', gap: 6 }}>
+            <button type="button" className="btn gh" style={{ height: 26 }} onClick={() => void safe(api.call('answerRemote', session.id, false))}>No</button>
+            <button type="button" className="btn pr" style={{ height: 26 }} onClick={() => void safe(api.call('answerRemote', session.id, true))}>Enable</button>
+          </span>
+        </div>
+      )}
+      {on && !st?.question && <div style={{ fontSize: 12, color: 'var(--tx3)', padding: '0 4px 6px 33px' }}>{st?.url ? <a href={st.url} onClick={(e) => { e.preventDefault(); void api.call('openExternal', st.url!) }}>Open in claude.ai</a> : 'On. Open claude.ai/code or the Code tab in the Claude app to control this folder.'}</div>}
+      {!on && st?.error && (
+        <div style={{ fontSize: 12, color: 'var(--bd)', padding: '0 4px 6px 33px', display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
+          {/not trusted/i.test(st.error) ? 'Claude Code needs you to trust this folder once. In Terminal, run claude here and accept, then turn this on again.' : st.error}
+          {/not trusted/i.test(st.error) && <button type="button" className="btn gh" style={{ height: 26 }} onClick={() => void safe(api.call('openTerminalHere', session.id))}>Open Terminal here</button>}
+        </div>
+      )}
+    </>
+  )
+}
+
 function ChatContextItems({ session }: { session: Session }) {
   const key = `chat:${session.id}`
   const [items, setItems] = useState<{ id: string; kind: string; path: string }[]>([])
@@ -473,6 +510,7 @@ function ChatEnvironment({ session }: { session: Session }) {
       <button type="button" className="erow" onClick={() => set({ settingsOpen: true, settingsTab: 'personal' })}>
         <I n="brain" s={17} /><span className="tx">Memory</span><span className="erow-r">{memories.length ? `${memories.length} saved` : ''}</span>
       </button>
+      <RemoteRow session={session} />
     </div>
   )
 }

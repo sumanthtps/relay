@@ -161,7 +161,7 @@ function Orchestrator({ s, save }: { s: Settings; save: (p: Partial<Settings>) =
         <Dropdown label="Default effort" align="right" value={s.defaultEffort} onChange={(defaultEffort) => save({ defaultEffort })} options={EFFORT_OPTIONS} />
       </Row>
       <Row label="Default permissions" hint="For new chats. Switch per chat in the composer with ⇧⇥.">
-        <Dropdown<PermMode> label="Default permissions" align="right" width={300} value={s.defaultPermMode} onChange={(defaultPermMode) => save({ defaultPermMode })} options={PERM_MODES.map((m) => ({ value: m.id, label: m.label, hint: m.hint, icon: <I n={m.icon} s={14} /> }))} />
+        <Dropdown<PermMode> label="Default permissions" align="right" width={200} value={s.defaultPermMode} onChange={(defaultPermMode) => save({ defaultPermMode })} options={PERM_MODES.map((m) => ({ value: m.id, label: m.label, hint: m.hint, icon: <I n={m.icon} s={14} /> }))} />
       </Row>
       <Row label="Auto-approve plans within budget" hint="Writes to outside systems and destructive commands still ask."><Toggle label="Auto-approve" on={s.autoApprove} onChange={(autoApprove) => save({ autoApprove })} /></Row>
       <Row label="Countdown before an auto-approved plan starts" hint="Seconds"><input className="inp" style={{ width: 70 }} type="number" min={0} max={30} value={s.autoApproveDelaySec} onChange={(e) => save({ autoApproveDelaySec: Number(e.target.value) })} /></Row>

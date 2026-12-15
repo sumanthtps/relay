@@ -187,7 +187,7 @@ function PlanDecision({ plan }: { plan: Plan }) {
           {plan.status === 'draft' ? (plan.rows.length === 1 ? `Start thread: ${plan.title}?` : `Run the plan for ${plan.title}?`) : plan.title}
         </div>
         <div style={{ fontSize: 12, color: 'var(--tx3)' }} title="Estimated share of each plan's 5-hour window, as a range">
-          {plan.rows.length === 1 ? `Thread · ${plan.rows[0].assignment.model}` : `${plan.rows.length} steps`} · {plan.status === 'draft' ? estLine(plan) : `${statusText[plan.status] ?? plan.status} · ${doneCount}/${plan.rows.length}`}
+          {plan.rows.length === 1 ? `Thread · ${modelLabel(plan.rows[0].assignment.model)}` : `${plan.rows.length} steps`} · {plan.status === 'draft' ? estLine(plan) : `${statusText[plan.status] ?? plan.status} · ${doneCount}/${plan.rows.length}`}
           {plan.status === 'draft' && !plan.withinBudget && <span style={{ color: 'var(--wn)' }}> · over budget</span>}
           {counting && <span style={{ color: 'var(--ac)' }}> · starting in {Math.ceil((autoAt - now) / 1000)}s</span>}
         </div>
@@ -276,6 +276,12 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
         {(m.meta as any)?.quote && <div style={{ fontSize: 12, color: 'var(--tx3)', borderLeft: '2px solid var(--ln2)', paddingLeft: 8, maxWidth: '80%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{String((m.meta as any).quote)}</div>}
         <div style={{ background: 'var(--rs)', borderRadius: 16, padding: '9px 14px', maxWidth: '80%', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.content}</div>
       </div>
+    )
+  if (m.role === 'system' && meta.kind === 'routed')
+    return (
+      <button type="button" className="steps-toggle" style={{ alignSelf: 'flex-start' }} onClick={() => set({ openPlanId: meta.planId, pane: 'panel' })}>
+        <I n="threads" s={14} />{m.content}<I n="chevr" s={14} />
+      </button>
     )
   if (m.role === 'system')
     return (
