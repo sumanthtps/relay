@@ -39,7 +39,7 @@ export function ModelPicker({ session, onPick, label }: { session: Pick<Session,
         <I n="chev" s={11} w={2.4} />
       </button>
       {open && (
-        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 250 }}>
+        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 160 }}>
           {label && <div className="ph">{label}</div>}
           {groups.map((g) => {
             const st = engines.find((e) => e.engine === g.engine)
@@ -79,7 +79,7 @@ export function EffortPicker({ value, efforts, onPick, compact, iconOnly }: { va
         {!iconOnly && EFFORT_LABEL[value]}
       </button>
       {open && (
-        <div className="pop rise" role="menu" style={{ bottom: compact ? 28 : 36, left: 0, minWidth: 170 }}>
+        <div className="pop rise" role="menu" style={{ bottom: compact ? 28 : 36, left: 0, minWidth: 160 }}>
           <div className="ph">Effort</div>
           {efforts.map((e) => (
             <button key={e} type="button" role="menuitemradio" aria-checked={e === value} className={e === value ? 'ck' : ''} onClick={() => { onPick(e); setOpen(false) }}>
@@ -112,7 +112,7 @@ export function PermPicker({ session, iconOnly }: { session: Session; iconOnly?:
         {!iconOnly && cur.label}
       </button>
       {open && (
-        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 180 }}>
+        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 160 }}>
           <div className="ph">Permissions · ⇧⇥</div>
           {PERM_MODES.map((m) => (
             <button key={m.id} type="button" role="menuitemradio" aria-checked={m.id === cur.id} className={m.id === cur.id ? 'ck' : ''} title={m.hint} onClick={() => { void safe(api.call('updateSession', session.id, { permMode: m.id })); setOpen(false) }}>
@@ -173,6 +173,15 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   const [plus, setPlus] = useState(false)
   const plusRef = usePopover(plus, setPlus)
   const [dropping, setDropping] = useState(false)
+  const wrap = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  useEffect(() => {
+    const el = wrap.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setNarrow(el.clientWidth < 600))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
   const ta = useRef<HTMLTextAreaElement>(null)
   const model = catalog.find((m) => m.id === session.model)
   const st = engines.find((e) => e.engine === session.engine)
@@ -207,7 +216,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
 
   return (
     <div style={{ padding: compact ? '0 12px 12px' : '0 24px 18px', display: 'flex', justifyContent: 'center' }}>
-      <div style={{ width: '100%', maxWidth: 'var(--tw)' }}>
+      <div ref={wrap} style={{ width: '100%', maxWidth: 'var(--tw)' }}>
         {!compact && <LimitBanner session={session} isProject={isProject} />}
         {quote && (
           <div className="rise" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', marginBottom: 6, borderRadius: 10, background: 'var(--hv)', fontSize: 12.5, color: 'var(--tx2)' }}>
@@ -266,7 +275,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             }}
             style={{ width: '100%', resize: 'none', border: 0, outline: 'none', background: 'none', fontSize: 14.5, lineHeight: 1.5, minHeight: 24, maxHeight: 220, padding: '2px 0' }}
           />
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 6 }}>
+          <div className="ctl-row">
             <span ref={plusRef as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
               <button type="button" className="ib" title="Add" aria-label="Add images" aria-expanded={plus} onClick={() => setPlus(!plus)}><I n="plus" s={16} /></button>
               {plus && (
@@ -284,9 +293,9 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
                 </button>
               ))}
             </div>}
-            <PermPicker session={session} iconOnly={compact} />
+            <PermPicker session={session} iconOnly={compact || narrow} />
             <ModelPicker session={session} label={isProject ? 'Coordinator model' : session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
-            <EffortPicker iconOnly={compact} value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />
+            <EffortPicker iconOnly={compact || narrow} value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />
             <div style={{ flexGrow: 1 }} />
             <Ring used={used} fraction={used / 100} danger={est[1] > left || st?.state === 'exhausted'} tip={ringTip} />
             {busy ? (

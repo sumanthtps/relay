@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { I } from './icons'
 import { Markdown } from './md'
-import { PathChip } from './files'
+import { PathChip, middleTruncate } from './files'
 import { Composer, engineColor } from './Composer'
 import { api, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, useStore } from './store'
 
@@ -9,6 +9,7 @@ const modelLabel = (id: string) => modelInfo(id)?.label ?? id
 import type { ApprovalRequest, ChatMessage, Plan, RelayEvent, Session } from '../../shared/types'
 
 export function fmtPct(n: number): string {
+  if (n > 0 && n < 0.1) return '<0.1'
   return n < 1 ? n.toFixed(1) : String(Math.round(n))
 }
 
@@ -408,7 +409,7 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
               <span className="bi" style={{ background: 'var(--acb)', color: 'var(--ac)', width: 26, height: 26 }} aria-hidden="true"><I n="folder" s={15} /></span>
               <span style={{ fontWeight: 650, fontSize: 15, whiteSpace: 'nowrap' }}>{project.name}</span>
               <span className="pill" style={{ height: 22 }}>Project</span>
-              <span style={{ color: 'var(--tx3)', fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} className="mono">{project.path.replace(/^\/Users\/[^/]+/, '~')}</span>
+              <span style={{ color: 'var(--tx3)', fontSize: 12, whiteSpace: 'nowrap' }} className="mono" title={project.path}>{middleTruncate(project.path.replace(/^\/Users\/[^/]+/, '~'), 44)}</span>
               {plans.some((p) => p.status === 'running') && <span className="pill" style={{ height: 22 }}><span className="dot pulse" style={{ background: 'var(--ac)' }} />{plans.filter((p) => p.status === 'running').length} running</span>}
             </>
           ) : (

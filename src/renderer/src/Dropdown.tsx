@@ -99,9 +99,9 @@ export function Dropdown<T extends string | number>({
         )}
       </button>
       {open && (
-        <div className="pop rise" role="listbox" aria-label={label} style={{ [dropUp ? 'bottom' : 'top']: 'calc(100% + 4px)', [align]: 0, minWidth: width ?? 220 }}>
+        <div className="pop rise" role="listbox" aria-label={label} style={{ [dropUp ? 'bottom' : 'top']: 'calc(100% + 4px)', [align]: 0, minWidth: width ?? btn.current?.offsetWidth ?? 140 }}>
           {filterable && (
-            <input autoFocus className="inp" style={{ height: 30, marginBottom: 4 }} placeholder="Filter…" value={q} onChange={(e) => { setQ(e.target.value); setActive(0) }} aria-label="Filter options" />
+            <input autoFocus className="inp" style={{ height: 28, marginBottom: 4, fontSize: 13 }} placeholder="Filter…" value={q} onChange={(e) => { setQ(e.target.value); setActive(0) }} aria-label="Filter options" />
           )}
           {shown.map((o, i) => {
             const header = o.group && o.group !== lastGroup ? o.group : null
@@ -124,7 +124,7 @@ export function Dropdown<T extends string | number>({
                   {o.icon && <span style={{ display: 'inline-flex' }}>{o.icon}</span>}
                   <span style={{ flexGrow: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.label}</span>
                   {o.right}
-                  <span style={{ width: 14, display: 'inline-flex' }}>{o.value === value && <I n="check" s={13} />}</span>
+                  <span style={{ width: 14, display: 'inline-flex', marginLeft: 8 }}>{o.value === value && <I n="check" s={14} />}</span>
                 </button>
               </div>
             )

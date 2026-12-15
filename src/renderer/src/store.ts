@@ -54,7 +54,7 @@ let state: State = {
   currentProjectId: null,
   currentSessionId: null,
   page: 'chat',
-  pane: 'panel',
+  pane: window.innerWidth < 1180 ? null : 'panel',
   quote: {},
   sideChat: {},
   settingsOpen: false,

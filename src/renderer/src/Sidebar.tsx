@@ -138,10 +138,7 @@ export function Sidebar() {
 
   return (
     <aside style={{ width: 256, flexShrink: 0, background: 'var(--sb)', display: 'flex', flexDirection: 'column', padding: '10px 8px', gap: 2 }}>
-      <div className="drag" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '40px 6px 8px' }}>
-        <I n="logo" s={19} color="var(--ac)" />
-        <span style={{ fontWeight: 650, fontSize: 15, flexGrow: 1 }}>Relay</span>
-      </div>
+      <div className="drag" style={{ height: 36, flexShrink: 0 }} />
       <button type="button" className="si" style={{ background: 'var(--rs)' }} title="New chat ⌘N" onClick={() => void newChat(null)}>
         <I n="plus" /><span className="tx">New</span><span className="kbd">⌘N</span>
       </button>

@@ -5,7 +5,7 @@ import { ActivityLine, ApprovalCard, StepsRow, estLine, fmtPct } from './Chat'
 import { engineColor, EffortPicker } from './Composer'
 import { api, laneKey, openSession, safe, set, useStore } from './store'
 import { ChatView } from './Chat'
-import { PathLabel } from './files'
+import { PathLabel, openFile } from './files'
 import { Dropdown } from './Dropdown'
 import { modelOptions } from './Settings'
 import type { Effort, Plan, PlanRow, Session } from '../../shared/types'
@@ -118,9 +118,9 @@ function PlanCard({ plan, session }: { plan: Plan; session: Session }) {
           <>
             <label className="sw" title="Start plans within budget without asking. Writes still ask.">
               <input type="checkbox" checked={plan.autoApprove} onChange={(e) => { if (!e.target.checked) void safe(api.call('cancelAutoApprove', plan.id)); else void safe(api.call('saveSettings', { autoApprove: true })) }} />
-              <span className="tr"><span className="kn" /></span>Auto-approve
+              <span className="tr"><span className="kn" /></span><span style={{ whiteSpace: 'nowrap' }}>Auto-approve</span>
             </label>
-            {counting && <span style={{ fontSize: 12.5, color: 'var(--ac)' }}>Starting in {Math.ceil((autoAt - now) / 1000)}s</span>}
+            {counting && <span style={{ fontSize: 12.5, color: 'var(--ac)', whiteSpace: 'nowrap' }}>{Math.ceil((autoAt - now) / 1000)}s</span>}
             {!plan.withinBudget && <span style={{ fontSize: 12.5, color: 'var(--wn)' }}>Over budget, waiting for you</span>}
             <div style={{ flexGrow: 1 }} />
             {counting ? (
@@ -198,101 +198,59 @@ function Environment({ session }: { session: Session }) {
   const [items, setItems] = useState<{ id: string; kind: string; path: string }[]>([])
   const [instr, setInstr] = useState<string>('')
   const [editing, setEditing] = useState(false)
+  const [over, setOver] = useState(false)
   useEffect(() => {
     void api.call('projectContext', session.projectId).then(setCtx)
     void api.call('contextItems', session.projectId).then(setItems)
     void api.call('instructions', session.projectId).then(setInstr)
   }, [session.projectId])
-  const home = (p: string) => p.replace(/^\/Users\/[^/]+/, '~')
-  const [over, setOver] = useState(false)
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault()
     setOver(false)
     const paths = [...e.dataTransfer.files].map((f) => window.relay.pathForFile(f)).filter(Boolean)
     if (paths.length) void safe(api.call('addContextPaths', session.projectId, paths)).then((r) => r && setItems(r))
   }
+  const path = ctx?.project.path ?? ''
   return (
-    <Sec title="Environment">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, outline: over ? '2px dashed var(--ac)' : 'none', borderRadius: 10 }} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
-        <div className="it" style={{ gap: 8 }} title="Runs on this Mac with your signed-in Claude Code and Codex">
-          <I n="terminal" s={14} />
-          <span style={{ fontWeight: 600, color: 'var(--tx)', whiteSpace: 'nowrap' }}>This computer</span>
-          <span className="mono" style={{ color: 'var(--tx3)', flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textAlign: 'right' }}>{ctx ? home(ctx.project.path) : '~'}</span>
-          {ctx?.branch && <span className="pill mono" style={{ height: 20 }}>{ctx.branch}</span>}
-          <span className="dot" style={{ background: 'var(--ok)' }} />
+    <div className="sec" style={{ paddingTop: 8, outline: over ? '2px dashed var(--ac)' : 'none', borderRadius: 8 }} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
+      <div className="sech" style={{ cursor: 'default' }}>Environment</div>
+      <div className="erow" title="Runs on this Mac with your signed-in Claude Code and Codex"><I n="laptop" s={17} /><span className="tx">Local</span><span className="erow-r">This Mac</span></div>
+      <div className="erow" title={path}><I n="folder" s={17} /><span className="tx">{path.split('/').pop()}</span>{ctx?.branch && <span className="erow-r mono">{ctx.branch}</span>}</div>
+      <button type="button" className="erow" title="Add files and folders (pick several, or drop them here)" onClick={() => void safe(api.call('addContext', session.projectId)).then((r) => r && setItems(r))}>
+        <I n="plus" s={17} /><span className="tx">Files and folders{items.length ? <span style={{ color: 'var(--tx3)' }}> · {items.length}</span> : null}</span><span className="erow-r">Add</span>
+      </button>
+      {items.map((i) => (
+        <div key={i.id} style={{ paddingLeft: 26 }}>
+          <PathLabel path={i.path} root={path} isDir={i.kind === 'folder'} right={<button type="button" className="ib pcopy" style={{ opacity: 1 }} aria-label={`Remove ${i.path}`} title="Remove" onClick={(e) => { e.stopPropagation(); void safe(api.call('unpin', i.id)).then(() => setItems(items.filter((x) => x.id !== i.id))) }}><I n="x" s={14} /></button>} />
         </div>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center' }}>
-            <span className="lbl" style={{ flexGrow: 1 }}>Files and folders</span>
-            <button type="button" className="ib" style={{ height: 24 }} title="Add files or folders to this chat's context" aria-label="Add files or folders" onClick={() => void safe(api.call('addContext', session.projectId)).then((r) => r && setItems(r))}><I n="plus" s={13} /></button>
+      ))}
+      <button type="button" className="erow" onClick={() => setEditing(!editing)}>
+        <I n="note" s={17} /><span className="tx">Instructions{instr ? <span style={{ color: 'var(--tx3)' }}> · {instr.slice(0, 40)}</span> : null}</span><span className="erow-r">{instr ? 'Edit' : 'Add'}</span>
+      </button>
+      {editing && (
+        <div style={{ padding: '2px 4px 8px 32px' }}>
+          <textarea autoFocus className="inp" style={{ height: 84, padding: 8, resize: 'vertical' }} placeholder="How every thread should work in this project, e.g. small PRs, tests must pass" value={instr} onChange={(e) => setInstr(e.target.value)} />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 6 }}>
+            <button type="button" className="btn gh" onClick={() => setEditing(false)}>Cancel</button>
+            <button type="button" className="btn" onClick={() => { void safe(api.call('setInstructions', session.projectId, instr)); setEditing(false) }}>Save</button>
           </div>
-          {items.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Add or drop files and folders the models should look at.</div>}
-          {items.map((i) => (
-            <PathLabel key={i.id} path={i.path} root={ctx?.project.path} isDir={i.kind === 'folder'} right={<button type="button" className="ib pcopy" style={{ opacity: 1 }} aria-label={`Remove ${i.path}`} title="Remove from context" onClick={(e) => { e.stopPropagation(); void safe(api.call('unpin', i.id)).then(() => setItems(items.filter((x) => x.id !== i.id))) }}><I n="x" s={14} /></button>} />
-          ))}
         </div>
-        <div>
-          <div className="lbl" style={{ marginBottom: 4 }}>Instructions</div>
-          {editing ? (
-            <textarea
-              autoFocus
-              className="inp"
-              style={{ height: 90, padding: 8, resize: 'vertical' }}
-              value={instr}
-              placeholder="How models should work in this project, e.g. Small PRs. Tests must pass."
-              onChange={(e) => setInstr(e.target.value)}
-              onBlur={() => {
-                setEditing(false)
-                void safe(api.call('setInstructions', session.projectId, instr))
-              }}
-            />
-          ) : (
-            <button type="button" className="card" style={{ width: '100%', textAlign: 'left', padding: '8px 10px', cursor: 'text', fontSize: 12.5, color: instr ? 'var(--tx2)' : 'var(--tx3)', whiteSpace: 'pre-wrap', background: 'var(--pn)' }} onClick={() => setEditing(true)}>
-              {instr || 'Add instructions for every model in this project'}
-            </button>
-          )}
-        </div>
-        <div>
-          <div className="lbl" style={{ marginBottom: 4 }}>Memory</div>
-          {!ctx?.memory.length && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>No CLAUDE.md or AGENTS.md in this folder.</div>}
-          {ctx?.memory.map((m) => (
-            <details key={m.name} style={{ marginBottom: 4 }}>
-              <summary style={{ cursor: 'pointer', fontSize: 13, color: 'var(--tx2)' }}>{m.name} <span style={{ color: 'var(--tx3)', fontSize: 11.5 }}>· {m.name === 'CLAUDE.md' ? 'Claude Code' : 'Codex'}</span></summary>
-              <pre className="mono" style={{ whiteSpace: 'pre-wrap', fontSize: 11.5, color: 'var(--tx2)', maxHeight: 200, overflow: 'auto', margin: '4px 0' }}>{m.text}</pre>
-            </details>
-          ))}
-        </div>
-      </div>
-    </Sec>
+      )}
+      {ctx?.memory.length ? (
+        ctx.memory.map((m) => (
+          <button key={m.name} type="button" className="erow" onClick={() => openFile(`${path}/${m.name}`)}>
+            <I n="brain" s={17} /><span className="tx">{m.name}</span><span className="erow-r">{m.name === 'CLAUDE.md' ? 'Claude Code' : 'Codex'}</span>
+          </button>
+        ))
+      ) : (
+        <div className="erow"><I n="brain" s={17} /><span className="tx">Memory</span><span className="erow-r">No CLAUDE.md or AGENTS.md</span></div>
+      )}
+    </div>
   )
 }
 
-function ContextSec({ session, tick }: { session: Session; tick: number }) {
-  const [conn, setConn] = useState<Awaited<ReturnType<typeof api.call<'connectors'>>> | null>(null)
-  const [stats, setStats] = useState<Awaited<ReturnType<typeof api.call<'sessionStats'>>> | null>(null)
-  const catalog = useStore((s) => s.catalog)
-  useEffect(() => {
-    void api.call('connectors', session.projectId).then(setConn)
-  }, [session.projectId])
-  useEffect(() => {
-    void api.call('sessionStats', session.id).then(setStats)
-  }, [session.id, tick])
-  const model = catalog.find((m) => m.id === session.model)
-  return (
-    <Sec title="Context">
-      <div className="it"><span className="dot" style={{ background: engineColor(session.engine) }} /><span style={{ flexGrow: 1 }}>{model?.label ?? session.model}</span><span style={{ color: 'var(--tx3)', fontSize: 12 }}>{session.effort} effort · {session.mode === 'off' ? 'direct' : session.mode === 'on' ? 'plan' : 'auto'}</span></div>
-      {stats?.lastContextTokens ? <div className="it"><I n="doc" s={13} style={{ color: 'var(--tx3)' }} /><span style={{ flexGrow: 1 }}>Last turn context</span><span style={{ color: 'var(--tx3)', fontSize: 12 }}>{Math.round(stats.lastContextTokens / 1000)}k tokens</span></div> : null}
-      <div className="lbl" style={{ margin: '6px 0 2px' }}>Connectors</div>
-      {conn?.installed.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>None yet. Add them in Plugins.</div>}
-      {conn?.installed.map((c) => (
-        <div key={c.name} className="it">
-          <I n="plug" s={13} style={{ color: 'var(--tx3)' }} />
-          <span style={{ flexGrow: 1 }}>{c.name}</span>
-          <span style={{ fontSize: 11, color: 'var(--tx3)' }}>{[c.inClaude && 'CC', c.inCodex && 'CX'].filter(Boolean).join(' · ')}</span>
-        </div>
-      ))}
-    </Sec>
-  )
+function ContextSec({ session }: { session: Session; tick: number }) {
+  return <ConnectorsRow session={session} />
 }
 
 function UsageSec({ session, tick }: { session: Session; tick: number }) {
@@ -492,7 +450,7 @@ function ChatEnvironment({ session }: { session: Session }) {
       <div className="sech" style={{ cursor: 'default' }}>Environment</div>
       <div className="erow" title="Runs on this Mac with your signed-in Claude Code and Codex"><I n="laptop" s={17} /><span className="tx">Local</span><span className="erow-r">This Mac</span></div>
       <button type="button" className="erow" title="Change the folder this chat works in" onClick={() => void safe(api.call('pickChatFolder', session.id)).then((p) => p && setFolder(p))}>
-        <I n="folder" s={17} /><span className="tx">{name} <span style={{ color: 'var(--tx3)' }}>· {home(folder)}</span></span><span className="erow-r">Change</span>
+        <I n="folder" s={17} /><span className="tx" title={home(folder)}>{name}</span><span className="erow-r">Change</span>
       </button>
       <ChatContextItems session={session} />
       <button type="button" className="erow" onClick={() => setEditing(!editing)}>
@@ -595,7 +553,7 @@ export function Pane({ session }: { session: Session }) {
     ? [{ id: 'threads', label: 'Threads', icon: 'threads', badge: needCount }, { id: 'context', label: 'Context', icon: 'ctx' }]
     : [{ id: 'overview', label: 'Overview', icon: 'ctx', badge: needCount }]
   return (
-    <aside className="rise" style={{ width: 380, flexShrink: 0, borderLeft: '1px solid var(--ln)', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
+    <aside className="rise pane" style={{ width: 380, flexShrink: 0, borderLeft: '1px solid var(--ln)', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
       <div className="drag" style={{ height: 48, display: 'flex', alignItems: 'center', gap: 2, padding: '0 8px', flexShrink: 0 }} role="tablist" aria-label="Pane">
         {tabs.map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={cur === t.id} className={`tabi nodrag ${cur === t.id ? 'on' : ''}`} onClick={() => { setTab(t.id); set({ openPlanId: null }) }}>

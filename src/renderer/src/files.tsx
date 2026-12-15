@@ -113,7 +113,7 @@ export function FileViewer() {
           {fileIcon(path, data?.kind === 'dir', 18)}
           <div style={{ minWidth: 0, flexGrow: 1 }}>
             <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</div>
-            <div className="mono" style={{ fontSize: 11.5, color: 'var(--tx3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={path}>{path.replace(/^\/Users\/[^/]+/, '~')}{data ? ` · ${data.size < 1024 ? `${data.size} B` : data.size < 1048576 ? `${Math.round(data.size / 1024)} KB` : `${(data.size / 1048576).toFixed(1)} MB`}` : ''}</div>
+            <div className="mono" style={{ fontSize: 11.5, color: 'var(--tx3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={path}>{middleTruncate(path.replace(/^\/Users\/[^/]+/, '~').split('/').slice(0, -1).join('/'), 70)}{data ? ` · ${data.size < 1024 ? `${data.size} B` : data.size < 1048576 ? `${Math.round(data.size / 1024)} KB` : `${(data.size / 1048576).toFixed(1)} MB`}` : ''}</div>
           </div>
           <button type="button" className="ib" title="Copy path" aria-label="Copy path" onClick={() => { void navigator.clipboard.writeText(path); toast('Path copied') }}><Copy size={16} /></button>
           <button type="button" className="ib" title="Open in default app" aria-label="Open in default app" onClick={() => void api.call('openInApp', path)}><ExternalLink size={16} /></button>
