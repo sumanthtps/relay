@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { findModel } from './catalog'
-import { FINDINGS_SCHEMA, fetchPr, parseFindings, parsePrUrl, trimDiff, type Finding } from './review'
-import { CONSOLIDATED_SCHEMA, consolidatePrompt, defaultConfig, filterDiff, listPrs, publishComment, publishReview, reviewMarkdown, reviewerPrompt, type CodeReview, type ReviewComment, type ReviewConfig, type ReviewerRun } from './codereview'
+import { FINDINGS_SCHEMA, fetchPr, parseFindings, parsePrUrl, trimDiff, type Finding, type PrInfo } from './review'
+import { combinedDiff, gitState } from './gitreview'
+import { CONSOLIDATED_SCHEMA, consolidatePrompt, defaultConfig, filterDiff, listPrs, publishComment, publishReview, replyToComment, reviewMarkdown, reviewerPrompt, type CodeReview, type ReviewComment, type ReviewConfig, type ReviewerRun } from './codereview'
 import type { Relay } from './relay'
 
 const ORDER = { high: 0, medium: 1, low: 2 } as const
@@ -83,11 +84,34 @@ export class CodeReviewer {
     return review
   }
 
-  private async execute(review: CodeReview, cfg: ReviewConfig, label: (m: string) => string): Promise<void> {
+  async startLocal(cwd: string, sessionId: string | null): Promise<CodeReview> {
+    const st = await gitState(cwd)
+    if (!st.repo) throw new Error('This folder is not a git repository')
+    if (!st.files.length) throw new Error('There are no changes to review')
+    const cfg = this.config()
+    const id = randomUUID()
+    const label = (m: string) => findModel(this.relay.catalog(), m)?.label ?? m
+    const review: CodeReview = {
+      id,
+      pr: { owner: '', repo: st.root!.split('/').pop()!, number: 0, url: '', title: `Changes on ${st.branch ?? 'HEAD'}`, author: 'you', additions: st.added, deletions: st.removed, changedFiles: st.files.length, head: st.branch ?? 'HEAD', base: st.upstream ?? '', commit: '' },
+      status: 'running', stage: 'Reading your changes',
+      reviewers: cfg.reviewers.map((r) => ({ model: r.model, effort: r.effort, status: 'running', found: 0, usage: null, error: null, seconds: 0 })),
+      consolidator: null, summary: '', comments: [], error: null, createdAt: Date.now(), reviewUrl: null, local: { cwd: st.root!, sessionId }
+    }
+    this.save(review)
+    void this.execute(review, cfg, label, { info: { title: review.pr.title, body: '', author: 'you', baseRefName: review.pr.base, headRefName: review.pr.head, additions: st.added, deletions: st.removed, changedFiles: st.files.length, url: '', headRefOid: '' }, diff: combinedDiff(st) })
+    return review
+  }
+
+  latestFor(cwd: string): CodeReview | null {
+    return this.list().find((r) => r.local?.cwd === cwd) ?? null
+  }
+
+  private async execute(review: CodeReview, cfg: ReviewConfig, label: (m: string) => string, source?: { info: PrInfo; diff: string }): Promise<void> {
     const ctrl = new AbortController()
     this.running.set(review.id, ctrl)
     try {
-      const { info, diff } = await fetchPr(review.pr)
+      const { info, diff } = source ?? await fetchPr(review.pr)
       Object.assign(review.pr, { title: info.title, author: info.author, additions: info.additions, deletions: info.deletions, changedFiles: info.changedFiles, head: info.headRefName, base: info.baseRefName, commit: info.headRefOid })
       this.relay.db.kvSet(`cr:diff:${review.id}`, diff)
       const { text: d, truncated } = trimDiff(filterDiff(diff, cfg.ignore), 100_000)
@@ -102,7 +126,7 @@ export class CodeReviewer {
       this.save(review)
       const prompt = reviewerPrompt(info, d, truncated, cfg, context)
       const results = await Promise.all(cfg.reviewers.map(async (rv, i) => {
-        const model = findModel(this.relay.catalog(), rv.model)
+        const model = findModel(this.relay.catalog(), rv.model) ?? (/^(gpt|o\d|codex)/i.test(rv.model) ? { engine: 'codex' as const, id: rv.model } : /^(haiku|sonnet|opus)/i.test(rv.model) ? { engine: 'claude' as const, id: rv.model } : null)
         const runRow: ReviewerRun = review.reviewers[i]!
         const t0 = Date.now()
         if (!model) { Object.assign(runRow, { status: 'failed', error: 'Model not available' }); this.save(review); return null }
@@ -125,7 +149,7 @@ export class CodeReviewer {
       const ok = results.filter((x): x is { label: string; summary: string; findings: Finding[] } => !!x)
       if (!ok.length) throw new Error('Every reviewer failed')
       review.stage = `${label(cfg.consolidator.model)} is merging the comments`
-      const cm = findModel(this.relay.catalog(), cfg.consolidator.model)
+      const cm = findModel(this.relay.catalog(), cfg.consolidator.model) ?? (/^gpt/i.test(cfg.consolidator.model) ? { engine: 'codex' as const, id: cfg.consolidator.model } : { engine: 'claude' as const, id: cfg.consolidator.model })
       review.consolidator = { model: cfg.consolidator.model, effort: cfg.consolidator.effort, status: 'running', found: 0, usage: null, error: null, seconds: 0 }
       this.save(review)
       let merged: { summary: string; findings: (Finding & { reviewers?: string[] })[] } | null = null
@@ -149,7 +173,12 @@ export class CodeReviewer {
       review.comments = merged.findings
         .filter((f) => ORDER[f.severity] <= min)
         .sort((a, b) => ORDER[a.severity] - ORDER[b.severity])
-        .map((f) => ({ ...f, id: randomUUID(), reviewers: f.reviewers ?? [], published: null }) as ReviewComment)
+        .map((f) => {
+          const agree = Math.max(1, (f.reviewers ?? []).length)
+          const confidence = Math.round(Math.min(0.95, 0.45 + 0.5 * (agree / Math.max(1, ok.length))) * 100) / 100
+          const priority = f.severity === 'high' ? (agree > 1 ? 'P0' : 'P1') : f.severity === 'medium' ? 'P2' : 'P3'
+          return { ...f, id: randomUUID(), reviewers: f.reviewers ?? [], published: null, confidence, priority } as ReviewComment
+        })
       if (review.consolidator) review.consolidator.found = review.comments.length
       review.summary = merged.summary
       review.status = 'done'
@@ -170,7 +199,9 @@ export class CodeReviewer {
     const c = r?.comments.find((x) => x.id === commentId)
     if (!r || !c || !diff) throw new Error('Comment not found')
     if (c.published) return c.published
-    c.published = await publishComment(r.pr, r.pr.commit, diff, c)
+    const res = await publishComment(r.pr, r.pr.commit, diff, c)
+    c.published = res.url
+    c.githubId = res.id
     this.save(r)
     return c.published
   }
@@ -185,6 +216,30 @@ export class CodeReviewer {
     r.reviewUrl = url
     this.save(r)
     return url
+  }
+
+  diff(id: string): string {
+    return this.relay.db.kvGet<string>(`cr:diff:${id}`) ?? ''
+  }
+
+  async reply(id: string, commentId: string, text: string): Promise<CodeReview | null> {
+    const r = this.get(id)
+    const c = r?.comments.find((x) => x.id === commentId)
+    if (!r || !c || !text.trim()) return r
+    let url: string | null = null
+    if (c.published && c.githubId) url = await replyToComment(r.pr, c.githubId, text.trim())
+    c.replies = [...(c.replies ?? []), { text: text.trim(), at: Date.now(), url }]
+    this.save(r)
+    return r
+  }
+
+  resolve(id: string, commentId: string, resolved: boolean): CodeReview | null {
+    const r = this.get(id)
+    const c = r?.comments.find((x) => x.id === commentId)
+    if (!r || !c) return r
+    c.resolved = resolved
+    this.save(r)
+    return r
   }
 
   updateComment(id: string, commentId: string, patch: Partial<Pick<ReviewComment, 'title' | 'detail' | 'suggestion' | 'severity'>>): CodeReview | null {

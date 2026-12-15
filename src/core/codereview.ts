@@ -44,6 +44,11 @@ export interface ReviewComment extends Finding {
   id: string
   reviewers: string[]
   published: string | null
+  githubId?: number | null
+  replies?: { text: string; at: number; url?: string | null }[]
+  resolved?: boolean
+  confidence?: number
+  priority?: 'P0' | 'P1' | 'P2' | 'P3'
 }
 
 export interface ReviewerRun { model: string; effort: Effort; status: 'running' | 'done' | 'failed'; found: number; usage: Usage | null; error: string | null; seconds: number }
@@ -60,6 +65,7 @@ export interface CodeReview {
   error: string | null
   createdAt: number
   reviewUrl: string | null
+  local?: { cwd: string; sessionId: string | null } | null
 }
 
 function globToRe(g: string): RegExp {
@@ -122,7 +128,7 @@ export function reviewerPrompt(info: PrInfo, diff: string, truncated: boolean, c
 export function consolidatePrompt(info: PrInfo, results: { label: string; summary: string; findings: Finding[] }[]): string {
   return [
     'You merge code review findings from several reviewers into one list.',
-    'Remove duplicates (same file, nearby line, same problem). Drop findings that are clearly wrong or pure style. Keep the clearest wording.',
+    'Remove duplicates only (same file, nearby line, same problem) and keep the clearest wording. Keep every other distinct finding, even when only one reviewer raised it. Drop a finding only if the diff clearly shows it is wrong. If unsure, keep it and lower its severity.',
     'For each kept finding, list in reviewers the labels of every reviewer who raised it. Rank by severity: high, then medium, then low.',
     'summary: two or three sentences on the pull request overall. Answer only with the JSON object described by the schema.',
     `Title: ${info.title}`,
@@ -176,13 +182,18 @@ export function commentBody(c: Finding): string {
   return `**${c.severity}: ${c.title}**\n\n${c.detail}${c.suggestion ? `\n\nSuggestion: ${c.suggestion}` : ''}`
 }
 
-export async function publishComment(ref: PrRef, commit: string, diff: string, c: Finding): Promise<string> {
+export async function publishComment(ref: PrRef, commit: string, diff: string, c: Finding): Promise<{ url: string; id: number | null }> {
   const lines = changedLines(diff)
   if (c.line && lines.get(c.file)?.has(c.line)) {
     const r = await ghApi(['--method', 'POST', `repos/${ref.owner}/${ref.repo}/pulls/${ref.number}/comments`], { body: commentBody(c), commit_id: commit, path: c.file, line: c.line, side: 'RIGHT' })
-    return r.html_url ?? ref.url
+    return { url: r.html_url ?? ref.url, id: typeof r.id === 'number' ? r.id : null }
   }
   const r = await ghApi(['--method', 'POST', `repos/${ref.owner}/${ref.repo}/issues/${ref.number}/comments`], { body: `\`${c.file}${c.line ? `:${c.line}` : ''}\`\n\n${commentBody(c)}` })
+  return { url: r.html_url ?? ref.url, id: null }
+}
+
+export async function replyToComment(ref: PrRef, commentId: number, text: string): Promise<string> {
+  const r = await ghApi(['--method', 'POST', `repos/${ref.owner}/${ref.repo}/pulls/${ref.number}/comments/${commentId}/replies`], { body: text })
   return r.html_url ?? ref.url
 }
 

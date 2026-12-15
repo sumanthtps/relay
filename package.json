@@ -1,6 +1,6 @@
 {
   "name": "relay",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "Claude Code and Codex in one window, on the plans you already pay for.",
   "license": "MIT",

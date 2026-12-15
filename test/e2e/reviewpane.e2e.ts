@@ -1,0 +1,47 @@
+/// <reference lib="dom" />
+import { _electron as electron } from 'playwright'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { RelayDb } from '../../src/core/db'
+
+const shots = process.env.SHOTS ?? join(tmpdir(), 'relay-rv-shots')
+mkdirSync(shots, { recursive: true })
+const data = mkdtempSync(join(tmpdir(), 'relay-rv-'))
+const repo = join(data, 'cartlib')
+mkdirSync(join(repo, 'src'), { recursive: true })
+writeFileSync(join(repo, 'src/money.js'), 'export function toCents(amount) {\n  return Math.round(amount * 100)\n}\n')
+writeFileSync(join(repo, 'src/cart.js'), "import { toCents } from './money.js'\n\nexport function total(items) {\n  return items.reduce((s, it) => s + toCents(it.price) * it.qty, 0) / 100\n}\n")
+const g = (...a: string[]) => execFileSync('git', a, { cwd: repo })
+g('init', '-q', '-b', 'main'); g('add', '-A'); g('-c', 'user.email=t@x', '-c', 'user.name=t', 'commit', '-qm', 'init')
+writeFileSync(join(repo, 'src/money.js'), 'export function toCents(amount) {\n  return Math.round(amount * 10)\n}\n')
+writeFileSync(join(repo, 'src/discount.js'), "export function discount(total, pct) {\n  return total - total * pct / 10\n}\n")
+const db = new RelayDb(join(data, 'relay.db'))
+db.saveSettings({ onboarded: true, theme: 'dark', ...(process.env.REAL ? {} : { claudePathOverride: 'x', codexPathOverride: 'y' }) })
+db.close()
+const env = { ...process.env, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud') }
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['.'], env })
+const win = await app.firstWindow()
+await win.setViewportSize({ width: 1500, height: 920 })
+const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
+const check = (ok: boolean, m: string) => (ok ? console.log('ok', m) : fail(m))
+await win.getByRole('button', { name: /^New/ }).first().click()
+await app.evaluate(({ dialog }, p) => { (dialog as any).showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, repo)
+await win.getByTitle('Change the folder this chat works in').click()
+await win.waitForTimeout(800)
+await win.getByRole('tab', { name: 'Review' }).click()
+await win.locator('.rv-file').first().waitFor({ timeout: 20000 })
+const heads = await win.locator('.rv-fhead').allInnerTexts()
+check(heads.length === 2, `changed files listed (${heads.map((h) => h.replace(/\s+/g, ' ')).join(' | ')})`)
+check((await win.locator('.rv-branch').innerText()).includes('main'), 'branch shown')
+await win.screenshot({ path: join(shots, 'rv-diff.png') })
+if (process.env.REAL) {
+  await win.getByRole('button', { name: /^Review$/ }).click()
+  await win.locator('.rv-crow').first().waitFor({ timeout: 300000 }).then(() => check(true, 'review comments appear inline under the diff'), () => fail('no inline comments'))
+  console.log('comments:', await win.locator('.rv-crow').count())
+  await win.locator('.rv-crow').first().scrollIntoViewIfNeeded()
+  await win.screenshot({ path: join(shots, 'rv-review.png') })
+}
+await app.close()
+console.log(process.exitCode ? 'reviewpane e2e FAILED' : 'reviewpane e2e passed')

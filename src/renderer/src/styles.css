@@ -577,3 +577,54 @@ body.resizing webview,body.resizing iframe{pointer-events:none}
 .seg.sm button{height:22px;min-width:0;padding:0 8px;font-size:11.5px}
 .sw.sm{transform:scale(.8);transform-origin:right center}
 .linkish{color:var(--tx2)}
+.cr-thread{border:1px solid var(--ln2);border-radius:10px;overflow:hidden;background:var(--pn)}
+.cr-thread.resolved{opacity:.75}
+.cr-file{padding:8px 12px;font-size:12px;color:var(--tx2);background:var(--sb);border-bottom:1px solid var(--ln)}
+.cr-diff{width:100%;border-collapse:collapse;font:12px/1.55 var(--cfont);table-layout:fixed}
+.cr-diff td{padding:0 8px;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.cr-diff .ln{width:46px;text-align:right;color:var(--tx3);user-select:none}
+.cr-diff .sg{width:16px;color:var(--tx3)}
+.cr-diff tr.add td{background:rgba(46,160,67,.16)}
+.cr-diff tr.add .ln{background:rgba(46,160,67,.26)}
+.cr-diff tr.del td{background:rgba(248,81,73,.14)}
+.cr-diff tr.del .ln{background:rgba(248,81,73,.24)}
+.cr-body-c{padding:10px 14px 6px;border-top:1px solid var(--ln)}
+.cr-who{display:inline-flex;gap:4px}
+.cr-title{font-weight:500;font-size:13.5px;margin-top:6px}
+.cr-aff-l{font-size:13px;color:var(--tx2);margin-top:8px}
+.cr-aff{position:relative;margin-top:6px;border-radius:8px;background:var(--code)}
+.cr-aff pre{margin:0;padding:10px 40px 10px 12px;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+.cr-copy{position:absolute;top:6px;right:6px;border:1px solid var(--ln2);background:var(--pn)}
+.cr-meta-l{font-size:13px;color:var(--tx2);margin-top:6px}
+.cr-reply-item{display:flex;gap:8px;align-items:baseline;font-size:13px;margin-top:8px}
+.cr-me{font-weight:600;font-size:12px}
+.cr-reply{padding:8px 12px;border-top:1px solid var(--ln);background:var(--sb)}
+.cr-reply .inp{width:100%;height:30px;font-size:12.5px}
+.cr-res{padding:8px 12px 10px}
+.cr-resolved{display:flex;align-items:center;gap:6px;padding:8px 12px;font-size:13px;color:var(--tx2)}
+.rv{display:flex;flex-direction:column;flex:1;min-height:0}
+.rv-top{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--ln);flex-wrap:wrap}
+.rv-branch{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 6px;border:0;border-radius:6px;background:none;color:var(--tx);font-size:13px;cursor:pointer;max-width:170px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rv-branch:hover{background:var(--hv)}
+.rv-add{color:var(--ok);font-size:12.5px;font-variant-numeric:tabular-nums}
+.rv-del{color:var(--bd);font-size:12.5px;font-variant-numeric:tabular-nums;margin-left:4px}
+.rv-sub{padding:4px 14px 6px;font-size:11.5px;color:var(--tx3);border-bottom:1px solid var(--ln);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rv-commit{min-width:260px;padding:6px}
+.rv-commit textarea{width:100%;font:12.5px var(--font);padding:6px 8px;margin-bottom:4px;resize:vertical}
+.rv-review{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px 10px;border-bottom:1px solid var(--ln)}
+.rv-rsum{font-size:12px;color:var(--tx3)}
+.rv-files{flex:1;min-height:0}
+.rv-file{border-bottom:1px solid var(--ln)}
+.rv-fhead{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;width:100%;padding:7px 10px;border:0;background:var(--sb);color:var(--tx);text-align:left;cursor:pointer}
+.rv-path{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.rv-st{font-size:10.5px;padding:1px 6px;border-radius:5px;background:var(--hv2);color:var(--tx2)}
+.rv-st.added,.rv-st.untracked{color:var(--ok)}.rv-st.deleted{color:var(--bd)}
+.rv-cc{display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--wn)}
+.rv-table td.cd{white-space:pre-wrap;word-break:break-all}
+.rv-table tr.gap td{background:var(--hv);color:var(--tx3);text-align:center;font-size:11px}
+.rv-crow td{padding:8px 10px!important;background:var(--bg)!important;white-space:normal!important}
+.cr-thread.inline{border-radius:8px}
+.rv-none{padding:10px;color:var(--tx3);font-size:12px}
+.rv-crow td{font-family:var(--font)!important;font-size:13px!important}
+.rv-crow .cr-aff pre,.rv-crow code{font-family:var(--cfont)}
+.cr-publish .seg button{white-space:nowrap}

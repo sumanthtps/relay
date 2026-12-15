@@ -26,6 +26,7 @@
     "src/main/preview.ts",
     "src/main/sheets.ts",
     "src/core/codereview-runner.ts",
+    "src/core/gitreview.ts",
     "src/core/**/*"
   ]
 }

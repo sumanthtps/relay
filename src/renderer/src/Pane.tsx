@@ -1,5 +1,6 @@
 import { openMemory } from './SharedMemory'
 import { LogsPanel } from './Logs'
+import { ReviewPane } from './ReviewPane'
 import { ContextTab } from './ContextTab'
 import { ThreadView, threadColor } from './Thread'
 import { Resizer, usePanelWidth } from './resize'
@@ -459,7 +460,7 @@ export function Pane({ session }: { session: Session }) {
   const needCount = useStore((s) => s.approvals.filter((a) => a.sessionId === session.id && a.subtaskId).length) + plans.filter((p) => ['draft', 'paused'].includes(p.status)).length
   const isProject = !!session.projectId
   const sideQuotes = useStore((s) => sideId ? s.quote[sideId] : undefined)
-  const [tab, setTab] = useState<'threads' | 'context' | 'overview' | 'logs' | 'side'>(isProject ? 'threads' : 'overview')
+  const [tab, setTab] = useState<'threads' | 'context' | 'overview' | 'logs' | 'review' | 'side'>(isProject ? 'threads' : 'overview')
   useEffect(() => {
     if (sideId) setTab('side')
   }, [sideId, sideQuotes])
@@ -477,8 +478,8 @@ export function Pane({ session }: { session: Session }) {
   const showDetail = !!openPlanId && plans.some((p) => p.id === openPlanId) && cur !== 'side'
   const openPlan = plans.find((p) => p.id === openPlanId)
   const tabs: { id: typeof tab; label: string; icon: string; badge?: number; count?: number }[] = isProject
-    ? [{ id: 'threads', label: 'Threads', icon: 'threads', badge: needCount, count: activeCount }, { id: 'context', label: 'Context', icon: 'ctx' }, { id: 'logs', label: 'Logs', icon: 'logs' }]
-    : [{ id: 'overview', label: 'Overview', icon: 'ctx', badge: needCount }, { id: 'logs', label: 'Logs', icon: 'logs' }]
+    ? [{ id: 'threads', label: 'Threads', icon: 'threads', badge: needCount, count: activeCount }, { id: 'context', label: 'Context', icon: 'ctx' }, { id: 'review', label: 'Review', icon: 'pr' }, { id: 'logs', label: 'Logs', icon: 'logs' }]
+    : [{ id: 'overview', label: 'Overview', icon: 'ctx', badge: needCount }, { id: 'review', label: 'Review', icon: 'pr' }, { id: 'logs', label: 'Logs', icon: 'logs' }]
   return (
     <aside className="rise pane" style={{ width: wide ? Math.min(window.innerWidth * 0.62, 1100) : pnw, maxWidth: '92vw', flexShrink: 0, borderLeft: '1px solid var(--ln)', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
       <div className="drag" style={{ height: 48, display: 'flex', alignItems: 'center', gap: 2, padding: '0 8px', flexShrink: 0 }} role="tablist" aria-label="Pane">
@@ -502,6 +503,8 @@ export function Pane({ session }: { session: Session }) {
         <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           <ChatView key={side.id} session={side} compact />
         </div>
+      ) : cur === 'review' ? (
+        <ReviewPane key={session.id} session={session} />
       ) : isProject && showDetail && cur === 'threads' && openPlan ? (
         <ThreadView key={openPlan.id} session={session} plan={openPlan} />
       ) : (

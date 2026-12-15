@@ -26,10 +26,62 @@ function useReviews(): [Review[], (r: Review) => void] {
   return [list, (r) => setList((l) => [r, ...l.filter((x) => x.id !== r.id)])]
 }
 
-function Comment({ r, c, selected, onSelect }: { r: Review; c: Review['comments'][number]; selected: boolean; onSelect: (v: boolean) => void }) {
+export type DLine = { t: ' ' | '+' | '-'; o: number | null; n: number | null; text: string }
+
+export function parseDiff(diff: string): Map<string, DLine[][]> {
+  const files = new Map<string, DLine[][]>()
+  let hunks: DLine[][] | null = null
+  let cur: DLine[] | null = null
+  let o = 0
+  let n = 0
+  for (const l of diff.split('\n')) {
+    if (l.startsWith('+++ ')) { const f = l.slice(4).replace(/^b\//, ''); hunks = []; files.set(f, hunks); cur = null; continue }
+    if (l.startsWith('--- ') || l.startsWith('diff --git') || l.startsWith('index ')) continue
+    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l)
+    if (h && hunks) { o = Number(h[1]); n = Number(h[2]); cur = []; hunks.push(cur); continue }
+    if (!cur) continue
+    if (l.startsWith('+')) cur.push({ t: '+', o: null, n: n++, text: l.slice(1) })
+    else if (l.startsWith('-')) cur.push({ t: '-', o: o++, n: null, text: l.slice(1) })
+    else if (l.startsWith(' ')) cur.push({ t: ' ', o: o++, n: n++, text: l.slice(1) })
+  }
+  return files
+}
+
+function snippet(files: Map<string, DLine[][]>, file: string, line: number | null): DLine[] {
+  const hunks = files.get(file) ?? [...files.entries()].find(([k]) => k.endsWith(file) || file.endsWith(k))?.[1]
+  if (!hunks || !line) return []
+  for (const h of hunks) {
+    const i = h.findIndex((x) => x.n === line)
+    if (i < 0) continue
+    let start = i
+    while (start > 0 && i - start < 4 && (h[start - 1]!.t !== ' ' || i - start < 2)) start--
+    return h.slice(start, Math.min(h.length, i + 2))
+  }
+  return []
+}
+
+function DiffBlock({ lines }: { lines: DLine[] }) {
+  return (
+    <table className="cr-diff"><tbody>
+      {lines.map((l, i) => (
+        <tr key={i} className={l.t === '+' ? 'add' : l.t === '-' ? 'del' : ''}>
+          <td className="ln">{l.o ?? ''}</td><td className="ln">{l.n ?? ''}</td><td className="sg">{l.t === ' ' ? '' : l.t}</td><td className="cd">{l.text}</td>
+        </tr>
+      ))}
+    </tbody></table>
+  )
+}
+
+export function Comment({ r, c, selected, onSelect, files, inline }: { r: Review; c: Review['comments'][number]; selected: boolean; onSelect: (v: boolean) => void; files: Map<string, DLine[][]>; inline?: boolean }) {
   const [edit, setEdit] = useState(false)
   const [d, setD] = useState({ title: c.title, detail: c.detail, suggestion: c.suggestion ?? '' })
   const [busy, setBusy] = useState(false)
+  const [reply, setReply] = useState('')
+  const [copied, setCopied] = useState(false)
+  const catalog = useStore((s) => s.catalog)
+  const lines = snippet(files, c.file, c.line)
+  const changed = lines.filter((l) => l.t !== ' ')
+  const affected = `${c.file}${c.line ? `:${c.line}` : ''}\n${(changed.length ? changed : lines).map((l) => `${l.t === ' ' ? ' ' : l.t} ${l.text}`).join('\n')}`
   const publish = async () => {
     if (!confirm(`Post this comment on ${r.pr.owner}/${r.pr.repo}#${r.pr.number} as you?`)) return
     setBusy(true)
@@ -37,43 +89,74 @@ function Comment({ r, c, selected, onSelect }: { r: Review; c: Review['comments'
     setBusy(false)
     if (url) toast('Comment posted')
   }
+  const sendReply = async () => {
+    if (!reply.trim()) return
+    if (c.published && !confirm('Post this reply on GitHub as you?')) return
+    await safe(api.call('crReply', r.id, c.id, reply))
+    setReply('')
+  }
+  if (c.resolved) return (
+    <div className="cr-thread resolved">
+      <div className="cr-file mono">{c.file}{c.line ? `:${c.line}` : ''}</div>
+      <div className="cr-resolved"><I n="check" s={13} />{c.title}<span style={{ flex: 1 }} /><button type="button" className="btn gh sm" onClick={() => void api.call('crResolve', r.id, c.id, false)}>Unresolve</button></div>
+    </div>
+  )
   return (
-    <div className={`cr-comment${c.published ? ' done' : ''}`}>
-      <div className="cr-c-head">
-        {!c.published && <input type="checkbox" aria-label="Include in review" checked={selected} onChange={(e) => onSelect(e.target.checked)} />}
-        <span className="cr-sev" style={{ color: SEV[c.severity], borderColor: SEV[c.severity] }}>{c.severity}</span>
-        <span className="cr-loc mono" title={`${c.file}${c.line ? `:${c.line}` : ''}`}>{c.file}{c.line ? `:${c.line}` : ''}</span>
-        <span className="cr-by">{c.reviewers.map((x) => <span key={x} className="cr-chip">{x}</span>)}</span>
-        <span style={{ flex: 1 }} />
-        {!c.published && <button type="button" className="ib sm" title="Edit" aria-label="Edit comment" onClick={() => setEdit(!edit)}><I n="edit" s={13} /></button>}
-        {c.published ? (
-          <button type="button" className="btn gh sm" onClick={() => void api.call('openExternal', c.published!)}>Posted <I n="link" s={12} /></button>
-        ) : (
-          <button type="button" className="btn sm" disabled={busy} onClick={() => void publish()}>{busy ? 'Posting…' : 'Publish'}</button>
-        )}
-      </div>
-      {edit ? (
-        <div className="cr-edit">
-          <input className="inp" value={d.title} aria-label="Title" onChange={(e) => setD({ ...d, title: e.target.value })} />
-          <textarea className="inp" value={d.detail} aria-label="Detail" onChange={(e) => setD({ ...d, detail: e.target.value })} />
-          <textarea className="inp" value={d.suggestion} placeholder="Suggestion (optional)" aria-label="Suggestion" onChange={(e) => setD({ ...d, suggestion: e.target.value })} />
-          <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-            <button type="button" className="btn gh sm" onClick={() => setEdit(false)}>Cancel</button>
-            <button type="button" className="btn pr sm" onClick={() => void safe(api.call('crUpdateComment', r.id, c.id, { ...d, suggestion: d.suggestion || null })).then(() => setEdit(false))}>Save</button>
-          </div>
+    <div className={`cr-thread${inline ? ' inline' : ''}`}>
+      {!inline && <div className="cr-file mono">{c.file}</div>}
+      {!inline && lines.length > 0 && <DiffBlock lines={lines} />}
+      <div className="cr-body-c">
+        <div className="cr-c-head">
+          {!c.published && !r.local && <input type="checkbox" aria-label="Include in review" checked={selected} onChange={(e) => onSelect(e.target.checked)} />}
+          <span className="cr-who">{c.reviewers.map((x) => <span key={x} className="cr-chip">{x}</span>)}</span>
+          <span style={{ flex: 1 }} />
+          {!c.published && <button type="button" className="ib sm" title="Edit" aria-label="Edit comment" onClick={() => setEdit(!edit)}><I n="edit" s={13} /></button>}
+          {r.local ? null : c.published ? (
+            <button type="button" className="btn gh sm" onClick={() => void api.call('openExternal', c.published!)}>On GitHub <I n="link" s={12} /></button>
+          ) : (
+            <button type="button" className="btn sm" disabled={busy} onClick={() => void publish()}>{busy ? 'Posting…' : 'Publish'}</button>
+          )}
         </div>
-      ) : (
-        <>
-          <div className="cr-title">{c.title}</div>
-          <div className="cr-detail"><Markdown text={c.detail} /></div>
-          {c.suggestion && <div className="cr-sugg"><Markdown text={`**Suggestion:** ${c.suggestion}`} /></div>}
-        </>
-      )}
+        {edit ? (
+          <div className="cr-edit">
+            <input className="inp" value={d.title} aria-label="Title" onChange={(e) => setD({ ...d, title: e.target.value })} />
+            <textarea className="inp" value={d.detail} aria-label="Detail" onChange={(e) => setD({ ...d, detail: e.target.value })} />
+            <textarea className="inp" value={d.suggestion} placeholder="Suggestion (optional)" aria-label="Suggestion" onChange={(e) => setD({ ...d, suggestion: e.target.value })} />
+            <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+              <button type="button" className="btn gh sm" onClick={() => setEdit(false)}>Cancel</button>
+              <button type="button" className="btn pr sm" onClick={() => void safe(api.call('crUpdateComment', r.id, c.id, { ...d, suggestion: d.suggestion || null })).then(() => setEdit(false))}>Save</button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="cr-title">{c.title}</div>
+            <div className="cr-detail"><Markdown text={c.detail} /></div>
+            {!inline && lines.length > 0 && <>
+              <div className="cr-aff-l">Affected code:</div>
+              <div className="cr-aff">
+                <pre className="mono">{affected}</pre>
+                <button type="button" className="ib sm cr-copy" title="Copy" aria-label="Copy affected code" onClick={() => { void api.call('copyText', affected); setCopied(true); setTimeout(() => setCopied(false), 1200) }}><I n={copied ? 'check' : 'copy'} s={13} /></button>
+              </div>
+            </>}
+            {c.suggestion && <div className="cr-detail"><Markdown text={`**Suggestion:** ${c.suggestion}`} /></div>}
+            <div className="cr-meta-l">Confidence: {(c.confidence ?? 0.5).toFixed(2)}<span title={`${c.reviewers.length} of ${r.reviewers.length} reviewers raised it`}> ({c.reviewers.length}/{r.reviewers.length})</span></div>
+            <div className="cr-meta-l">Priority: <span style={{ color: SEV[c.severity] }}>{c.priority ?? (c.severity === 'high' ? 'P1' : c.severity === 'medium' ? 'P2' : 'P3')}</span></div>
+          </>
+        )}
+        {(c.replies ?? []).map((x, i) => <div key={i} className="cr-reply-item"><span className="cr-me">You</span>{x.text}{x.url && <button type="button" className="linkish" onClick={() => void api.call('openExternal', x.url!)}><I n="link" s={11} /></button>}</div>)}
+      </div>
+      <div className="cr-reply">
+        <input className="inp" placeholder={c.published ? 'Reply on GitHub…' : 'Reply…'} aria-label="Reply" value={reply} onChange={(e) => setReply(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void sendReply()} />
+      </div>
+      <div className="cr-res"><button type="button" className="btn gh sm" onClick={() => void api.call('crResolve', r.id, c.id, true)}>Resolve conversation</button></div>
     </div>
   )
 }
 
 function ReviewView({ r }: { r: Review }) {
+  const [diff, setDiff] = useState('')
+  useEffect(() => { if (r.status === 'done') void api.call('crDiff', r.id).then(setDiff).catch(() => {}) }, [r.id, r.status])
+  const files = useMemo(() => parseDiff(diff), [diff])
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [event, setEvent] = useState<'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES'>('COMMENT')
   const [channel, setChannel] = useState('')
@@ -125,7 +208,7 @@ function ReviewView({ r }: { r: Review }) {
           {open.length > 0 && <button type="button" className="linkish" onClick={() => setSel(sel.size === open.length ? new Set() : new Set(open.map((c) => c.id)))}>{sel.size === open.length ? 'Clear selection' : 'Select all'}</button>}
         </div>
       )}
-      {r.comments.map((c) => <Comment key={c.id} r={r} c={c} selected={sel.has(c.id)} onSelect={(v) => setSel((s) => { const n = new Set(s); if (v) n.add(c.id); else n.delete(c.id); return n })} />)}
+      {r.comments.map((c) => <Comment key={c.id} r={r} c={c} files={files} selected={sel.has(c.id)} onSelect={(v) => setSel((s) => { const n = new Set(s); if (v) n.add(c.id); else n.delete(c.id); return n })} />)}
       {r.status === 'done' && r.comments.length === 0 && <div className="cr-empty">No problems found.</div>}
       {r.status === 'done' && (
         <div className="cr-publish">

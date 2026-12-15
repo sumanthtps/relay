@@ -12,6 +12,7 @@ import type { Relay } from '../core/relay'
 import { readConnectors, addConnector, removeConnector, PRIORITY_CONNECTORS } from '../core/connectors'
 import { KNOWN, codexLogin } from '../core/connstatus'
 import { CodeReviewer } from '../core/codereview-runner'
+import { gitCommit, gitPush, gitState, gitSwitch, openPr } from '../core/gitreview'
 import type { ReviewConfig } from '../core/codereview'
 import { INSTALL_COMMANDS } from '../core/env'
 import { ghLogin, ghStatus } from '../core/review'
@@ -181,6 +182,16 @@ export function buildApi(relay: Relay, host: Host) {
     crUpdateComment: (id: string, commentId: string, patch: { title?: string; detail?: string; suggestion?: string | null; severity?: 'high' | 'medium' | 'low' }) => reviewer.updateComment(id, commentId, patch),
     crShareSlack: (id: string, channel: string) => reviewer.shareSlack(id, channel),
     crEstimate: (diffChars: number) => reviewer.estimate(diffChars),
+    crDiff: (id: string) => reviewer.diff(id),
+    crStartLocal: (sessionId: string) => reviewer.startLocal(relay.chatFolder(sessionId), sessionId),
+    crLatestLocal: async (sessionId: string) => { const st = await gitState(relay.chatFolder(sessionId)); return st.root ? reviewer.latestFor(st.root) : null },
+    gitState: (sessionId: string) => gitState(relay.chatFolder(sessionId)),
+    gitCommit: (sessionId: string, message: string) => gitCommit(relay.chatFolder(sessionId), message),
+    gitPush: (sessionId: string) => gitPush(relay.chatFolder(sessionId)),
+    gitSwitch: (sessionId: string, branch: string, create = false) => gitSwitch(relay.chatFolder(sessionId), branch, create),
+    gitOpenPr: async (sessionId: string) => { const url = await openPr(relay.chatFolder(sessionId)); if (/^https:\/\//.test(url)) host.openExternal(url); return url },
+    crReply: (id: string, commentId: string, text: string) => reviewer.reply(id, commentId, text),
+    crResolve: (id: string, commentId: string, resolved: boolean) => reviewer.resolve(id, commentId, resolved),
     createExtension: (draft: ExtensionDraft) => {
       const result = createExtension(draft)
       relay.refreshExtensions()
