@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { accessSync, constants, existsSync, realpathSync, mkdirSync, opendirSync, readdirSync, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, realpathSync, rmSync, mkdirSync, opendirSync, readdirSync, statSync } from 'node:fs'
 import { isFolderError } from '../shared/folder'
 import { canSteer, waves, nextWave, downstreamDepth, refreshSkips, setSkipped } from '../shared/waves'
 import { addEvaluator, addOracle, removeExtra, buildReport, captureEvidence, checkOutcome, evidenceSummary, EVALUATION_SCHEMA, roleInstructions } from './build'
@@ -453,18 +453,19 @@ export class Relay extends EventEmitter {
   async deleteAllLocalData(): Promise<void> {
     for (const s of this.db.listSessions({})) this.stop(s.id)
     for (const t of ['message', 'plan', 'event', 'usage', 'engine_session', 'limit_snapshot', 'routing_rule', 'allow_rule', 'tool_call', 'kv', 'pinned_item', 'session', 'project']) this.db.db.exec(`DELETE FROM ${t}`)
+    for (const d of ['project-files', 'workspaces', 'outputs']) rmSync(join(this.dataDir, d), { recursive: true, force: true })
     this.settings = this.db.getSettings()
     this.syncInstructions()
   }
 
   private updateMsg(sessionId: string, id: string, content: string, meta: Record<string, unknown>): void {
     this.db.updateMessage(id, content, meta)
-    const m = this.db.listMessages(sessionId).find((x) => x.id === id)
+    const m = this.db.getMessage(id)
     if (m) this.emit('message', m)
   }
 
   react(sessionId: string, messageId: string, emoji: string, by = 'you'): void {
-    const m = this.db.listMessages(sessionId).find((x) => x.id === messageId)
+    const m = this.db.getMessage(messageId)
     if (!m) return
     const meta = { ...(m.meta ?? {}) } as Record<string, any>
     const r: Record<string, string[]> = { ...(meta.reactions ?? {}) }
@@ -625,16 +626,48 @@ export class Relay extends EventEmitter {
     const list = this.schedules()
     const t = list.find((x) => x.id === id)
     if (!t) return
+    const persist = () => { this.db.kvSet('schedules', list); this.emit('schedules', list) }
+    const fail = (why: string, pause: boolean) => {
+      t.lastOutcome = 'failed'
+      t.lastError = why
+      if (pause) { t.enabled = false; t.pausedReason = why; t.nextRun = null }
+      else t.nextRun = t.enabled ? Math.max(nextRunAt(t, Date.now()) ?? 0, Date.now() + 15 * 60_000) : null
+      persist()
+      throw new Error(why)
+    }
+    if (t.projectId) {
+      const project = this.db.getProject(t.projectId)
+      if (!project) fail('Its project was removed. Pick another project to turn it back on.', true)
+      try { checkFolder(project!.path) } catch (e) { fail(`Cannot open the project folder: ${(e as Error).message}`, true) }
+    }
     let session = t.sessionId ? this.db.getSession(t.sessionId) : null
+    if (session && (this.isBusy(session.id) || this.db.listPlans(session.id).some((p) => p.status === 'draft' || p.status === 'paused'))) {
+      t.lastOutcome = 'skipped'
+      t.lastError = 'The previous run is still running or waiting for you.'
+      t.nextRun = t.enabled ? nextRunAt(t, Date.now()) : null
+      persist()
+      throw new Error(t.lastError)
+    }
     if (!session) session = this.createSession({ projectId: t.projectId, mode: t.mode, model: t.model, effort: t.effort, title: t.title })
-    if (this.isBusy(session.id)) throw new Error('This task is already running.')
-    this.checkSend(session.id)
+    try { this.checkSend(session.id) } catch (e) { fail((e as Error).message, false) }
     t.sessionId = session.id
     t.lastRun = Date.now()
     t.nextRun = t.enabled ? nextRunAt(t, Date.now()) : null
-    this.db.kvSet('schedules', list)
-    this.emit('schedules', list)
-    await this.send(session.id, t.prompt)
+    t.lastOutcome = 'started'
+    t.lastError = null
+    t.pausedReason = null
+    persist()
+    try {
+      await this.send(session.id, t.prompt)
+      const last = this.db.listMessages(session.id).at(-1)
+      const err = (last?.meta as any)?.error
+      t.lastOutcome = err ? 'failed' : 'done'
+      t.lastError = err ? String(err).slice(0, 300) : null
+    } catch (e) {
+      t.lastOutcome = 'failed'
+      t.lastError = (e as Error).message.slice(0, 300)
+    }
+    persist()
   }
 
   private tickSchedules(): void {
@@ -734,8 +767,9 @@ export class Relay extends EventEmitter {
       out.push({ kind: 'file', label: a.path.split('/').pop() ?? a.path, target: a.path, at: a.at })
     }
     const session = this.db.getSession(sessionId)
-    if (session) {
-      const dir = this.outputFolder(sessionId).path
+    const of = session ? this.outputFolder(sessionId) : null
+    if (session && of && !of.isDefault) {
+      const dir = of.path
       const walk = (d: string, depth: number) => {
         let names: string[] = []
         try { names = readdirSync(d) } catch { return }
@@ -997,7 +1031,24 @@ export class Relay extends EventEmitter {
     return lines.join('\n')
   }
 
+  private reserved = new Map<string, Record<EngineId, number>>()
+  private pendingAck = new Map<string, string>()
+
+  private ack(sessionId: string): void {
+    const id = this.pendingAck.get(sessionId)
+    if (!id) return
+    this.pendingAck.delete(sessionId)
+    this.react(sessionId, id, '👍', 'ai')
+  }
+
+  private reservedFor(e: EngineId, except: string): number {
+    let sum = 0
+    for (const [id, r] of this.reserved) if (id !== except) sum += r[e] ?? 0
+    return sum
+  }
+
   private savePlan(plan: Plan): void {
+    if (['done', 'failed', 'cancelled'].includes(plan.status)) this.reserved.delete(plan.id)
     this.db.savePlan(plan)
     this.emit('plan', plan)
   }
@@ -1181,13 +1232,7 @@ export class Relay extends EventEmitter {
     if (opts.files?.length) meta.files = opts.files
     if (opts.quote) meta.quote = opts.quote
     const userMsg = this.addMessage({ sessionId, role: 'user', content: text, meta: Object.keys(meta).length ? meta : null })
-    if (session.projectId && !session.parentId) {
-      const timer = setTimeout(() => {
-        this.reactionTimers.delete(timer)
-        this.react(sessionId, userMsg.id, '👍', 'ai')
-      }, 400)
-      this.reactionTimers.add(timer)
-    }
+    if (session.projectId && !session.parentId) this.pendingAck.set(sessionId, userMsg.id)
     const request = text
     if (opts.files?.length) text = `${text}\n\nAttached files and folders (read them as needed):\n${opts.files.map((f) => `- ${f}`).join('\n')}`
     if (opts.quote) text = `About this excerpt (quoted from the conversation):\n${opts.quote.split('\n').map((l) => `> ${l}`).join('\n')}\n\n${text}`
@@ -1367,6 +1412,7 @@ export class Relay extends EventEmitter {
     const run = this.trackRun(session.id, null)
     this.setStatus(session.id, 'running')
     const sink = { text: '' }
+    this.ack(session.id)
     const ov = opts.engineOverride ?? null
     const extensionKey = ov ? `ext:${this.cwdFor(session)}` : null
     if (ov) {
@@ -1584,8 +1630,12 @@ export class Relay extends EventEmitter {
     }
   }
 
-  private withinBudget(plan: Plan): boolean {
+  private withinBudget(plan: Plan, reserveOnly = false): boolean {
     if (!plan.rows.some((r) => r.status === 'pending')) return false
+    if (reserveOnly) {
+      const totals = this.planTotals(plan)
+      return (['claude', 'codex'] as EngineId[]).every((e) => totals[e].high <= 0 || Math.max(0, ...this.engines.statusOf(e).windows.map((w) => w.usedPercent)) + this.reservedFor(e, plan.id) + totals[e].high <= 100)
+    }
     if (plan.rows.some((r) => r.status === 'pending' && !this.engineAvailable(r.assignment.engine))) return false
     const totals = this.planTotals(plan)
     for (const e of ['claude', 'codex'] as EngineId[]) {
@@ -1593,7 +1643,7 @@ export class Relay extends EventEmitter {
       if (high <= 0) continue
       if (high > this.settings.budgetPercentPerPlan) return false
       const used = Math.max(0, ...this.engines.statusOf(e).windows.map((w) => w.usedPercent))
-      if (used + high > 100) return false
+      if (used + this.reservedFor(e, plan.id) + high > 100) return false
     }
     return true
   }
@@ -1802,6 +1852,14 @@ export class Relay extends EventEmitter {
       }
       if (plan.reviewWaves && groups[wave - 1].includes(row)) row.guidance = guidance.trim().slice(0, 2000)
     }
+    if (!plan.revision && !this.withinBudget(plan, true)) {
+      const t = this.planTotals(plan)
+      const tight = (['claude', 'codex'] as EngineId[]).some((e) => t[e].high > 0 && this.reservedFor(e, plan.id) > 0)
+      if (tight) throw new Error('Other running plans have reserved the rest of the allowance. Wait for them to finish, or stop one.')
+    }
+    const totals = this.planTotals(plan)
+    this.reserved.set(plan.id, { claude: totals.claude.high, codex: totals.codex.high })
+    this.ack(plan.sessionId)
     plan.status = 'running'
     plan.autoApprove = false
     this.savePlan(plan)

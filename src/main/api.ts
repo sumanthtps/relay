@@ -2,7 +2,7 @@ import { createExtension, type ExtensionDraft } from '../core/authoring'
 import { app, shell, nativeImage, clipboard as clip } from 'electron'
 import { lstat } from 'node:fs/promises'
 const clipboard = clip as unknown as { writeText: (t: string) => void; read: () => Promise<unknown[]> }
-import { readdirSync, statSync, statfsSync, readFileSync, existsSync, mkdirSync, writeFileSync, cpSync } from 'node:fs'
+import { rmSync, readdirSync, statSync, statfsSync, readFileSync, existsSync, mkdirSync, writeFileSync, cpSync } from 'node:fs'
 import { join, extname } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -531,7 +531,7 @@ export function buildApi(relay: Relay, host: Host) {
     },
     device: () => ({ name: hostname(), platform: `${platform()} ${release()}`, arch: arch(), engines: relay.engines.getStatus().map((e) => ({ engine: e.engine, version: e.cliVersion, path: e.cliPath, source: e.cliSource })) }),
     testNotification: () => host.emit('test-notification', null),
-    deleteAllLocalData: () => relay.deleteAllLocalData(),
+    deleteAllLocalData: async () => { await relay.deleteAllLocalData(); rmSync(join(app.getPath('userData'), 'pastes'), { recursive: true, force: true }) },
     sessionStats: (id: string) => {
       const tpp = relay.engines.tokensPerPercent()
       const usage = relay.db.sessionUsage(id).map((u) => ({ ...u, percent: u.heavyEq / (tpp[u.engine as 'claude' | 'codex'] || 1) }))

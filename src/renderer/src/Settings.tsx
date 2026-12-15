@@ -385,8 +385,8 @@ function Account() {
       <Row label="Claude account" hint="Two-step verification, signed-in devices and deleting your account are on Anthropic's site."><button type="button" className="btn" onClick={() => void api.call('openExternal', 'https://claude.ai/settings/account')}>Open</button></Row>
       <Row label="ChatGPT account" hint="Security and devices for your ChatGPT plan are on OpenAI's site."><button type="button" className="btn" onClick={() => void api.call('openExternal', 'https://chatgpt.com/#settings/Security')}>Open</button></Row>
       <H>Data</H>
-      <Row label="Delete all Relay data on this Mac" hint="Chats, plans, memory, rules and settings. Claude Code and Codex session files stay.">
-        <button type="button" className="btn dn" onClick={() => { if (confirm('Delete all of Relay’s local data? This cannot be undone.')) void safe(api.call('deleteAllLocalData')).then(() => window.location.reload()) }}>Delete</button>
+      <Row label="Delete all Relay data on this Mac" hint="Chats, plans, memory, rules, settings, files uploaded into Relay projects and pasted images. Your original files and Claude Code and Codex session files stay.">
+        <button type="button" className="btn dn" onClick={() => { if (confirm('Delete all of Relay’s local data, including files uploaded into Relay projects and pasted images? Originals on your Mac are not touched. This cannot be undone.')) void safe(api.call('deleteAllLocalData')).then(() => window.location.reload()) }}>Delete</button>
       </Row>
     </div>
   )

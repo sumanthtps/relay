@@ -231,6 +231,11 @@ export class RelayDb {
     else this.db.prepare('UPDATE message SET content = ?, meta = ? WHERE id = ?').run(content, meta ? json(meta) : null, id)
   }
 
+  getMessage(id: string): ChatMessage | null {
+    const r = this.db.prepare('SELECT * FROM message WHERE id = ?').get(id) as any
+    return r ? { id: r.id, sessionId: r.session_id, role: r.role, content: r.content, meta: r.meta ? JSON.parse(r.meta) : null, createdAt: r.created_at } : null
+  }
+
   listMessages(sessionId: string): ChatMessage[] {
     return (this.db.prepare('SELECT * FROM message WHERE session_id = ? ORDER BY created_at, rowid').all(sessionId) as any[]).map((r) => ({
       id: r.id,

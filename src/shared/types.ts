@@ -338,6 +338,9 @@ export interface ScheduledTask {
   sessionId: string | null
   lastRun: number | null
   nextRun: number | null
+  lastOutcome?: 'started' | 'done' | 'failed' | 'skipped' | null
+  lastError?: string | null
+  pausedReason?: string | null
 }
 
 export interface ArtifactItem {
