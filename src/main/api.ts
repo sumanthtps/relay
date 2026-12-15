@@ -11,6 +11,8 @@ import { ghLogin, ghStatus } from '../core/review'
 import type { ApprovalDecision, Effort, EngineId, OrchestratorMode, Profile, Settings } from '../shared/types'
 import { hostname, platform, release, arch, homedir } from 'node:os'
 import type { RoutingRule } from '../core/router'
+import { fileUrl, isQuickLook, previewUrl, quickLook, VIDEO, AUDIO } from './preview'
+import { parseDelimited, sniffDelimiter } from '../core/delimited'
 
 const run = promisify(execFile)
 
@@ -28,6 +30,7 @@ export interface Host {
 }
 
 const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }
+const VIEW_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp', '.ico'])
 
 export function buildApi(relay: Relay, host: Host) {
   type Scan = Awaited<ReturnType<typeof scanArtifacts>>
@@ -117,15 +120,25 @@ export function buildApi(relay: Relay, host: Host) {
     chatOutputs: (id: string) => relay.chatOutputs(id),
     openPath: (p: string) => host.reveal(p),
     openInApp: (p: string) => host.openPathDefault(p),
-    readFile: (p: string) => {
+    readFile: async (p: string) => {
       const st = statSync(p)
       const ext = extname(p).toLowerCase()
-      if (st.isDirectory()) return { kind: 'dir' as const, path: p, size: 0, mtime: st.mtimeMs, entries: readdirSync(p).filter((n) => !n.startsWith('.')).slice(0, 300) }
-      if (MIME[ext]) return { kind: 'image' as const, path: p, size: st.size, mtime: st.mtimeMs, data: st.size < 20e6 ? `data:${MIME[ext]};base64,${readFileSync(p).toString('base64')}` : null }
-      if (ext === '.pdf') return { kind: 'pdf' as const, path: p, size: st.size, mtime: st.mtimeMs, data: st.size < 40e6 ? readFileSync(p).toString('base64') : null }
+      const base = { path: p, size: st.size, mtime: st.mtimeMs }
+      if (st.isDirectory()) return { kind: 'dir' as const, ...base, size: 0, entries: readdirSync(p).filter((n) => !n.startsWith('.')).slice(0, 300) }
+      if (VIEW_IMAGES.has(ext)) return { kind: 'image' as const, ...base, url: fileUrl(p) }
+      if (ext === '.pdf') return { kind: 'pdf' as const, ...base, url: fileUrl(p) }
+      if (VIDEO[ext] || AUDIO[ext]) return { kind: 'media' as const, ...base, media: VIDEO[ext] ? ('video' as const) : ('audio' as const), url: fileUrl(p) }
+      if (isQuickLook(ext)) {
+        const html = await quickLook(p)
+        return html ? { kind: 'office' as const, ...base, url: previewUrl(html) } : { kind: 'binary' as const, ...base }
+      }
       const buf = readFileSync(p).subarray(0, 2_000_000)
       const binary = buf.subarray(0, 8000).includes(0)
-      return { kind: binary ? ('binary' as const) : ('text' as const), path: p, size: st.size, mtime: st.mtimeMs, text: binary ? null : buf.toString('utf8'), truncated: st.size > 2_000_000 }
+      if (binary) return { kind: 'binary' as const, ...base }
+      const text = buf.toString('utf8')
+      const truncated = st.size > 2_000_000
+      if (ext === '.csv' || ext === '.tsv') return { kind: 'table' as const, ...base, rows: parseDelimited(text, ext === '.tsv' ? '\t' : sniffDelimiter(text)), text, truncated }
+      return { kind: 'text' as const, ...base, text, truncated }
     },
     resolvePath: (sessionId: string | null, raw: string) => {
       const clean = raw.replace(/^[`'"]|[`'"]$/g, '').replace(/:(\d+)(:\d+)?$/, '')

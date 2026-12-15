@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process'
 import { createBrowser } from './browser'
 import { Relay } from '../core/relay'
 import { buildApi, type RelayApi } from './api'
+import { registerScheme, handleScheme, setPreviewCache } from './preview'
 
 let browser: ReturnType<typeof createBrowser> | undefined
 let win: BrowserWindow | null = null
@@ -80,6 +81,8 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
+registerScheme()
+
 if (!app.requestSingleInstanceLock()) app.quit()
 else app.whenReady().then(async () => {
   app.on('second-instance', () => {
@@ -89,6 +92,8 @@ else app.whenReady().then(async () => {
     win.focus()
   })
   buildMenu()
+  setPreviewCache(join(app.getPath('temp'), 'relay-previews'))
+  handleScheme()
   relay = new Relay(dataDir)
   relay.remote.on('state', (st: unknown) => send('remote', st))
   const notify = (title: string, body: string, sessionId: string) => {

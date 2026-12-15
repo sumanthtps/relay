@@ -23,6 +23,7 @@
     "src/shared/**/*",
     "src/preload/api.d.ts",
     "src/main/api.ts",
+    "src/main/preview.ts",
     "src/core/**/*"
   ]
 }
