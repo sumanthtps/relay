@@ -110,7 +110,7 @@ describe('Relay backend with fake CLIs', () => {
     expect(plan.rows[1].resultSummary).toContain('Results from earlier steps')
     const msgs = relay.sessionDetail(s.id).messages
     expect(msgs.some((m) => (m.meta as any)?.kind === 'plan')).toBe(true)
-    expect(msgs.find((m) => (m.meta as any)?.kind === 'final')!.content).toContain('echo[opus/low]')
+    expect(msgs.find((m) => (m.meta as any)?.kind === 'final')!.content).toContain('echo[haiku/low]')
     expect(plans).toContain('running')
   })
 

@@ -204,6 +204,7 @@ export interface Settings {
   defaultPermMode: PermMode
   autoApprove: boolean
   autoApproveDelaySec: number
+  stallMinutes?: number
   nearLimitPercent: number
   maxWorkersPerEngine: number
   budgetPercentPerPlan: number
