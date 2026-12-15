@@ -258,7 +258,7 @@ else app.whenReady().then(async () => {
   }
   if (app.isPackaged) app.setAsDefaultProtocolClient('relay')
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['extensions', 'project-meta', 'plan-deleted', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  for (const ev of ['code-review', 'extensions', 'project-meta', 'plan-deleted', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   const api: RelayApi = buildApi(relay, {

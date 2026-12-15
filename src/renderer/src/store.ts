@@ -3,7 +3,7 @@ import type { ApprovalRequest, ChatMessage, EngineStatus, ModelInfo, Plan, Proje
 
 export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
 export type TaxilaTab = keyof typeof taxilaTabs
-export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | TaxilaTab
+export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | 'review' | TaxilaTab
 export const isTaxilaTab = (page: Page): page is TaxilaTab => Object.hasOwn(taxilaTabs, page)
 
 export interface LaneState {
@@ -48,6 +48,7 @@ export interface State {
   plans: Record<string, Plan[]>
   lanes: Record<string, LaneState>
   newThreadTick?: number
+  crTick?: number
   extVersion?: number
   autoApprove: Record<string, number>
   toast: string | null
@@ -329,6 +330,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'open-thread':
       void (async () => { if (getState().currentSessionId !== d.sessionId) await openSession(d.sessionId); set({ openPlanId: d.planId, pane: 'panel', browsing: false }) })()
+      break
+    case 'code-review':
+      set((s) => ({ crTick: (s.crTick ?? 0) + 1 }))
       break
     case 'extensions':
       set((s) => ({ extVersion: (s.extVersion ?? 0) + 1 }))

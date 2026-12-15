@@ -160,6 +160,7 @@ export function Sidebar() {
       {nav('search', 'search', 'Search', () => set({ palette: true }), false, <span className="kbd">⌘K</span>)}
       {nav('projects', 'folder', 'Projects', () => set({ page: 'projects' }), page === 'projects')}
       {nav('taxila', 'library', 'Taxila', () => set({ page: 'recents' }), isTaxilaTab(page))}
+      {nav('review', 'pr', 'Code review', () => set({ page: 'review' }), page === 'review')}
       {nav('plugins', 'plug', 'Plugins', () => set({ page: 'extensions' }), page === 'extensions')}
       <button type="button" className="si" aria-expanded={more} onClick={() => setMore(!more)}><I n="dots" /><span className="tx">More</span><I n="chev" s={11} style={{ transform: more ? 'none' : 'rotate(-90deg)' }} /></button>
       {more && (

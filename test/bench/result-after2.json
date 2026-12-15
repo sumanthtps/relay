@@ -1,0 +1,74 @@
+[
+  {
+    "task": "bugfix",
+    "seconds": 11,
+    "result": "Tests and independent cart checks passed",
+    "passed": true,
+    "timedOut": false,
+    "status": "done",
+    "steps": [
+      {
+        "title": "Find and fix cart bug",
+        "model": "sonnet",
+        "status": "done",
+        "attempts": 1
+      }
+    ],
+    "tokensNoCacheRead": 22676,
+    "cacheRead": 99477,
+    "heavyEq": 20645,
+    "byRole": {
+      "orchestrator:sonnet": 5191,
+      "worker:sonnet": 17485
+    },
+    "errors": []
+  },
+  {
+    "task": "feature",
+    "seconds": 15,
+    "result": "Tests and independent cart checks passed",
+    "passed": true,
+    "timedOut": false,
+    "status": "done",
+    "steps": [
+      {
+        "title": "Add taxed with test",
+        "model": "sonnet",
+        "status": "done",
+        "attempts": 1
+      }
+    ],
+    "tokensNoCacheRead": 23032,
+    "cacheRead": 101466,
+    "heavyEq": 22655,
+    "byRole": {
+      "orchestrator:sonnet": 3482,
+      "worker:sonnet": 19550
+    },
+    "errors": []
+  },
+  {
+    "task": "research",
+    "seconds": 15,
+    "result": "SUMMARY.md 116 words",
+    "passed": true,
+    "timedOut": false,
+    "status": "done",
+    "steps": [
+      {
+        "title": "Read notes and write summary",
+        "model": "sonnet",
+        "status": "done",
+        "attempts": 1
+      }
+    ],
+    "tokensNoCacheRead": 22089,
+    "cacheRead": 130908,
+    "heavyEq": 23194,
+    "byRole": {
+      "orchestrator:sonnet": 3433,
+      "worker:sonnet": 18656
+    },
+    "errors": []
+  }
+]

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { BrowserPane } from './Browser'
 import { Sidebar } from './Sidebar'
 import { ProjectSettings } from './ProjectSettings'
+import { CodeReviewPage } from './CodeReview'
 import { orderedThreads, ThreadView } from './Thread'
 import { ChatView } from './Chat'
 import { Pane } from './Pane'
@@ -223,6 +224,7 @@ function MainApp() {
           {page === 'extensions' && <ExtensionsPage />}
           {page === 'usage' && <UsagePage />}
           {page === 'projects' && <ProjectsPage />}
+          {page === 'review' && <CodeReviewPage />}
           {isTaxilaTab(page) && <TaxilaPage tab={page} />}
           {page === 'chat' && (session ? <ChatView key={session.id} session={session} /> : (
             <div className="drag" style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: 'var(--tx3)' }}>

@@ -11,6 +11,8 @@ import { mergeArtifacts, type ClaudeImport, type scanArtifacts } from '../core/a
 import type { Relay } from '../core/relay'
 import { readConnectors, addConnector, removeConnector, PRIORITY_CONNECTORS } from '../core/connectors'
 import { KNOWN, codexLogin } from '../core/connstatus'
+import { CodeReviewer } from '../core/codereview-runner'
+import type { ReviewConfig } from '../core/codereview'
 import { INSTALL_COMMANDS } from '../core/env'
 import { ghLogin, ghStatus } from '../core/review'
 import type { ApprovalDecision, Effort, StepEdit, BuildAction, EngineId, OrchestratorMode, Profile, Settings } from '../shared/types'
@@ -41,6 +43,7 @@ const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg'
 const VIEW_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp', '.ico'])
 
 export function buildApi(relay: Relay, host: Host) {
+  const reviewer = new CodeReviewer(relay)
   type Scan = Awaited<ReturnType<typeof scanArtifacts>>
   const claudeImports = () => relay.db.kvGet<ClaudeImport[]>('artifacts:claude') ?? []
   let scanner: Worker | undefined
@@ -165,6 +168,19 @@ export function buildApi(relay: Relay, host: Host) {
     },
     readSheet: (p: string, index: number) => readSheet(p, index),
     logs: (sessionId: string) => relay.logs(sessionId),
+    crConfig: () => reviewer.config(),
+    crSetConfig: (patch: Partial<ReviewConfig>) => reviewer.setConfig(patch),
+    crList: () => reviewer.list(),
+    crGet: (id: string) => reviewer.get(id),
+    crPrs: () => reviewer.prs(),
+    crStart: (url: string) => reviewer.start(url),
+    crStop: (id: string) => reviewer.stop(id),
+    crDelete: (id: string) => reviewer.delete(id),
+    crPublishOne: (id: string, commentId: string) => reviewer.publishOne(id, commentId),
+    crPublishAll: (id: string, event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES', ids: string[], summary?: string) => reviewer.publishAll(id, event, ids, summary),
+    crUpdateComment: (id: string, commentId: string, patch: { title?: string; detail?: string; suggestion?: string | null; severity?: 'high' | 'medium' | 'low' }) => reviewer.updateComment(id, commentId, patch),
+    crShareSlack: (id: string, channel: string) => reviewer.shareSlack(id, channel),
+    crEstimate: (diffChars: number) => reviewer.estimate(diffChars),
     createExtension: (draft: ExtensionDraft) => {
       const result = createExtension(draft)
       relay.refreshExtensions()
