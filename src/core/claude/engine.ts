@@ -256,7 +256,7 @@ export class ClaudeProcess extends EventEmitter {
   constructor(public options: ClaudeRunOptions) {
     super()
     const args = buildClaudeArgs(options)
-    this.proc = spawn(options.bin, args, { cwd: options.cwd, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'] })
+    this.proc = spawn(options.bin, args, { cwd: options.cwd, env: cleanEnv(process.env, { PWD: options.cwd }), stdio: ['pipe', 'pipe', 'pipe'] })
     const reader = new LineReader(this.proc.stdout)
     reader.on('line', (line: string) => {
       let raw: any

@@ -1,5 +1,5 @@
 import { _electron as electron } from 'playwright'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -12,6 +12,11 @@ mkdirSync(shots, { recursive: true })
 const db = new RelayDb(join(home, 'relay.db'))
 db.saveSettings({ onboarded: true, autoApprove: false, claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
 db.addProject(home, 'smoke-project')
+const blockedChat = db.createSession({ title: 'Folder recovery', projectId: null, mode: 'off', model: 'haiku', engine: 'claude', effort: 'medium' })
+db.kvSet(`cwd:session:${blockedChat.id}`, join(home, 'Downloads', 'Installers'))
+const legacy = "claude exited (1) before a result: Can't read the current directory (EPERM). Start Claude Code from a different directory."
+db.addMessage({ sessionId: blockedChat.id, role: 'user', content: 'hi', meta: null })
+db.addMessage({ sessionId: blockedChat.id, role: 'assistant', content: legacy, meta: { engine: 'claude', path: 'direct', error: legacy } })
 db.close()
 for (const [dir, data] of [
   ['.claude/projects/demo', { cwd: home, toolUseResult: { filePath: 'alpha.txt' } }],
@@ -106,6 +111,29 @@ try {
   await w.getByRole('button', { name: /Instructions/ }).first().click()
   await dlg.getByText('Project instructions').waitFor()
   await dlg.getByText('Cancel').click()
+  await w.locator('aside').getByText('Folder recovery', { exact: true }).first().click()
+  await w.getByText('Folder access needed').waitFor()
+  await w.locator('.folder-recovery').getByText(/Downloads\/Installers/).waitFor()
+  assert.equal(await w.getByText(/claude exited/i).count(), 0)
+  await snap('folder-recovery')
+  await btn('Use Relay workspace').click()
+  await w.getByText('Relay workspace', { exact: true }).first().waitFor()
+  assert.equal(await box.inputValue(), 'hi')
+  await box.press('Enter')
+  await w.getByText('echo[haiku/medium]: hi').waitFor()
+  assert.equal(await w.getByText('Folder access needed').count(), 0)
+  // A missing directory is caught before the prompt is committed.
+  const workspace = await w.evaluate((id) => window.relay.call('chatFolder', id), blockedChat.id)
+  assert.equal(workspace, join(home, 'workspaces', blockedChat.id, 'Relay workspace'))
+  rmdirSync(workspace)
+  await send('Keep this draft')
+  await w.getByText('Folder access needed').waitFor()
+  assert.equal(await box.inputValue(), 'Keep this draft')
+  await btn('Use Relay workspace').click()
+  await w.getByText('Folder access needed').waitFor({ state: 'hidden' })
+  assert.equal(await box.inputValue(), 'Keep this draft')
+  await box.press('Enter')
+  await w.getByText('echo[haiku/medium]: Keep this draft').waitFor()
   assert.deepEqual(errors, [])
   console.log('Workflow checks passed', shots)
 } catch (e) {

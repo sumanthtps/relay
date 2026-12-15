@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { folderFailure, isFolderError } from '../src/shared/folder'
 import { Relay } from '../src/core/relay'
 import { RelayDb } from '../src/core/db'
 import type { ApprovalRequest, Plan, RelayEvent } from '../src/shared/types'
@@ -308,5 +309,56 @@ describe('coordinator and chat regressions', () => {
     expect(relay.db.getSession(s.id)?.status).toBe('idle')
     await relay.send(s.id, 'retry')
     expect(relay.db.listMessages(s.id).at(-1)!.content).toContain('retry')
+  })
+})
+
+describe('working folder access', () => {
+  it('checks directory access before accepting a message or persisting a folder choice', async () => {
+    const s = relay.createSession({ projectId: null, mode: 'off' })
+    const path = join(dir, 'selected')
+    mkdirSync(path)
+    relay.setChatFolder(s.id, path)
+    expect(() => relay.setChatFolder(s.id, join(dir, 'relay.db'))).toThrow('Expected a directory')
+    expect(relay.chatFolder(s.id)).toBe(path)
+    rmSync(path, { recursive: true })
+    await expect(relay.send(s.id, 'hi')).rejects.toThrow('Folder missing')
+    expect(relay.db.listMessages(s.id)).toHaveLength(0)
+    expect(relay.chatFolder(s.id)).toBe(path)
+  })
+
+  it('handles Claude-only EPERM and recovers in a workspace shared with side chats', async () => {
+    const s = relay.createSession({ projectId: null, mode: 'off', model: 'haiku' })
+    const side = relay.createSideChat(s.id)
+    const path = join(dir, 'child-access-denied')
+    mkdirSync(path)
+    relay.setChatFolder(s.id, path)
+    await relay.send(s.id, 'hi')
+    const reply = relay.db.listMessages(s.id).at(-1)!
+    expect(folderFailure(reply)).toBe(true)
+    expect(reply.content).toContain(path)
+    expect(relay.chatFolder(s.id)).toBe(path)
+    expect(relay.db.getSession(s.id)?.status).toBe('idle')
+    expect(relay.db.getSession(s.id)?.nativeSessionId).toBeNull()
+    const workspace = relay.useRelayFolder(side.id)
+    expect(workspace.startsWith(dir)).toBe(true)
+    expect(relay.chatFolder(side.id)).toBe(workspace)
+    expect(relay.chatFolder(s.id)).toBe(workspace)
+    await relay.send(s.id, 'hi')
+    expect(relay.db.listMessages(s.id).at(-1)?.content).toContain(']: hi')
+  })
+
+  it('keeps projects pinned and does not fall back to direct mode on a planner access error', async () => {
+    const path = join(dir, 'child-access-denied')
+    mkdirSync(path)
+    const s = relay.createSession({ projectId: relay.db.addProject(path).id, mode: 'auto', model: 'sonnet' })
+    expect(() => relay.useRelayFolder(s.id)).toThrow('project folder')
+    expect(() => relay.setChatFolder(s.id, dir)).toThrow('original project folder')
+    await relay.send(s.id, 'Read the latest Slack messages and summarize them')
+    const messages = relay.db.listMessages(s.id)
+    expect(messages).toHaveLength(2)
+    expect(messages[1].role).toBe('system')
+    expect(folderFailure(messages[1])).toBe(true)
+    expect(relay.chatFolder(s.id)).toBe(path)
+    expect(isFolderError('claude exited (1) before a result: EPERM writing settings')).toBe(false)
   })
 })

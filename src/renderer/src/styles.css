@@ -208,3 +208,11 @@ div.erow{cursor:default}div.erow:hover{background:none}
 .srow-d{font-size:13px;color:var(--tx3);margin-top:3px;line-height:1.45}
 .subdlg{position:absolute;top:64px;left:300px;right:80px;max-height:calc(100% - 110px);z-index:5;display:flex;flex-direction:column;background:var(--pn);border:1px solid var(--ln2);border-radius:12px;box-shadow:var(--sh)}
 .subdlg-h{display:flex;align-items:center;justify-content:space-between;height:46px;padding:0 8px 0 16px;border-bottom:1px solid var(--ln);font-weight:600}
+
+.folder-failure,.folder-recovery>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.folder-failure{color:var(--tx3);font-size:13px}
+.folder-recovery{padding:14px 16px;margin-bottom:10px;border:1px solid var(--ln2);border-radius:14px;background:var(--pn);font-size:13px;line-height:1.5;max-height:32vh;overflow:auto}
+.folder-recovery strong{font-size:14px}
+.folder-recovery p{margin:6px 0 0;color:var(--tx2)}
+.folder-recovery p[title]{font:12px/1.5 var(--cfont);white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.folder-recovery>div:last-child{margin-top:12px}

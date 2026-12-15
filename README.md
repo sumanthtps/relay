@@ -2,6 +2,8 @@
 
 Claude Code and Codex in one Mac window, on the Claude and ChatGPT plans you already pay for. No API keys.
 
+**[Download for Mac (Apple silicon)](https://github.com/sumanthtps/relay/releases/latest)**: open the `.dmg`, drag Relay to Applications. The app is not notarized yet, so the first time macOS says it is from an unidentified developer: right-click Relay in Applications, choose Open, then Open again. You need Claude Code and/or Codex installed and signed in; Relay walks you through it on first launch.
+
 Relay drives the official, unmodified `claude` CLI (headless stream-JSON, with permission prompts answered through a local MCP approval server) and `codex app-server` (JSON-RPC over stdio). It never reads either tool's credential files and strips `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` from their environment.
 
 ## What works
@@ -42,6 +44,13 @@ npm run test:workflows
 `npm test` runs unit and integration tests against fake `claude` and `codex` programs in `test/fakes`. `npm run test:ui` drives the built Electron app with Playwright against the same fakes and saves screenshots. `npm run test:workflows` exercises chat, context, the browser and artifact history with temporary local data. `REAL=1 npm run test:ui` uses your real signed-in CLIs and spends plan usage.
 
 ## Package
+
+Tagging `vX.Y.Z` builds the DMG on GitHub and attaches it to the release. Locally:
+
+```bash
+npm run dist
+```
+
 
 ```bash
 npm run package

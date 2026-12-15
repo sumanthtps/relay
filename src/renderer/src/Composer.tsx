@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { folderFailure, isFolderError } from '../../shared/folder'
 import { I } from './icons'
 import { usePopover } from './popover'
 import { api, getState, safe, set, toast, useStore } from './store'
@@ -161,6 +162,35 @@ function LimitBanner({ session, isProject }: { session: Session; isProject: bool
 
 const DIRECT_ESTIMATE: Record<string, [number, number]> = { light: [0.05, 0.4], mid: [0.3, 2], heavy: [1, 6] }
 
+function FolderRecovery({ session, onReady }: { session: Session; onReady: () => void }) {
+  const [path, setPath] = useState('')
+  const [pending, setPending] = useState(false)
+  const version = useStore((s) => s.contextVersion)
+  useEffect(() => {
+    let mounted = true
+    void safe(api.call('chatFolder', session.id)).then((p) => { if (mounted && p) setPath(p) })
+    return () => { mounted = false }
+  }, [session.id, version])
+
+  const change = async (workspace: boolean) => {
+    setPending(true)
+    const next = await safe(workspace ? api.call('useRelayFolder', session.id) : api.call('pickChatFolder', session.id))
+    setPending(false)
+    if (next) onReady()
+  }
+  return <section className="folder-recovery" role="alert">
+    <div><I n="folder" s={17} color="var(--wn)" /><strong>Folder access needed</strong></div>
+    <p title={path}>{path.replace(/^\/Users\/[^/]+/, '~')}</p>
+    <p>{session.projectId
+      ? 'Select this project folder again to restore access.'
+      : 'Select the folder again to grant access, or use a separate workspace for this chat. Your files stay where they are.'}</p>
+    <div>
+      {!session.projectId && <button type="button" className="btn pr" disabled={pending} onClick={() => void change(true)}>Use Relay workspace</button>}
+      <button type="button" className="btn" disabled={pending} onClick={() => void change(false)}>{session.projectId ? 'Select project folder' : 'Choose folder…'}</button>
+    </div>
+  </section>
+}
+
 export function Composer({ session, compact }: { session: Session; compact?: boolean }) {
   const quotes = useStore((s) => s.quote[session.id])
   const catalog = useStore((s) => s.catalog)
@@ -205,13 +235,39 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
     el.style.height = `${Math.min(220, el.scrollHeight)}px`
   }, [text])
 
+  const last = useStore((s) => s.messages[session.id]?.at(-1))
+  const [blocked, setBlocked] = useState(false)
+  const [resolved, setResolved] = useState<string>()
+  const failed = last && folderFailure(last) && resolved !== last.id
+  const folderReady = () => {
+    setBlocked(false)
+    setResolved(last?.id)
+    const state = getState()
+    const previous = state.messages[session.id]?.findLast((m) => m.role === 'user')
+    if (failed && previous && !state.drafts[session.id] && !state.quote[session.id]?.length && !images.length) {
+      setText(previous.content)
+      if (typeof previous.meta?.quote === 'string') {
+        const values = previous.meta.quote.split('\n\n…\n\n')
+        set((s) => ({ quote: { ...s.quote, [session.id]: values } }))
+      }
+      if (previous.meta?.images) toast('Reattach your images before sending.')
+    }
+    ta.current?.focus()
+  }
+
   const send = async () => {
     const t = text.trim()
     if (!t || busy || sending.current) return
     sending.current = true
-    const ok = await safe(api.call('send', session.id, t, images, undefined, quotes?.join('\n\n…\n\n') || null))
-    sending.current = false
-    if (!ok) return
+    try {
+      await api.call('send', session.id, t, images, undefined, quotes?.join('\n\n…\n\n') || null)
+      setBlocked(false)
+    } catch (error) {
+      const message = (error as Error).message
+      if (isFolderError(message)) setBlocked(true)
+      else toast(message)
+      return
+    } finally { sending.current = false }
     if (getState().drafts[session.id] === text) setText('')
     setImages([])
     if (getState().quote[session.id] === quotes) set((s) => ({ quote: { ...s.quote, [session.id]: [] } }))
@@ -222,6 +278,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   return (
     <div style={{ padding: compact ? '0 12px 12px' : '0 24px 18px', display: 'flex', justifyContent: 'center' }}>
       <div ref={wrap} style={{ width: '100%', maxWidth: 'var(--tw)' }}>
+        {(blocked || failed) && <FolderRecovery session={session} onReady={folderReady} />}
         {!compact && <LimitBanner session={session} isProject={isProject} />}
         <div className="scroll" style={{ maxHeight: '16vh' }}>{quotes?.map((quote, i) => (
           <div key={i} title={quote} className="rise" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', marginBottom: 6, borderRadius: 10, background: 'var(--hv)', fontSize: 12.5, color: 'var(--tx2)' }}>

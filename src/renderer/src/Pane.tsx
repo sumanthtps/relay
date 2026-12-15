@@ -494,8 +494,13 @@ function Instructions({ session }: { session: Session }) {
 function ChatEnvironment({ session }: { session: Session }) {
   const memories = useStore((st) => st.memories)
   const [folder, setFolder] = useState<string>('')
+  const version = useStore((s) => s.contextVersion)
   useEffect(() => {
-    void api.call('chatFolder', session.id).then(setFolder)
+    let current = true
+    void safe(api.call('chatFolder', session.id)).then((path) => { if (current && path) setFolder(path) })
+    return () => { current = false }
+  }, [session.id, version])
+  useEffect(() => {
     void api.call('memories').then((m) => set({ memories: m }))
   }, [session.id])
   const home = (p: string) => p.replace(/^\/Users\/[^/]+/, '~')

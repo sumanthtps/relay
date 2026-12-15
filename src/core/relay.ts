@@ -2,7 +2,8 @@ import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { existsSync } from 'node:fs'
+import { accessSync, constants, mkdirSync, opendirSync } from 'node:fs'
+import { isFolderError } from '../shared/folder'
 import { stepKey } from '../shared/types'
 import { attachContext } from './context'
 import { WorkerQueue } from './scheduler'
@@ -41,6 +42,22 @@ import type {
   MemoryItem,
   Profile
 } from '../shared/types'
+
+// On macOS a path can exist even when the app cannot read the directory.
+function checkFolder(path: string): string {
+  try {
+    const dir = opendirSync(path, { bufferSize: 1 })
+    try {
+      accessSync(path, constants.X_OK)
+      dir.readSync()
+    } finally { dir.closeSync() }
+    return path
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    const why = code === 'ENOENT' ? 'Folder missing' : code === 'ENOTDIR' ? 'Expected a directory' : 'Access unavailable'
+    throw new Error(`Cannot open the working folder “${path}”. ${why}.`)
+  }
+}
 
 const HARMLESS_TOOLS = new Set(['TodoWrite', 'Task', 'Agent', 'Skill', 'ExitPlanMode', 'EnterPlanMode', 'ToolSearch', 'BashOutput', 'KillShell', 'KillBash', 'ListMcpResourcesTool', 'ReadMcpResourceTool', 'WebSearch', 'WebFetch', 'Read', 'Glob', 'Grep', 'LS', 'NotebookRead'])
 const WRITE_KINDS = new Set(['edit_small', 'edit_multi', 'refactor', 'debug_hard', 'test_write', 'docs'])
@@ -130,10 +147,10 @@ export class Relay extends EventEmitter {
     if (!on) return this.remote.stop(sessionId)
     const bin = this.engines.claudeCli.path
     if (!bin || !this.engines.statusOf('claude').signedIn) throw new Error('Remote Control needs Claude Code signed in')
-    const cwd = this.cwdFor(session)
+    const cwd = checkFolder(this.cwdFor(session))
     if (cwd === homedir()) throw new Error('Remote Control needs a project folder, not your home folder. Change this chat\'s folder first.')
     const mode = session.permMode === 'full' ? 'bypassPermissions' : session.permMode === 'plan' ? 'plan' : session.permMode === 'manual' ? 'default' : 'acceptEdits'
-    return this.remote.start(sessionId, bin, this.cwdFor(session), `Relay · ${session.title}`.slice(0, 60), mode)
+    return this.remote.start(sessionId, bin, cwd, `Relay · ${session.title}`.slice(0, 60), mode)
   }
 
   folderForRemote(sessionId: string): string {
@@ -538,10 +555,44 @@ export class Relay extends EventEmitter {
     this.db.kvSet(`instructions:session:${sessionId}`, text)
   }
 
+  chatFolder(sessionId: string): string {
+    const s = this.db.getSession(sessionId)
+    if (!s) throw new Error('Chat not found.')
+    if (s.projectId) {
+      const project = this.db.getProject(s.projectId)
+      if (!project) throw new Error('Project unavailable. Reopen it before running this chat.')
+      return project.path
+    }
+    return this.db.kvGet<string>(`cwd:session:${s.parentId ?? s.id}`) ?? homedir()
+  }
+
+  useRelayFolder(sessionId: string): string {
+    const session = this.db.getSession(sessionId)
+    if (!session || session.projectId) throw new Error('A project chat must use its project folder.')
+    const path = join(this.dataDir, 'workspaces', session.parentId ?? session.id, 'Relay workspace')
+    mkdirSync(path, { recursive: true, mode: 0o700 })
+    this.setChatFolder(sessionId, path)
+    return path
+  }
+
   setChatFolder(sessionId: string, path: string | null): void {
-    this.db.kvSet(`cwd:session:${sessionId}`, path)
-    this.db.updateSession(sessionId, { nativeSessionId: null, orchestratorSessionId: null })
-    this.sessionAllowed.delete(sessionId)
+    const current = this.chatFolder(sessionId)
+    const session = this.db.getSession(sessionId)!
+    const id = session.parentId ?? sessionId
+    if (session.projectId && path !== current) throw new Error('Select the original project folder to restore access.')
+    const next = checkFolder(path ?? homedir())
+    if (current === next) return
+    const chats = [id, ...this.listSideChats(id).map((s) => s.id)]
+    if (chats.some((key) => this.isBusy(key) || this.remote.state(key).running)) {
+      throw new Error('Stop active tasks and Remote Control before changing the folder.')
+    }
+    this.db.kvSet(`cwd:session:${id}`, path)
+    for (const key of chats) {
+      for (const plan of this.db.listPlans(key)) if (this.autoTimers.has(plan.id)) this.cancelAutoApprove(plan.id)
+      const updated = this.db.updateSession(key, { nativeSessionId: null, orchestratorSessionId: null })
+      this.sessionAllowed.delete(key)
+      if (updated) this.emit('session', updated)
+    }
   }
 
   private allInstructions(session: Session): string | undefined {
@@ -550,13 +601,7 @@ export class Relay extends EventEmitter {
   }
 
   private cwdFor(session: Session): string {
-    const p = this.db.getProject(session.projectId)
-    if (p && existsSync(p.path)) return p.path
-    if (session.projectId) throw new Error('Project folder is unavailable. Reopen the folder before running this chat.')
-    const own = this.db.kvGet<string>(`cwd:session:${session.parentId ?? session.id}`)
-    if (own && !existsSync(own)) throw new Error('The chat folder is unavailable. Choose another folder.')
-    if (own) return own
-    return homedir()
+    return this.chatFolder(session.id)
   }
 
   private emitEvent(sessionId: string, subtaskId: string | null, kind: RelayEventKind, payload: Record<string, unknown>, persist = true): RelayEvent {
@@ -651,7 +696,12 @@ export class Relay extends EventEmitter {
       if (req.signal?.aborted) return { ...failed('Stopped.'), cancelled: true }
       const model = findModel(this.catalog(), req.model)
       if (req.images?.length && model && !model.images) return failed(`${model.label} cannot read images. Choose a model that supports images.`)
-      return await this.runTurnInner({ ...req, effort: supportedEffort(model, req.effort) })
+      const result = await this.runTurnInner({ ...req, effort: supportedEffort(model, req.effort) })
+      // The child can lack access even when Relay itself passes the folder check.
+      if (!result.ok && !result.cancelled && isFolderError(result.error)) {
+        return failed(`Cannot open the working folder “${req.cwd}”. ${engineName(req.engine)} needs read access.`)
+      }
+      return result
     } catch (e) {
       return failed((e as Error).message)
     } finally {
@@ -743,7 +793,7 @@ export class Relay extends EventEmitter {
     const session = this.db.getSession(sessionId)
     if (!session) throw new Error('no such session')
     this.engines.expireLimits()
-    this.cwdFor(session)
+    checkFolder(this.cwdFor(session))
     if ((this.active.get(sessionId) ?? []).some((r) => r.planId === null) || (!session.projectId && this.isBusy(sessionId))) throw new Error('This chat is still running. Stop it or wait.')
     return session
   }
@@ -843,7 +893,7 @@ export class Relay extends EventEmitter {
     const row = plan.rows[plan.rows.length - 1]
     if (!row || !['done', 'failed'].includes(plan.status)) throw new Error('This thread cannot accept a follow-up yet.')
     const key = stepKey(plan, row)
-    this.cwdFor(session)
+    checkFolder(this.cwdFor(session))
     if (!routed) this.addMessage({ sessionId: session.id, role: 'user', content: text, meta: { planId } })
     if (!this.engineAvailable(row.assignment.engine)) {
       const moved = this.settings.failover && failoverAssignment(row.assignment, this.routeContext())
@@ -1018,7 +1068,7 @@ export class Relay extends EventEmitter {
         }
       }
       if (!parsed) {
-        if (session.mode === 'on' || res?.limitReached || /Cannot attach|cannot read images/.test(res?.error ?? '')) {
+        if (session.mode === 'on' || res?.limitReached || isFolderError(res?.error) || /Cannot attach|cannot read images/.test(res?.error ?? '')) {
           this.addMessage({ sessionId: session.id, role: 'system', content: `Planning stopped. ${res?.error || lastErr}`, meta: { kind: 'error' } })
           return
         }
@@ -1207,7 +1257,7 @@ export class Relay extends EventEmitter {
     if (!session) return
     this.setStatus(session.id, 'running')
     const running = new Map<string, Promise<void>>()
-    this.cwdFor(session)
+    checkFolder(this.cwdFor(session))
     const stopped = () => this.db.getPlan(plan.id)?.status !== 'running'
 
     const pump = (): void => {
@@ -1317,7 +1367,7 @@ export class Relay extends EventEmitter {
           this.emitEvent(session.id, key, 'status', { state: 'failed', reason: row.resultSummary })
           return
         }
-        if (row.kind === 'connector_write' || /Cannot attach|cannot read images|disconnected/i.test(res.error ?? '')) break
+        if (row.kind === 'connector_write' || isFolderError(res.error) || /Cannot attach|cannot read images|disconnected/i.test(res.error ?? '')) break
         const up = row.attempts < MAX_ATTEMPTS ? escalateAssignment(row.assignment, this.routeContext()) : null
         if (!up) break
         this.emitEvent(session.id, key, 'status', { state: 'escalated', from: row.assignment.model, model: up.model, reason: row.resultSummary.slice(0, 200) })

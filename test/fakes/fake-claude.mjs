@@ -14,6 +14,11 @@ if (args[0] === 'mcp') process.exit(0)
 
 if (process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY) { out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'API KEY LEAKED INTO ENV', session_id: 'x', usage: {} }); process.exit(1) }
 
+if (process.cwd().endsWith('/child-access-denied')) {
+  console.error("Can't read the current directory (EPERM). Start Claude Code from a different directory.")
+  process.exit(1)
+}
+
 const sessionId = flag('--resume') ?? randomUUID()
 const schema = flag('--json-schema')
 const model = flag('--model')

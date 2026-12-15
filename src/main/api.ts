@@ -100,10 +100,18 @@ export function buildApi(relay: Relay, host: Host) {
     openTerminalHere: (id: string) => host.openTerminal(relay.folderForRemote(id)),
     chatInstructions: (id: string) => relay.chatInstructions(id),
     setChatInstructions: (id: string, text: string) => relay.setChatInstructions(id, text),
-    chatFolder: (id: string) => relay.db.kvGet<string>(`cwd:session:${id}`) ?? homedir(),
+    chatFolder: (id: string) => relay.chatFolder(id),
+    useRelayFolder: (id: string) => {
+      const path = relay.useRelayFolder(id)
+      host.emit('context-changed', id)
+      return path
+    },
     pickChatFolder: async (id: string) => {
       const p = await host.pickFolder()
-      if (p) relay.setChatFolder(id, p)
+      if (p) {
+        relay.setChatFolder(id, p)
+        host.emit('context-changed', id)
+      }
       return p
     },
     chatOutputs: (id: string) => relay.chatOutputs(id),

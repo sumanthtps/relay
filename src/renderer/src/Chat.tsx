@@ -7,6 +7,7 @@ import { PathChip, middleTruncate } from './files'
 import { Composer, engineColor } from './Composer'
 import { addQuote, api, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, useStore } from './store'
 
+import { folderFailure } from '../../shared/folder'
 import { stepKey } from '../../shared/types'
 import type { ApprovalRequest, ChatMessage, Plan, RelayEvent, Session } from '../../shared/types'
 
@@ -300,6 +301,9 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
   const meta = (m.meta ?? {}) as Record<string, any>
   const isFinal = meta.kind === 'final'
   const lane = useStore((s) => s.lanes[laneKey(session.id, isFinal ? `final:${meta.planId}` : null)])
+  if (folderFailure(m)) return <div className="folder-failure" title={m.content}>
+    <I n="folder" s={15} />{meta.engine === 'claude' ? 'Claude' : 'Relay'} couldn’t open the working folder.
+  </div>
   if (m.role === 'user')
     return (
       <div className="msg" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
@@ -473,7 +477,7 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
           <div ref={end} />
         </div>
       </div>
-      <Composer session={session} compact={compact} />
+      <Composer key={session.id} session={session} compact={compact} />
     </div>
   )
 }
