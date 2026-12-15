@@ -44,7 +44,7 @@ function TitleNav() {
   const hidden = useStore((s) => s.sidebarHidden)
   return (
     <div className="titlenav nodrag">
-      <button type="button" className="ib" title="Toggle sidebar ⌘B" aria-label="Toggle sidebar" onClick={() => set({ sidebarHidden: !hidden })}><I n="sidebar" s={17} /></button>
+      <button type="button" className="ib" title="Toggle sidebar ⌘B or ⌘\\" aria-label="Toggle sidebar" onClick={() => set({ sidebarHidden: !hidden })}><I n="sidebar" s={17} /></button>
       <button type="button" className="ib" title="Back ⌘[" aria-label="Back" disabled={!canBack} onClick={goBack}><I n="back" s={18} /></button>
       <button type="button" className="ib" title="Forward ⌘]" aria-label="Forward" disabled={!canForward} onClick={goForward}><I n="chevr" s={18} /></button>
     </div>
@@ -91,7 +91,7 @@ export function App() {
         set({ settingsOpen: true })
         return
       }
-      if (e.metaKey && e.key.toLowerCase() === 'b') {
+      if (e.metaKey && (e.key.toLowerCase() === 'b' || e.key === '\\')) {
         e.preventDefault()
         set({ sidebarHidden: !getState().sidebarHidden })
         return
@@ -153,7 +153,6 @@ export function App() {
 
   return (
     <div className={`app ${cls}`} style={style}>
-      <TitleNav />
       {!sidebarHidden && <Sidebar />}
       <main style={{ flexGrow: 1, minWidth: 0, display: 'flex', borderLeft: '1px solid var(--ln)' }}>
         <div style={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
@@ -178,6 +177,7 @@ export function App() {
       <Palette />
       <SettingsModal />
       <FileViewer />
+      <TitleNav />
       {toast}
     </div>
   )

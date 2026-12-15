@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { folderFailure, isFolderError } from '../../shared/folder'
 import { I } from './icons'
 import { usePopover } from './popover'
+import { fileIcon, middleTruncate, openFile } from './files'
 import { api, getState, safe, set, toast, useStore } from './store'
 import type { Effort, ModelInfo, OrchestratorMode, PermMode, Session } from '../../shared/types'
 
@@ -203,6 +204,41 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   const composerId = compact ? 'side-composer' : 'composer'
   const sending = useRef(false)
   const [images, setImages] = useState<string[]>([])
+  const [files, setFiles] = useState<string[]>([])
+  const IMG = /\.(png|jpe?g|gif|webp)$/i
+  const attach = (paths: string[]) => {
+    const imgs = paths.filter((p) => IMG.test(p))
+    const rest = paths.filter((p) => !IMG.test(p))
+    if (imgs.length) {
+      if (model && !model.images) toast(`${model.label} does not read images; they go only to models that do.`)
+      setImages((cur) => [...cur, ...imgs.filter((p) => !cur.includes(p))])
+    }
+    if (rest.length) setFiles((cur) => [...cur, ...rest.filter((p) => !cur.includes(p))])
+  }
+  const onPaste = async (e: React.ClipboardEvent) => {
+    const items = [...e.clipboardData.files]
+    const withPath = items.map((f) => ({ f, path: window.relay.pathForFile(f) }))
+    const hasText = !!e.clipboardData.getData('text/plain')
+    if (withPath.some((x) => x.path)) {
+      e.preventDefault()
+      attach(withPath.flatMap((x) => (x.path ? [x.path] : [])))
+      return
+    }
+    const finder = await api.call('clipboardFiles').catch(() => [] as string[])
+    if (finder.length && !items.length && !hasText) { attach(finder); return }
+    if (finder.length && items.length) { e.preventDefault(); attach(finder); return }
+    const imgs = items.filter((f) => f.type.startsWith('image/'))
+    if (!imgs.length) return
+    e.preventDefault()
+    const saved: string[] = []
+    for (const f of imgs) {
+      const buf = new Uint8Array(await f.arrayBuffer())
+      let bin = ''
+      for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000))
+      saved.push(await api.call('savePastedImage', btoa(bin), f.type))
+    }
+    attach(saved)
+  }
   const [plus, setPlus] = useState(false)
   const plusRef = usePopover(plus, setPlus)
   const [dropping, setDropping] = useState(false)
@@ -256,11 +292,11 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   }
 
   const send = async () => {
-    const t = text.trim()
+    const t = text.trim() || (images.length || files.length ? 'See the attached files.' : '')
     if (!t || busy || sending.current) return
     sending.current = true
     try {
-      await api.call('send', session.id, t, images, undefined, quotes?.join('\n\n…\n\n') || null)
+      await api.call('send', session.id, t, images, undefined, quotes?.join('\n\n…\n\n') || null, files)
       setBlocked(false)
     } catch (error) {
       const message = (error as Error).message
@@ -270,6 +306,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
     } finally { sending.current = false }
     if (getState().drafts[session.id] === text) setText('')
     setImages([])
+    setFiles([])
     if (getState().quote[session.id] === quotes) set((s) => ({ quote: { ...s.quote, [session.id]: [] } }))
   }
 
@@ -287,15 +324,10 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             <button type="button" className="ib" style={{ width: 22, height: 22, minWidth: 22, padding: 0 }} title="Remove quote" aria-label="Remove quote" onClick={() => set((s) => ({ quote: { ...s.quote, [session.id]: quotes.filter((_, j) => i !== j) } }))}><I n="x" s={11} /></button>
           </div>
         ))}</div>
-        {images.length > 0 && (
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
-            {images.map((p) => (
-              <span key={p} className="pill">
-                <I n="image" s={12} />
-                {p.split('/').pop()}
-                <button type="button" className="ib" style={{ width: 18, height: 18, minWidth: 18, padding: 0 }} aria-label="Remove image" onClick={() => setImages(images.filter((x) => x !== p))}><I n="x" s={11} /></button>
-              </span>
-            ))}
+        {(images.length > 0 || files.length > 0) && (
+          <div className="attachments" aria-label="Attachments">
+            {images.map((p) => <AttachmentChip key={p} path={p} image onRemove={() => setImages(images.filter((x) => x !== p))} />)}
+            {files.map((p) => <AttachmentChip key={p} path={p} onRemove={() => setFiles(files.filter((x) => x !== p))} />)}
           </div>
         )}
         <div
@@ -307,10 +339,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             e.preventDefault()
             setDropping(false)
             const paths = [...e.dataTransfer.files].map((f) => window.relay.pathForFile(f)).filter(Boolean)
-            const imgs = paths.filter((p) => /\.(png|jpe?g|gif|webp)$/i.test(p))
-            const rest = paths.filter((p) => !imgs.includes(p))
-            if (imgs.length) setImages([...images, ...imgs.filter((p) => !images.includes(p))])
-            if (rest.length) void safe(api.call('addContextPaths', session.projectId ?? `chat:${session.parentId ?? session.id}`, rest)).then((r) => r && toast(`Added ${rest.length} item${rest.length > 1 ? 's' : ''} to context`))
+            attach(paths)
           }}
         >
           <label htmlFor={composerId} style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Message</label>
@@ -321,6 +350,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             value={text}
             placeholder={compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Relay a question or start a task…'}
             onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => void onPaste(e)}
             onKeyDown={(e) => {
               if (e.key === 'Tab' && e.shiftKey) {
                 e.preventDefault()
@@ -342,7 +372,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
               <button type="button" className="ib" title="Add" aria-label="Add images" aria-expanded={plus} onClick={() => setPlus(!plus)}><I n="plus" s={16} /></button>
               {plus && (
                 <div className="pop rise" role="menu" style={{ bottom: 36, left: 0 }}>
-                  <button type="button" role="menuitem" onClick={async () => { setPlus(false); const files = await safe(api.call('pickImages')); if (files?.length) { if (model && !model.images) toast(`${model.label} does not read images; they go only to models that do.`); setImages([...images, ...files]) } }}><I n="image" />Images</button>
+                  <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickImages')); if (picked?.length) attach(picked) }}><I n="image" />Images</button>
                   <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId ?? `chat:${session.parentId ?? session.id}`)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
                   <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ page: 'extensions' }) }}><I n="plug" />Connectors</button>
                 </div>
@@ -371,6 +401,20 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
           {getState().engines.every((e) => !e.signedIn) ? 'Sign in to Claude Code or Codex in Settings to start.' : session.status === 'planning' ? 'Planning…' : session.status === 'awaiting_approval' ? 'A plan is waiting for you.' : ''}
         </div>
       </div>
+    </div>
+  )
+}
+
+function AttachmentChip({ path, image, onRemove }: { path: string; image?: boolean; onRemove: () => void }) {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => { if (image) void api.call('thumbUrl', path).then(setUrl).catch(() => {}) }, [path, image])
+  const name = path.split('/').pop() ?? path
+  return (
+    <div className={`attach ${image ? 'img' : 'file'}`} title={path}>
+      {image ? (url ? <img src={url} alt={name} onClick={() => openFile(path)} /> : <span className="attach-ph" />) : (
+        <button type="button" className="attach-file" onClick={() => openFile(path)}>{fileIcon(path, !/\.[a-z0-9]{1,8}$/i.test(name), 16)}<span>{middleTruncate(name, 26)}</span></button>
+      )}
+      <button type="button" className="attach-x" aria-label={`Remove ${name}`} onClick={onRemove}><I n="x" s={10} /></button>
     </div>
   )
 }

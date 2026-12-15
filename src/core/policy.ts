@@ -161,7 +161,7 @@ export function applyDecision(decision: ApprovalDecision, key: string, session: 
 
 export function summarizeToolInput(tool: string, input: any): string {
   if (!input || typeof input !== 'object') return tool
-  if (tool === 'Bash') return `Run: ${String(input.command ?? '').slice(0, 300)}`
+  if (tool === 'Bash') return `Run: ${unwrapShell(String(input.command ?? '')).replace(/\s+/g, ' ').slice(0, 300)}`
   if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') return `${tool === 'Write' ? 'Write' : 'Edit'} ${input.file_path ?? ''}`
   if (tool === 'WebFetch') return `Fetch ${input.url ?? ''}`
   if (tool.startsWith('mcp__')) {

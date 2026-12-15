@@ -10,6 +10,7 @@ import { WorkerQueue } from './scheduler'
 import { RelayDb } from './db'
 import { EngineManager } from './engines'
 import { ApprovalServer, type ApprovalAnswer, type ApprovalAsk } from './approval-server'
+import { buildLogs, type LogGroup } from './logs'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand } from './policy'
 import { runClaudeTurn, runCodexTurn, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
 import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
@@ -79,6 +80,7 @@ export interface SendOptions {
   images?: { mediaType: string; base64: string; path?: string }[]
   forceMode?: OrchestratorMode
   quote?: string | null
+  files?: string[]
   threadId?: string | null
   newThread?: boolean
 }
@@ -242,6 +244,7 @@ export class Relay extends EventEmitter {
     }
     const s = this.db.updateSession(id, patch)
     if (s) this.emit('session', s)
+    if (s && patch.permMode === 'full') for (const [pid, p] of [...this.pending]) if (p.request.sessionId === id) this.resolveApproval(pid, 'allow_once')
     return s
   }
 
@@ -506,6 +509,10 @@ export class Relay extends EventEmitter {
   private tickSchedules(): void {
     const now = Date.now()
     for (const t of this.schedules()) if (t.enabled && t.nextRun && t.nextRun <= now) void this.runSchedule(t.id).catch(() => undefined)
+  }
+
+  logs(sessionId: string): LogGroup[] {
+    return buildLogs(this.db.listMessages(sessionId), this.db.listPlans(sessionId), this.db.listEvents(sessionId, 5000), this.db.listAudit(sessionId))
   }
 
   chatOutputs(sessionId: string): { kind: 'file' | 'pr' | 'link'; label: string; target: string; at: number }[] {
@@ -802,10 +809,12 @@ export class Relay extends EventEmitter {
     let session = this.checkSend(sessionId)
     if (session.title === 'New chat' || (session.parentId && session.title === 'Side chat')) session = this.updateSession(sessionId, { title: titleFrom(text) }) ?? session
     const meta: Record<string, unknown> = {}
-    if (opts.images?.length) meta.images = opts.images.length
+    if (opts.images?.length) { meta.images = opts.images.length; meta.imagePaths = opts.images.flatMap((i) => (i.path ? [i.path] : [])) }
+    if (opts.files?.length) meta.files = opts.files
     if (opts.quote) meta.quote = opts.quote
     this.addMessage({ sessionId, role: 'user', content: text, meta: Object.keys(meta).length ? meta : null })
     const request = text
+    if (opts.files?.length) text = `${text}\n\nAttached files and folders (read them as needed):\n${opts.files.map((f) => `- ${f}`).join('\n')}`
     if (opts.quote) text = `About this excerpt (quoted from the conversation):\n${opts.quote.split('\n').map((l) => `> ${l}`).join('\n')}\n\n${text}`
     if (session.parentId && !session.nativeSessionId) {
       const parentMsgs = this.db.listMessages(session.parentId).filter((m) => m.role !== 'system').slice(-6)
@@ -1417,6 +1426,8 @@ export class Relay extends EventEmitter {
   }
 
   private async decide(ctx: RunContext, tool: string, input: any): Promise<{ allow: boolean; decidedBy: string }> {
+    const live = this.db.getSession(ctx.sessionId)?.permMode
+    if (live) ctx.permMode = live === 'acceptEdits' ? 'auto' : live
     const verdict = evaluatePolicy({
       tool,
       input,

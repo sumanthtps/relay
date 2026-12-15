@@ -4,6 +4,7 @@ import { rmSync } from 'node:fs'
 import { ClaudeProcess, type ClaudeStreamEvent } from './claude/engine'
 import { CodexAppServer } from './codex/engine'
 import { APPROVAL_TOOL, type ApprovalServer } from './approval-server'
+import { unwrapShell } from './policy'
 import type { Effort, EngineId, RelayEventKind, Usage } from '../shared/types'
 
 export interface RunContext {
@@ -217,7 +218,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
           break
         case 'item/started': {
           const it = params.item
-          if (it.type === 'commandExecution') req.emit('tool_call', { id: it.id, tool: 'Bash', input: { command: it.command, cwd: it.cwd } })
+          if (it.type === 'commandExecution') req.emit('tool_call', { id: it.id, tool: 'Bash', input: { command: unwrapShell(String(it.command ?? '')), cwd: it.cwd } })
           else if (it.type === 'mcpToolCall') {
             req.ctx.untrustedSeen = true
             req.emit('tool_call', { id: it.id, tool: `mcp__${it.server}__${it.tool}`, input: it.arguments ?? {} })

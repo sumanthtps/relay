@@ -393,6 +393,10 @@ export class RelayDb {
       .run(randomUUID(), c.sessionId, c.subtaskId, c.engine, c.tool, c.sideEffect, c.decision, c.decidedBy, Date.now())
   }
 
+  listAudit(sessionId: string): { subtaskId: string | null; engine: string | null; tool: string; sideEffect: string | null; decision: string; decidedBy: string; at: number }[] {
+    return (this.db.prepare('SELECT * FROM tool_call WHERE session_id = ? ORDER BY at LIMIT 5000').all(sessionId) as any[]).map((r) => ({ subtaskId: r.subtask_id, engine: r.engine, tool: r.tool, sideEffect: r.side_effect, decision: r.decision, decidedBy: r.decided_by, at: r.at }))
+  }
+
   pinItem(projectId: string | null, kind: string, path: string): void {
     this.db.prepare('INSERT INTO pinned_item(id, project_id, kind, path, created_at) VALUES(?,?,?,?,?)').run(randomUUID(), projectId, kind, path, Date.now())
   }

@@ -1,5 +1,6 @@
-import { clipboard } from 'electron'
-import { readdirSync, statSync, readFileSync, existsSync } from 'node:fs'
+import { app, clipboard as clip } from 'electron'
+const clipboard = clip as unknown as { writeText: (t: string) => void; read: () => Promise<unknown[]> }
+import { readdirSync, statSync, readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, extname } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -145,7 +146,29 @@ export function buildApi(relay: Relay, host: Host) {
       return { kind: 'text' as const, ...base, text, truncated }
     },
     readSheet: (p: string, index: number) => readSheet(p, index),
+    logs: (sessionId: string) => relay.logs(sessionId),
     copyText: (text: string) => clipboard.writeText(text),
+    savePastedImage: (base64: string, mime: string) => {
+      const ext = mime === 'image/jpeg' ? 'jpg' : mime === 'image/gif' ? 'gif' : mime === 'image/webp' ? 'webp' : 'png'
+      const dir = join(app.getPath('userData'), 'pastes')
+      mkdirSync(dir, { recursive: true })
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
+      const file = join(dir, `Pasted image ${stamp}-${Math.random().toString(36).slice(2, 6)}.${ext}`)
+      writeFileSync(file, Buffer.from(base64, 'base64'))
+      return file
+    },
+    clipboardFiles: async () => {
+      const out: string[] = []
+      const items: any[] = await (clipboard as any).read().catch(() => [])
+      for (const it of items) {
+        if (!it.types?.includes('text/uri-list')) continue
+        const blob = await it.getType('text/uri-list')
+        const text: string = typeof blob === 'string' ? blob : await blob.text()
+        for (const line of text.split(/\r?\n/)) if (line.startsWith('file://')) out.push(decodeURIComponent(new URL(line).pathname))
+      }
+      return [...new Set(out)].filter((p) => existsSync(p))
+    },
+    thumbUrl: (p: string) => fileUrl(p),
     resolvePath: (sessionId: string | null, raw: string) => {
       const clean = raw.replace(/^[`'"]|[`'"]$/g, '').replace(/:(\d+)(:\d+)?$/, '')
       const s = sessionId ? relay.db.getSession(sessionId) : null
@@ -158,7 +181,7 @@ export function buildApi(relay: Relay, host: Host) {
     },
     externalSessions: (projectId: string | null) => relay.externalSessions(projectId),
     importSession: (e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null) => relay.importSession(e, projectId),
-    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null) => {
+    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = []) => {
       relay.checkSend(id)
       const images = imagePaths.map((path) => {
         const mediaType = MIME[extname(path).toLowerCase()]
@@ -166,7 +189,7 @@ export function buildApi(relay: Relay, host: Host) {
         if (statSync(path).size > 20_000_000) throw new Error('Images must be 20 MB or smaller.')
         return { path, mediaType, base64: readFileSync(path).toString('base64') }
       })
-      relay.send(id, text, { images, forceMode, quote }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
+      relay.send(id, text, { images, forceMode, quote, files: files.filter((f) => existsSync(f)) }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
       return true
     },
     stop: (id: string, planId?: string) => relay.stop(id, planId),

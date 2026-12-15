@@ -277,3 +277,11 @@ div.erow{cursor:default}div.erow:hover{background:none}
 .resizer:focus-visible{outline:none}
 body.resizing,body.resizing *{cursor:col-resize!important;user-select:none!important}
 body.resizing webview,body.resizing iframe{pointer-events:none}
+.attachments{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.attach{position:relative;flex-shrink:0}
+.attach.img img,.attach-ph{display:block;width:64px;height:64px;object-fit:cover;border-radius:10px;border:1px solid var(--ln2);cursor:zoom-in;background:var(--hv)}
+.attach-file{display:flex;align-items:center;gap:7px;height:40px;max-width:240px;padding:0 12px;border:1px solid var(--ln2);border-radius:10px;background:var(--rs);color:var(--tx);font-size:12.5px;cursor:pointer}
+.attach-file:hover{background:var(--hv)}
+.attach-x{position:absolute;top:-6px;right:-6px;width:18px;height:18px;display:flex;align-items:center;justify-content:center;border-radius:9px;border:1px solid var(--ln2);background:var(--pn);color:var(--tx2);cursor:pointer;opacity:0;transition:opacity .12s}
+.attach:hover .attach-x,.attach-x:focus-visible{opacity:1}
+.sent-img{max-width:220px;max-height:160px;border-radius:12px;border:1px solid var(--ln2);cursor:zoom-in;display:block}

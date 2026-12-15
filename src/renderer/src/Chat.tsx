@@ -1,9 +1,10 @@
+import { unwrapShell } from '../../core/policy'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { I } from './icons'
 import { siClaude } from 'simple-icons'
 import { openBrowser } from './Browser'
 import { Markdown } from './md'
-import { PathChip, middleTruncate } from './files'
+import { PathChip, middleTruncate, openFile, fileIcon } from './files'
 import { Composer, engineColor } from './Composer'
 import { addQuote, api, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, useStore } from './store'
 
@@ -101,7 +102,8 @@ export function StepsRow({ events, title = 'Activity', live = false }: { events:
           const failed = !!result?.payload.isError || e.kind === 'error' || p.state === 'failed'
           const pending = live && e.kind === 'tool_call' && !result && p.tool !== 'WebSearch'
           const ms = result ? result.at - e.at : 0
-          const command = (p.input as { command?: string })?.command
+          const rawCmd = (p.input as { command?: string })?.command
+          const command = rawCmd ? unwrapShell(rawCmd).replace(/\s+/g, ' ') : rawCmd
           const detail = command || (e.kind === 'diff' ? (p.files as { path: string }[]).map((f) => f.path).join(', ') :
             e.kind === 'tool_call' ? `${p.tool} ${summarizeInput(p.input)}` : String(p.message ?? p.reason ?? p.state))
           const verb = failed ? (command ? 'Command failed' : 'Failed') : pending ? 'Running' : command ? (result ? 'Ran' : 'Command') : e.kind === 'diff' ? 'Changed' : ''
@@ -308,6 +310,10 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
     return (
       <div className="msg" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
         {(m.meta as any)?.quote && <div style={{ fontSize: 12, color: 'var(--tx3)', borderLeft: '2px solid var(--ln2)', paddingLeft: 8, maxWidth: '80%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{String(meta.quote).split('\n\n…\n\n').map((q, i) => <div key={i} title={q} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{q}</div>)}</div>}
+        {(Array.isArray(meta.imagePaths) || Array.isArray(meta.files)) && <div className="attachments" style={{ justifyContent: 'flex-end', marginBottom: 2 }}>
+          {((meta.imagePaths as string[]) ?? []).map((p) => <SentImage key={p} path={p} />)}
+          {((meta.files as string[]) ?? []).map((p) => <button key={p} type="button" className="attach-file" title={p} onClick={() => openFile(p)}>{fileIcon(p, !/\.[a-z0-9]{1,8}$/i.test(p), 16)}<span>{middleTruncate(p.split('/').pop() ?? p, 26)}</span></button>)}
+        </div>}
         <div style={{ background: 'var(--rs)', borderRadius: 16, padding: '9px 14px', maxWidth: '80%', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.content}</div>
       </div>
     )
@@ -524,4 +530,10 @@ export function Home() {
       </div>
     </div>
   )
+}
+
+function SentImage({ path }: { path: string }) {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => { void api.call('thumbUrl', path).then(setUrl).catch(() => {}) }, [path])
+  return url ? <img className="sent-img" src={url} alt={path.split('/').pop()} title={path} onClick={() => openFile(path)} /> : null
 }
