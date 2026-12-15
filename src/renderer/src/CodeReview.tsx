@@ -4,7 +4,7 @@ import { Dropdown } from './Dropdown'
 import { EffortPicker, EffortIcon, engineColor } from './Composer'
 import { modelOptions } from './Settings'
 import { Markdown } from './md'
-import { api, safe, toast, useStore } from './store'
+import { api, safe, set, toast, useStore } from './store'
 import type { Effort } from '../../shared/types'
 
 type Review = NonNullable<Awaited<ReturnType<typeof api.call<'crGet'>>>>
@@ -144,58 +144,91 @@ function ReviewView({ r }: { r: Review }) {
   )
 }
 
+function modelName(id: string, catalog: { id: string; label: string }[]): string {
+  return catalog.find((m) => m.id === id)?.label ?? id.replace(/^gpt-/i, 'GPT-').replace(/-([a-z])/g, (_, c: string) => ` ${c.toUpperCase()}`)
+}
+
+function Sec({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="crs">
+      <div className="crs-h"><span>{title}</span>{action}</div>
+      {children}
+    </section>
+  )
+}
+
+function Chips({ items, onRemove, onAdd, placeholder, mono, indent }: { items: string[]; onRemove: (v: string) => void; onAdd: (v: string) => void; placeholder: string; mono?: boolean; indent?: boolean }) {
+  const [v, setV] = useState('')
+  return (
+    <div className={`crs-chips${indent ? ' indent' : ''}`}>
+      {items.map((x) => <span key={x} className={`crs-chip${mono ? ' mono' : ''}`} title={x}>{x.length > 26 ? `${x.slice(0, 24)}…` : x}<button type="button" aria-label={`Remove ${x}`} onClick={() => onRemove(x)}><I n="x" s={10} /></button></span>)}
+      <input className="crs-add" placeholder={placeholder} aria-label={placeholder} value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && v.trim()) { onAdd(v.trim()); setV('') } }} />
+    </div>
+  )
+}
+
 function SidePanel({ cfg, setCfg }: { cfg: Config; setCfg: (p: Partial<Config>) => void }) {
   const catalog = useStore((s) => s.catalog)
-  const [focus, setFocus] = useState('')
-  const [notion, setNotion] = useState('')
   const [openList, setOpenList] = useState<string | null>(null)
   const [conns, setConns] = useState<{ notion: boolean; slack: boolean }>({ notion: false, slack: false })
   useEffect(() => { void api.call('connectorStatus', null, false).then((rows) => setConns({ notion: rows.some((r) => r.id === 'notion' && r.claude.state === 'connected'), slack: rows.some((r) => r.id === 'slack' && r.claude.state === 'connected') })).catch(() => {}) }, [])
   const opts = modelOptions(catalog)
   const eff = (m: string) => catalog.find((x) => x.id === m)?.efforts ?? ['low', 'medium', 'high']
+  const engineOf = (m: string) => catalog.find((x) => x.id === m)?.engine ?? (m.startsWith('gpt') ? 'codex' : 'claude')
+  const modelRow = (m: string, effort: Effort, onModel: (v: string) => void, onEffort: (e: Effort) => void, extra?: React.ReactNode) => (
+    <div className="crs-row">
+      <span className="dot" style={{ background: engineColor(engineOf(m)), width: 7, height: 7 }} />
+      <Dropdown label="Model" value={m} options={opts} compact onChange={onModel} trigger={<span className="crs-model">{modelName(m, catalog)}<I n="chev" s={12} /></span>} />
+      <span style={{ flex: 1 }} />
+      <EffortPicker compact value={effort} efforts={eff(m)} onPick={onEffort} />
+      {extra}
+    </div>
+  )
   return (
     <aside className="cr-side scroll">
-      <div className="cr-sec">Reviewers</div>
-      {cfg.reviewers.map((rv, i) => (
-        <div key={i} className="cr-rv">
-          <Dropdown label="Reviewer model" value={rv.model} options={opts} compact onChange={(v) => setCfg({ reviewers: cfg.reviewers.map((x, j) => (j === i ? { ...x, model: v } : x)) })} />
-          <EffortPicker compact value={rv.effort} efforts={eff(rv.model)} onPick={(e: Effort) => setCfg({ reviewers: cfg.reviewers.map((x, j) => (j === i ? { ...x, effort: e } : x)) })} />
-          <span style={{ flex: 1 }} />
-          <button type="button" className="ib sm" aria-label="Remove reviewer" disabled={cfg.reviewers.length < 2} onClick={() => setCfg({ reviewers: cfg.reviewers.filter((_, j) => j !== i) })}><I n="x" s={12} /></button>
-        </div>
-      ))}
-      {cfg.reviewers.length < 6 && <button type="button" className="linkish" onClick={() => setCfg({ reviewers: [...cfg.reviewers, { model: 'haiku', effort: 'medium' }] })}><I n="plus" s={12} /> Add reviewer</button>}
-      <div className="cr-lbl">Merges the comments</div>
-      <div className="cr-rv">
-        <Dropdown label="Consolidator model" value={cfg.consolidator.model} options={opts} compact onChange={(v) => setCfg({ consolidator: { ...cfg.consolidator, model: v } })} />
-        <EffortPicker compact value={cfg.consolidator.effort} efforts={eff(cfg.consolidator.model)} onPick={(e: Effort) => setCfg({ consolidator: { ...cfg.consolidator, effort: e } })} />
-      </div>
-      <div className="cr-sec">Checklists</div>
-      {cfg.checklists.map((c, i) => (
-        <div key={c.id} className="cr-cl">
-          <div className="cr-rv">
-            <label className="cr-check"><input type="checkbox" checked={c.on} onChange={(e) => setCfg({ checklists: cfg.checklists.map((x, j) => (j === i ? { ...x, on: e.target.checked } : x)) })} />{c.name}</label>
-            <span className="cr-n">{c.items.length}</span>
-            <button type="button" className="ib sm" aria-label={`Edit ${c.name}`} onClick={() => setOpenList(openList === c.id ? null : c.id)}><I n={openList === c.id ? 'chev' : 'chevr'} s={12} /></button>
+      <Sec title="Reviewers" action={cfg.reviewers.length < 6 ? <button type="button" className="ib sm" title="Add reviewer" aria-label="Add reviewer" onClick={() => setCfg({ reviewers: [...cfg.reviewers, { model: 'haiku', effort: 'medium' }] })}><I n="plus" s={13} /></button> : null}>
+        {cfg.reviewers.map((rv, i) => <div key={i}>{modelRow(rv.model, rv.effort,
+          (v) => setCfg({ reviewers: cfg.reviewers.map((x, j) => (j === i ? { ...x, model: v } : x)) }),
+          (e) => setCfg({ reviewers: cfg.reviewers.map((x, j) => (j === i ? { ...x, effort: e } : x)) }),
+          <button type="button" className="ib sm crs-x" title="Remove" aria-label="Remove reviewer" disabled={cfg.reviewers.length < 2} onClick={() => setCfg({ reviewers: cfg.reviewers.filter((_, j) => j !== i) })}><I n="x" s={11} /></button>)}</div>)}
+        <div className="crs-sub"><I n="threads" s={12} />Merged by</div>
+        {modelRow(cfg.consolidator.model, cfg.consolidator.effort, (v) => setCfg({ consolidator: { ...cfg.consolidator, model: v } }), (e) => setCfg({ consolidator: { ...cfg.consolidator, effort: e } }), <span className="crs-xpad" />)}
+      </Sec>
+      <Sec title="Checklists" action={<button type="button" className="ib sm" title="New checklist" aria-label="New checklist" onClick={() => { const name = prompt('Checklist name'); if (name?.trim()) setCfg({ checklists: [...cfg.checklists, { id: `c${Date.now()}`, name: name.trim(), items: [], on: true }] }) }}><I n="plus" s={13} /></button>}>
+        {cfg.checklists.map((c, i) => (
+          <div key={c.id}>
+            <div className="crs-row">
+              <button type="button" className="crs-name" aria-expanded={openList === c.id} onClick={() => setOpenList(openList === c.id ? null : c.id)}><I n={openList === c.id ? 'chev' : 'chevr'} s={12} />{c.name}<span className="crs-n">{c.items.length}</span></button>
+              <span style={{ flex: 1 }} />
+              <label className="sw sm" aria-label={`Use ${c.name}`}><input type="checkbox" checked={c.on} onChange={(e) => setCfg({ checklists: cfg.checklists.map((x, j) => (j === i ? { ...x, on: e.target.checked } : x)) })} /><span className="tr"><span className="kn" /></span></label>
+            </div>
+            {openList === c.id && <Chips indent items={c.items} placeholder="Add a check" onRemove={(v) => setCfg({ checklists: cfg.checklists.map((x, j) => (j === i ? { ...x, items: x.items.filter((y) => y !== v) } : x)) })} onAdd={(v) => setCfg({ checklists: cfg.checklists.map((x, j) => (j === i ? { ...x, items: [...x.items, v] } : x)) })} />}
           </div>
-          {openList === c.id && <textarea className="inp cr-items" aria-label={`${c.name} items`} value={c.items.join('\n')} onChange={(e) => setCfg({ checklists: cfg.checklists.map((x, j) => (j === i ? { ...x, items: e.target.value.split('\n').filter((l, k, a) => l.trim() || k === a.length - 1) } : x)) })} />}
+        ))}
+      </Sec>
+      <Sec title="Options">
+        <div className="crs-label">Focus</div>
+        <Chips items={cfg.focus} placeholder="Add a focus area" onRemove={(v) => setCfg({ focus: cfg.focus.filter((x) => x !== v) })} onAdd={(v) => setCfg({ focus: [...cfg.focus, v] })} />
+        <div className="crs-row" style={{ marginTop: 4 }}>
+          <span className="crs-label" style={{ margin: 0 }}>Show from</span>
+          <span style={{ flex: 1 }} />
+          <div className="seg sm">{(['low', 'medium', 'high'] as const).map((v) => <button key={v} type="button" className={cfg.minSeverity === v ? 'on' : ''} onClick={() => setCfg({ minSeverity: v })}>{v[0]!.toUpperCase() + v.slice(1)}</button>)}</div>
         </div>
-      ))}
-      <button type="button" className="linkish" onClick={() => { const name = prompt('Checklist name'); if (name?.trim()) setCfg({ checklists: [...cfg.checklists, { id: `c${Date.now()}`, name: name.trim(), items: [], on: true }] }) }}><I n="plus" s={12} /> New checklist</button>
-      <div className="cr-sec">Options</div>
-      <div className="cr-lbl">Focus areas</div>
-      <div className="cr-chips">{cfg.focus.map((f) => <span key={f} className="cr-chip">{f}<button type="button" aria-label={`Remove ${f}`} onClick={() => setCfg({ focus: cfg.focus.filter((x) => x !== f) })}>×</button></span>)}
-        <input className="inp" style={{ height: 26, fontSize: 12, width: 120 }} placeholder="Add, e.g. auth" value={focus} onChange={(e) => setFocus(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && focus.trim()) { setCfg({ focus: [...cfg.focus, focus.trim()] }); setFocus('') } }} />
-      </div>
-      <div className="cr-lbl">Lowest severity shown</div>
-      <div className="seg">{(['low', 'medium', 'high'] as const).map((v) => <button key={v} type="button" className={cfg.minSeverity === v ? 'on' : ''} onClick={() => setCfg({ minSeverity: v })}>{v}</button>)}</div>
-      <div className="cr-lbl">Ignore paths</div>
-      <textarea className="inp cr-items" aria-label="Ignore paths" value={cfg.ignore.join('\n')} onChange={(e) => setCfg({ ignore: e.target.value.split('\n') })} />
-      <div className="cr-sec">Connections</div>
-      <div className="cr-rv"><ConnectorIcon name="notion" size={16} /><span>Notion</span><span style={{ flex: 1 }} /><span className="cr-n">{conns.notion ? 'connected' : 'not connected'}</span></div>
-      <div className="cr-chips">{cfg.notionLinks.map((l) => <span key={l} className="cr-chip" title={l}>{l.replace(/^https?:\/\/(www\.)?notion\.so\//, '').slice(0, 28)}<button type="button" aria-label="Remove link" onClick={() => setCfg({ notionLinks: cfg.notionLinks.filter((x) => x !== l) })}>×</button></span>)}</div>
-      <input className="inp" style={{ height: 28, fontSize: 12 }} disabled={!conns.notion} placeholder={conns.notion ? 'Paste a Notion spec link' : 'Connect Notion in Plugins'} value={notion} onChange={(e) => setNotion(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && /^https:\/\//.test(notion.trim())) { setCfg({ notionLinks: [...cfg.notionLinks, notion.trim()] }); setNotion('') } }} />
-      <div className="cr-rv"><ConnectorIcon name="slack" size={16} /><span>Slack</span><span style={{ flex: 1 }} /><span className="cr-n">{conns.slack ? 'connected' : 'not connected'}</span></div>
+        <div className="crs-label">Ignore</div>
+        <Chips mono items={cfg.ignore.filter(Boolean)} placeholder="Add a path or glob" onRemove={(v) => setCfg({ ignore: cfg.ignore.filter((x) => x !== v) })} onAdd={(v) => setCfg({ ignore: [...cfg.ignore, v] })} />
+      </Sec>
+      <Sec title="Connections">
+        {(['notion', 'slack'] as const).map((k) => (
+          <div key={k} className="crs-row">
+            <ConnectorIcon name={k} size={16} />
+            <span className="crs-cname">{k === 'notion' ? 'Notion' : 'Slack'}</span>
+            <span className="crs-hint">{k === 'notion' ? 'specs as context' : 'share summaries'}</span>
+            <span style={{ flex: 1 }} />
+            {conns[k] ? <span className="crs-on"><I n="check" s={12} />On</span> : <button type="button" className="btn sm" onClick={() => set({ page: 'extensions' })}>Connect</button>}
+          </div>
+        ))}
+        {conns.notion && <Chips items={cfg.notionLinks} placeholder="Paste a Notion page link" onRemove={(v) => setCfg({ notionLinks: cfg.notionLinks.filter((x) => x !== v) })} onAdd={(v) => /^https:\/\//.test(v) && setCfg({ notionLinks: [...cfg.notionLinks, v] })} />}
+      </Sec>
     </aside>
   )
 }
