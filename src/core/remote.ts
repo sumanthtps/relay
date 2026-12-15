@@ -9,25 +9,27 @@ export interface RemoteState {
   output: string
   error: string | null
   question: string | null
+  connected: boolean
 }
 
 export class RemoteControl extends EventEmitter {
   private procs = new Map<string, { proc: ChildProcessWithoutNullStreams; state: RemoteState }>()
 
   state(key: string): RemoteState {
-    return this.procs.get(key)?.state ?? { key, running: false, url: null, output: '', error: null, question: null }
+    return this.procs.get(key)?.state ?? { key, running: false, url: null, output: '', error: null, question: null, connected: false }
   }
 
   start(key: string, bin: string, cwd: string, name: string, permissionMode = 'default'): RemoteState {
     if (this.procs.get(key)?.state.running) return this.state(key)
     const proc = spawn(bin, ['remote-control', '--name', name, '--permission-mode', permissionMode], { cwd, env: cleanEnv(), stdio: ['pipe', 'pipe', 'pipe'] })
-    const state: RemoteState = { key, running: true, url: null, output: '', error: null, question: null }
+    const state: RemoteState = { key, running: true, url: null, output: '', error: null, question: null, connected: false }
     this.procs.set(key, { proc, state })
     const onData = (d: Buffer) => {
       const t = d.toString('utf8').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
       state.output = (state.output + t).slice(-4000)
       const url = t.match(/https:\/\/claude\.ai\/[^\s"']+/)
-      if (url) state.url = url[0]
+      if (url && !state.url) state.url = url[0]
+      if (/Connected/.test(t)) state.connected = true
       const q = state.output.match(/([^\n]*\?)\s*\(y\/n\)\s*$/)
       state.question = q ? q[1].trim() : null
       this.emit('state', { ...state })

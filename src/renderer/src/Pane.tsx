@@ -118,9 +118,9 @@ function PlanCard({ plan, session }: { plan: Plan; session: Session }) {
           <>
             <label className="sw" title="Start plans within budget without asking. Writes still ask.">
               <input type="checkbox" checked={plan.autoApprove} onChange={(e) => { if (!e.target.checked) void safe(api.call('cancelAutoApprove', plan.id)); else void safe(api.call('saveSettings', { autoApprove: true })) }} />
-              <span className="tr"><span className="kn" /></span><span style={{ whiteSpace: 'nowrap' }}>Auto-approve</span>
+              <span className="tr"><span className="kn" /></span><span style={{ whiteSpace: 'nowrap' }}>Start automatically</span>
             </label>
-            {counting && <span style={{ fontSize: 12.5, color: 'var(--ac)', whiteSpace: 'nowrap' }}>{Math.ceil((autoAt - now) / 1000)}s</span>}
+            {counting && <span style={{ fontSize: 12.5, color: 'var(--ac)', whiteSpace: 'nowrap' }}>in {Math.ceil((autoAt - now) / 1000)}s</span>}
             {!plan.withinBudget && <span style={{ fontSize: 12.5, color: 'var(--wn)' }}>Over budget, waiting for you</span>}
             <div style={{ flexGrow: 1 }} />
             {counting ? (
@@ -280,6 +280,13 @@ function UsageSec({ session, tick }: { session: Session; tick: number }) {
                 <span>{Math.round(left)}% left{w?.resetsAt ? ` · resets ${new Date(w.resetsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}</span>
               </div>
               <div className="bar"><i style={{ width: `${left}%`, background: engineColor(e.engine) }} /></div>
+              {e.windows.slice(1).map((w2) => (
+                <div key={w2.label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: 'var(--tx3)', marginTop: 3 }}>
+                  <span>{w2.label}{w2.exact ? '' : ' ≈'}</span>
+                  <span>{Math.max(0, Math.round(100 - w2.usedPercent))}% left</span>
+                </div>
+              ))}
+              {e.credits && <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: 'var(--tx3)', marginTop: 3 }}><span>{e.credits.label}</span><span>{e.credits.detail}</span></div>}
             </div>
           )
         })}
@@ -380,7 +387,7 @@ function RemoteRow({ session }: { session: Session }) {
         <I n="monitor" s={17} />
         <span className="tx">Remote Control</span>
         <label className="sw" aria-label="Remote Control">
-          <input type="checkbox" checked={on} disabled={busy} onChange={async (e) => { setBusy(true); const r = await safe(api.call('setRemote', session.id, e.target.checked)); if (r) set((s) => ({ remote: { ...s.remote, [session.id]: r } })); setBusy(false) }} />
+          <input type="checkbox" checked={on} disabled={busy} onChange={async (e) => { setBusy(true); try { const r = await api.call('setRemote', session.id, e.target.checked); set((s) => ({ remote: { ...s.remote, [session.id]: r } })) } catch (err) { set((s) => ({ remote: { ...s.remote, [session.id]: { key: session.id, running: false, url: null, output: '', error: (err as Error).message, question: null } } })) } setBusy(false) }} />
           <span className="tr"><span className="kn" /></span>
         </label>
       </div>
@@ -393,11 +400,18 @@ function RemoteRow({ session }: { session: Session }) {
           </span>
         </div>
       )}
-      {on && !st?.question && <div style={{ fontSize: 12, color: 'var(--tx3)', padding: '0 4px 6px 33px' }}>{st?.url ? <a href={st.url} onClick={(e) => { e.preventDefault(); void api.call('openExternal', st.url!) }}>Open in claude.ai</a> : 'On. Open claude.ai/code or the Code tab in the Claude app to control this folder.'}</div>}
+      {on && !st?.question && (
+        <div style={{ fontSize: 12, color: 'var(--tx3)', padding: '0 4px 6px 33px', display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span className="dot" style={{ background: st?.connected ? 'var(--ok)' : 'var(--wn)' }} />
+          {st?.connected ? 'Connected.' : 'Connecting…'}
+          {st?.url && <a href={st.url} onClick={(e) => { e.preventDefault(); void api.call('openExternal', st.url!) }}>Open in claude.ai</a>}
+        </div>
+      )}
       {!on && st?.error && (
         <div style={{ fontSize: 12, color: 'var(--bd)', padding: '0 4px 6px 33px', display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
           {/not trusted/i.test(st.error) ? 'Claude Code needs you to trust this folder once. In Terminal, run claude here and accept, then turn this on again.' : st.error}
           {/not trusted/i.test(st.error) && <button type="button" className="btn gh" style={{ height: 26 }} onClick={() => void safe(api.call('openTerminalHere', session.id))}>Open Terminal here</button>}
+          {/home folder/i.test(st.error) && <button type="button" className="btn gh" style={{ height: 26 }} onClick={() => void safe(api.call('pickChatFolder', session.id)).then((p) => p && set((s) => ({ remote: { ...s.remote, [session.id]: { ...s.remote[session.id], error: null } } })))}>Change folder</button>}
         </div>
       )}
     </>

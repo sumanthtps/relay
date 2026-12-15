@@ -32,6 +32,17 @@ describe('parseClaudeLine', () => {
   })
 })
 
+describe('unified windows', () => {
+  it('reads exact 5-hour and weekly utilization when Claude Code sends them', () => {
+    const evs = parseClaudeLine({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: 1797335400, rateLimitType: 'five_hour', overageStatus: 'rejected', overageDisabledReason: 'org_level_disabled', isUsingOverage: false, unifiedWindows: { five_hour: { utilization: 0.47, resetsAt: 1797335400, status: 'allowed' }, seven_day: { utilization: 0.35, resetsAt: 1797631200, status: 'allowed' } } } })
+    expect(evs).toEqual([
+      { type: 'overage', status: 'rejected', reason: 'org_level_disabled', using: false },
+      { type: 'rate_limit', status: 'allowed', resetsAt: 1797335400000, limitType: 'five_hour', utilization: 0.47 },
+      { type: 'rate_limit', status: 'allowed', resetsAt: 1797631200000, limitType: 'seven_day', utilization: 0.35 }
+    ])
+  })
+})
+
 describe('detectLimitMessage', () => {
   it('parses "resets 3pm"', () => {
     const now = new Date('2026-12-14T10:00:00').getTime()

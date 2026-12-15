@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 import { _electron as electron, type Page } from 'playwright'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,7 +18,7 @@ db.close()
 
 const log: string[] = []
 const note = (m: string) => { log.push(m); console.log(m) }
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, env: { ...process.env, RELAY_DATA_DIR: dataDir } } : { args: ['.'], env: { ...process.env, RELAY_DATA_DIR: dataDir } })
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } } : { args: ['.'], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
 const win: Page = await app.firstWindow()
 win.on('pageerror', (e) => note(`PAGEERROR ${e}`))
 win.on('console', (m) => { if (m.type() === 'error') note(`CONSOLE ${m.text()}`) })

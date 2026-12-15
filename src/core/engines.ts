@@ -43,6 +43,7 @@ export class EngineManager extends EventEmitter {
       state: 'missing',
       resetsAt: null,
       windows: [],
+      credits: null,
       error: null
     })
     this.status = { claude: blank('claude'), codex: blank('codex') }
@@ -173,6 +174,14 @@ export class EngineManager extends EventEmitter {
     const fresh = codexLimitWindows(snapshot)
     const merged = fresh.length ? fresh : prev
     this.status.codex.windows = merged
+    const c = snapshot?.credits
+    if (c) {
+      this.status.codex.credits = c.unlimited
+        ? { label: 'Credits', detail: 'Unlimited', exact: true }
+        : c.hasCredits
+          ? { label: 'Credits', detail: `${c.balance ?? '?'} left`, exact: true }
+          : { label: 'Credits', detail: 'None on this plan', exact: true }
+    }
     const primary = merged[0]
     if (primary) {
       this.calibrators.codex.observePercent(primary.usedPercent)
@@ -195,14 +204,27 @@ export class EngineManager extends EventEmitter {
     this.emit('codex-notification', method, params)
   }
 
+  recordClaudeOverage(o: { status: string | null; reason: string | null; using: boolean }): void {
+    const detail = o.using ? 'In use now' : o.status === 'allowed' || o.status === 'allowed_warning' ? 'Available' : o.reason === 'org_level_disabled' ? 'Turned off by your organisation' : o.status === 'rejected' ? 'Off' : (o.status ?? 'Unknown')
+    this.status.claude.credits = { label: 'Extra usage', detail, exact: true }
+    this.emit('status', this.getStatus())
+  }
+
   recordClaudeRateLimit(info: { status: string; resetsAt: number | null; limitType: string | null; utilization: number | null }): void {
-    const label = info.limitType === 'seven_day' || info.limitType?.includes('week') ? 'Weekly' : info.limitType === 'five_hour' ? '5-hour' : (info.limitType ?? '5-hour')
+    const lt = info.limitType ?? 'five_hour'
+    const label = lt === 'five_hour' ? '5-hour' : lt.startsWith('seven_day') ? `Weekly${lt.length > 9 ? ' ' + lt.slice(10).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : ''}` : lt.includes('week') ? 'Weekly' : lt
     const pct = info.utilization !== null ? (info.utilization <= 1 ? info.utilization * 100 : info.utilization) : info.status === 'rejected' ? 100 : info.status === 'allowed_warning' ? Math.max(this.opts.nearLimitPercent, this.claudeLimits.windows.get(label)?.usedPercent ?? 0) : (this.claudeLimits.windows.get(label)?.usedPercent ?? 0)
-    const w: LimitWindow = { label, usedPercent: Math.round(pct), resetsAt: info.resetsAt, windowMins: label === 'Weekly' ? 10080 : 300, exact: info.utilization !== null }
+    const w: LimitWindow = { label, usedPercent: Math.round(pct), resetsAt: info.resetsAt, windowMins: label.startsWith('Weekly') ? 10080 : 300, exact: info.utilization !== null }
     this.claudeLimits.windows.set(label, w)
     if (info.status === 'rejected') this.claudeLimits.exhaustedUntil = info.resetsAt ?? Date.now() + 30 * 60_000
     if (w.exact) this.calibrators.claude.observePercent(w.usedPercent)
     this.opts.onLimitSnapshot?.('claude', w)
+    this.status.claude.windows = [...this.claudeLimits.windows.values()]
+    this.recompute('claude')
+  }
+
+  seedClaudeWindows(list: LimitWindow[]): void {
+    for (const w of list) if (w.exact && (!w.resetsAt || w.resetsAt > Date.now())) this.claudeLimits.windows.set(w.label, w)
     this.status.claude.windows = [...this.claudeLimits.windows.values()]
     this.recompute('claude')
   }

@@ -57,6 +57,13 @@ export function buildApi(relay: Relay, host: Host) {
     },
     sessionDetail: (id: string) => relay.sessionDetail(id),
     recentPlans: () => relay.db.recentPlans(),
+    setLastView: (v: { sessionId: string | null; planId: string | null }) => relay.db.kvSet('ui:last', v),
+    lastView: () => {
+      const v = relay.db.kvGet<{ sessionId: string | null; planId: string | null }>('ui:last')
+      if (v?.sessionId && relay.db.getSession(v.sessionId)) return v
+      const recent = relay.db.listSessions({})[0]
+      return recent ? { sessionId: recent.id, planId: null } : null
+    },
     remoteState: (id: string) => relay.remoteState(id),
     setRemote: (id: string, on: boolean) => relay.setRemote(id, on),
     answerRemote: (id: string, yes: boolean) => relay.remote.answer(id, yes),
@@ -243,6 +250,7 @@ export function buildApi(relay: Relay, host: Host) {
       return relay.saveProfile({ photo: `data:${mime};base64,${readFileSync(f).toString('base64')}` })
     },
     device: () => ({ name: hostname(), platform: `${platform()} ${release()}`, arch: arch(), engines: relay.engines.getStatus().map((e) => ({ engine: e.engine, version: e.cliVersion, path: e.cliPath, source: e.cliSource })) }),
+    testNotification: () => host.emit('test-notification', null),
     deleteAllLocalData: () => relay.deleteAllLocalData(),
     sessionStats: (id: string) => {
       const tpp = relay.engines.tokensPerPercent()

@@ -54,6 +54,7 @@ export interface EngineStatus {
   state: EngineState
   resetsAt: number | null
   windows: LimitWindow[]
+  credits: { label: string; detail: string; exact: boolean } | null
   error: string | null
 }
 
@@ -208,6 +209,8 @@ export interface Settings {
   memorySearch: boolean
   memoryGenerate: boolean
   memorySensitive: boolean
+  notifyDone: boolean
+  notifyApproval: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -217,7 +220,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultEffort: 'medium',
   defaultPermMode: 'auto',
   autoApprove: true,
-  autoApproveDelaySec: 3,
+  autoApproveDelaySec: 10,
   nearLimitPercent: 80,
   maxWorkersPerEngine: 2,
   budgetPercentPerPlan: 25,
@@ -243,7 +246,9 @@ export const DEFAULT_SETTINGS: Settings = {
   globalInstructions: '',
   memorySearch: false,
   memoryGenerate: false,
-  memorySensitive: false
+  memorySensitive: false,
+  notifyDone: true,
+  notifyApproval: true
 }
 
 export interface MemoryItem {

@@ -78,6 +78,10 @@ export class Relay extends EventEmitter {
     super()
     this.db = new RelayDb(join(dataDir, 'relay.db'))
     this.settings = this.db.getSettings()
+    if (!this.db.kvGet<boolean>('migr:countdown10')) {
+      if (this.settings.autoApproveDelaySec === 3) this.settings = this.db.saveSettings({ autoApproveDelaySec: 10 })
+      this.db.kvSet('migr:countdown10', true)
+    }
     if (!this.db.kvGet<boolean>('migr:permauto')) {
       this.settings = this.db.saveSettings({ defaultPermMode: 'auto' })
       this.db.db.exec("UPDATE session SET perm_mode = 'auto' WHERE perm_mode IN ('acceptEdits', 'manual') AND parent_id IS NULL")
@@ -103,6 +107,7 @@ export class Relay extends EventEmitter {
   async init(): Promise<void> {
     await this.approvals.start()
     await this.engines.refreshAll().catch(() => undefined)
+    this.engines.seedClaudeWindows(this.db.latestLimits('claude').map((w) => ({ label: w.label, usedPercent: w.usedPercent, resetsAt: w.resetsAt, windowMins: w.label === 'Weekly' ? 10080 : 300, exact: w.exact })))
     if (this.engines.codex) this.attachCodexHandlers()
     this.engines.on('codex-notification', () => undefined)
     for (const s of this.db.listSessions({})) if (s.status !== 'idle') this.db.updateSession(s.id, { status: 'idle' })
@@ -126,6 +131,8 @@ export class Relay extends EventEmitter {
     if (!on) return this.remote.stop(sessionId)
     const bin = this.engines.claudeCli.path
     if (!bin || !this.engines.statusOf('claude').signedIn) throw new Error('Remote Control needs Claude Code signed in')
+    const cwd = this.cwdFor(session)
+    if (cwd === homedir()) throw new Error('Remote Control needs a project folder, not your home folder. Change this chat\'s folder first.')
     const mode = session.permMode === 'full' ? 'bypassPermissions' : session.permMode === 'plan' ? 'plan' : session.permMode === 'manual' ? 'default' : 'acceptEdits'
     return this.remote.start(sessionId, bin, this.cwdFor(session), `Relay · ${session.title}`.slice(0, 60), mode)
   }
@@ -685,6 +692,10 @@ export class Relay extends EventEmitter {
       }
       if (kind === 'thinking') {
         this.emitEvent(sessionId, subtaskId, 'thinking', payload, false)
+        return
+      }
+      if (kind === 'usage' && payload.overage) {
+        this.engines.recordClaudeOverage(payload.overage as any)
         return
       }
       if (kind === 'usage' && payload.rateLimit) {

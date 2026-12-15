@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,7 +12,7 @@ const db = new RelayDb(join(dataDir, 'relay.db'))
 db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true, autoApproveDelaySec: 1 })
 db.addProject(proj, 'click-demo')
 db.close()
-const app = await electron.launch({ args: ['.'], env: { ...process.env, RELAY_DATA_DIR: dataDir } })
+const app = await electron.launch({ args: ['.'], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
 const win = await app.firstWindow()
 const errors: string[] = []
 win.on('pageerror', (e) => errors.push(String(e)))

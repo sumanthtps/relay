@@ -111,6 +111,7 @@ export type ClaudeStreamEvent =
   | { type: 'tool_use'; id: string; name: string; input: unknown; parentToolUseId: string | null }
   | { type: 'tool_result'; toolUseId: string; content: string; isError: boolean }
   | { type: 'rate_limit'; status: string; resetsAt: number | null; limitType: string | null; utilization: number | null }
+  | { type: 'overage'; status: string | null; reason: string | null; using: boolean }
   | {
       type: 'result'
       ok: boolean
@@ -194,6 +195,18 @@ export function parseClaudeLine(raw: any): ClaudeStreamEvent[] {
     }
     case 'rate_limit_event': {
       const info = raw.rate_limit_info ?? {}
+      const toMs = (v: any) => (typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : null)
+      const uw = info.unifiedWindows
+      const overage: ClaudeStreamEvent[] = 'overageStatus' in info || 'isUsingOverage' in info ? [{ type: 'overage', status: info.overageStatus ?? null, reason: info.overageDisabledReason ?? null, using: !!info.isUsingOverage }] : []
+      if (uw && typeof uw === 'object' && Object.keys(uw).length) {
+        return [...overage, ...Object.entries<any>(uw).map(([k, w]) => ({
+          type: 'rate_limit' as const,
+          status: String(w?.status ?? info.status ?? 'unknown'),
+          resetsAt: toMs(w?.resetsAt),
+          limitType: k,
+          utilization: typeof w?.utilization === 'number' ? w.utilization : null
+        }))]
+      }
       return [
         {
           type: 'rate_limit',

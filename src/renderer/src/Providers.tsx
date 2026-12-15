@@ -65,7 +65,13 @@ export function ProviderCard({ e, compact }: { e: EngineStatus | undefined; comp
           ))}
         </div>
       )}
-      {e.signedIn && e.engine === 'claude' && e.windows.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Claude Code does not report limits directly. Relay estimates them from your runs.</div>}
+      {e.signedIn && e.engine === 'claude' && e.windows.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Limits show after the first Claude Code reply, read from what Claude Code reports.</div>}
+      {e.signedIn && e.credits && (
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--tx3)' }} title={e.credits.exact ? `Reported by ${name}` : 'Estimated'}>
+          <span>{e.credits.label}</span>
+          <span style={{ color: 'var(--tx2)' }}>{e.credits.detail}</span>
+        </div>
+      )}
       {e.error && <div style={{ fontSize: 12.5, color: 'var(--wn)' }}>{e.error}</div>}
       {!e.cliPath && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

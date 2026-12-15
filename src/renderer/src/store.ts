@@ -27,7 +27,7 @@ export interface State {
   settingsTab: string | null
   viewer: string | null
   canBack: boolean
-  remote: Record<string, { key: string; running: boolean; url: string | null; output: string; error: string | null; question: string | null }>
+  remote: Record<string, { key: string; running: boolean; url: string | null; output: string; error: string | null; question: string | null; connected?: boolean }>
   canForward: boolean
   sidebarHidden: boolean
   openPlanId: string | null
@@ -164,8 +164,11 @@ export async function loadState(): Promise<void> {
     set((st) => ({ plans: { ...by, ...st.plans } }))
   })
   void api.call('schedules').then((schedules) => set({ schedules }))
-  const lastAny = state.currentSessionId ? null : localStorage.getItem('relay.lastAny')
-  if (lastAny && s.sessions.some((x) => x.id === lastAny)) setTimeout(() => void openSession(lastAny), 0)
+  if (!state.currentSessionId) {
+    void api.call('lastView').then((v) => {
+      if (v?.sessionId && !getState().currentSessionId) void openSession(v.sessionId).then(() => v.planId && set({ openPlanId: v.planId }))
+    })
+  }
   set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, currentProjectId: firstProject })
 }
 
@@ -175,6 +178,7 @@ export async function openSession(id: string | null): Promise<void> {
   if (id && sess && !sess.parentId) {
     localStorage.setItem(`relay.last.${sess.projectId ?? 'none'}`, id)
     localStorage.setItem('relay.lastAny', id)
+    void api.call('setLastView', { sessionId: id, planId: null })
   }
   if (id) await loadSessionData(id)
 }
@@ -275,6 +279,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'login':
       set((s) => ({ login: { ...(s.login && s.login.engine === d.engine ? s.login : { engine: d.engine }), ...d } }))
       break
+    case 'open-session':
+      void openSession(d)
+      break
     case 'remote':
       set((st) => ({ remote: { ...st.remote, [d.key]: d } }))
       break
@@ -338,4 +345,5 @@ export async function openProjectChat(projectId: string | null): Promise<void> {
 export async function openThread(sessionId: string, planId: string): Promise<void> {
   if (state.currentSessionId !== sessionId) await openSession(sessionId)
   set({ openPlanId: planId, pane: 'panel' })
+  void api.call('setLastView', { sessionId, planId })
 }

@@ -149,6 +149,9 @@ export function forwardClaudeEvent(ev: ClaudeStreamEvent, req: Pick<TurnRequest,
     case 'tool_result':
       req.emit('tool_result', { id: ev.toolUseId, content: ev.content.slice(0, 4000), isError: ev.isError })
       break
+    case 'overage':
+      req.emit('usage', { overage: { status: ev.status, reason: ev.reason, using: ev.using } })
+      break
     case 'rate_limit':
       req.emit('usage', { rateLimit: { status: ev.status, resetsAt: ev.resetsAt, limitType: ev.limitType, utilization: ev.utilization } })
       break

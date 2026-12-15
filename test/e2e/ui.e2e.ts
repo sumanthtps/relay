@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,7 +17,7 @@ db.addProject(projectDir, 'demo-app')
 db.close()
 
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env: { ...process.env, RELAY_DATA_DIR: dataDir } } : { args: ['.'], env: { ...process.env, RELAY_DATA_DIR: dataDir } })
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } } : { args: ['.'], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
 const win = await app.firstWindow()
 const errors: string[] = []
 win.on('pageerror', (e) => errors.push(String(e)))
@@ -125,18 +126,23 @@ await win.screenshot({ path: join(shots, '07c-project-context.png') })
 await win.getByRole('button', { name: 'Settings', exact: true }).click()
 await win.getByRole('dialog', { name: 'Settings' }).waitFor()
 await win.screenshot({ path: join(shots, '08-settings-general.png') })
-await win.getByRole('button', { name: /Interface font/ }).click()
+const sd = win.getByRole('dialog', { name: 'Settings' })
+const snav = (n: string) => sd.locator('.settings-nav').getByRole('button', { name: n, exact: true }).click()
+await snav('Appearance')
+await sd.getByRole('button', { name: /Interface font/ }).click()
 await win.getByRole('option', { name: 'Serif' }).click()
-await win.getByRole('button', { name: 'Orchestrator' }).click()
+await snav('Orchestrator')
 await win.screenshot({ path: join(shots, '08b-settings-orchestrator.png') })
-await win.getByRole('button', { name: 'Instructions and memory' }).click()
+await snav('Your Relay')
+await sd.getByRole('button', { name: 'Open', exact: true }).click()
 await win.getByPlaceholder('Add something to remember').fill('Prefers terse replies')
 await win.getByPlaceholder('Add something to remember').press('Enter')
 await win.getByText('Prefers terse replies').waitFor()
 await win.screenshot({ path: join(shots, '08c-settings-memory.png') })
-await win.getByRole('button', { name: 'Profile and accounts' }).click()
+await win.getByRole('button', { name: 'Close memory' }).click()
+await snav('Account')
 await win.screenshot({ path: join(shots, '08d-settings-profile.png') })
-await win.getByRole('button', { name: 'Connectors', exact: true }).click()
+await snav('Connectors')
 await win.getByText('Not active').waitFor()
 await win.screenshot({ path: join(shots, '09-connectors.png') })
 await win.keyboard.press('Escape')

@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
 import { mkdtempSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,7 +10,7 @@ const dataDir = mkdtempSync(join(tmpdir(), 'relay-dd-'))
 const db = new RelayDb(join(dataDir, 'relay.db'))
 db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true })
 db.close()
-const app = await electron.launch({ args: ['.'], env: { ...process.env, RELAY_DATA_DIR: dataDir } })
+const app = await electron.launch({ args: ['.'], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
 const win = await app.firstWindow()
 await win.setViewportSize({ width: 1440, height: 900 })
 await win.waitForTimeout(2000)

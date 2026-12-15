@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, nativeTheme, Menu } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, nativeTheme, Menu, Notification } from 'electron'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { Relay } from '../core/relay'
@@ -7,6 +7,7 @@ import { buildApi, type RelayApi } from './api'
 let win: BrowserWindow | null = null
 let relay: Relay | null = null
 
+if (process.env.RELAY_USER_DATA) app.setPath('userData', process.env.RELAY_USER_DATA)
 const dataDir = process.env.RELAY_DATA_DIR || join(app.getPath('userData'), 'data')
 
 function send(type: string, data: unknown): void {
@@ -80,6 +81,27 @@ app.whenReady().then(async () => {
   buildMenu()
   relay = new Relay(dataDir)
   relay.remote.on('state', (st: unknown) => send('remote', st))
+  const notify = (title: string, body: string, sessionId: string) => {
+    if (!Notification.isSupported() || (win && win.isFocused())) return
+    const n = new Notification({ title, body, silent: false })
+    n.on('click', () => {
+      win?.show()
+      win?.focus()
+      send('open-session', sessionId)
+    })
+    n.show()
+  }
+  const lastPlan = new Map<string, string>()
+  relay.on('plan', (p: any) => {
+    const prev = lastPlan.get(p.id)
+    lastPlan.set(p.id, p.status)
+    if (prev === p.status || !relay!.getSettings().notifyDone) return
+    if (p.status === 'done') notify('Task finished', p.title, p.sessionId)
+    if (p.status === 'failed') notify('Task finished with problems', p.title, p.sessionId)
+  })
+  relay.on('approval', (r: any) => {
+    if (relay!.getSettings().notifyApproval) notify('Relay needs your approval', r.summary, r.sessionId)
+  })
   for (const ev of ['event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }

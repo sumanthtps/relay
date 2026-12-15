@@ -299,6 +299,12 @@ export class RelayDb {
     this.db.prepare('INSERT INTO limit_snapshot(id, engine, window, used_pct, resets_at, exact, read_at) VALUES(?,?,?,?,?,?,?)').run(randomUUID(), engine, window, usedPct, resetsAt, exact ? 1 : 0, Date.now())
   }
 
+  latestLimits(engine: string): { label: string; usedPercent: number; resetsAt: number | null; exact: boolean; readAt: number }[] {
+    return (this.db
+      .prepare('SELECT window, used_pct, resets_at, exact, read_at FROM limit_snapshot WHERE engine = ? AND read_at = (SELECT MAX(read_at) FROM limit_snapshot s2 WHERE s2.engine = limit_snapshot.engine AND s2.window = limit_snapshot.window)')
+      .all(engine) as any[]).map((r) => ({ label: r.window, usedPercent: r.used_pct, resetsAt: r.resets_at, exact: !!r.exact, readAt: r.read_at }))
+  }
+
   addEngineSession(sessionId: string, subtaskId: string | null, engine: string, nativeId: string, model: string | null): void {
     this.db.prepare('INSERT INTO engine_session(id, session_id, subtask_id, engine, native_id, model, at) VALUES(?,?,?,?,?,?,?)').run(randomUUID(), sessionId, subtaskId, engine, nativeId, model, Date.now())
   }
