@@ -226,6 +226,7 @@ function Environment({ session }: { session: Session }) {
           <PathLabel path={i.path} root={path} isDir={i.kind === 'folder'} right={<button type="button" className="ib pcopy" style={{ opacity: 1 }} aria-label={`Remove ${i.path}`} title="Remove" onClick={(e) => { e.stopPropagation(); void safe(api.call('unpin', i.id)).then(() => setItems(items.filter((x) => x.id !== i.id))) }}><I n="x" s={14} /></button>} />
         </div>
       ))}
+      <OutputRow session={session} />
       <Instructions key={session.projectId} session={session} />
       {ctx?.memory.length ? (
         ctx.memory.map((m) => (
@@ -514,6 +515,7 @@ function ChatEnvironment({ session }: { session: Session }) {
       <button type="button" className="erow" title="Change the folder this chat works in" onClick={() => void safe(api.call('pickChatFolder', session.id)).then((p) => p && setFolder(p))}>
         <I n="folder" s={17} /><span className="tx" title={home(folder)}>{name}</span><span className="erow-r">Change</span>
       </button>
+      <OutputRow session={session} />
       <ChatContextItems session={session} />
       <Instructions key={session.id} session={session} />
       <button type="button" className="erow" onClick={() => set({ settingsOpen: true, settingsTab: 'personal' })}>
@@ -633,5 +635,25 @@ export function Pane({ session }: { session: Session }) {
       <footer className="usage-dock scroll"><UsageSec session={cur === 'side' && side ? side : session} /></footer>
       <Resizer side="left" label="Resize right panel" width={pnw} setWidth={setPnw} min={300} max={() => Math.min(760, window.innerWidth * 0.92 - (window.innerWidth >= 1180 ? 600 : 0))} def={380} />
     </aside>
+  )
+}
+
+function OutputRow({ session }: { session: Session }) {
+  const [out, setOut] = useState<{ path: string; isDefault: boolean } | null>(null)
+  useEffect(() => { void api.call('outputFolder', session.id).then(setOut).catch(() => {}) }, [session.id, session.projectId])
+  if (!out) return null
+  const short = out.path.replace(/^\/Users\/[^/]+/, '~')
+  return (
+    <div className="erow out-row" title={`Generated files are saved here${out.isDefault ? ' (default)' : ''}: ${short}`}>
+      <I n="archive" s={17} />
+      <button type="button" className="tx out-name" onClick={() => void safe(api.call('setOutputFolder', session.id, 'pick')).then((r) => r && setOut(r))}>
+        Output <span style={{ color: 'var(--tx3)' }}>· {short.split('/').slice(-2).join('/')}</span>
+      </button>
+      <span className="out-acts">
+        <button type="button" className="ib sm" title="Show in Finder" aria-label="Show output folder in Finder" onClick={() => void safe(api.call('reveal', out.path))}><I n="folder" s={13} /></button>
+        {!out.isDefault && <button type="button" className="ib sm" title="Reset to default" aria-label="Reset output folder" onClick={() => void safe(api.call('setOutputFolder', session.id, 'reset')).then((r) => r && setOut(r))}><I n="refresh" s={13} /></button>}
+        <button type="button" className="erow-r out-change" onClick={() => void safe(api.call('setOutputFolder', session.id, 'pick')).then((r) => r && setOut(r))}>Change</button>
+      </span>
+    </div>
   )
 }

@@ -147,6 +147,12 @@ export function buildApi(relay: Relay, host: Host) {
     },
     readSheet: (p: string, index: number) => readSheet(p, index),
     logs: (sessionId: string) => relay.logs(sessionId),
+    outputFolder: (sessionId: string) => { const o = relay.outputFolder(sessionId); try { mkdirSync(o.path, { recursive: true }) } catch { } return o },
+    setOutputFolder: async (sessionId: string, mode: 'pick' | 'reset') => {
+      if (mode === 'reset') return relay.setOutputFolder(sessionId, null)
+      const p = await host.pickFolder()
+      return p ? relay.setOutputFolder(sessionId, p) : relay.outputFolder(sessionId)
+    },
     copyText: (text: string) => clipboard.writeText(text),
     savePastedImage: (base64: string, mime: string) => {
       const ext = mime === 'image/jpeg' ? 'jpg' : mime === 'image/gif' ? 'gif' : mime === 'image/webp' ? 'webp' : 'png'

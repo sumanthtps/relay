@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { accessSync, constants, mkdirSync, opendirSync } from 'node:fs'
+import { accessSync, constants, mkdirSync, opendirSync, readdirSync, statSync } from 'node:fs'
 import { isFolderError } from '../shared/folder'
 import { stepKey } from '../shared/types'
 import { attachContext } from './context'
@@ -11,6 +11,7 @@ import { RelayDb } from './db'
 import { EngineManager } from './engines'
 import { ApprovalServer, type ApprovalAnswer, type ApprovalAsk } from './approval-server'
 import { buildLogs, type LogGroup } from './logs'
+import { pathInside } from './policy'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand } from './policy'
 import { runClaudeTurn, runCodexTurn, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
 import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
@@ -523,6 +524,23 @@ export class Relay extends EventEmitter {
       seen.add(a.path)
       out.push({ kind: 'file', label: a.path.split('/').pop() ?? a.path, target: a.path, at: a.at })
     }
+    const session = this.db.getSession(sessionId)
+    if (session) {
+      const dir = this.outputFolder(sessionId).path
+      const walk = (d: string, depth: number) => {
+        let names: string[] = []
+        try { names = readdirSync(d) } catch { return }
+        for (const n of names) {
+          if (n.startsWith('.')) continue
+          const p = join(d, n)
+          let st
+          try { st = statSync(p) } catch { continue }
+          if (st.isDirectory()) { if (depth < 2) walk(p, depth + 1) }
+          else if (st.mtimeMs >= session.createdAt && !seen.has(p)) { seen.add(p); out.push({ kind: 'file', label: n, target: p, at: st.mtimeMs }) }
+        }
+      }
+      walk(dir, 0)
+    }
     for (const m of this.db.listMessages(sessionId)) {
       const urls = new Set<string>([...(m.content.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g) ?? []), ...(((m.meta as any)?.pr && [String((m.meta as any).pr)]) || [])])
       for (const u of urls) {
@@ -571,6 +589,42 @@ export class Relay extends EventEmitter {
       return project.path
     }
     return this.db.kvGet<string>(`cwd:session:${s.parentId ?? s.id}`) ?? homedir()
+  }
+
+  private outputKey(session: Session): string {
+    return session.projectId ? `output:project:${session.projectId}` : `output:session:${session.parentId ?? session.id}`
+  }
+
+  defaultOutputFolder(session: Session): string {
+    const project = session.projectId ? this.db.getProject(session.projectId) : null
+    const name = (project?.name ?? 'Chats').replace(/[/:\\]/g, '-').trim() || 'Chats'
+    return join(homedir(), 'Documents', 'Relay', name)
+  }
+
+  outputFolder(sessionId: string): { path: string; isDefault: boolean } {
+    const s = this.db.getSession(sessionId)
+    if (!s) throw new Error('Chat not found.')
+    const custom = this.db.kvGet<string>(this.outputKey(s))
+    return custom ? { path: custom, isDefault: false } : { path: this.defaultOutputFolder(s), isDefault: true }
+  }
+
+  setOutputFolder(sessionId: string, path: string | null): { path: string; isDefault: boolean } {
+    const s = this.db.getSession(sessionId)
+    if (!s) throw new Error('Chat not found.')
+    if (path) this.db.kvSet(this.outputKey(s), path)
+    else this.db.kvDelete(this.outputKey(s))
+    this.emit('session', s)
+    return this.outputFolder(sessionId)
+  }
+
+  private ensureOutputFolder(session: Session): string | null {
+    try {
+      const { path } = this.outputFolder(session.id)
+      mkdirSync(path, { recursive: true })
+      return path
+    } catch {
+      return null
+    }
   }
 
   useRelayFolder(sessionId: string): string {
@@ -696,6 +750,12 @@ export class Relay extends EventEmitter {
       if (session) {
         req = await attachContext(req, this.contextItems(session), imagePaths)
         req.instructions ??= this.allInstructions(session)
+        const out = this.ensureOutputFolder(session)
+        if (out && !req.noTools) {
+          req.addDirs = [...new Set([...(req.addDirs ?? []), out])]
+          const note = `Output folder: ${out}\nSave files you generate for the user (documents, reports, images, data exports, slides) in this folder unless they name another place. Code changes stay in the working folder.`
+          req.instructions = req.instructions ? `${req.instructions}\n\n${note}` : note
+        }
         if (req.resumeId && req.engine === 'codex' && req.instructions) {
           req.prompt = `Current Relay instructions (replace previous Relay preferences):\n${req.instructions}\n\n${req.prompt}`
         }
@@ -1449,6 +1509,12 @@ export class Relay extends EventEmitter {
     if (ctx.permMode === 'plan' && sideEffect !== 'read') {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: 'plan mode' })
       return { allow: false, decidedBy: 'plan mode' }
+    }
+    if (verdict.decision === 'ask' && verdict.reason === 'file outside the project' && ctx.permMode !== 'manual') {
+      const file = String(input?.file_path ?? input?.notebook_path ?? '')
+      const session = this.db.getSession(ctx.sessionId)
+      const out = session ? this.outputFolder(session.id).path : null
+      if (file && out && pathInside(file, out)) { verdict.decision = 'allow'; verdict.reason = 'output folder' }
     }
     if (verdict.decision === 'ask' && !destructive && ctx.permMode === 'auto') {
       const connectorWrite = tool.startsWith('mcp__') && sideEffect === 'write'

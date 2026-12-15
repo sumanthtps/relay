@@ -84,6 +84,10 @@ export class RelayDb {
     return row ? (JSON.parse(row.value) as T) : null
   }
 
+  kvDelete(key: string): void {
+    this.db.prepare('DELETE FROM kv WHERE key = ?').run(key)
+  }
+
   kvSet(key: string, value: unknown): void {
     this.db.prepare('INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, json(value))
   }

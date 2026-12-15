@@ -308,3 +308,9 @@ body.resizing webview,body.resizing iframe{pointer-events:none}
 .log-more dt{color:var(--tx3)}.log-more dd{margin:0}
 .log-label{margin:6px 0 2px;color:var(--tx3);font-size:11px}
 .log-pre{margin:0;max-height:220px;overflow:auto;padding:6px 8px;border-radius:6px;background:var(--code);font:11px/1.45 var(--cfont);white-space:pre-wrap;word-break:break-word;color:var(--tx)}
+.out-row{cursor:default}
+.out-name{flex:1;min-width:0;border:0;background:none;padding:0;color:inherit;font:inherit;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.out-acts{display:flex;align-items:center;gap:2px}
+.out-change{border:0;background:none;cursor:pointer;font:inherit}
+.out-acts .ib.sm{opacity:0;transition:opacity .12s}
+.out-row:hover .out-acts .ib.sm,.out-acts .ib.sm:focus-visible{opacity:1}
