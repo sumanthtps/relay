@@ -33,9 +33,9 @@ export const KIND_DEFAULT_TIER: Record<SubtaskKind, Tier> = {
   summarize: 'light',
   extract: 'light',
   edit_small: 'mid',
-  edit_multi: 'heavy',
-  refactor: 'heavy',
-  debug_hard: 'heavy',
+  edit_multi: 'mid',
+  refactor: 'mid',
+  debug_hard: 'mid',
   test_write: 'mid',
   docs: 'mid',
   review: 'heavy',
@@ -56,6 +56,7 @@ export function connectorsOf(s: PlanSubtask): string[] {
 export function baseTier(s: PlanSubtask): Tier {
   let tier = KIND_DEFAULT_TIER[s.kind] ?? s.suggestedTier ?? 'mid'
   if (s.difficulty >= 4 && compareTier(tier, 'mid') < 0) tier = 'mid'
+  if (s.difficulty >= 4 && (s.kind === 'debug_hard' || s.kind === 'refactor' || s.kind === 'edit_multi')) tier = 'heavy'
   if (s.difficulty >= 5) tier = 'heavy'
   if (s.difficulty <= 1 && tier === 'mid' && (s.kind === 'docs' || s.kind === 'answer')) tier = 'light'
   if (connectorsOf(s).includes('chrome') && tier === 'light') tier = 'mid'
@@ -116,7 +117,7 @@ export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
   if (!engine) engine = ctx.engines.find(usable)?.engine ?? ctx.preferEngine
 
   let model =
-    (rule?.modelId && rule.engine === engine ? ctx.catalog.find((m) => m.id === rule.modelId) : null) ?? preferredModel(ctx.catalog, engine, tier)
+    (rule?.modelId && rule.engine === engine ? ctx.catalog.find((m) => m.id === rule.modelId && m.engine === engine) : null) ?? preferredModel(ctx.catalog, engine, tier)
   if (!model) {
     let t: Tier | null = tier
     while (t && !model) {
@@ -161,10 +162,12 @@ function reasonForKind(s: PlanSubtask, tier: Tier): string {
 
 export function routePlan(subtasks: PlanSubtask[], ctx: RouteContext): Assignment[] {
   const out: Assignment[] = []
-  let writer: EngineId | null = ctx.writerEngine ?? null
+  const writers = new Map<string, Set<EngineId>>()
   for (const s of subtasks) {
-    const a = routeSubtask(s, { ...ctx, writerEngine: writer })
-    if (['edit_small', 'edit_multi', 'refactor', 'debug_hard', 'test_write'].includes(s.kind)) writer = a.engine
+    const upstream = new Set(s.dependsOn.flatMap((id) => [...(writers.get(id) ?? [])]))
+    const writerEngine = upstream.size === 1 ? [...upstream][0] : ctx.writerEngine
+    const a = routeSubtask(s, { ...ctx, writerEngine })
+    writers.set(s.id, ['edit_small', 'edit_multi', 'refactor', 'debug_hard', 'test_write', 'docs'].includes(s.kind) ? new Set([a.engine]) : upstream)
     out.push(a)
   }
   return out

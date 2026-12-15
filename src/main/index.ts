@@ -227,7 +227,9 @@ else app.whenReady().then(async () => {
   relay.on('plan', (p: any) => {
     const prev = lastPlan.get(p.id)
     lastPlan.set(p.id, p.status)
-    if (prev === p.status || !relay!.getSettings().notifyDone) return
+    if (prev === p.status) return
+    if (p.status === 'paused' && relay!.getSettings().notifyApproval) notify('Wave ready for review', p.title, p.sessionId)
+    if (!relay!.getSettings().notifyDone) return
     if (p.status === 'done') notify('Task finished', p.title, p.sessionId)
     if (p.status === 'failed') notify('Task finished with problems', p.title, p.sessionId)
   })

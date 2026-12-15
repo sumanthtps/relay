@@ -1,7 +1,10 @@
 import { useSyncExternalStore } from 'react'
 import type { ApprovalRequest, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
 
-export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | 'artifacts' | 'scheduled'
+export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
+export type TaxilaTab = keyof typeof taxilaTabs
+export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | TaxilaTab
+export const isTaxilaTab = (page: Page): page is TaxilaTab => Object.hasOwn(taxilaTabs, page)
 
 export interface LaneState {
   text: string
@@ -10,6 +13,8 @@ export interface LaneState {
 }
 
 export interface State {
+  noteDialog?: { sessionId: string; text?: string }
+  creator?: 'skill' | 'command' | 'record'
   browsing: boolean
   browser: { url: string; loading: boolean; back: boolean; forward: boolean; error: string }
   ready: boolean
@@ -159,6 +164,16 @@ export function toast(msg: string): void {
   if (state.settings?.popups !== 'keep') toastTimer = setTimeout(() => set({ toast: null }), 4500)
 }
 
+export function approveDraft(id: string): void {
+  const editor = document.querySelector<HTMLTextAreaElement>(`textarea[data-spec-plan="${CSS.escape(id)}"]`)
+  if (editor) {
+    editor.focus()
+    toast('Save or discard the open spec before running this plan.')
+    return
+  }
+  void safe(api.call('approvePlan', id))
+}
+
 export async function safe<T>(p: Promise<T>): Promise<T | null> {
   try {
     return await p
@@ -221,7 +236,7 @@ export async function loadSessionData(id: string): Promise<void> {
     lanes,
     currentProjectId: isSide ? st.currentProjectId : d.session!.projectId,
     approvals: [...st.approvals.filter((a) => a.sessionId !== id), ...d.approvals],
-    openPlanId: isSide ? st.openPlanId : lastPlan && ['draft', 'running'].includes(lastPlan.status) ? lastPlan.id : null
+    openPlanId: isSide ? st.openPlanId : lastPlan && ['draft', 'running', 'paused'].includes(lastPlan.status) ? lastPlan.id : null
   }))
 }
 
@@ -262,8 +277,8 @@ export function handleEvent(msg: { type: string; data: any }): void {
       const p = d as Plan
       set((s) => ({
         plans: { ...s.plans, [p.sessionId]: upsert(s.plans[p.sessionId] ?? [], p) },
-        openPlanId: s.currentSessionId === p.sessionId && (p.status === 'draft' || s.openPlanId === null) ? p.id : s.openPlanId,
-        pane: s.currentSessionId === p.sessionId && p.status === 'draft' ? 'panel' : s.pane
+        openPlanId: s.currentSessionId === p.sessionId && (['draft', 'paused'].includes(p.status) || s.openPlanId === null) ? p.id : s.openPlanId,
+        pane: s.currentSessionId === p.sessionId && ['draft', 'paused'].includes(p.status) ? 'panel' : s.pane
       }))
       break
     }
@@ -273,7 +288,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
       set((s) => {
         const lane = s.lanes[k] ?? { text: '', thinking: '', events: [] }
         let next: LaneState
-        if (e.kind === 'status' && ['running', 'steer'].includes(String(e.payload.state))) next = { ...lane, text: '', thinking: '', events: [...lane.events, e] }
+        if (e.kind === 'status' && ['running', 'steer', 'retry'].includes(String(e.payload.state))) next = { ...lane, text: '', thinking: '', events: [...lane.events, e] }
         else if (e.kind === 'text') next = e.payload.final ? { ...lane, text: String(e.payload.text ?? '') } : { ...lane, text: lane.text + String(e.payload.delta ?? '') }
         else if (e.kind === 'thinking') next = { ...lane, thinking: (lane.thinking + String(e.payload.delta ?? '')).slice(-2000) }
         else next = { ...lane, events: [...lane.events, e].slice(-300) }

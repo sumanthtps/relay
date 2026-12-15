@@ -1,3 +1,5 @@
+import { PlanCard } from './PlanCard'
+import { canSteer } from '../../shared/waves'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { I } from './icons'
 import { Markdown } from './md'
@@ -11,7 +13,7 @@ import type { ChatMessage, Plan, Session } from '../../shared/types'
 
 export function threadColor(p: Plan): string {
   if (p.resolvedAt) return 'var(--tx3)'
-  return p.status === 'done' ? 'var(--ok)' : p.status === 'running' ? 'var(--ac)' : p.status === 'draft' ? 'var(--wn)' : p.status === 'cancelled' ? 'var(--tx3)' : 'var(--bd)'
+  return p.status === 'done' ? 'var(--ok)' : p.status === 'running' ? 'var(--ac)' : ['draft', 'paused'].includes(p.status) ? 'var(--wn)' : p.status === 'cancelled' ? 'var(--tx3)' : 'var(--bd)'
 }
 
 export function orderedThreads(plans: Plan[]): Plan[] {
@@ -103,7 +105,8 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
   const [text, setText] = useState('')
   const end = useRef<HTMLDivElement>(null)
   const running = plan.status === 'running'
-  const canReply = ['done', 'failed'].includes(plan.status)
+  const canReply = canSteer(plan)
+  const showPlan = plan.rows.length > 1 || ['draft', 'failed', 'paused'].includes(plan.status)
   useEffect(() => { setTitle(plan.title) }, [plan.title])
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [items.length, lane?.events.length, plan.id])
   const send = () => {
@@ -137,7 +140,8 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
             {(it.m.meta as any)?.streaming ? <><StepsRow live title="Working" events={(lane?.events ?? []).filter((e) => e.at >= it.m.createdAt)} /><ActivityLine events={lane?.events ?? []} engine={String((it.m.meta as any)?.engine)} /></> : <Markdown text={it.m.content} />}
           </div>
         ))}
-        {running && !items.some((x) => x.kind === 'reply' && (x.m.meta as any)?.streaming) && (
+        {showPlan && <PlanCard plan={plan} session={session} />}
+        {!showPlan && running && !items.some((x) => x.kind === 'reply' && (x.m.meta as any)?.streaming) && (
           <div className="thread-reply">
             <div className="thread-meta"><span className="dot pulse" style={{ background: 'var(--ac)', width: 6, height: 6 }} />{model?.label ?? row?.assignment.model}<span>working</span></div>
             {lane && <StepsRow live title="Working" events={lane.events} />}
@@ -145,11 +149,10 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
             <ActivityLine events={lane?.events ?? []} engine={row?.assignment.engine} />
           </div>
         )}
-        {plan.status === 'failed' && row?.resultSummary && !items.some((x) => x.kind === 'reply') && <div className="thread-err">{row.resultSummary}</div>}
-        {approvals.map((a) => <ApprovalCard key={a.id} a={a} />)}
+        {!showPlan && approvals.map((a) => <ApprovalCard key={a.id} a={a} />)}
         <div ref={end} />
       </div>
-      <div className="thread-compose">
+      {(!showPlan || canReply) && <div className="thread-compose">
         <div className="card thread-box">
           <textarea rows={1} aria-label="Reply in thread" placeholder={canReply ? 'Reply in thread' : running ? 'Working… reply when it finishes' : 'Approve the plan to start this thread'} disabled={!canReply} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
           <div className="thread-ctl">
@@ -165,7 +168,7 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
             )}
           </div>
         </div>
-      </div>
+      </div>}
     </div>
   )
 }

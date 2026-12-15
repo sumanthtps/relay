@@ -78,7 +78,7 @@ await step('settings', async () => {
   await win.keyboard.press('Escape')
 })
 await step('pages', async () => {
-  for (const p of ['Projects', 'Artifacts', 'Plugins', 'Scheduled']) { await win.getByRole('button', { name: p, exact: true }).first().click(); await shot(`page-${p.toLowerCase()}`) }
+  for (const p of ['Projects', 'Plugins', 'Taxila', 'Artifacts', 'Code', 'Scheduled']) { await win.getByRole(['Artifacts', 'Code', 'Scheduled'].includes(p) ? 'tab' : 'button', { name: p, exact: true }).first().click(); await shot(`page-${p.toLowerCase()}`) }
   await win.getByRole('button', { name: 'New task' }).click(); await shot('scheduled-new')
   await win.getByRole('button', { name: 'More' }).click(); await win.getByRole('button', { name: 'Usage', exact: true }).click(); await shot('page-usage')
 })

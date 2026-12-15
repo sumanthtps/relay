@@ -3,7 +3,7 @@ import { Resizer, usePanelWidth } from './resize'
 import { useState } from 'react'
 import { I } from './icons'
 import { usePopover } from './popover'
-import { api, newChat, openProjectChat, openThread, openProject, openSession, safe, set, useStore } from './store'
+import { api, isTaxilaTab, newChat, openProjectChat, openThread, openProject, openSession, safe, set, useStore } from './store'
 import type { EngineStatus, Project, Session } from '../../shared/types'
 
 export function leftPercent(e: EngineStatus | undefined): number | null {
@@ -43,7 +43,7 @@ function ProjectGlyph({ p }: { p: Project }) {
 }
 
 function SessionRow({ s, depth = 0 }: { s: Session; depth?: number }) {
-  const current = useStore((st) => st.currentSessionId)
+  const current = useStore((st) => st.page === 'chat' ? st.currentSessionId : null)
   const [menu, setMenu] = useState(false)
   const mref = usePopover(menu, setMenu)
   const [renaming, setRenaming] = useState(false)
@@ -159,9 +159,8 @@ export function Sidebar() {
       </button>
       {nav('search', 'search', 'Search', () => set({ palette: true }), false, <span className="kbd">⌘K</span>)}
       {nav('projects', 'folder', 'Projects', () => set({ page: 'projects' }), page === 'projects')}
-      {nav('artifacts', 'artifacts', 'Artifacts', () => set({ page: 'artifacts' }), page === 'artifacts')}
+      {nav('taxila', 'library', 'Taxila', () => set({ page: 'recents' }), isTaxilaTab(page))}
       {nav('plugins', 'plug', 'Plugins', () => set({ page: 'extensions' }), page === 'extensions')}
-      {nav('scheduled', 'scheduled', 'Scheduled', () => set({ page: 'scheduled' }), page === 'scheduled')}
       <button type="button" className="si" aria-expanded={more} onClick={() => setMore(!more)}><I n="dots" /><span className="tx">More</span><I n="chev" s={11} style={{ transform: more ? 'none' : 'rotate(-90deg)' }} /></button>
       {more && (
         <>
@@ -190,7 +189,7 @@ export function Sidebar() {
               </div>
               {isOpen && threads.slice(0, 12).map(({ pl, sid }) => (
                 <button key={pl.id} type="button" className={`si ${openPlanId === pl.id ? 'on' : ''}`} style={{ paddingLeft: 40, minHeight: 28, fontSize: 13 }} title={pl.title} onClick={() => void openThread(sid, pl.id)}>
-                  {pl.status === 'running' ? <span className="dot pulse" style={{ background: 'var(--ac)' }} /> : <span className="dot" style={{ background: pl.status === 'done' ? 'var(--ok)' : pl.status === 'draft' ? 'var(--wn)' : 'var(--tx3)', opacity: 0.8 }} />}
+                  {pl.status === 'running' ? <span className="dot pulse" style={{ background: 'var(--ac)' }} /> : <span className="dot" style={{ background: pl.status === 'done' ? 'var(--ok)' : ['draft', 'paused'].includes(pl.status) ? 'var(--wn)' : 'var(--tx3)', opacity: 0.8 }} />}
                   <span className="tx">{pl.title}</span>
                 </button>
               ))}

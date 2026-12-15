@@ -1,5 +1,7 @@
+import { openMemory } from './SharedMemory'
+import { previewWaves } from '../../shared/waves'
 import { unwrapShell } from '../../core/policy'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { I } from './icons'
 import { siClaude } from 'simple-icons'
 import { openBrowser } from './Browser'
@@ -9,7 +11,7 @@ import { Composer, EffortIcon, engineColor } from './Composer'
 import { threadColor } from './Thread'
 import { ProjectIcon } from './ProjectSettings'
 import { usePopover } from './popover'
-import { addQuote, api, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, toast, useStore } from './store'
+import { addQuote, api, approveDraft, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, toast, useStore } from './store'
 
 import { folderFailure } from '../../shared/folder'
 import { stepKey } from '../../shared/types'
@@ -23,8 +25,9 @@ export function fmtPct(n: number): string {
 }
 
 export function planEstimate(plan: Plan): { claude: [number, number]; codex: [number, number]; conf: string } {
-  const sum = (e: 'claude' | 'codex') => plan.rows.filter((r) => r.status !== 'skipped').reduce((a, r) => [a[0] + r.estimate[e].low, a[1] + r.estimate[e].high] as [number, number], [0, 0] as [number, number])
-  const confs = plan.rows.map((r) => r.estimate[r.assignment.engine].confidence)
+  const rows = plan.rows.filter((r) => r.status !== 'skipped' && (!['draft', 'paused'].includes(plan.status) || r.status !== 'done'))
+  const sum = (e: 'claude' | 'codex') => rows.reduce((a, r) => [a[0] + r.estimate[e].low, a[1] + r.estimate[e].high] as [number, number], [0, 0] as [number, number])
+  const confs = rows.map((r) => r.estimate[r.assignment.engine].confidence)
   const conf = confs.includes('low') ? 'low' : confs.includes('medium') ? 'medium' : 'high'
   return { claude: sum('claude'), codex: sum('codex'), conf }
 }
@@ -215,6 +218,8 @@ function PlanDecision({ plan }: { plan: Plan }) {
   }, [autoAt, plan.status])
   const counting = plan.status === 'draft' && plan.autoApprove && plan.withinBudget && autoAt && autoAt > now
   const statusText: Record<string, string> = { running: 'Running', done: 'Done', failed: 'Finished with problems', cancelled: 'Cancelled', paused: 'Paused' }
+  const { groups, wave, error } = previewWaves(plan.rows)
+  if (error) return <div className="thread-err">Cannot run this plan · {error}</div>
   const doneCount = plan.rows.filter((r) => r.status === 'done').length
   return (
     <div className="card rise" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px 10px 14px' }}>
@@ -225,7 +230,7 @@ function PlanDecision({ plan }: { plan: Plan }) {
           {plan.status === 'draft' ? (plan.rows.length === 1 ? `Start thread: ${plan.title}?` : `Run the plan for ${plan.title}?`) : plan.title}
         </div>
         <div style={{ fontSize: 12, color: 'var(--tx3)' }} title="Estimated share of each plan's 5-hour window, as a range">
-          {plan.rows.length === 1 ? `Thread · ${modelLabel(plan.rows[0].assignment.model)}` : `${plan.rows.length} steps`} · {plan.status === 'draft' ? estLine(plan) : `${statusText[plan.status] ?? plan.status} · ${doneCount}/${plan.rows.length}`}
+          {plan.rows.length === 1 ? `Thread · ${modelLabel(plan.rows[0].assignment.model)}` : `${plan.rows.length} steps · ${groups.length} waves`} · {plan.status === 'draft' ? estLine(plan) : `${statusText[plan.status] ?? plan.status} · ${doneCount}/${plan.rows.length}`}
           {plan.status === 'draft' && !plan.withinBudget && <span style={{ color: 'var(--wn)' }}> · over budget</span>}
           {counting && <span style={{ color: 'var(--ac)' }}> · starting in {Math.ceil((autoAt - now) / 1000)}s</span>}
         </div>
@@ -237,7 +242,7 @@ function PlanDecision({ plan }: { plan: Plan }) {
           ) : (
             <button type="button" className="btn gh" onClick={() => set({ openPlanId: plan.id, pane: 'panel' })}>Review</button>
           )}
-          <button type="button" className="btn pr" onClick={() => void safe(api.call('approvePlan', plan.id))}>Run</button>
+          <button type="button" className="btn pr" disabled={!wave} onClick={() => approveDraft(plan.id)}>{plan.reviewWaves ? `Run wave ${wave}` : 'Run'}</button>
         </>
       )}
       {plan.status !== 'draft' && <I n="chevr" s={14} style={{ color: 'var(--tx3)' }} />}
@@ -381,7 +386,30 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
 }
 
 function SelectionPopover({ session, container }: { session: Session; container: React.RefObject<HTMLDivElement | null> }) {
-  const [pos, setPos] = useState<{ x: number; y: number; text: string } | null>(null)
+  const [pos, setPos] = useState<{ range: Range; text: string } | null>(null)
+  const toolbar = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = container.current
+    const bar = toolbar.current
+    if (!el || !bar || !pos) return
+    const place = () => {
+      const bounds = el.getBoundingClientRect()
+      const selection = pos.range.getBoundingClientRect()
+      const zoom = bounds.width / el.offsetWidth || 1
+      const center = (selection.left + selection.width / 2 - bounds.left) / zoom
+      const above = (selection.top - bounds.top) / zoom - bar.offsetHeight - 6
+      const below = (selection.bottom - bounds.top) / zoom + 6
+      const x = Math.max(6, Math.min(center - bar.offsetWidth / 2, el.clientWidth - bar.offsetWidth - 6))
+      const y = Math.max(6, Math.min(above >= 6 ? above : below, el.clientHeight - bar.offsetHeight - 6))
+      bar.style.left = (x + el.scrollLeft) + 'px'
+      bar.style.top = (y + el.scrollTop) + 'px'
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(bar)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [pos, container])
   useEffect(() => {
     const el = container.current
     if (!el) return
@@ -393,9 +421,7 @@ function SelectionPopover({ session, container }: { session: Session; container:
           setPos(null)
           return
         }
-        const r = sel.getRangeAt(0).getBoundingClientRect()
-        const box = el.getBoundingClientRect()
-        setPos({ x: Math.min(Math.max(r.left + r.width / 2 - box.left, 90), box.width - 90), y: r.top - box.top + el.scrollTop - 44, text: text.slice(0, 4000) })
+        setPos({ range: sel.getRangeAt(0).cloneRange(), text: text.slice(0, 4000) })
       }, 0)
     const onDown = (e: MouseEvent) => {
       if (!(e.target as HTMLElement).closest?.('.selpop')) setPos(null)
@@ -416,9 +442,10 @@ function SelectionPopover({ session, container }: { session: Session; container:
     setPos(null)
   }
   return (
-    <div className="selpop rise" role="toolbar" aria-label="Selection actions" style={{ position: 'absolute', left: pos.x, top: Math.max(4, pos.y), transform: 'translateX(-50%)', zIndex: 30 }}>
+    <div ref={toolbar} className="selpop rise" role="toolbar" aria-label="Selection actions">
       <button type="button" onClick={() => { addQuote(session.id, pos.text); done() }}><I n="quote" s={15} />Reply</button>
       {!session.parentId && <button type="button" onClick={() => { void askInSideChat(session, pos.text); done() }}><I n="threads" s={15} />Ask in side chat</button>}
+      <button type="button" aria-label="Save to memory" title="Save to memory" onClick={() => { openMemory(session.id, pos.text); done() }}><I n="brain" s={15} /></button>
       <button type="button" aria-label="Copy" title="Copy" onClick={() => { void navigator.clipboard.writeText(pos.text); done() }}><I n="copy" s={15} /></button>
     </div>
   )
@@ -481,6 +508,7 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
             </>
           )}
           <div style={{ flexGrow: 1 }} />
+          <button className="ib nodrag" title="Shared memory" aria-label="Shared memory" onClick={() => openMemory(session.id)}><I n="brain" s={17} /></button>
           {project && <button type="button" className="ib nodrag" title="Project settings" aria-label="Project settings" onClick={() => set({ projectSettings: project.id })}><I n="gear" s={16} /></button>}
           <button className={`ib nodrag ${browsing ? 'on' : ''}`} title="Open Chromium browser" aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
           <button type="button" className={`ib nodrag ${pane && !browsing ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, pane: getState().browsing ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
@@ -593,7 +621,7 @@ function ProjectMenu({ projectId, path }: { projectId: string; path: string }) {
 function StepStatus({ status }: { status: string }) {
   if (status === 'done') return <span className="pc-ic done" aria-label="Done"><I n="check" s={11} w={3} /></span>
   if (status === 'running') return <span className="pc-ic spin" aria-label="Running" />
-  if (status === 'failed') return <span className="pc-ic fail" aria-label="Failed"><I n="x" s={11} w={3} /></span>
+  if (status === 'failed' || status === 'blocked') return <span className="pc-ic fail" aria-label={status === 'blocked' ? 'Blocked' : 'Failed'}><I n="x" s={11} w={3} /></span>
   if (status === 'skipped') return <span className="pc-ic skip" aria-label="Skipped" />
   return <span className="pc-ic wait" aria-label="Queued" />
 }
@@ -609,9 +637,9 @@ function ProgressCard({ plan }: { plan: Plan }) {
   return (
     <div className={`progress-card rise${plan.status === 'running' ? ' live' : ''}`}>
       <button type="button" className="pc-head" onClick={() => set({ openPlanId: plan.id, pane: 'panel' })} title="Open plan details">
-        <span className={`dot${plan.status === 'running' ? ' pulse' : ''}`} style={{ background: plan.status === 'done' ? 'var(--ok)' : plan.status === 'running' ? 'var(--ac)' : 'var(--bd)' }} />
+        <span className={`dot${plan.status === 'running' ? ' pulse' : ''}`} style={{ background: plan.status === 'done' ? 'var(--ok)' : plan.status === 'running' ? 'var(--ac)' : plan.status === 'paused' ? 'var(--wn)' : 'var(--bd)' }} />
         <span className="pc-title">{plan.title}</span>
-        <span className="pc-count">{rows.filter((r) => r.status === 'done').length}/{rows.length}</span>
+        <span className="pc-count">{plan.status === 'paused' && 'Review wave · '}{rows.filter((r) => r.status === 'done').length}/{rows.filter((r) => r.status !== 'skipped').length}</span>
       </button>
       <ul className="pc-list">
         {shown.map((r) => {
@@ -619,7 +647,7 @@ function ProgressCard({ plan }: { plan: Plan }) {
           const model = modelInfo(r.assignment.model)
           return (
             <li key={r.id} className={`pc-row ${r.status}`} title={`${r.title}\n${model?.label ?? r.assignment.model} · ${r.assignment.effort} effort${t ? ` · ${t.toLocaleString()} tokens` : ''}${r.assignment.reason ? `\n${r.assignment.reason}` : ''}`}>
-              <StepStatus status={r.status} />
+              <StepStatus status={r.waitReason ? 'pending' : r.status} />
               <span className="pc-text">{r.title}</span>
               <span className="pc-model"><span className="dot" style={{ background: engineColor(r.assignment.engine), width: 6, height: 6 }} />{model?.label.replace(/^GPT-/, '').replace(/ \d+(\.\d+)?$/, '') ?? r.assignment.model}</span>
               <EffortIcon effort={r.assignment.effort} size={12} />

@@ -1,0 +1,69 @@
+[
+  {
+    "task": "bugfix",
+    "seconds": 65,
+    "result": "TESTS FAIL",
+    "status": "done",
+    "steps": [
+      {
+        "title": "Find and fix cart bug",
+        "model": "gpt-6.2-sol",
+        "status": "done",
+        "attempts": 1
+      }
+    ],
+    "tokensNoCacheRead": 38015,
+    "cacheRead": 290664,
+    "heavyEq": 40495,
+    "byRole": {
+      "orchestrator:sonnet": 5096,
+      "worker:sonnet": 18572,
+      "worker:gpt-6.2-sol": 14347
+    },
+    "errors": []
+  },
+  {
+    "task": "feature",
+    "seconds": 51,
+    "result": "tests pass, taxed added",
+    "status": "done",
+    "steps": [
+      {
+        "title": "Implement and test taxed totals",
+        "model": "gpt-6.2-sol",
+        "status": "done",
+        "attempts": 1
+      }
+    ],
+    "tokensNoCacheRead": 34771,
+    "cacheRead": 159897,
+    "heavyEq": 27706,
+    "byRole": {
+      "orchestrator:gpt-6.2-sol": 23826,
+      "worker:gpt-6.2-sol": 10945
+    },
+    "errors": []
+  },
+  {
+    "task": "research",
+    "seconds": 38,
+    "result": "NO SUMMARY",
+    "status": "done",
+    "steps": [
+      {
+        "title": "Read and summarize pricing",
+        "model": "gpt-6.2-sol",
+        "status": "done",
+        "attempts": 1
+      }
+    ],
+    "tokensNoCacheRead": 34000,
+    "cacheRead": 85372,
+    "heavyEq": 23057,
+    "byRole": {
+      "orchestrator:gpt-6.2-sol": 23831,
+      "worker:gpt-6.2-sol": 10169
+    },
+    "errors": []
+  }
+]

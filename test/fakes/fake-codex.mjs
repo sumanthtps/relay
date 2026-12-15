@@ -3,7 +3,10 @@ import readline from 'node:readline'
 import { randomUUID } from 'node:crypto'
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('codex-cli 0.174.0'); process.exit(0) }
-if (args[0] === 'mcp') process.exit(0)
+if (args[0] === 'mcp') {
+  if (args[1] === 'list' && process.env.FAKE_DRIVE) console.log(JSON.stringify([{ name: 'google-drive', enabled: true, auth_status: 'oauth' }]))
+  process.exit(0)
+}
 if (args[0] !== 'app-server') process.exit(2)
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 let nextServerId = 1000
@@ -23,10 +26,23 @@ async function turn(threadId, turnId, params) {
     out({ method: 'turn/completed', params: { threadId, turn: { id: turnId, items: [], status: 'failed', error: { message: 'usage limit' } } } })
     return
   }
-  if (params.outputSchema) reply = JSON.stringify({ title: 'Codex plan', needs_plan: true, direct_answer: null, subtasks: [{ id: 's1', title: 'Summarise', kind: 'summarize', goal: 'sum', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }] })
+  const oracle = text.includes('You are the Oracle.')
+  if ((oracle || text.includes('Rerun the identical')) && !text.includes('NO_CHECKS')) {
+    const item = { type: 'commandExecution', id: 'test1', command: 'npm test' }
+    out({ method: 'item/started', params: { threadId, turnId, item } })
+    out({ method: 'item/completed', params: { threadId, turnId, item: { ...item, exitCode: oracle ? 1 : 0 } } })
+  }
+  if (params.outputSchema?.properties?.verdict) reply = JSON.stringify({ verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' })
+  else if (params.outputSchema) reply = JSON.stringify({ title: 'Codex plan', needs_plan: true, direct_answer: null, subtasks: [{ id: 's1', title: 'Summarise', kind: 'summarize', goal: 'sum', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }] })
   if (text.includes('ASK_INPUT')) {
     const a = await ask('item/tool/requestUserInput', { threadId, turnId, questions: [{ id: 'color', question: 'Which color?', options: [{ label: 'Blue' }] }] })
     reply += ' answer=' + (a.answers.color?.answers.join(', ') ?? 'skipped')
+  }
+  if (text.includes('NO_COMPLETION')) return
+  if (text.includes('COMMENTARY_ONLY')) {
+    out({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', text: 'Working on it', phase: 'commentary' } } })
+    out({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } })
+    return
   }
   if (text.includes('DISCONNECT')) process.exit(1)
   if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, images: params.input.length - 1, threadId })
@@ -54,6 +70,7 @@ rl.on('line', (line) => {
   switch (msg.method) {
     case 'initialize': return reply({ userAgent: 'fake' })
     case 'account/read': return reply({ account: { type: 'chatgpt', email: 'cx@example.com', planType: 'plus', workspaceName: null }, userId: 'u', requiresOpenaiAuth: true })
+    case 'skills/list': return reply({ data: [{ skills: ['inspect', 'sample'].map((name) => ({ name, enabled: true, description: 'Test skill' })) }] })
     case 'model/list': return reply({ data: models, nextCursor: null })
     case 'account/rateLimits/read': return reply({ ordinaryUsageAllowed: true, rateLimits: snapshot(), rateLimitsByLimitId: null, rateLimitResetCredits: null, accountId: null, rateLimitUpsell: null })
     case 'account/login/start': return reply({ type: 'chatgpt', loginId: 'L1', authUrl: 'https://auth.openai.com/fake' })

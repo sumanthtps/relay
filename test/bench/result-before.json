@@ -1,0 +1,81 @@
+[
+  {
+    "task": "bugfix",
+    "seconds": 42,
+    "result": "tests pass",
+    "status": "done",
+    "steps": [
+      {
+        "title": "Find the cart bug",
+        "model": "opus",
+        "status": "done",
+        "attempts": 1
+      },
+      {
+        "title": "Apply minimal fix and verify",
+        "model": "sonnet",
+        "status": "done",
+        "attempts": 1
+      }
+    ],
+    "tokensNoCacheRead": 195103,
+    "cacheRead": 176057,
+    "heavyEq": 164787,
+    "byRole": {
+      "orchestrator:sonnet": 130498,
+      "worker:opus": 32673,
+      "worker:sonnet": 31932
+    },
+    "errors": []
+  },
+  {
+    "task": "feature",
+    "seconds": 73,
+    "result": "tests pass, taxed added",
+    "status": "done",
+    "steps": [
+      {
+        "title": "Add taxed export to cart",
+        "model": "gpt-6.2-sol",
+        "status": "done",
+        "attempts": 1
+      },
+      {
+        "title": "Add taxed test and run suite",
+        "model": "gpt-6.2-sol",
+        "status": "done",
+        "attempts": 1
+      }
+    ],
+    "tokensNoCacheRead": 49576,
+    "cacheRead": 375469,
+    "heavyEq": 49288,
+    "byRole": {
+      "orchestrator:sonnet": 10494,
+      "worker:gpt-6.2-sol": 39082
+    },
+    "errors": []
+  },
+  {
+    "task": "research",
+    "seconds": 31,
+    "result": "SUMMARY.md 95 words",
+    "status": "done",
+    "steps": [
+      {
+        "title": "Read notes and write summary",
+        "model": "gpt-6.2-sol",
+        "status": "done",
+        "attempts": 1
+      }
+    ],
+    "tokensNoCacheRead": 15851,
+    "cacheRead": 169634,
+    "heavyEq": 19304,
+    "byRole": {
+      "orchestrator:sonnet": 5377,
+      "worker:gpt-6.2-sol": 10474
+    },
+    "errors": []
+  }
+]

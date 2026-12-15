@@ -67,6 +67,7 @@ export interface ClaudeRunOptions {
   tools?: string[] | null
   mcpConfigPath?: string | null
   strictMcpConfig?: boolean
+  disableSlashCommands?: boolean
   permissionPromptTool?: string | null
   permissionMode?: 'manual' | 'acceptEdits' | 'plan' | 'dontAsk' | 'auto' | 'bypassPermissions'
   jsonSchema?: object | null
@@ -91,6 +92,7 @@ export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
   if (o.tools) args.push('--tools', o.tools.join(','))
   if (o.mcpConfigPath) args.push('--mcp-config', o.mcpConfigPath)
   if (o.strictMcpConfig) args.push('--strict-mcp-config')
+  if (o.disableSlashCommands) args.push('--disable-slash-commands')
   if (o.permissionPromptTool) args.push('--permission-prompt-tool', o.permissionPromptTool)
   if (o.permissionMode) args.push('--permission-mode', o.permissionMode)
   if (o.jsonSchema) args.push('--json-schema', JSON.stringify(o.jsonSchema))
@@ -310,6 +312,10 @@ export class ClaudeProcess extends EventEmitter {
 
   interrupt(): void {
     if (!this.exited) this.proc.kill('SIGINT')
+  }
+
+  forceKill(): void {
+    if (!this.exited) this.proc.kill('SIGKILL')
   }
 
   endInput(): void {

@@ -103,6 +103,17 @@ export interface UsageRange {
 }
 
 export interface PlanRow extends PlanSubtask {
+  role?: 'oracle' | 'implementer' | 'evaluator'
+  skipRequested?: boolean
+  queuedAt?: number
+  startedAt?: number
+  finishedAt?: number
+  waitReason?: 'provider' | 'workspace'
+  evidence?: StepEvidence
+  dispute?: string
+  previousFailure?: string
+  revision?: number
+  guidance?: string
   usage?: Usage
   assignment: Assignment
   estimate: Record<EngineId, UsageRange>
@@ -115,10 +126,29 @@ export type SubtaskStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped
 export type PlanStatus = 'draft' | 'approved' | 'running' | 'done' | 'failed' | 'cancelled' | 'paused'
 
 export function stepKey(plan: Plan, row: PlanRow): string {
-  return `${plan.id}/${row.id}`
+  return `${plan.id}/${row.id}${row.revision ? `/retry${row.revision}` : ''}`
+}
+
+export interface StepEvidence {
+  usedTools?: boolean
+  checks: { command: string; passed: boolean }[]
+  files: string[]
+}
+
+export type BuildAction = 'review' | 'continuous' | 'oracle' | 'evaluate' | 'remove'
+
+export interface StepEdit {
+  model?: string
+  effort?: Effort
+  skip?: boolean
+  goal?: string
+  acceptance?: string
 }
 
 export interface Plan {
+  reviewWaves?: boolean
+  workspace?: string
+  revision?: number
   pinned?: boolean
   resolvedAt?: number | null
   remindAt?: number | null
@@ -203,6 +233,7 @@ export interface Settings {
   defaultEffort: Effort
   defaultPermMode: PermMode
   autoApprove: boolean
+  reviewWaves?: boolean
   autoApproveDelaySec: number
   stallMinutes?: number
   nearLimitPercent: number
@@ -243,6 +274,7 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultEffort: 'medium',
   defaultPermMode: 'auto',
   autoApprove: true,
+  reviewWaves: false,
   autoApproveDelaySec: 10,
   nearLimitPercent: 80,
   maxWorkersPerEngine: 2,
@@ -275,6 +307,14 @@ export const DEFAULT_SETTINGS: Settings = {
   scanCodexOutputs: false
 }
 
+export interface SharedNote {
+  id: string
+  title: string
+  text: string
+  source: 'you' | EngineId
+  updatedAt: number
+}
+
 export interface MemoryItem {
   id: string
   text: string
@@ -302,6 +342,8 @@ export interface ScheduledTask {
 export interface ArtifactItem {
   engine: EngineId
   native?: boolean
+  imported?: boolean
+  projectId?: string | null
   id: string
   sessionId: string
   sessionTitle: string

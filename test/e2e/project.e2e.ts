@@ -65,7 +65,14 @@ await win.getByRole('menuitem', { name: 'In 1 hour' }).click()
 await win.getByLabel('Thread menu').click()
 check((await win.getByRole('menuitem', { name: /Reminder ·/ }).count()) === 1 && (await win.getByRole('menuitem', { name: 'Unpin' }).count()) === 1, 'pin and reminder set')
 await win.getByRole('menuitem', { name: /Share/ }).click()
+// Keep the test link off the system clipboard.
+await app.evaluate(({ clipboard }) => {
+  let copied = ''
+  clipboard.writeText = async (value) => { copied = value }
+  clipboard.readText = async () => copied
+})
 await win.getByRole('menuitem', { name: /Copy link/ }).click()
+await win.getByText('Link copied', { exact: true }).waitFor()
 const link = await app.evaluate(({ clipboard }) => clipboard.readText())
 check(link.startsWith('relay://thread/'), `copy link (${link})`)
 await win.keyboard.press('Meta+Alt+Enter')

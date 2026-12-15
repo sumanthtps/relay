@@ -1,17 +1,19 @@
-import { app, shell, clipboard as clip } from 'electron'
+import { createExtension, type ExtensionDraft } from '../core/authoring'
+import { app, shell, nativeImage, clipboard as clip } from 'electron'
+import { lstat } from 'node:fs/promises'
 const clipboard = clip as unknown as { writeText: (t: string) => void; read: () => Promise<unknown[]> }
 import { readdirSync, statSync, statfsSync, readFileSync, existsSync, mkdirSync, writeFileSync, cpSync } from 'node:fs'
 import { join, extname } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { Worker } from 'node:worker_threads'
-import { mergeArtifacts, type scanArtifacts } from '../core/artifacts'
+import { mergeArtifacts, type ClaudeImport, type scanArtifacts } from '../core/artifacts'
 import type { Relay } from '../core/relay'
 import { readConnectors, addConnector, removeConnector, PRIORITY_CONNECTORS } from '../core/connectors'
 import { KNOWN, codexLogin } from '../core/connstatus'
 import { INSTALL_COMMANDS } from '../core/env'
 import { ghLogin, ghStatus } from '../core/review'
-import type { ApprovalDecision, Effort, EngineId, OrchestratorMode, Profile, Settings } from '../shared/types'
+import type { ApprovalDecision, Effort, StepEdit, BuildAction, EngineId, OrchestratorMode, Profile, Settings } from '../shared/types'
 import { hostname, platform, release, arch, homedir } from 'node:os'
 import type { RoutingRule } from '../core/router'
 import { fileUrl, isQuickLook, previewUrl, quickLook, VIDEO, AUDIO } from './preview'
@@ -40,6 +42,7 @@ const VIEW_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '
 
 export function buildApi(relay: Relay, host: Host) {
   type Scan = Awaited<ReturnType<typeof scanArtifacts>>
+  const claudeImports = () => relay.db.kvGet<ClaudeImport[]>('artifacts:claude') ?? []
   let scanner: Worker | undefined
   let running: Promise<Scan> | undefined
   function scan(): Promise<Scan> {
@@ -162,6 +165,11 @@ export function buildApi(relay: Relay, host: Host) {
     },
     readSheet: (p: string, index: number) => readSheet(p, index),
     logs: (sessionId: string) => relay.logs(sessionId),
+    createExtension: (draft: ExtensionDraft) => {
+      const result = createExtension(draft)
+      relay.refreshExtensions()
+      return result
+    },
     extensions: async (sessionId: string | null, refresh = false) => {
       const s = sessionId ? relay.db.getSession(sessionId) : null
       let cwd = homedir()
@@ -261,14 +269,16 @@ export function buildApi(relay: Relay, host: Host) {
       return true
     },
     stop: (id: string, planId?: string) => relay.stop(id, planId),
-    approvePlan: (planId: string) => {
-      void relay.approvePlan(planId)
+    configureBuild: (id: string, action: BuildAction, target?: string) => relay.configureBuild(id, action, target),
+    prepareRetry: (id: string, revise?: string) => relay.prepareRetry(id, revise),
+    approvePlan: (planId: string, guidance?: string, wave?: number) => {
+      void relay.approvePlan(planId, guidance, wave).catch((e) => host.emit('error', { message: e.message }))
       return true
     },
     setAutoApprove: (id: string, enabled: boolean) => relay.setAutoApprove(id, enabled),
     cancelAutoApprove: (planId: string) => relay.cancelAutoApprove(planId),
     setThreadModel: (planId: string, patch: { model?: string; effort?: Effort }) => relay.setThreadModel(planId, patch),
-    editPlanRow: (planId: string, rowId: string, patch: { model?: string; effort?: Effort; skip?: boolean }) => relay.editPlanRow(planId, rowId, patch),
+    editPlanRow: (planId: string, rowId: string, patch: StepEdit) => relay.editPlanRow(planId, rowId, patch),
     steerThread: (planId: string, text: string) => {
       relay.steerThread(planId, text).catch((e) => host.emit('error', { message: (e as Error).message }))
       return true
@@ -323,8 +333,12 @@ export function buildApi(relay: Relay, host: Host) {
       if (!c) throw new Error('unknown connector')
       return addConnector({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path }, { name: c.id, url: c.url, command: c.command }, targets)
     },
-    addCustomConnector: (name: string, url: string, targets: { claude: boolean; codex: boolean }) =>
-      addConnector({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path }, { name, url }, targets),
+    addCustomConnector: (name: string, url: string, targets: { claude: boolean; codex: boolean }) => {
+      const endpoint = new URL(url)
+      if (!/^[a-z0-9][a-z0-9_-]*$/i.test(name) || endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) throw new Error('Enter a server name and an HTTPS URL without credentials.')
+      if (!targets.claude && !targets.codex) throw new Error('Choose a provider.')
+      return addConnector({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path }, { name, url }, targets)
+    },
     removeConnector: (name: string, targets: { claude: boolean; codex: boolean }) => removeConnector({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path }, name, targets),
     projectContext: async (projectId: string | null) => {
       const p = relay.db.getProject(projectId)
@@ -401,12 +415,24 @@ export function buildApi(relay: Relay, host: Host) {
     },
     addDriveContext: (projectId: string, url: string) => {
       if (!/^https:\/\/(drive|docs)\.google\.com\//.test(url)) throw new Error('Paste a Google Drive or Docs link')
-      relay.db.pinItem(projectId, 'drive', url)
+      if (!relay.db.listPinned(projectId).some((i) => i.path === url)) relay.db.pinItem(projectId, 'drive', url)
       relay.emit('context-changed', projectId)
+      return true
     },
-    addContextFiles: (projectId: string, paths: string[]) => {
-      for (const p of paths) if (existsSync(p) && !relay.db.listPinned(projectId).some((i) => i.path === p)) relay.db.pinItem(projectId, statSync(p).isDirectory() ? 'folder' : 'file', p)
+    addContextFiles: (projectId: string, paths: string[], pin = false) => {
+      const files = [...new Set(paths)].map((path) => {
+        if (!existsSync(path)) throw new Error(`Cannot find ${path}. Check whether it was moved or deleted.`)
+        return { path, folder: statSync(path).isDirectory() }
+      })
+      const have = new Set(relay.db.listPinned(projectId).map((i) => i.path))
+      for (const { path, folder } of files) if (!have.has(path)) relay.db.pinItem(projectId, folder ? 'folder' : 'file', path)
+      if (pin) {
+        const key = `pinned:context:${projectId}`
+        const pinned = relay.db.kvGet<string[]>(key) ?? []
+        relay.db.kvSet(key, [...new Set([...pinned, ...paths])])
+      }
       relay.emit('context-changed', projectId)
+      return files.length
     },
     pinContext: (projectId: string, path: string, pinned: boolean) => {
       const list = new Set(relay.db.kvGet<string[]>(`pinned:context:${projectId}`) ?? [])
@@ -440,7 +466,29 @@ export function buildApi(relay: Relay, host: Host) {
     },
     artifacts: async () => {
       const { items, skipped, scanned } = await scan()
-      return { items: mergeArtifacts([...relay.artifacts(), ...items]), skipped, scanned }
+      return { items: mergeArtifacts([...relay.artifacts(), ...items], claudeImports()), skipped, scanned }
+    },
+    artifactThumbnail: async (path: string) => {
+      if (!/\.(png|jpe?g|gif|webp|avif|bmp|tiff?|heic|pdf|docx?|pptx?|xlsx?|key|pages|numbers|txt|md|rtf)$/i.test(path)) return null
+      try {
+        const st = await lstat(path)
+        if (!st.isFile() || st.size > 50_000_000) return null
+        const image = await nativeImage.createThumbnailFromPath(path, { width: 200, height: 104 })
+        return image.isEmpty() ? null : image.toDataURL()
+      } catch { return null }
+    },
+    importClaudeArtifacts: async () => {
+      const paths = await host.pickAnyFiles()
+      if (!paths.length) return false
+      const at = Date.now()
+      const imports = new Map(claudeImports().map((entry) => [entry.path, entry]))
+      for (const path of paths) imports.set(path, { path, at })
+      relay.db.kvSet('artifacts:claude', [...imports.values()])
+      return true
+    },
+    removeClaudeImport: (path: string) => {
+      relay.db.kvSet('artifacts:claude', claudeImports().filter((entry) => entry.path !== path))
+      return true
     },
     postReview: (sessionId: string, messageId: string, include: number[]) => relay.postPrReview(sessionId, messageId, include),
     githubStatus: () => ghStatus(),
@@ -453,6 +501,9 @@ export function buildApi(relay: Relay, host: Host) {
       ev.on('done', (ok: boolean, error: string | null) => host.emit('login', { engine: 'github', done: true, ok, error }))
       return true
     },
+    sharedNotes: (sessionId: string) => relay.sharedNotes(sessionId),
+    saveNote: (sessionId: string, id: string | null, title: string, text: string) => relay.saveNote(sessionId, id, title, text),
+    deleteNote: (sessionId: string, id: string) => relay.deleteNote(sessionId, id),
     memories: () => relay.memories(),
     addMemory: (text: string) => relay.addMemory(text, 'you'),
     editMemory: (id: string, text: string) => relay.editMemory(id, text),

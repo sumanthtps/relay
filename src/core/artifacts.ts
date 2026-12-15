@@ -109,13 +109,26 @@ export async function scanArtifacts(home = homedir(), progress?: (n: number, tot
   return { items, skipped, scanned: sources.length }
 }
 
-export function mergeArtifacts(items: ArtifactItem[]): ArtifactItem[] {
+export type ClaudeImport = { path: string; at: number }
+
+export function mergeArtifacts(items: ArtifactItem[], imports: ClaudeImport[] = []): ArtifactItem[] {
   const unique = new Map<string, ArtifactItem>()
-  for (const item of items.sort((a, b) => b.at - a.at)) {
+  for (const item of items) {
     const key = item.engine + ':' + item.path
     const prev = unique.get(key)
     if (!prev) unique.set(key, item)
-    else if (prev.native && !item.native) unique.set(key, { ...item, at: prev.at, diff: prev.diff ?? item.diff })
+    else {
+      const [newer, older] = item.at > prev.at ? [item, prev] : [prev, item]
+      // Keep the chat shortcut even when the latest change is in native history.
+      unique.set(key, newer.native && !older.native ? { ...older, at: newer.at, diff: newer.diff ?? older.diff } : newer)
+    }
   }
-  return [...unique.values()]
+  for (const { path, at } of imports) {
+    const id = 'claude:' + path
+    const prev = unique.get(id)
+    unique.set(id, prev ? { ...prev, at: Math.max(at, prev.at), imported: true } : {
+      id, path, at, imported: true, engine: 'claude', native: true, sessionId: '', sessionTitle: 'Claude export', kind: 'file', diff: null
+    })
+  }
+  return [...unique.values()].sort((a, b) => b.at - a.at)
 }

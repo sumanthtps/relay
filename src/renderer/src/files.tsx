@@ -4,21 +4,21 @@ import { Markdown } from './md'
 import { Resizer, usePanelWidth } from './resize'
 import { SheetGrid } from './SheetGrid'
 import { api, getState, set, toast, useStore } from './store'
-
-const CODE = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|swift|kt|c|h|cpp|cs|php|sh|zsh|sql|css|scss|html|vue|svelte|yml|yaml|toml|ini|lua|r)$/i
+import { artifactType } from '../../shared/artifacts'
 
 export function fileIcon(path: string, isDir = false, size = 16) {
   const p = { size, strokeWidth: 1.9, 'aria-hidden': true as const, style: { flexShrink: 0, color: 'var(--tx2)' } }
   if (isDir) return <Folder {...p} />
-  if (/\.(png|jpe?g|gif|webp|svg|ico|avif|bmp)$/i.test(path)) return <FileImage {...p} />
-  if (/\.(mp4|m4v|mov|webm|ogv)$/i.test(path)) return <FileVideo {...p} />
-  if (/\.(mp3|m4a|aac|wav|ogg|oga|flac|opus)$/i.test(path)) return <FileAudio {...p} />
-  if (/\.(pptx?|key|odp)$/i.test(path)) return <Presentation {...p} />
+  const type = artifactType(path)
+  if (type === 'Images') return <FileImage {...p} />
+  if (type === 'Video') return <FileVideo {...p} />
+  if (type === 'Audio') return <FileAudio {...p} />
+  if (type === 'Slides') return <Presentation {...p} />
   if (/\.json$/i.test(path)) return <FileJson {...p} />
-  if (/\.(csv|xlsx?|tsv|numbers|ods)$/i.test(path)) return <FileSpreadsheet {...p} />
+  if (type === 'Sheets') return <FileSpreadsheet {...p} />
   if (/\.(zip|tar|gz|tgz|7z)$/i.test(path)) return <FileArchive {...p} />
-  if (/\.(md|txt|pdf|docx?|rtf|pages|odt)$/i.test(path)) return <FileText {...p} />
-  if (CODE.test(path)) return <FileCode {...p} />
+  if (type === 'Pages') return <FileText {...p} />
+  if (type === 'Code' || type === 'Sites') return <FileCode {...p} />
   return <File {...p} />
 }
 

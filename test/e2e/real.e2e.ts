@@ -72,7 +72,7 @@ await step('settings modal', async () => {
   await win.keyboard.press('Escape')
 })
 await step('plugins page', async () => { await win.getByRole('button', { name: 'Plugins' }).click(); await win.waitForTimeout(800); await shot('07-plugins') })
-await step('artifacts page', async () => { await win.getByRole('button', { name: 'Artifacts' }).click(); await win.waitForTimeout(800); await shot('08-artifacts') })
+await step('artifacts page', async () => { await win.getByRole('button', { name: 'Taxila' }).click(); await win.getByRole('tab', { name: 'Artifacts' }).click(); await win.waitForTimeout(800); await shot('08-artifacts') })
 await step('light theme', async () => { await win.getByRole('button', { name: /Back/ }).click(); await win.getByRole('button', { name: 'Toggle dark and light mode' }).click(); await win.waitForTimeout(500); await shot('09-light'); await win.getByRole('button', { name: 'Toggle dark and light mode' }).click() })
 writeFileSync(join(shots, 'log.txt'), log.join('\n'))
 await app.close()

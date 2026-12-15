@@ -9,6 +9,7 @@ import type { Model } from './protocol/v2/Model'
 import type { ModelListResponse } from './protocol/v2/ModelListResponse'
 import type { ThreadStartParams } from './protocol/v2/ThreadStartParams'
 import type { ThreadStartResponse } from './protocol/v2/ThreadStartResponse'
+import type { ThreadResumeParams } from './protocol/v2/ThreadResumeParams'
 import type { ThreadResumeResponse } from './protocol/v2/ThreadResumeResponse'
 import type { TurnStartParams } from './protocol/v2/TurnStartParams'
 import type { TurnStartResponse } from './protocol/v2/TurnStartResponse'
@@ -160,7 +161,7 @@ export class CodexAppServer extends EventEmitter {
     return this.request<ThreadStartResponse>('thread/start', params)
   }
 
-  resumeThread(threadId: string, overrides: Partial<ThreadStartParams> = {}): Promise<ThreadResumeResponse> {
+  resumeThread(threadId: string, overrides: Omit<ThreadResumeParams, 'threadId'> = {}): Promise<ThreadResumeResponse> {
     return this.request<ThreadResumeResponse>('thread/resume', { threadId, ...overrides })
   }
 

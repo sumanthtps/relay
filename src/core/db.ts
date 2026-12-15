@@ -61,7 +61,8 @@ export class RelayDb {
     this.db.exec(`UPDATE message SET content = CASE WHEN content = '' THEN 'Interrupted when Relay closed.' ELSE content END,
       meta = json_set(meta, '$.streaming', json('false'), '$.cancelled', json('true'))
       WHERE role = 'assistant' AND json_extract(meta, '$.streaming') = 1;
-      UPDATE session SET status = 'idle' WHERE status != 'idle'`)
+      UPDATE session SET status = 'idle' WHERE status != 'idle';
+      UPDATE session SET status = 'awaiting_approval' WHERE id IN (SELECT session_id FROM plan WHERE status = 'paused')`)
   }
 
   close(): void {
@@ -193,6 +194,7 @@ export class RelayDb {
   }
 
   deleteSession(id: string): void {
+    this.kvDelete(`notes:chat:${id}`)
     for (const t of ['message', 'plan', 'event']) this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(id)
     this.db.prepare('DELETE FROM session WHERE id = ?').run(id)
   }

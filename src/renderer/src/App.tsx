@@ -1,3 +1,5 @@
+import { SkillCreator } from './SkillCreator'
+import { SharedMemory } from './SharedMemory'
 import { useEffect, useState } from 'react'
 import { BrowserPane } from './Browser'
 import { Sidebar } from './Sidebar'
@@ -5,11 +7,12 @@ import { ProjectSettings } from './ProjectSettings'
 import { orderedThreads, ThreadView } from './Thread'
 import { ChatView } from './Chat'
 import { Pane } from './Pane'
-import { ArtifactsPage, ExtensionsPage, Onboarding, Palette, ProjectsPage, ScheduledPage, UsagePage } from './Pages'
+import { TaxilaPage } from './Taxila'
+import { ExtensionsPage, Onboarding, Palette, ProjectsPage, UsagePage } from './Pages'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
 import { FileViewer } from './files'
-import { api, getState, goBack, goForward, handleEvent, loadSessionData, loadState, newChat, openProject, set, toast as toastFn, useStore, syncMenuState } from './store'
+import { api, approveDraft, getState, goBack, goForward, handleEvent, isTaxilaTab, loadSessionData, loadState, newChat, openProject, set, toast as toastFn, useStore, syncMenuState } from './store'
 import type { Settings } from '../../shared/types'
 
 function useSystem(query: string): boolean {
@@ -128,7 +131,7 @@ function MainApp() {
       }
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && st.page === 'chat') {
         const plan = st.currentSessionId ? (st.plans[st.currentSessionId] ?? []).find((p) => p.status === 'draft' && p.id === st.openPlanId) : null
-        if (plan) void api.call('approvePlan', plan.id)
+        if (plan) approveDraft(plan.id)
         return
       }
       if (e.metaKey && e.key === '[') {
@@ -220,8 +223,7 @@ function MainApp() {
           {page === 'extensions' && <ExtensionsPage />}
           {page === 'usage' && <UsagePage />}
           {page === 'projects' && <ProjectsPage />}
-          {page === 'artifacts' && <ArtifactsPage />}
-          {page === 'scheduled' && <ScheduledPage />}
+          {isTaxilaTab(page) && <TaxilaPage tab={page} />}
           {page === 'chat' && (session ? <ChatView key={session.id} session={session} /> : (
             <div className="drag" style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: 'var(--tx3)' }}>
               <I n="logo" s={34} color="var(--ac)" />
@@ -235,6 +237,8 @@ function MainApp() {
         </div>
         {viewer ? <FileViewer /> : page === 'chat' && (browsing ? <BrowserPane /> : session && <Pane key={session.id} session={session} />)}
       </main>
+      <SharedMemory />
+      <SkillCreator />
       <Palette />
       <SettingsModal />
       <ProjectSettings />

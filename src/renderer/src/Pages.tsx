@@ -3,10 +3,8 @@ import { I, ConnectorIcon } from './icons'
 import { ProviderCard } from './Providers'
 import { Dropdown } from './Dropdown'
 import { modelOptions, EFFORT_OPTIONS } from './Settings'
-import { Markdown } from './md'
-import { PathLabel } from './files'
 import { api, getState, newChat, openProjectChat, openProject, openSession, safe, set, toast, useStore } from './store'
-import type { Effort, EngineId, OrchestratorMode, Settings, SubtaskKind } from '../../shared/types'
+import type { Effort, OrchestratorMode, Settings, SubtaskKind } from '../../shared/types'
 import type { RoutingRule } from '../../core/router'
 
 function Page({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
@@ -65,7 +63,21 @@ export function ExtensionsBody() {
   const [checking, setChecking] = useState(false)
   const [custom, setCustom] = useState({ name: '', url: '' })
   const engines = useStore((s) => s.engines)
+  const [mcp, showMcp] = useState(false)
+  const [dest, setDest] = useState({ claude: true, codex: true })
+  const [result, setResult] = useState('')
+  const creating = useStore((s) => !!s.creator)
   const targets = { claude: !!engines.find((e) => e.engine === 'claude')?.cliPath, codex: !!engines.find((e) => e.engine === 'codex')?.cliPath }
+  const addServer = async () => {
+    setBusy('custom')
+    setResult('')
+    const response = await safe(api.call('addCustomConnector', custom.name.trim(), custom.url.trim(), { claude: targets.claude && dest.claude, codex: targets.codex && dest.codex }))
+    setBusy(null)
+    if (!response) return
+    setResult([response.claude && `Claude Code · ${response.claude}`, response.codex && `Codex · ${response.codex}`].filter(Boolean).join(' · '))
+    if (!Object.values(response).some((r) => r?.startsWith('failed'))) setCustom({ name: '', url: '' })
+    load(true)
+  }
   const load = (refresh = false) => {
     setChecking(true)
     void api.call('connectorStatus', projectId, refresh).then(setRows).finally(() => setChecking(false))
@@ -86,6 +98,23 @@ export function ExtensionsBody() {
   const label = (st: string) => (st === 'connected' ? 'on' : st === 'needs_auth' ? 'sign-in needed' : st === 'failed' ? 'failed' : 'off')
   return (
     <>
+      <div>
+        <div className="plugin-tools">
+          <button className="btn" disabled={creating} onClick={() => set({ creator: 'skill' })}><I n="plus" />New skill</button>
+          <button className="btn" disabled={creating} onClick={() => set({ creator: 'command' })}><I n="terminal" />New command</button>
+          <button className="btn" disabled={creating} onClick={() => set({ creator: 'record' })}><span className="dot" style={{ background: 'var(--bd)' }} />Record skill</button>
+          <button className="btn" aria-expanded={mcp} onClick={() => showMcp(!mcp)}><I n="plug" />Add MCP server</button>
+        </div>
+        {mcp && <>
+          <div className="conn-add">
+            <input className="inp" aria-label="Server name" style={{ width: 130 }} placeholder="Name" value={custom.name} onChange={(e) => setCustom({ ...custom, name: e.target.value })} />
+            <input className="inp" aria-label="MCP URL" placeholder="Custom MCP URL (https://…)" value={custom.url} onChange={(e) => setCustom({ ...custom, url: e.target.value })} />
+            <button className="btn sm" disabled={!!busy || !custom.name.trim() || !custom.url.startsWith('https://') || !(targets.claude && dest.claude || targets.codex && dest.codex)} onClick={() => void addServer()}>Add</button>
+          </div>
+          <div className="plugin-tools">{(['claude', 'codex'] as const).map((id) => <label key={id}><input type="checkbox" checked={targets[id] && dest[id]} disabled={!targets[id]} onChange={(e) => setDest({ ...dest, [id]: e.target.checked })} />{id === 'claude' ? 'Claude Code' : 'Codex'}</label>)}</div>
+          {result && <div role="status" className="memory-meta">{result}</div>}
+        </>}
+      </div>
       <div className="conn-head">
         <span>Connectors</span>
         <button type="button" className="ib sm" title="Check again" aria-label="Check connectors again" disabled={checking} onClick={() => load(true)}><I n="refresh" s={13} /></button>
@@ -107,11 +136,6 @@ export function ExtensionsBody() {
             {r.removable && <button type="button" className="ib sm conn-rm" aria-label={`Remove ${r.label}`} title="Remove from Claude Code and Codex" onClick={() => { if (confirm(`Remove ${r.label} from Claude Code and Codex?`)) void safe(api.call('disconnectConnector', r.id)).then(() => load()) }}><I n="trash" s={12} /></button>}
           </div>
         ))}
-      </div>
-      <div className="conn-add">
-        <input className="inp" style={{ width: 130 }} placeholder="Name" value={custom.name} onChange={(e) => setCustom({ ...custom, name: e.target.value })} />
-        <input className="inp" placeholder="Custom MCP URL (https://…)" value={custom.url} onChange={(e) => setCustom({ ...custom, url: e.target.value })} />
-        <button type="button" className="btn sm" disabled={!/^[a-z0-9_-]+$/i.test(custom.name) || !/^https:\/\//.test(custom.url)} onClick={() => void safe(api.call('addCustomConnector', custom.name, custom.url, targets)).then(() => { setCustom({ name: '', url: '' }); load(true) })}>Add</button>
       </div>
       <ExtensionList />
     </>
@@ -264,68 +288,18 @@ export function Palette() {
   )
 }
 
-export function ArtifactsPage() {
-  const [items, setItems] = useState<import('../../shared/types').ArtifactItem[]>([])
-  const [open, setOpen] = useState<string | null>(null)
-  const [filter, setFilter] = useState('all')
-  const [query, setQuery] = useState('')
-  const [limit, setLimit] = useState(80)
-  const [progress, setProgress] = useState('Scanning local history…')
-  const [status, setStatus] = useState('')
-  const [refresh, setRefresh] = useState(0)
-  useEffect(() => {
-    let active = true
-    setProgress('Scanning local history…')
-    const off = api.on(({ type, data }) => {
-      if (type === 'artifact-progress') setProgress(`Scanning ${data.n} of ${data.total} sessions…`)
-    })
-    void api.call('artifacts').then(({ items, skipped, scanned }) => {
-      if (!active) return
-      setItems(items)
-      setStatus(`${scanned} local sessions${skipped ? ` · ${skipped} unreadable` : ''}`)
-    }).catch((e) => { if (active) setStatus(e.message) }).finally(() => { if (active) setProgress('') })
-    return () => { active = false; off() }
-  }, [refresh])
-  const matches = items.filter((a) => (filter === 'all' || a.engine === filter) && (a.path + ' ' + a.sessionTitle).toLowerCase().includes(query.toLowerCase()))
-  return (
-    <Page title="Artifacts" action={<button className="btn" disabled={!!progress} onClick={() => setRefresh(refresh + 1)}><I n="refresh" />Refresh</button>}>
-      <div style={{ fontSize: 12.5, color: 'var(--tx3)', display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span style={{ flexGrow: 1 }}>Files that Claude Code and Codex created, changed or linked in local sessions.</span>
-        <label className="sw" title="Also list files in ~/Documents/Codex. macOS asks once for access to Documents."><input type="checkbox" checked={!!getState().settings?.scanCodexOutputs} onChange={(e) => void safe(api.call('saveSettings', { scanCodexOutputs: e.target.checked })).then(() => setRefresh(refresh + 1))} /><span className="tr"><span className="kn" /></span><span style={{ whiteSpace: 'nowrap' }}>Include Codex outputs folder</span></label>
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <div className="seg">{['all', 'claude', 'codex'].map((id) => <button key={id} className={filter === id ? 'on' : ''} aria-pressed={filter === id} onClick={() => { setFilter(id); setLimit(80) }}>{id === 'all' ? 'All' : id === 'codex' ? 'Codex' : 'Claude'}</button>)}</div>
-        <input className="inp" placeholder="Search files and folders" value={query} onChange={(e) => { setQuery(e.target.value); setLimit(80) }} />
-      </div>
-      <div role="status" style={{ color: 'var(--tx3)', fontSize: 12 }}>{progress || `${matches.length} files · ${status}`}</div>
-      {!progress && matches.length === 0 && <div className="empty">No matching files.</div>}
-      <div>
-        {matches.slice(0, limit).map((a) => (
-          <div key={a.id}>
-            <PathLabel path={a.path} right={<>
-              <span style={{ fontSize: 12, color: 'var(--tx3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '38%' }}>{a.engine === 'claude' ? 'Claude' : 'Codex'} · {a.sessionTitle} · {new Date(a.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
-              {a.diff && <button type="button" className="ib" title="Show changes" aria-label="Show changes" onClick={(e) => { e.stopPropagation(); setOpen(open === a.id ? null : a.id) }}><I n="edit" s={15} /></button>}
-              <button className="ib" aria-label="Reveal in Finder" onClick={(e) => { e.stopPropagation(); void api.call('reveal', a.path) }}><I n="folder" /></button>
-              {!a.native && <button type="button" className="ib" title="Open chat" aria-label="Open chat" onClick={(e) => { e.stopPropagation(); void openSession(a.sessionId) }}><I n="chevr" s={15} /></button>}
-            </>} />
-            {open === a.id && a.diff && <div style={{ padding: '6px 0 10px' }}><Markdown text={'```diff\n' + a.diff.slice(0, 20000) + '\n```'} /></div>}
-          </div>
-        ))}
-        {matches.length > limit && <button className="btn" onClick={() => setLimit(limit + 80)}>Show more</button>}
-      </div>
-    </Page>
-  )
-}
-
-export function ScheduledPage() {
+export function ScheduledTasks() {
   const schedules = useStore((s) => s.schedules)
   const projects = useStore((s) => s.projects)
   const catalog = useStore((s) => s.catalog)
   const blank = { title: '', prompt: '', projectId: null as string | null, model: catalog.find((m) => m.tier === 'light')?.id ?? 'haiku', effort: 'low' as Effort, every: 'daily' as const, time: '09:00', mode: 'auto' as OrchestratorMode }
   const [draft, setDraft] = useState<(Omit<typeof blank, 'every'> & { every: 'daily' | 'weekdays' | 'hourly'; id?: string }) | null>(null)
   return (
-    <Page title="Scheduled" action={<button type="button" className="btn" onClick={() => setDraft(blank)}><I n="plus" />New task</button>}>
-      <div style={{ fontSize: 12.5, color: 'var(--tx3)' }}>Recurring tasks run while Relay is open, on the model you pick. Light models keep them cheap on your limits.</div>
+    <>
+      <div className="taxila-tools">
+        <span>Scheduled tasks run while Relay is open.</span>
+        <button type="button" className="btn" onClick={() => setDraft(blank)}><I n="plus" />New task</button>
+      </div>
       {draft && (
         <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
           <input className="inp" placeholder="Name, e.g. Daily Slack digest" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
@@ -357,7 +331,7 @@ export function ScheduledPage() {
           <button type="button" className="ib" title="Delete" aria-label="Delete" onClick={() => { if (confirm(`Delete “${t.title}”?`)) void safe(api.call('deleteSchedule', t.id)) }}><I n="trash" s={16} /></button>
         </div>
       ))}
-    </Page>
+    </>
   )
 }
 
@@ -391,6 +365,7 @@ function ExtensionList() {
                 <span className="dot" style={{ background: e.engine === 'claude' ? 'var(--cl)' : 'var(--cx)' }} title={e.engine === 'claude' ? 'Claude Code' : 'Codex'} />
                 <span className="conn-name mono" style={{ flex: 'none', maxWidth: 280, fontSize: 12.5 }}>{e.invoke.trim() || e.name}</span>
                 <span className="slash-desc">{e.description}</span>
+                {e.invoke && <button className="ib sm" title="Copy command" aria-label={`Copy ${e.invoke.trim()}`} onClick={() => { void api.call('copyText', e.invoke.trim()); toast('Command copied') }}><I n="copy" /></button>}
               </div>
             ))}
           </div>

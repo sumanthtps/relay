@@ -47,6 +47,9 @@ export const KNOWN: Known[] = [
   { id: 'slack', label: 'Slack', account: 'Slack', local: { url: 'https://mcp.slack.com/mcp' } },
   { id: 'linear', label: 'Linear', account: 'Linear', local: { url: 'https://mcp.linear.app/mcp' } },
   { id: 'github', label: 'GitHub', account: null, local: { url: 'https://api.githubcopilot.com/mcp/' } },
+  { id: 'figma', label: 'Figma', account: null, local: { url: 'https://mcp.figma.com/mcp' } },
+  { id: 'atlassian', label: 'Atlassian', account: null, local: { url: 'https://mcp.atlassian.com/v2/mcp' } },
+  { id: 'vercel', label: 'Vercel', account: null, local: { url: 'https://mcp.vercel.com' } },
   { id: 'chrome', label: 'Chrome', account: null, local: { command: ['npx', '-y', 'chrome-devtools-mcp@latest'] } }
 ]
 
@@ -99,7 +102,8 @@ export function buildRows(claude: ClaudeServer[], codex: CodexServer[]): Connect
     const claudeState: ConnState = best?.state ?? 'missing'
     const cxState = codexState(cx)
     let action: ConnectorRow['action'] = 'none'
-    if (claudeState !== 'connected') action = k.account ? 'account' : k.local ? 'add' : 'none'
+    if (!k.account && cxState === 'needs_auth') action = 'codex_login'
+    else if (claudeState !== 'connected' && (!cx || k.account)) action = k.account ? 'account' : k.local ? 'add' : 'none'
     else if (cx && cxState === 'needs_auth' && !k.id.startsWith('google') && k.id !== 'gmail') action = 'codex_login'
     const via = best?.account ? 'your Claude account' : 'Claude Code'
     const tip = claudeState === 'connected'

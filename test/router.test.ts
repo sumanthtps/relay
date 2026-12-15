@@ -65,3 +65,14 @@ describe('router', () => {
     expect(cat[0]).toMatchObject({ id: 'gpt-6-luna', tier: 'light', efforts: ['low'], images: true })
   })
 })
+
+it('uses the writer on the reviewed branch, even across intervening reads and unrelated writes', () => {
+  const plan = routePlan([st({ id: 'a' }), st({ id: 'b' }), st({ id: 'c', kind: 'summarize', dependsOn: ['a'] }), st({ id: 'd', kind: 'review', dependsOn: ['c'] })],
+    ctx({ pinnedEngine: (s) => s.id === 'b' ? 'codex' : null }))
+  expect(plan.map((a) => a.engine)).toEqual(['claude', 'codex', 'claude', 'codex'])
+})
+
+it('ignores a stale rule model belonging to a different provider', () => {
+  const a = routeSubtask(st({}), ctx({ rules: [{ id: 'r', match: { kind: 'edit_small' }, engine: 'claude', modelId: 'gpt-6-luna', tier: 'mid', priority: 1 }] }))
+  expect(a).toMatchObject({ engine: 'claude', model: 'sonnet' })
+})

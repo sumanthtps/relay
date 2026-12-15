@@ -131,6 +131,37 @@ describe('Relay backend with fake CLIs', () => {
     expect(relay.rememberPlanChoices(plan.id)).toHaveLength(1)
   })
 
+  it.each(['BLOCKED_STEP', 'WRITE_THEN_FAIL'])('blocks dependents without repeating a failed worker (%s)', async (prompt) => {
+    relay.saveSettings({ autoApprove: false })
+    const s = relay.createSession({ projectId: null, mode: 'on', model: 'opus' })
+    await relay.send(s.id, prompt)
+    const plan = relay.db.listPlans(s.id)[0]
+    await relay.approvePlan(plan.id)
+    const done = relay.db.getPlan(plan.id)!
+    expect(done.status).toBe('failed')
+    expect(done.rows.map((r) => [r.status, r.attempts])).toEqual([['failed', 1], ['blocked', 0]])
+    expect(done.rows[0].resultSummary).toBe(prompt === 'BLOCKED_STEP' ? 'Missing required file' : 'ECONNRESET')
+    expect(relay.sessionDetail(s.id).events.some((e) => e.payload.state === 'retry')).toBe(false)
+  })
+
+  it('releases a Codex turn even when the interrupt never produces a completion', async () => {
+    const s = relay.createSession({ projectId: null, mode: 'off', model: 'gpt-6.2-sol' })
+    const turn = relay.send(s.id, 'NO_COMPLETION')
+    await waitFor(() => relay.sessionDetail(s.id).events.some((e) => e.payload.state === 'started'))
+    relay.stop(s.id)
+    await turn
+    expect(relay.isBusy(s.id)).toBe(false)
+    expect(relay.sessionDetail(s.id).messages.at(-1)?.meta).toMatchObject({ cancelled: true })
+    await relay.send(s.id, 'hello')
+    expect(relay.sessionDetail(s.id).messages.at(-1)?.content).toContain('hello')
+  })
+
+  it('does not promote a Codex progress update to a final answer', async () => {
+    const s = relay.createSession({ projectId: null, mode: 'off', model: 'gpt-6.2-sol' })
+    await relay.send(s.id, 'COMMENTARY_ONLY')
+    expect(relay.sessionDetail(s.id).messages.at(-1)?.content).toContain('without a final answer')
+  })
+
   it('escalates a failed step one tier', async () => {
     const s = relay.createSession({ projectId: null, mode: 'on', model: 'opus' })
     await relay.send(s.id, 'FAILSTEP fix REL-1 and post')
@@ -291,6 +322,30 @@ describe('coordinator and chat regressions', () => {
     expect(relay.pendingApprovals()).toEqual([])
   })
 
+  it('isolates concurrent connector discovery and cached results by project', async () => {
+    const project = join(dir, 'has-slack')
+    mkdirSync(project)
+    const state = async (cwd: string) => (await relay.connectorStatus(cwd)).find((r) => r.id === 'slack')?.claude.state
+    expect(await Promise.all([state(project), state(dir)])).toEqual(['connected', 'missing'])
+    expect(await state(project)).toBe('connected')
+    expect(await state(dir)).toBe('missing')
+  })
+
+  it('routes skills before the menu loads and only resumes them in the same folder', async () => {
+    const s = relay.createSession({ projectId: null, model: 'sonnet', mode: 'off' })
+    const invoke = async () => {
+      await relay.send(s.id, '$inspect CHECK_CONTEXT')
+      const reply = relay.db.listMessages(s.id).at(-1)!
+      expect(reply.meta?.engine).toBe('codex')
+      expect(relay.db.getSession(s.id)?.engine).toBe('claude')
+      return JSON.parse(reply.content).threadId
+    }
+    const first = await invoke()
+    expect(await invoke()).toBe(first)
+    relay.useRelayFolder(s.id)
+    expect(await invoke()).not.toBe(first)
+  })
+
   it('respects disabled failover and clears expired limit windows', async () => {
     relay.saveSettings({ failover: false })
     const s = relay.createSession({ projectId: null, model: 'sonnet', mode: 'off' })
@@ -361,4 +416,161 @@ describe('working folder access', () => {
     expect(relay.chatFolder(s.id)).toBe(path)
     expect(isFolderError('claude exited (1) before a result: EPERM writing settings')).toBe(false)
   })
+})
+
+describe('build waves and outcome gates', () => {
+  async function draft(text = 'WAVE_TEST') {
+    relay.saveSettings({ autoApprove: false })
+    const s = relay.createSession({ projectId: null, mode: 'on', model: 'opus' })
+    await relay.send(s.id, text)
+    return relay.db.listPlans(s.id)[0]
+  }
+
+  it('holds a fan-in across restart and accepts exactly one matching review with guidance', async () => {
+    relay.saveSettings({ reviewWaves: true, autoApprove: true })
+    const s = relay.createSession({ projectId: null, mode: 'on', model: 'opus' })
+    await relay.send(s.id, 'WAVE_TEST')
+    const [p] = relay.db.listPlans(s.id)
+    expect(p).toMatchObject({ autoApprove: false, reviewWaves: true })
+    const run = relay.approvePlan(p.id)
+    relay.updateThread(p.id, { title: 'Revised title', pinned: true })
+    await run
+    const paused = relay.db.getPlan(p.id)!
+    expect(paused).toMatchObject({ status: 'paused', pinned: true, title: 'Revised title' })
+    expect(paused.rows.map((r) => r.status)).toEqual(['done', 'done', 'pending'])
+    expect(paused.rows[0].finishedAt).toBeGreaterThanOrEqual(paused.rows[0].startedAt!)
+    expect(relay.db.listMessages(s.id).some((m) => m.meta?.kind === 'final')).toBe(false)
+    await relay.shutdown()
+    relay = new Relay(dir)
+    await relay.init()
+    expect(relay.db.getSession(s.id)?.status).toBe('awaiting_approval')
+    await relay.approvePlan(p.id, 'stale', 1)
+    await relay.approvePlan(p.id)
+    expect(relay.db.getPlan(p.id)?.status).toBe('paused')
+    await Promise.all([relay.approvePlan(p.id, ' Check edge cases ', 2), relay.approvePlan(p.id, 'duplicate', 2)])
+    const result = relay.db.getPlan(p.id)!
+    expect(result.status).toBe('done')
+    expect(result.rows[2]).toMatchObject({ guidance: 'Check edge cases', attempts: 1 })
+    expect(relay.threadMarkdown(p.id)).toContain('Reviewer note — Check edge cases')
+  })
+
+  it('undoes optional work and never runs an Oracle without its implementation', async () => {
+    const p = await draft()
+    relay.configureBuild(p.id, 'oracle', 's2')
+    relay.configureBuild(p.id, 'evaluate')
+    const excluded = relay.editPlanRow(p.id, 's2', { skip: true })!
+    expect(excluded.rows.find((r) => r.role === 'oracle')!.status).toBe('skipped')
+    expect(excluded.rows.find((r) => r.role === 'evaluator')!.dependsOn).toEqual(['s1', 'docs'])
+    const restored = relay.configureBuild(p.id, 'remove', 'oracle')
+    expect(restored.rows.find((r) => r.role === 'evaluator')!.dependsOn).toEqual(['s1', 'docs', 's2'])
+    const original = relay.configureBuild(p.id, 'remove', 'evaluation')
+    expect(original.rows.map((r) => r.id)).toEqual(['s1', 'docs', 's2'])
+    expect(original.rows.every((r) => !r.role && r.status === 'pending')).toBe(true)
+  })
+
+  it('stops a paused build without running the next wave', async () => {
+    const p = await draft()
+    relay.configureBuild(p.id, 'review')
+    await relay.approvePlan(p.id)
+    relay.stop(p.sessionId, p.id)
+    await relay.approvePlan(p.id, '', 2)
+    expect(relay.db.getPlan(p.id)?.rows.map((r) => r.status)).toEqual(['done', 'done', 'skipped'])
+  })
+
+  it('refuses stale workspaces and malformed stored dependencies before dispatch', async () => {
+    const p = await draft()
+    relay.db.savePlan({ ...p, workspace: dir + '/another-folder' })
+    await expect(relay.approvePlan(p.id)).rejects.toThrow(/working folder/)
+    p.rows[0].dependsOn.push('missing')
+    relay.db.savePlan(p)
+    await expect(relay.approvePlan(p.id)).rejects.toThrow(/unknown missing/)
+    expect(relay.db.getPlan(p.id)?.status).toBe('draft')
+  })
+
+  it.each(['sonnet', 'gpt-6.2-sol'])('checks red and green via %s, then requires a structured review', async (model) => {
+    const p = await draft()
+    relay.configureBuild(p.id, 'evaluate')
+    relay.configureBuild(p.id, 'oracle', 's2')
+    const edited = relay.editPlanRow(p.id, 's2', { goal: 'Repair the handler', acceptance: 'Returns an empty list' })!
+    expect(edited.rows.find((r) => r.role === 'oracle')).toMatchObject({ goal: 'Repair the handler', acceptance: 'Returns an empty list' })
+    relay.runPlanOnOneModel(p.id, model)
+    await relay.approvePlan(p.id)
+    const result = relay.db.getPlan(p.id)!
+    expect(result.rows.map((r) => r.status)).toEqual(Array(5).fill('done'))
+    expect(result.rows.slice(2, 4).map((r) => r.evidence?.checks)).toEqual([[{ command: 'npm test', passed: false }], [{ command: 'npm test', passed: true }]])
+    expect(result.rows[4].resultSummary).toBe('Reviewed worker evidence')
+    expect(relay.threadMarkdown(p.id)).toContain('Failed: npm test')
+    await expect(relay.steerThread(p.id, 'override')).rejects.toThrow(/follow-up/)
+  })
+
+  it('blocks the implementation when no red run was observed', async () => {
+    const p = await draft('NO_CHECKS')
+    relay.configureBuild(p.id, 'oracle', 's2')
+    await relay.approvePlan(p.id)
+    const result = relay.db.getPlan(p.id)!
+    expect(result.rows.map((r) => r.status)).toEqual(['done', 'failed', 'blocked'])
+    expect(result.rows[1].attempts).toBe(1)
+    expect(result.rows[2].resultSummary).toContain(result.rows[1].title)
+  })
+
+  it('reopens disputed work for spec correction and retains completed prerequisites and spend', async () => {
+    const p = await draft()
+    relay.editPlanRow(p.id, 's2', { model: 'sonnet', goal: 'conflicting requirement' })
+    await relay.approvePlan(p.id)
+    const before = relay.db.getPlan(p.id)!
+    expect(before.rows[2]).toMatchObject({ status: 'failed', attempts: 1, dispute: 'clarify the return type' })
+    await expect(relay.steerThread(p.id, 'override')).rejects.toThrow(/follow-up/)
+    const retry = relay.prepareRetry(p.id)
+    expect(retry).toMatchObject({ status: 'draft', autoApprove: false, revision: 1 })
+    expect(relay.planTotals(retry).claude.high).toBe(retry.rows[2].estimate.claude.high)
+    relay.setAutoApprove(p.id, true)
+    expect(relay.db.getPlan(p.id)?.autoApprove).toBe(false)
+    relay.editPlanRow(p.id, 's2', { goal: 'Return an array' })
+    await relay.approvePlan(p.id)
+    const result = relay.db.getPlan(p.id)!
+    expect(result.status).toBe('done')
+    expect(result.rows.slice(0, 2)).toEqual(before.rows.slice(0, 2))
+    expect(result.rows[2].usage!.inputTokens).toBeGreaterThan(before.rows[2].usage!.inputTokens)
+  })
+
+  it('routes failed evaluation feedback back to the selected implementation without replaying connector writes', async () => {
+    const p = await draft('REJECT_BUILD')
+    relay.configureBuild(p.id, 'evaluate')
+    await relay.approvePlan(p.id)
+    const failed = relay.db.getPlan(p.id)!
+    expect(failed.status).toBe('failed')
+    expect(failed.rows.at(-1)?.resultSummary).toContain('Evaluation failed')
+    failed.rows[1].kind = 'connector_write'
+    relay.db.savePlan(failed)
+    expect(() => relay.prepareRetry(p.id, 's1')).toThrow(/connector write/)
+    relay.db.savePlan({ ...failed, rows: failed.rows.map((r) => r.id === 's2' ? { ...r, kind: 'edit_small' } : r) })
+    const retry = relay.prepareRetry(p.id, 's2')
+    expect(retry.rows.map((r) => r.status)).toEqual(['done', 'pending', 'pending'])
+    expect(retry.rows[1].previousFailure).toContain('Evaluation failed')
+  })
+})
+
+it('shares folder memories across both engines and isolates other folders and ordinary chats', async () => {
+  const projectId = relay.db.addProject(dir).id
+  const claude = relay.createSession({ projectId, mode: 'off', model: 'haiku' })
+  const codex = relay.createSession({ projectId: null, mode: 'off', model: 'gpt-6.2-sol' })
+  relay.setChatFolder(codex.id, dir)
+  const [note] = relay.saveNote(claude.id, null, 'Style', 'Write all reports in Marathi.')
+  for (const s of [claude, codex]) {
+    await relay.send(s.id, 'CHECK_CONTEXT')
+    expect(relay.db.listMessages(s.id).at(-1)?.content).toContain(note.text)
+  }
+  const edited = relay.saveNote(codex.id, note.id, 'Style', 'Use concise bullet points.')
+  expect(relay.sharedNotes(relay.createSideChat(claude.id).id).notes).toEqual(edited)
+  await relay.send(claude.id, 'CHECK_CONTEXT')
+  const latest = relay.db.listMessages(claude.id).at(-1)?.content
+  expect(latest).toContain(edited[0].text)
+  expect(latest).not.toContain(note.text)
+  const other = relay.createSession({ projectId: null, mode: 'off' })
+  expect(relay.sharedNotes(other.id).notes).toEqual([])
+  expect(() => relay.saveNote(other.id, note.id, 'Change', 'No')).toThrow()
+  relay.saveNote(other.id, null, 'Private', 'Only in this chat.')
+  expect(relay.sharedNotes(relay.createSession({ projectId: null }).id).notes).toEqual([])
+  relay.deleteNote(claude.id, note.id)
+  expect(relay.sharedNotes(codex.id).notes).toEqual([])
 })

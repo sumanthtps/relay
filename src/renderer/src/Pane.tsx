@@ -1,164 +1,18 @@
+import { openMemory } from './SharedMemory'
 import { LogsPanel } from './Logs'
 import { ContextTab } from './ContextTab'
 import { ThreadView, threadColor } from './Thread'
 import { Resizer, usePanelWidth } from './resize'
 import { useEffect, useRef, useState } from 'react'
 import { ConnectorIcon, I } from './icons'
-import { Markdown } from './md'
-import { ActivityLine, ApprovalCard, StepsRow, estLine, fmtPct } from './Chat'
-import { engineColor, EffortPicker, EffortIcon } from './Composer'
-import { api, laneKey, openSession, safe, set, useStore } from './store'
+import { PlanCard } from './PlanCard'
+import { canSteer } from '../../shared/waves'
+import { estLine, fmtPct } from './Chat'
+import { engineColor } from './Composer'
+import { api, openSession, safe, set, useStore } from './store'
 import { ChatView } from './Chat'
 import { PathLabel, openFile } from './files'
-import { Dropdown } from './Dropdown'
-import { modelOptions } from './Settings'
-import { stepKey } from '../../shared/types'
-import type { Effort, Plan, PlanRow, Session } from '../../shared/types'
-
-function StepIcon({ r }: { r: PlanRow }) {
-  if (r.status === 'running') return <Pulse />
-  if (r.status === 'done') return <I n="check" s={14} style={{ color: 'var(--ok)' }} />
-  if (r.status === 'failed' || r.status === 'blocked') return <I n="x" s={14} style={{ color: 'var(--bd)' }} />
-  if (r.status === 'skipped') return <span style={{ width: 14, textAlign: 'center', color: 'var(--tx3)' }}>–</span>
-  return <span style={{ width: 10, height: 10, borderRadius: 9, border: '1.5px solid var(--tx3)', display: 'inline-block', margin: 2 }} />
-}
-
-function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Session }) {
-  const catalog = useStore((s) => s.catalog)
-  const lane = useStore((s) => s.lanes[laneKey(session.id, stepKey(plan, r))])
-  const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id && a.subtaskId === stepKey(plan, r))
-  const [open, setOpen] = useState(false)
-  const editable = plan.status === 'draft'
-  const est = r.estimate[r.assignment.engine]
-  const model = catalog.find((m) => m.id === r.assignment.model)
-  useEffect(() => {
-    if (approvals.length || r.status === 'running') setOpen(true)
-  }, [approvals.length, r.status])
-  const tip = `${r.goal}\nWhy this model: ${r.assignment.reason}${r.acceptance ? `\nDone when: ${r.acceptance}` : ''}\nEstimate: ${fmtPct(est.low)}–${fmtPct(est.high)}% (${est.confidence} confidence)`
-  return (
-    <div style={{ borderTop: '1px solid var(--ln)' }}>
-      <div className="step" title={tip} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 2 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ width: 16, display: 'inline-flex', justifyContent: 'center' }}><StepIcon r={r} /></span>
-          <button type="button" style={{ all: 'unset', flexGrow: 1, minWidth: 0, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 13.5, color: r.status === 'skipped' ? 'var(--tx3)' : 'var(--tx)', textDecoration: r.status === 'skipped' ? 'line-through' : 'none' }} onClick={() => setOpen(!open)} aria-expanded={open}>
-            {r.title}
-          </button>
-          <span className="mono" style={{ color: 'var(--tx3)', fontSize: 11.5, textAlign: 'right', whiteSpace: 'nowrap' }} title="Estimated share of this plan's 5-hour window">
-            {fmtPct(est.low)}–{fmtPct(est.high)}%
-          </span>
-          {editable && (
-            <button type="button" className="ib" style={{ width: 24, height: 24, minWidth: 24, padding: 0 }} title={r.status === 'skipped' ? 'Include step' : 'Skip step'} aria-label={r.status === 'skipped' ? 'Include step' : 'Skip step'} onClick={() => void safe(api.call('editPlanRow', plan.id, r.id, { skip: r.status !== 'skipped' }))}>
-              <I n={r.status === 'skipped' ? 'plus' : 'x'} s={12} />
-            </button>
-          )}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingLeft: 22 }}>
-          <Dropdown label={`Model for ${r.title}`} compact disabled={!editable} value={r.assignment.model} onChange={(model) => void safe(api.call('editPlanRow', plan.id, r.id, { model }))} options={modelOptions(catalog)} />
-          {editable ? (
-            <EffortPicker compact value={r.assignment.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort: Effort) => void safe(api.call('editPlanRow', plan.id, r.id, { effort }))} />
-          ) : (
-            <EffortIcon effort={r.assignment.effort} size={13} />
-          )}
-          <span style={{ fontSize: 11.5, color: 'var(--tx3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>· {r.assignment.reason}</span>
-        </div>
-      </div>
-      {approvals.map((a) => <div key={a.id} style={{ margin: '4px 12px 8px' }}><ApprovalCard a={a} /></div>)}
-      {open && (
-        <div className="lane">
-          <div style={{ color: 'var(--tx3)', marginBottom: 4 }}>{r.goal}</div>
-          <div style={{ color: 'var(--tx3)', fontSize: 11.5, marginBottom: 6 }}>
-            {r.assignment.reason}
-            {r.attempts > 1 ? ` · attempt ${r.attempts}` : ''}
-          </div>
-          {lane && <StepsRow events={lane.events} live={r.status === 'running'} title={r.title} />}
-          {lane && r.status === 'running' && <ActivityLine events={lane.events} engine={r.assignment.engine} />}
-          {lane?.text ? <Markdown text={lane.text.slice(-6000)} /> : r.resultSummary ? <Markdown text={r.resultSummary} /> : null}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function FitWarning({ plan }: { plan: Plan }) {
-  const engines = useStore((s) => s.engines)
-  const msgs: string[] = []
-  for (const e of engines) {
-    const high = plan.rows.filter((r) => r.status !== 'skipped').reduce((a, r) => a + r.estimate[e.engine].high, 0)
-    if (high <= 0) continue
-    const used = Math.max(0, ...e.windows.map((w) => w.usedPercent))
-    if (e.state === 'exhausted') msgs.push(`${e.engine === 'claude' ? 'Claude' : 'Codex'} is at its limit`)
-    else if (used + high > 100) msgs.push(`${e.engine === 'claude' ? 'Claude' : 'Codex'} may run out: about ${Math.round(100 - used)}% left`)
-  }
-  if (!msgs.length) return null
-  return <span className="pill" title={msgs.join('. ')} style={{ color: 'var(--bd)', height: 22 }}><I n="shield" s={14} />{msgs[0]}</span>
-}
-
-function PlanCard({ plan, session }: { plan: Plan; session: Session }) {
-  const settings = useStore((s) => s.settings)
-  const autoAt = useStore((s) => s.autoApprove[plan.id])
-  const [now, setNow] = useState(Date.now())
-  const [used, setUsed] = useState<{ engine: string; heavyEq: number; percent: number }[] | null>(null)
-  useEffect(() => {
-    if (plan.status !== 'draft' || !autoAt) return
-    const t = setInterval(() => setNow(Date.now()), 250)
-    return () => clearInterval(t)
-  }, [plan.status, autoAt])
-  useEffect(() => {
-    if (plan.status === 'done' || plan.status === 'failed') void api.call('sessionUsage', session.id).then(setUsed)
-  }, [plan.status, session.id])
-  const counting = plan.status === 'draft' && plan.autoApprove && plan.withinBudget && !!autoAt && autoAt > now
-  const running = plan.status === 'running'
-  const done = plan.rows.filter((r) => r.status === 'done').length
-  return (
-    <div className="card" style={{ overflow: 'hidden' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px' }}>
-        <span style={{ fontWeight: 600, flexGrow: 1 }}>{plan.title}</span>
-        {plan.status === 'draft' && <FitWarning plan={plan} />}
-        <span style={{ fontSize: 12, whiteSpace: 'nowrap', color: plan.withinBudget ? 'var(--tx3)' : 'var(--wn)' }} title={`Estimated share of each plan's 5-hour window. Budget per plan: ${settings?.budgetPercentPerPlan ?? 25}%`}>
-          {estLine(plan)}
-        </span>
-      </div>
-      {plan.rows.map((r) => <StepRow key={r.id} plan={plan} r={r} session={session} />)}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderTop: '1px solid var(--ln)' }}>
-        {plan.status === 'draft' && (
-          <>
-            <label className="sw" title="Start plans within budget without asking. Writes still ask.">
-              <input type="checkbox" aria-label="Auto-approve this plan" disabled={!plan.withinBudget} checked={!!counting} onChange={(e) => void safe(api.call('setAutoApprove', plan.id, e.target.checked))} />
-              <span className="tr"><span className="kn" /></span><span style={{ whiteSpace: 'nowrap' }}>Start automatically</span>
-            </label>
-            {counting && <span style={{ fontSize: 12.5, color: 'var(--ac)', whiteSpace: 'nowrap' }}>in {Math.ceil((autoAt - now) / 1000)}s</span>}
-            {!plan.withinBudget && <span style={{ fontSize: 12.5, color: 'var(--wn)' }}>Over budget, waiting for you</span>}
-            <div style={{ flexGrow: 1 }} />
-            {counting ? (
-              <button type="button" className="btn gh" onClick={() => void safe(api.call('cancelAutoApprove', plan.id))}>Cancel</button>
-            ) : (
-              <button type="button" className="btn gh" title="Save your model changes as routing rules" onClick={() => void safe(api.call('rememberPlan', plan.id)).then((r) => r && set({ toast: r.length ? `Saved ${r.length} rule${r.length > 1 ? 's' : ''}` : 'No changes to remember' }))}>Remember</button>
-            )}
-            <button type="button" className="btn pr" title="⌘↵" onClick={() => void safe(api.call('approvePlan', plan.id))}>Run</button>
-          </>
-        )}
-        {running && (
-          <>
-            <span style={{ fontSize: 12.5, color: 'var(--tx2)' }}>{done} of {plan.rows.length} done</span>
-            <div style={{ flexGrow: 1 }} />
-            <button type="button" className="btn gh" onClick={() => void safe(api.call('stop', session.id, plan.id))}>Stop</button>
-          </>
-        )}
-        {!running && plan.status !== 'draft' && (
-          <>
-            <span style={{ fontSize: 12.5, color: plan.status === 'done' ? 'var(--ok)' : 'var(--bd)' }}>{plan.status === 'done' ? 'Done' : plan.status === 'cancelled' ? 'Cancelled' : 'Finished with problems'}</span>
-            <div style={{ flexGrow: 1 }} />
-            {used && used.length > 0 && (
-              <span className="pill" title="Estimated share of the 5-hour window this chat has used so far">
-                Used {used.map((u) => `${u.engine === 'claude' ? 'Claude' : 'Codex'} ≈${fmtPct(u.percent)}%`).join(' · ')}
-              </span>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  )
-}
+import type { Plan, Session } from '../../shared/types'
 
 function Sec({ title, count, children, defaultOpen = true, action }: { title: string; count?: number; children: React.ReactNode; defaultOpen?: boolean; action?: React.ReactNode }) {
   const [open, setOpen] = useState(defaultOpen)
@@ -188,7 +42,7 @@ function ago(t: number): string {
 
 function TaskRow({ p }: { p: Plan }) {
   const done = p.rows.filter((r) => r.status === 'done').length
-  const sub = p.status === 'draft' ? `Waiting for you · ${estLine(p)}` : p.status === 'running' ? (p.rows.length > 1 ? `${done} of ${p.rows.length} steps` : 'Working…') : p.resolvedAt ? 'Resolved' : p.status === 'done' ? 'Done' : p.status === 'cancelled' ? 'Stopped' : 'Problems'
+  const sub = p.status === 'paused' ? 'Review wave' : p.status === 'draft' ? `Waiting for you · ${estLine(p)}` : p.status === 'running' ? (p.rows.length > 1 ? `${done} of ${p.rows.length} steps` : 'Working…') : p.resolvedAt ? 'Resolved' : p.status === 'done' ? 'Done' : p.status === 'cancelled' ? 'Stopped' : 'Problems'
   return (
     <button type="button" className="trow" onClick={() => set({ openPlanId: p.id })}>
       <span className={`dot${p.status === 'running' ? ' pulse' : ''}`} style={{ background: threadColor(p) }} />
@@ -232,15 +86,14 @@ function Environment({ session }: { session: Session }) {
       ))}
       <OutputRow session={session} />
       <Instructions key={session.projectId} session={session} />
+      <button className="erow" onClick={() => openMemory(session.id)}><I n="brain" s={17} /><span className="tx">Memory</span><span className="erow-r">Shared</span></button>
       {ctx?.memory.length ? (
         ctx.memory.map((m) => (
           <button key={m.name} type="button" className="erow" onClick={() => openFile(`${path}/${m.name}`)}>
             <I n="brain" s={17} /><span className="tx">{m.name}</span><span className="erow-r">{m.name === 'CLAUDE.md' ? 'Claude Code' : 'Codex'}</span>
           </button>
         ))
-      ) : (
-        <div className="erow"><I n="brain" s={17} /><span className="tx">Memory</span><span className="erow-r">No CLAUDE.md or AGENTS.md</span></div>
-      )}
+      ) : null}
     </div>
   )
 }
@@ -249,7 +102,7 @@ function ContextSec({ session }: { session: Session; tick: number }) {
   return <ConnectorsRow session={session} />
 }
 
-function UsageSec({ session }: { session: Session }) {
+function UsageDetails({ session }: { session: Session }) {
   const tick = useStore((s) => s.messages[session.id])
   const plans = useStore((s) => s.plans[session.id])
   const [stats, setStats] = useState<Awaited<ReturnType<typeof api.call<'sessionStats'>>> | null>(null)
@@ -260,8 +113,8 @@ function UsageSec({ session }: { session: Session }) {
     return () => { current = false }
   }, [session.id, tick, plans, session.status])
   return (
-    <Sec title="Usage">
-      {(stats?.usage ?? []).length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Nothing used in this chat yet.</div>}
+    <>
+      {stats?.usage.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Nothing used in this chat yet.</div>}
       {stats?.usage.map((u) => (
         <div key={u.engine} className="it" title={`${Math.round(u.tokens / 1000)}k tokens`}>
           <span className="dot" style={{ background: engineColor(u.engine) }} />
@@ -291,7 +144,7 @@ function UsageSec({ session }: { session: Session }) {
           )
         })}
       </div>
-    </Sec>
+    </>
   )
 }
 
@@ -302,7 +155,7 @@ function ProjectThreads({ session }: { session: Session }) {
   const newRef = useRef<HTMLInputElement>(null)
   const newThread = useStore((s) => s.newThreadTick)
   useEffect(() => { if (newThread) newRef.current?.focus() }, [newThread])
-  const needs = plans.filter((p) => !p.resolvedAt && (p.status === 'draft' || (p.status === 'running' && approvals.some((a) => a.subtaskId?.startsWith(`${p.id}/`))))).reverse()
+  const needs = plans.filter((p) => !p.resolvedAt && (p.status === 'paused' || p.status === 'draft' || (p.status === 'running' && approvals.some((a) => a.subtaskId?.startsWith(`${p.id}/`))))).reverse()
   const pinned = plans.filter((p) => p.pinned && !p.resolvedAt && !needs.includes(p)).reverse()
   const active = plans.filter((p) => !p.pinned && !p.resolvedAt && !needs.includes(p)).reverse()
   const resolved = plans.filter((p) => p.resolvedAt).reverse()
@@ -358,7 +211,7 @@ function ThreadDetail({ session }: { session: Session }) {
         <span className="pill">v{open.version}</span>
       </div>
       <PlanCard plan={open} session={session} />
-      <Steer key={open.id} plan={open} />
+      {canSteer(open) && <Steer key={open.id} plan={open} />}
     </div>
   )
 }
@@ -515,7 +368,6 @@ function Instructions({ session }: { session: Session }) {
 }
 
 function ChatEnvironment({ session }: { session: Session }) {
-  const memories = useStore((st) => st.memories)
   const [folder, setFolder] = useState<string>('')
   const version = useStore((s) => s.contextVersion)
   useEffect(() => {
@@ -523,9 +375,6 @@ function ChatEnvironment({ session }: { session: Session }) {
     void safe(api.call('chatFolder', session.id)).then((path) => { if (current && path) setFolder(path) })
     return () => { current = false }
   }, [session.id, version])
-  useEffect(() => {
-    void api.call('memories').then((m) => set({ memories: m }))
-  }, [session.id])
   const home = (p: string) => p.replace(/^\/Users\/[^/]+/, '~')
   const name = folder.split('/').filter(Boolean).pop() ?? '~'
   return (
@@ -538,8 +387,8 @@ function ChatEnvironment({ session }: { session: Session }) {
       <OutputRow session={session} />
       <ChatContextItems session={session} />
       <Instructions key={session.id} session={session} />
-      <button type="button" className="erow" onClick={() => set({ settingsOpen: true, settingsTab: 'personal' })}>
-        <I n="brain" s={17} /><span className="tx">Memory</span><span className="erow-r">{memories.length ? `${memories.length} saved` : ''}</span>
+      <button type="button" className="erow" onClick={() => openMemory(session.id)}>
+        <I n="brain" s={17} /><span className="tx">Memory</span><span className="erow-r">Shared</span>
       </button>
       <RemoteRow session={session} />
     </div>
@@ -587,8 +436,8 @@ function Panel({ session }: { session: Session }) {
   const plans = useStore((s) => s.plans[session.id]) ?? []
   const msgCount = useStore((s) => (s.messages[session.id] ?? []).length)
   const tick = msgCount + plans.filter((p) => p.status === 'done').length + (session.status === 'idle' ? 1 : 0)
-  const background = plans.filter((p) => p.status === 'running' || p.status === 'draft').reverse()
-  const finished = plans.filter((p) => !(p.status === 'running' || p.status === 'draft')).reverse()
+  const background = plans.filter((p) => ['running', 'draft', 'paused'].includes(p.status)).reverse()
+  const finished = plans.filter((p) => !(['running', 'draft', 'paused'].includes(p.status))).reverse()
   return (
     <div>
       <ChatEnvironment session={session} />
@@ -607,7 +456,7 @@ export function Pane({ session }: { session: Session }) {
   const side = useStore((s) => s.sessions.find((x) => x.id === sideId))
   const openPlanId = useStore((s) => s.openPlanId)
   const plans = useStore((s) => s.plans[session.id]) ?? []
-  const needCount = useStore((s) => s.approvals.filter((a) => a.sessionId === session.id && a.subtaskId).length) + plans.filter((p) => p.status === 'draft').length
+  const needCount = useStore((s) => s.approvals.filter((a) => a.sessionId === session.id && a.subtaskId).length) + plans.filter((p) => ['draft', 'paused'].includes(p.status)).length
   const isProject = !!session.projectId
   const sideQuotes = useStore((s) => sideId ? s.quote[sideId] : undefined)
   const [tab, setTab] = useState<'threads' | 'context' | 'overview' | 'logs' | 'side'>(isProject ? 'threads' : 'overview')
@@ -623,7 +472,8 @@ export function Pane({ session }: { session: Session }) {
   const [wide, setWide] = useState(false)
   if (!pane) return null
   const cur = tab === 'side' && !side ? (isProject ? 'threads' : 'overview') : tab
-  const activeCount = plans.filter((p) => !p.resolvedAt && (p.status === 'running' || p.status === 'draft')).length
+  const usageSession = cur === 'side' && side ? side : session
+  const activeCount = plans.filter((p) => !p.resolvedAt && (['running', 'draft', 'paused'].includes(p.status))).length
   const showDetail = !!openPlanId && plans.some((p) => p.id === openPlanId) && cur !== 'side'
   const openPlan = plans.find((p) => p.id === openPlanId)
   const tabs: { id: typeof tab; label: string; icon: string; badge?: number; count?: number }[] = isProject
@@ -659,7 +509,13 @@ export function Pane({ session }: { session: Session }) {
           {showDetail ? <ThreadDetail session={session} /> : cur === 'threads' ? <ProjectThreads session={session} /> : cur === 'logs' ? <LogsPanel session={session} /> : cur === 'context' ? <><ContextTab session={session} /><Sec title="Environment" defaultOpen={false}><Environment session={session} /><ContextSec session={session} tick={0} /></Sec></> : <Panel session={session} />}
         </div>
       )}
-      {!(isProject && showDetail && cur === 'threads') && <footer className="usage-dock scroll"><UsageSec session={cur === 'side' && side ? side : session} /></footer>}
+      {!(isProject && showDetail && cur === 'threads') && (
+        <footer className="usage-dock scroll">
+          <Sec title="Usage" defaultOpen={false}>
+            <UsageDetails key={usageSession.id} session={usageSession} />
+          </Sec>
+        </footer>
+      )}
       <Resizer side="left" label="Resize right panel" width={pnw} setWidth={setPnw} min={300} max={() => Math.min(760, window.innerWidth * 0.92 - (window.innerWidth >= 1180 ? 600 : 0))} def={380} />
     </aside>
   )

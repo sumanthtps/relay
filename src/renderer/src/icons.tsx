@@ -1,12 +1,12 @@
 import {
-  Globe, Plus, Search, Folder, FileText, Puzzle, MoreHorizontal, Clock, LayoutGrid, Settings, Sun, Moon, ChevronDown, ChevronRight, ChevronLeft,
+  Library, Globe, Plus, Search, Folder, FileText, Puzzle, MoreHorizontal, Clock, LayoutGrid, Settings, Sun, Moon, ChevronDown, ChevronRight, ChevronLeft,
   ArrowUp, Square, PanelRight, ListTree, LayoutPanelLeft, X, Check, Play, Image, File, Copy, Pin, RefreshCw, ShieldCheck, Zap, Link, SquareTerminal,
   Hash, PanelLeft, Monitor, Bell, Code2, Laptop, StickyNote, Pencil, Trash2, Archive, Quote, Boxes, CalendarClock, GitPullRequest, Hand, FilePen, Map, Rocket, User, Brain, Keyboard, Palette, Cpu, ScrollText, Maximize2, Minimize2, Settings2, Upload, FolderPlus, ArrowUpDown, Smile, Reply, ArrowDown, type LucideIcon
 } from 'lucide-react'
-import { siClaude, siGithub, siGmail, siGooglechrome, siGooglecalendar, siGoogledocs, siGooglesheets, siGoogleslides, siGoogledrive, siLinear, siNotion } from 'simple-icons'
+import { siAtlassian, siFigma, siVercel, siClaude, siGithub, siGmail, siGooglechrome, siGooglecalendar, siGoogledocs, siGooglesheets, siGoogleslides, siGoogledrive, siLinear, siNotion } from 'simple-icons'
 
 const MAP: Record<string, LucideIcon> = {
-  browser: Globe, plus: Plus, search: Search, folder: Folder, doc: FileText, plug: Puzzle, dots: MoreHorizontal, clock: Clock, grid: LayoutGrid, gear: Settings,
+  library: Library, browser: Globe, plus: Plus, search: Search, folder: Folder, doc: FileText, plug: Puzzle, dots: MoreHorizontal, clock: Clock, grid: LayoutGrid, gear: Settings,
   sun: Sun, moon: Moon, chev: ChevronDown, chevr: ChevronRight, back: ChevronLeft, send: ArrowUp, stop: Square, pane: PanelRight, threads: ListTree,
   ctx: LayoutPanelLeft, close: X, check: Check, x: X, play: Play, image: Image, file: File, copy: Copy, pin: Pin, refresh: RefreshCw, shield: ShieldCheck,
   bolt: Zap, link: Link, terminal: SquareTerminal, edit: Pencil, trash: Trash2, archive: Archive, quote: Quote, artifacts: Boxes, scheduled: CalendarClock,
@@ -26,7 +26,7 @@ export function I({ n, s = 15, w = 2, style, color }: { n: string; s?: number; w
 }
 
 const BRANDS: Record<string, { path: string; hex: string; title: string }> = {
-  github: siGithub, linear: siLinear, notion: siNotion, gmail: siGmail, 'google-drive': siGoogledrive, 'google-calendar': siGooglecalendar, 'google-docs': siGoogledocs, 'google-sheets': siGooglesheets, 'google-slides': siGoogleslides, 'claude-docs': siClaude, chrome: siGooglechrome
+  atlassian: siAtlassian, figma: siFigma, vercel: siVercel, github: siGithub, linear: siLinear, notion: siNotion, gmail: siGmail, 'google-drive': siGoogledrive, 'google-calendar': siGooglecalendar, 'google-docs': siGoogledocs, 'google-sheets': siGooglesheets, 'google-slides': siGoogleslides, 'claude-docs': siClaude, chrome: siGooglechrome
 }
 
 export function brandFor(name: string): { path: string; hex: string; title: string } | null {

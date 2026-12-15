@@ -23,7 +23,7 @@ await win.getByRole('button', { name: /^New/ }).first().click()
 await win.locator('#composer').fill('hello')
 await win.locator('#composer').press('Enter')
 await win.waitForTimeout(1500)
-const SKIP = /delete|remove|sign out|connect|post to|^run$|deny|allow|always|this chat|enable|open terminal|export|choose|open folder|open project|import|from claude|paste|close pane|stop|send|archive|full access|open in|show in finder|open$|toggle sidebar|^back$|^forward$|toggle dark|toggle workspace/i
+const SKIP = /record skill|new skill|new command|delete|remove|sign out|connect|post to|^run$|deny|allow|always|this chat|enable|open terminal|export|choose|open folder|open project|import|from claude|paste|close pane|stop|send|archive|full access|open in|show in finder|open$|toggle sidebar|^back$|^forward$|toggle dark|toggle workspace/i
 let clicked = 0
 const dead: string[] = []
 async function sweep(where: string) {
@@ -56,8 +56,9 @@ for (const t of ['General', 'Orchestrator', 'Instructions and memory', 'Profile 
   if (!(await win.getByRole('dialog', { name: 'Settings' }).count())) await win.getByRole('button', { name: 'Settings', exact: true }).click()
 }
 await win.keyboard.press('Escape')
-for (const p of ['Projects', 'Artifacts', 'Plugins', 'Scheduled']) {
-  await win.getByRole('button', { name: p, exact: true }).first().click()
+for (const p of ['Projects', 'Plugins', 'Taxila', 'Artifacts', 'Code', 'Scheduled']) {
+  if (['Artifacts', 'Code', 'Scheduled'].includes(p)) await win.getByRole('button', { name: 'Taxila' }).click()
+  await win.getByRole(['Artifacts', 'Code', 'Scheduled'].includes(p) ? 'tab' : 'button', { name: p, exact: true }).first().click()
   await win.waitForTimeout(300)
   await sweep(p)
 }

@@ -212,7 +212,14 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   const [exts, setExts] = useState<Awaited<ReturnType<typeof api.call<'extensions'>>>>([])
   const [slashIdx, setSlashIdx] = useState(0)
   const extVersion = useStore((s) => s.extVersion)
-  useEffect(() => { void api.call('extensions', session.id, false).then(setExts).catch(() => {}) }, [session.id, extVersion])
+  const contextVersion = useStore((s) => s.contextVersion)
+  useEffect(() => {
+    let current = true
+    void api.call('extensions', session.id, false).then((items) => {
+      if (current) setExts(items)
+    }).catch(() => { if (current) setExts([]) })
+    return () => { current = false }
+  }, [session.id, contextVersion, extVersion])
   const slashQ = /^[/$]([\w:.-]*)$/.exec(text)?.[1]
   const slashList = slashQ !== undefined ? exts.filter((e) => e.kind !== 'plugin' && (e.invoke.startsWith(text[0]!) || text[0] === '/') && (e.name.toLowerCase().includes(slashQ.toLowerCase()) || e.description.toLowerCase().includes(slashQ.toLowerCase()))).slice(0, 40) : []
   const pickSlash = (i: number) => { const e = slashList[i]; if (!e) return; setText(e.invoke.endsWith(' ') ? e.invoke : `${e.invoke} `); setSlashIdx(0); ta.current?.focus() }
@@ -299,12 +306,12 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
     ta.current?.focus()
   }
 
+  const message = text.trim() || (images.length || files.length ? 'See the attached files.' : '')
   const send = async () => {
-    const t = text.trim() || (images.length || files.length ? 'See the attached files.' : '')
-    if (!t || busy || sending.current) return
+    if (!message || busy || sending.current) return
     sending.current = true
     try {
-      await api.call('send', session.id, t, images, undefined, quotes?.join('\n\n…\n\n') || null, files)
+      await api.call('send', session.id, message, images, undefined, quotes?.join('\n\n…\n\n') || null, files)
       setBlocked(false)
     } catch (error) {
       const message = (error as Error).message
@@ -369,10 +376,10 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             rows={1}
             value={text}
             placeholder={compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Relay a question or start a task…'}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => { setText(e.target.value); setSlashIdx(0) }}
             onPaste={(e) => void onPaste(e)}
             onKeyDown={(e) => {
-              if (slashList.length) {
+              if (slashList.length && !e.nativeEvent.isComposing) {
                 if (e.key === 'ArrowDown') { e.preventDefault(); setSlashIdx((slashIdx + 1) % slashList.length); return }
                 if (e.key === 'ArrowUp') { e.preventDefault(); setSlashIdx((slashIdx - 1 + slashList.length) % slashList.length); return }
                 if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); pickSlash(slashIdx); return }
@@ -419,7 +426,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             {busy ? (
               <button type="button" className="ib" style={{ width: 32, height: 32, background: 'var(--sendb)', color: 'var(--sendf)', borderRadius: 9 }} title="Stop" aria-label="Stop" onClick={() => void safe(api.call('stop', session.id))}><I n="stop" s={13} /></button>
             ) : (
-              <button type="button" className="ib" style={{ width: 32, height: 32, background: text.trim() ? 'var(--sendb)' : 'var(--hv2)', color: text.trim() ? 'var(--sendf)' : 'var(--tx3)', borderRadius: 9 }} title="Send ↵" aria-label="Send" disabled={!text.trim()} onClick={() => void send()}><I n="send" s={15} w={2.2} /></button>
+              <button type="button" className="ib" style={{ width: 32, height: 32, background: message ? 'var(--sendb)' : 'var(--hv2)', color: message ? 'var(--sendf)' : 'var(--tx3)', borderRadius: 9 }} title="Send ↵" aria-label="Send" disabled={!message} onClick={() => void send()}><I n="send" s={15} w={2.2} /></button>
             )}
           </div>
         </div>

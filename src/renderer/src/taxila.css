@@ -1,0 +1,62 @@
+.taxila{container-type:inline-size;display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;--gutter:clamp(16px,3cqw,38px)}
+.txl-head,.txl-scroll{padding-inline:var(--gutter)}
+.txl-head{position:relative;z-index:2}
+.txl-scroll{flex:1;min-height:0;padding-bottom:30px;scrollbar-gutter:stable}
+.txl-title,.txl-nav,.taxila-tools{display:flex;align-items:center;gap:6px}
+.txl-title h1{font:600 28px/1.25 Georgia,serif;letter-spacing:-.6px;margin:0 auto 0 0}
+.txl-title .ib{font-size:12.5px}
+.txl-search{display:flex;align-items:center;gap:7px;padding:5px 9px;font-size:13px;color:var(--tx3);background:var(--hv);border-radius:9px;width:min(220px,29%);min-width:40px}
+.txl-search svg{flex-shrink:0}
+.txl-search:focus-within{box-shadow:0 0 0 1px var(--ln2)}
+.txl-search input{background:none;border:0;outline:0;min-width:0;flex:1;color:var(--tx)}
+.txl-search input::placeholder{color:var(--tx3)}
+.txl-options{right:0;top:100%;padding:14px;gap:10px;width:265px}
+.txl-options small,.taxila-tools,.txl-status{color:var(--tx3);font-size:12px}
+.txl-nav,.taxila-tools{justify-content:space-between;flex-wrap:wrap;margin:13px 0 6px}
+.txl-nav [role=tablist]{display:flex;gap:clamp(12px,2.6cqw,26px)}
+.txl-nav [role=tab]{background:none;border:0;border-bottom:2px solid transparent;color:var(--tx);font-size:14px;cursor:pointer;padding:4px 0}
+.txl-nav [role=tab]:hover{border-color:var(--ln2)}
+.txl-nav [role=tab][aria-selected=true]{border-color:var(--tx)}
+.txl-filters,.txl-types{display:flex;align-items:center;gap:4px}
+.txl-filters{margin:10px 0 4px;gap:8px}
+.txl-filters .dd{font-size:13px;max-width:130px;color:var(--tx);padding-left:0}
+.txl-filters .pop button{width:100%}
+.txl-types{overflow:auto;scrollbar-width:none;padding-block:3px}
+.txl-types::before,.txl-types button:nth-child(3)::before{content:'';width:1px;flex-shrink:0;height:16px;background:var(--ln2);margin-right:4px}
+.txl-types button{position:relative;background:none;border:0;border-radius:20px;padding:6px clamp(8px,1.7cqw,17px);color:var(--tx3);cursor:pointer;font-size:13px;line-height:1.5}
+.txl-types button:nth-child(3){margin-left:14px}
+.txl-types button:nth-child(3)::before{position:absolute;top:calc(50% - 8px);left:-9px}
+.txl-types button:hover{color:var(--tx);background:var(--hv)}
+.txl-types button[aria-pressed=true]{color:var(--tx);background:var(--hv2)}
+.txl-status:not(:empty){padding-block:3px}
+.txl-day{color:var(--tx3);font-size:13px;font-weight:400;margin:20px 0 9px}
+.txl-scroll>div:first-child .txl-day{margin-top:13px}
+.txl-row{position:relative;display:flex;align-items:center;min-height:58px;gap:8px;border-radius:14px;padding:4px 6px 4px 12px;margin:1px -10px 1px -12px}
+.txl-row:hover,.txl-row:focus-within,.txl-row:has(.pop){background:var(--hv)}
+.txl-open{border:0;background:none;text-align:left;cursor:pointer;flex:1;min-width:0;padding:3px 0;font-size:14px}
+.txl-open::after{content:'';position:absolute;inset:0;border-radius:14px}
+.txl-open span,.txl-open small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.txl-open small{font-size:12.5px;color:var(--tx3);margin-top:1px}
+.txl-thumb{display:flex;justify-content:center;align-items:center;border-radius:9px;background:var(--hv);box-shadow:inset 0 0 0 1px var(--ln);overflow:hidden;width:94px;height:49px}
+.txl-thumb img{width:100%;height:100%;object-fit:contain}
+.txl-actions{position:relative;opacity:0;pointer-events:none}
+.txl-row:hover .txl-actions,.txl-row:focus-within .txl-actions,.txl-actions:has(.pop){opacity:1;pointer-events:auto}
+.txl-actions .pop{min-width:166px}
+.taxila [aria-labelledby=taxila-scheduled]{display:flex;flex-direction:column;gap:10px}
+@container (max-width:680px){
+  .txl-title .ib span{display:none}
+  .txl-filters .dd{max-width:135px}
+  .txl-filters{flex-wrap:wrap;row-gap:2px}
+  .txl-types{flex-wrap:wrap;overflow:visible}
+  .txl-types::before{display:none}
+  .txl-types button{padding:4px 8px}
+  .txl-search{width:36%}
+}
+@container (max-width:400px){
+  .txl-thumb{width:56px;height:36px}
+  .txl-title{gap:1px}
+  .txl-title h1{font-size:23px}
+  .txl-nav [role=tab]{font-size:13px}
+  .txl-nav [role=tablist]{gap:10px}
+  .txl-actions .pop{right:-45px!important}
+}

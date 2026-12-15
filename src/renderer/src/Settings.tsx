@@ -30,7 +30,7 @@ const NAV: ({ id: Tab; label: string; icon: string; keys: string } | 'sep')[] = 
   'sep',
   { id: 'appearance', label: 'Appearance', icon: 'palette', keys: 'theme dark light font width zoom motion contrast popups dynamic scroll shortcuts single-key' },
   { id: 'personal', label: 'Your Relay', icon: 'brain', keys: 'instructions memory search generate sensitive import export' },
-  { id: 'permissions', label: 'Permissions', icon: 'shield', keys: 'permissions ask auto-run read-only full access auto-approve budget countdown failover always allowed' },
+  { id: 'permissions', label: 'Permissions', icon: 'shield', keys: 'permissions ask auto-run read-only full access auto-approve review waves budget countdown failover always allowed' },
   { id: 'orchestrator', label: 'Orchestrator', icon: 'threads', keys: 'orchestrator default model effort routing rules workers near-limit' },
   { id: 'notifications', label: 'Notifications', icon: 'bell', keys: 'notifications finished approval' },
   'sep',
@@ -186,6 +186,7 @@ function Permissions({ s, save }: { s: Settings; save: (p: Partial<Settings>) =>
         <Dropdown<PermMode> label="Default permissions" align="right" value={s.defaultPermMode === 'acceptEdits' ? 'auto' : s.defaultPermMode} onChange={(defaultPermMode) => save({ defaultPermMode })} options={PERM_MODES.map((m) => ({ value: m.id, label: m.label, hint: m.hint, icon: <I n={m.icon} s={14} /> }))} />
       </Row>
       <Row label="Start plans automatically" hint={`When a plan is ready and you don't act, it starts after ${s.autoApproveDelaySec} seconds. Cancel on the plan card to stop it. Plans over budget always wait for you.`}><Toggle label="Start plans automatically" on={s.autoApprove} onChange={(autoApprove) => save({ autoApprove })} /></Row>
+      <Row label="Review between waves" hint="Approve each group of dependent steps before it starts. Multi-wave plans will wait for you even when automatic start is on."><Toggle label="Review between waves" on={!!s.reviewWaves} onChange={(reviewWaves) => save({ reviewWaves })} /></Row>
       <Row label="Wait before starting" hint="Seconds to wait before a ready plan starts on its own."><input className="inp" style={{ width: 64 }} type="number" min={3} max={60} value={s.autoApproveDelaySec} onChange={(e) => save({ autoApproveDelaySec: Math.max(3, Math.min(60, Number(e.target.value))) })} aria-label="Wait before starting" /></Row>
       <Row label="Budget per plan" hint="Highest share of a 5-hour window one plan may use before it asks (%)."><input className="inp" style={{ width: 64 }} type="number" min={1} max={100} value={s.budgetPercentPerPlan} onChange={(e) => save({ budgetPercentPerPlan: Number(e.target.value) })} /></Row>
       {allow.length > 0 && <H>Always allowed</H>}
@@ -315,11 +316,11 @@ function Personal({ s, save }: { s: Settings; save: (p: Partial<Settings>) => vo
       )}
       <H>Memory</H>
       <Row label="Search and reference chats" hint="Look up relevant details in your past Relay chats and pass them to the model."><Toggle label="Search and reference chats" on={s.memorySearch} onChange={(memorySearch) => save({ memorySearch })} /></Row>
-      <Row label="Generate memory from chats" hint="A light model notes lasting facts after some chats. Uses a little of your plan."><Toggle label="Generate memory from chats" on={s.memoryGenerate} onChange={(memoryGenerate) => save({ memoryGenerate })} /></Row>
+      <Row label="Generate memory from chats" hint="A light model saves notes for this chat or folder after some conversations. View them in chat under Memory. Uses a little of your plan."><Toggle label="Generate memory from chats" on={s.memoryGenerate} onChange={(memoryGenerate) => save({ memoryGenerate })} /></Row>
       <Row label="Include sensitive topics in memory" hint="Allow details such as health conditions or religious beliefs to be saved."><Toggle label="Include sensitive topics in memory" on={s.memorySensitive} onChange={(memorySensitive) => save({ memorySensitive })} /></Row>
-      <Row label="Relay's memory" hint={`View, add to, edit or delete what's in memory${memories.length ? ` (${memories.length} saved)` : ''}. Kept on this Mac only.`}><button type="button" className="btn" onClick={() => setDlg('memory')}>Open</button></Row>
+      <Row label="Relay's memory" hint={`Manage global notes shared across chats${memories.length ? ` (${memories.length} saved)` : ''}. Kept on this Mac only.`}><button type="button" className="btn" onClick={() => setDlg('memory')}>Open</button></Row>
       <Row label="Import memory from other AI providers" hint="Bring context from another assistant. Relay gives you a prompt to fetch it."><button type="button" className="btn" onClick={() => setDlg('import')}>Import</button></Row>
-      <Row label="Export memory" hint="Save your memory as a .zip of Markdown files."><button type="button" className="btn" onClick={() => void safe(api.call('exportMemory')).then((p) => p && toast('Exported'))}>Export</button></Row>
+      <Row label="Export memory" hint="Save global notes as a .zip of Markdown files."><button type="button" className="btn" onClick={() => void safe(api.call('exportMemory')).then((p) => p && toast('Exported'))}>Export</button></Row>
       {dlg === 'memory' && <MemoryDialog onClose={() => setDlg(null)} />}
       {dlg === 'import' && <ImportDialog onClose={() => setDlg(null)} />}
     </div>

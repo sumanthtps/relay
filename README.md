@@ -12,7 +12,7 @@ Relay drives the official, unmodified `claude` CLI (headless stream-JSON, with p
 - Orchestrator modes Direct, Auto (default) and Plan. The planner returns a JSON plan, a deterministic router assigns engine, model and effort per step, the plan card shows usage ranges, and auto-approve starts plans within budget after a countdown.
 - The scheduler shares a worker limit per provider across plans. Independent reads can run concurrently. Editing steps in the same working directory wait for one another. Each plan has its own countdown and stop control.
 - One approval policy for both tools: reads run, destructive commands, writes to outside systems and files outside the project ask; allow once, for this chat, or always.
-- Usage stays at the bottom of the side panel. It shows provider limits when available and marks estimates with ≈.
+- Usage starts collapsed at the bottom of the side panel. Click it to see totals for the current chat. It shows provider limits when available and marks estimates with ≈.
 - Connectors: reads MCP servers from `~/.claude.json`, `.mcp.json` and `~/.codex/config.toml`, and adds them to both tools through their own `mcp add` commands.
 - In-app sign-in through `claude auth login` and Codex `account/login/start`.
 
@@ -23,7 +23,19 @@ Relay drives the official, unmodified `claude` CLI (headless stream-JSON, with p
 - Open **Instructions** from Overview or the project Context tab. Save applies to the chat and its side chats, or to every thread in that project. Escape discards edits.
 - Files and folders added in a project are shared across that project. Other chats use their own attachments. Relay rereads selections for new turns. Text previews include up to 16 KiB per file with a shared preview budget of about 48 KiB. Folders include up to 80 top-level names. Large files include their paths, and binary files use paths alone. Supported images are sent to the selected provider. Only attach material you want to share with the providers working on that request.
 - The globe opens a sandboxed Chromium panel with a separate, in-memory browsing session. Enter an HTTP or HTTPS address, or click a web link in a reply. Select page text and click **Quote** to add the selection and source URL to the composer.
-- **Artifacts** combines Relay outputs with locally recorded Claude Code and Codex files, changes and links. Refresh scans local history and Codex output folders. The list can include paths that have moved or been deleted. Files kept only in a cloud account and unrecorded writes may be absent.
+- Select text and click **Save to memory**, or open **Memory** from the chat header to add, edit or delete a note. Claude Code and Codex receive relevant notes on subsequent Relay turns. Chats in the same project or custom folder share notes. Default home-folder chats share only with their side chats. Notes stay in Relay’s local database. Settings → Your Relay controls automatic note generation and manages separate global memories.
+
+## Taxila
+
+**Recents** groups chats and suggested files by date. **Artifacts** combines local Claude Code and Codex history with Relay outputs. Choose a project in **Spaces**, then filter by type or provider. **Suggested** prioritizes documents, media, sites and imports. **All** includes source files and other changes. **Code** lists project chats and code files. **Scheduled** manages recurring tasks.
+
+Use **Import Claude artifacts** to reference files downloaded from Claude. Removing an import leaves the original file on disk. Cloud-only files are not synced. **Library options** lets you include Codex output folders. History can contain paths to files that have moved or been deleted.
+
+## Plugins
+
+- Use **New skill** or **New command** to write a reusable workflow for Claude Code or Codex. **Record skill** captures new user messages and tool names in one Relay chat. Stop and review the draft, remove private details and replace one-time values before saving. Normal chat history still applies.
+- Skills are saved under the provider’s user-level skills folder. Claude commands use `~/.claude/commands` and Codex prompts use `~/.codex/prompts`. Invoke them in the composer with `/name`, `$name` or `/prompts:name`. Use `$ARGUMENTS` in a Codex prompt to insert the text following the command.
+- Choose a listed connector or add a custom HTTPS MCP server for either or both providers. Complete any required provider sign-in before using its tools.
 
 ## Develop
 
@@ -42,6 +54,14 @@ npm run test:workflows
 ```
 
 `npm test` runs unit and integration tests against fake `claude` and `codex` programs in `test/fakes`. `npm run test:ui` drives the built Electron app with Playwright against the same fakes and saves screenshots. `npm run test:workflows` exercises chat, context, the browser and artifact history with temporary local data. `REAL=1 npm run test:ui` uses your real signed-in CLIs and spends plan usage.
+
+### Harness checks
+
+See [the Relay 0.3 harness guide](HARNESS.md) for the 50 changes, test-first builds, wave approvals, evaluation and retries. Run `npm run test:build-flow` to exercise those paths in Electron with local fake providers.
+
+The fake-provider tests cover retry backoff, stalls, cancellation, token accounting, and failed prerequisites. Relay retries transient failures up to twice and stalls once, with at most three attempts per turn. It avoids automatic replay of connector writes and turns where it observed a potentially mutating tool call.
+
+The [orchestrator benchmark](test/bench/orchestrator-bench.ts) uses signed-in providers with full permissions in temporary projects and consumes plan usage. Run `npx tsx test/bench/orchestrator-bench.ts local` for all cases, or append `bugfix`, `feature`, or `research` to select one. Results go to `test/bench/result-local.json`. A passing run requires a completed plan and independent checks. The research check verifies file location and length only. Review its content separately.
 
 ## Package
 

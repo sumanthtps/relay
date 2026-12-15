@@ -5,6 +5,7 @@ import { ClaudeProcess, type ClaudeStreamEvent } from './claude/engine'
 import { CodexAppServer } from './codex/engine'
 import { APPROVAL_TOOL, type ApprovalServer } from './approval-server'
 import { unwrapShell } from './policy'
+import { failed } from './turn-guard'
 import type { Effort, EngineId, RelayEventKind, Usage } from '../shared/types'
 
 export interface RunContext {
@@ -52,6 +53,7 @@ export interface TurnResult {
   limitReached: { resetsAt: number | null } | null
   error: string | null
   cancelled: boolean
+  retryBlocked?: boolean
 }
 
 export const NO_TOOLS_NOTE = 'Do not run shell commands, read files or call tools in this turn. Everything you need is in the message. Answer directly.'
@@ -70,7 +72,7 @@ const UNTRUSTED_TOOLS = /^(WebFetch|WebSearch|mcp__)/
 
 export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): Promise<TurnResult> {
   const token = deps.approvals.newRunToken()
-  deps.registerRun(token, req.ctx)
+  if (!req.noTools) deps.registerRun(token, req.ctx)
   const dir = deps.configDir ?? join(tmpdir(), 'relay-mcp')
   const mcpPath = deps.approvals.writeMcpConfig(dir, token, req.mcpServers ?? {})
   const proc = new ClaudeProcess({
@@ -85,13 +87,19 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     tools: req.noTools ? [''] : null,
     allowedTools: req.noTools ? [] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite'],
     mcpConfigPath: mcpPath,
-    strictMcpConfig: false,
-    permissionPromptTool: APPROVAL_TOOL,
+    strictMcpConfig: !!req.noTools,
+    disableSlashCommands: !!req.noTools,
+    settingSources: req.noTools ? '' : undefined,
+    permissionPromptTool: req.noTools ? undefined : APPROVAL_TOOL,
     permissionMode: req.noTools ? undefined : req.ctx.permMode === 'plan' ? 'plan' : req.ctx.permMode === 'full' ? 'bypassPermissions' : 'manual',
     persistSession: req.persist !== false,
     name: req.name
   })
-  const onAbort = () => proc.interrupt()
+  let killTimer: NodeJS.Timeout | undefined
+  const onAbort = () => {
+    proc.interrupt()
+    killTimer = setTimeout(() => proc.forceKill(), 2000)
+  }
   req.signal?.addEventListener('abort', onAbort)
   proc.on('event', (ev: ClaudeStreamEvent) => forwardClaudeEvent(ev, req))
   try {
@@ -121,6 +129,7 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     }
   } finally {
     req.signal?.removeEventListener('abort', onAbort)
+    clearTimeout(killTimer)
     proc.kill()
     deps.unregisterRun(token)
     deps.approvals.revoke(token)
@@ -174,33 +183,36 @@ function codexEffort(e: Effort): string {
 
 export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Promise<TurnResult> {
   const s = deps.server
+  const stopped = { ...failed('Stopped.'), cancelled: true }
+  if (req.signal?.aborted) return stopped
   let threadId: string
+  const options = {
+    model: req.model,
+    cwd: req.cwd,
+    approvalPolicy: req.noTools || req.ctx.permMode === 'manual' ? 'untrusted' : req.ctx.permMode === 'full' ? 'never' : 'on-request',
+    sandbox: req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'),
+    developerInstructions: req.noTools ? [req.instructions, NO_TOOLS_NOTE].filter(Boolean).join('\n\n') : (req.instructions ?? null),
+    config: codexConfig(req)
+  } as const
   try {
-    if (req.resumeId) {
-      const r = await s.resumeThread(req.resumeId, { model: req.model, cwd: req.cwd, approvalPolicy: req.noTools || req.ctx.permMode === 'manual' ? 'untrusted' : req.ctx.permMode === 'full' ? 'never' : 'on-request', sandbox: req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'), excludeTurns: true, ...(req.instructions ? { developerInstructions: req.instructions } : {}) } as any)
-      threadId = r.thread.id
-    } else {
-      const r = await s.startThread({
-        model: req.model,
-        cwd: req.cwd,
-        approvalPolicy: req.noTools || req.ctx.permMode === 'manual' ? 'untrusted' : req.ctx.permMode === 'full' ? 'never' : 'on-request',
-        sandbox: req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'),
-        developerInstructions: req.noTools ? [req.instructions, NO_TOOLS_NOTE].filter(Boolean).join('\n\n') : (req.instructions ?? null),
-        ephemeral: req.persist === false,
-        config: codexConfig(req)
-      })
-      threadId = r.thread.id
-    }
+    const opening = req.resumeId
+      ? s.resumeThread(req.resumeId, { ...options, excludeTurns: true })
+      : s.startThread({ ...options, ephemeral: req.persist === false })
+    const thread = await untilAborted(opening, req.signal)
+    if (!thread || req.signal?.aborted) return stopped
+    threadId = thread.thread.id
   } catch (e) {
-    return { ok: false, text: '', structured: null, usage: ZERO_USAGE, nativeId: null, limitReached: limitFromError(String((e as Error).message)), error: (e as Error).message, cancelled: false }
+    const message = (e as Error).message
+    return { ...failed(message), limitReached: limitFromError(message) }
   }
-  deps.registerThread(threadId, req.ctx)
+  if (!req.noTools) deps.registerThread(threadId, req.ctx)
   req.emit('status', { state: 'started', nativeId: threadId, model: req.model })
 
   let turnId: string | null = null
   const agentTexts: { id: string; text: string; phase: string | null }[] = []
   let startTotal: Usage | null = null
   let lastTotal: Usage | null = null
+  let retryBlocked = false
   let errorText: string | null = null
   let limit: { resetsAt: number | null } | null = null
 
@@ -208,7 +220,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   const done = new Promise<{ status: string; error: string | null }>((resolve) => {
     const onNote = (method: string, params: any) => {
       if (!params || params.threadId !== threadId) return
-      if (turnId && params.turnId && params.turnId !== turnId && method !== 'thread/tokenUsage/updated') return
+      if (turnId && params.turnId && params.turnId !== turnId) return
       switch (method) {
         case 'item/agentMessage/delta':
           req.emit('text', { delta: params.delta })
@@ -219,6 +231,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
         case 'item/started': {
           const it = params.item
           if (it.type === 'commandExecution') req.emit('tool_call', { id: it.id, tool: 'Bash', input: { command: unwrapShell(String(it.command ?? '')), cwd: it.cwd } })
+          else if (['fileChange', 'dynamicToolCall', 'collabAgentToolCall', 'imageGeneration'].includes(it.type)) retryBlocked = true
           else if (it.type === 'mcpToolCall') {
             req.ctx.untrustedSeen = true
             req.emit('tool_call', { id: it.id, tool: `mcp__${it.server}__${it.tool}`, input: it.arguments ?? {} })
@@ -232,9 +245,9 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
           const it = params.item
           if (it.type === 'agentMessage') agentTexts.push({ id: it.id, text: it.text, phase: it.phase ?? null })
           else if (it.type === 'commandExecution')
-            req.emit('tool_result', { id: it.id, content: String(it.aggregatedOutput ?? '').slice(0, 4000), isError: (it.exitCode ?? 0) !== 0 })
+            req.emit('tool_result', { id: it.id, content: String(it.aggregatedOutput ?? '').slice(0, 4000), exitCode: it.status === 'declined' ? null : it.exitCode ?? null, isError: it.exitCode !== 0 || it.status === 'failed' || it.status === 'declined' })
           else if (it.type === 'fileChange') {
-            req.emit('diff', { id: it.id, files: (it.changes ?? []).map((c: any) => ({ path: c.path, kind: c.kind?.type ?? c.kind, diff: String(c.diff ?? '').slice(0, 20000) })) })
+            req.emit('diff', { id: it.id, isError: it.status === 'failed' || it.status === 'declined', files: (it.changes ?? []).map((c: any) => ({ path: c.path, kind: c.kind?.type ?? c.kind, diff: String(c.diff ?? '').slice(0, 20000) })) })
           } else if (it.type === 'mcpToolCall')
             req.emit('tool_result', { id: it.id, content: JSON.stringify(it.result ?? it.error ?? null).slice(0, 4000), isError: !!it.error })
           break
@@ -273,18 +286,33 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
     }
   })
 
+  // An interrupt acknowledgement does not guarantee a turn/completed event.
+  // Bound the wait without killing the shared server or replaying an uncertain turn.
+  let timeout: NodeJS.Timeout | undefined
+  let timedOut!: () => void
+  const unconfirmed = new Promise<null>((resolve) => { timedOut = () => resolve(null) })
+  const interrupt = (id: string) => void s.interruptTurn(threadId, id).catch(() => undefined)
   const onAbort = () => {
-    if (turnId) void s.interruptTurn(threadId, turnId).catch(() => undefined)
+    if (turnId) interrupt(turnId)
+    timeout = setTimeout(timedOut, 2000)
   }
   req.signal?.addEventListener('abort', onAbort)
   try {
-    const input: any[] = [{ type: 'text', text: req.noTools && req.resumeId ? `${NO_TOOLS_NOTE}\n\n${req.prompt}` : req.prompt, text_elements: [] }]
+    if (req.signal?.aborted) return stopped
+    const input: any[] = [{ type: 'text', text: req.prompt, text_elements: [] }]
     for (const img of req.images ?? []) if (img.path) input.push({ type: 'localImage', path: img.path })
-    const started = await s.startTurn({ threadId, input, model: req.model, effort: codexEffort(req.effort), outputSchema: (req.jsonSchema as any) ?? null })
+    const starting = s.startTurn({ threadId, input, model: req.model, effort: codexEffort(req.effort), outputSchema: (req.jsonSchema as any) ?? null })
+    const started = await Promise.race([starting, unconfirmed])
+    if (!started) {
+      void starting.then((r) => interrupt(r.turn.id)).catch(() => undefined)
+      return { ...stopped, retryBlocked: true }
+    }
     turnId = started.turn.id
-    if (req.signal?.aborted) onAbort()
-    const end = await done
-    const final = agentTexts.filter((a) => a.phase === 'final_answer').pop() ?? agentTexts[agentTexts.length - 1]
+    if (req.signal?.aborted) interrupt(turnId)
+    const end = await Promise.race([done, unconfirmed])
+    const usage = lastTotal ? subtractUsage(lastTotal, startTotal ?? ZERO_USAGE) : ZERO_USAGE
+    if (!end) return { ...stopped, usage, retryBlocked: true, error: 'Codex did not confirm that it stopped. Check the thread before retrying.' }
+    const final = agentTexts.findLast((a) => a.phase === 'final_answer') ?? agentTexts.findLast((a) => a.phase === null)
     const text = final?.text ?? ''
     let structured: unknown = null
     if (req.jsonSchema && text) {
@@ -294,13 +322,14 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
         structured = null
       }
     }
-    const usage = lastTotal ? subtractUsage(lastTotal, startTotal ?? ZERO_USAGE) : ZERO_USAGE
     req.emit('usage', { usage })
-    const ok = end.status === 'completed' && !limit
     if (end.error && !errorText) errorText = end.error
     if (end.error && /usage limit|rate limit/i.test(end.error)) limit = limit ?? { resetsAt: null }
+    if (!text.trim() && end.status === 'completed' && !errorText) errorText = 'Codex finished without a final answer.'
+    const ok = end.status === 'completed' && !limit && !errorText
     return {
       ok,
+      retryBlocked,
       text,
       structured,
       usage,
@@ -310,11 +339,26 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
       cancelled: end.status === 'interrupted' || !!req.signal?.aborted
     }
   } catch (e) {
-    return { ok: false, text: '', structured: null, usage: ZERO_USAGE, nativeId: threadId, limitReached: limitFromError((e as Error).message), error: (e as Error).message, cancelled: false }
+    const message = (e as Error).message
+    return { ...failed(message), nativeId: threadId, limitReached: limitFromError(message), retryBlocked: retryBlocked || /turn\/start timed out/i.test(message) }
   } finally {
     req.signal?.removeEventListener('abort', onAbort)
+    clearTimeout(timeout)
     cleanup()
-    deps.unregisterThread(threadId)
+    if (!req.noTools) deps.unregisterThread(threadId)
+  }
+}
+
+async function untilAborted<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T | null> {
+  if (!signal) return pending
+  if (signal.aborted) return null
+  let onAbort!: () => void
+  const stopped = new Promise<null>((resolve) => { onAbort = () => resolve(null) })
+  signal.addEventListener('abort', onAbort, { once: true })
+  try {
+    return await Promise.race([pending, stopped])
+  } finally {
+    signal.removeEventListener('abort', onAbort)
   }
 }
 

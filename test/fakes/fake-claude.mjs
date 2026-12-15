@@ -10,7 +10,10 @@ const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 
 if (args[0] === '--version') { console.log('2.1.345 (Claude Code)'); process.exit(0) }
 if (args[0] === 'auth' && args[1] === 'status') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: 'test@example.com', subscriptionType: 'max' })); process.exit(0) }
 if (args[0] === 'auth') process.exit(0)
-if (args[0] === 'mcp') process.exit(0)
+if (args[0] === 'mcp') {
+  if (args[1] === 'list' && process.cwd().endsWith('/has-slack')) console.log('slack: https://mcp.slack.com/mcp (HTTP) - ✔ Connected')
+  process.exit(0)
+}
 
 if (process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY) { out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'API KEY LEAKED INTO ENV', session_id: 'x', usage: {} }); process.exit(1) }
 
@@ -38,6 +41,12 @@ async function askApproval(toolName, input) {
 }
 
 function plan(text) {
+  if (text.includes('WAVE_TEST')) {
+    const p = plan('')
+    const first = { ...p.subtasks[0], kind: 'search_code', tools_needed: ['Read'] }
+    p.subtasks = [first, { ...first, id: 'docs', title: 'Read docs' }, { ...p.subtasks[1], depends_on: ['s1', 'docs'] }]
+    return p
+  }
   if (text.includes('NOPLAN')) return { title: 'Quick answer', needs_plan: false, direct_answer: 'Direct from planner', subtasks: [{ id: 'a', title: 'Answer', kind: 'answer', goal: 'answer', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }] }
   if (text.includes('BADPLAN') && !text.includes('not a valid plan')) return { nope: true }
   return {
@@ -61,15 +70,27 @@ rl.on('line', async (line) => {
     return
   }
   if (schema) {
-    out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: plan(text), session_id: sessionId, usage, num_turns: 1 })
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: JSON.parse(schema).properties?.verdict ? { verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' } : plan(text), session_id: sessionId, usage, num_turns: 1 })
     return
   }
   let reply = `echo[${model}/${effort}]: ${text.slice(0, 60)}`
+  if (text.includes('BLOCKED_STEP') && text.startsWith('Task:')) reply = 'RELAY_BLOCKED Missing required file'
+  if (text.includes('WRITE_THEN_FAIL') && text.startsWith('Task:')) {
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'w1', name: 'Edit', input: { file_path: 'example.ts' } }] } })
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'ECONNRESET', session_id: sessionId, usage })
+    return
+  }
   if (text.includes('TABLE')) reply = '| Aspect | Score |\n|---|---|\n| **Design** | 9/10 |\n| Tests | `8/10` |\n\n```ts\nconst x: number = 1\n```'
   if (text.includes('FAILSTEP') && model === 'sonnet') {
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'tests failed', session_id: sessionId, usage, num_turns: 1 })
     return
   }
+  const oracle = text.includes('You are the Oracle.')
+  if ((oracle || text.includes('Rerun the identical')) && !text.includes('NO_CHECKS')) {
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'test1', name: 'Bash', input: { command: 'npm test' } }] } })
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'test1', content: oracle ? 'Assertion failed' : 'Passed', is_error: oracle }] } })
+  }
+  if (text.includes('Goal: conflicting requirement')) reply = 'RELAY_DISPUTE clarify the return type'
   if (text.includes('LINKS:')) reply = 'Links:\n\n' + text.split('LINKS:')[1].trim().split(/\s+/).map((f, i) => `- [link ${i + 1}](${f})`).join('\n')
   if (text.includes('FILES:')) reply = 'Here are the files:\n\n' + text.split('FILES:')[1].trim().split(/\s+/).map((f) => '- `' + f + '`').join('\n')
   if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, instructions: flag('--append-system-prompt'), images: content.length - 1, sessionId })

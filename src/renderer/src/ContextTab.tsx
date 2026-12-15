@@ -51,10 +51,18 @@ function AddMenu({ projectId, reload, driveOn }: { projectId: string; reload: ()
   const [open, setOpen] = useState(false)
   const [sub, setSub] = useState<null | 'upload' | 'drive' | 'artifact' | 'folder'>(null)
   const [text, setText] = useState('')
-  const [arts, setArts] = useState<{ path: string; title: string }[]>([])
+  const [arts, setArts] = useState<string[] | null>(null)
   const ref = usePopover(open, (v) => { setOpen(v); if (!v) setSub(null) })
   const done = (msg?: string) => { setOpen(false); setSub(null); setText(''); reload(); if (msg) toast(msg) }
-  useEffect(() => { if (sub === 'artifact') void api.call('artifacts').then((a: any) => setArts((a ?? []).map((x: any) => ({ path: x.path, title: x.title ?? x.path.split('/').pop() })))).catch(() => setArts([])) }, [sub])
+  useEffect(() => {
+    if (sub !== 'artifact') return
+    let current = true
+    setArts(null)
+    void safe(api.call('artifacts')).then((result) => {
+      if (current) setArts([...new Set(result?.items.map((item) => item.path) ?? [])].slice(0, 12))
+    })
+    return () => { current = false }
+  }, [sub])
   return (
     <span ref={ref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
       <button type="button" className="ib sm" title="Add" aria-label="Add to context" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><I n="plus" s={15} /></button>
@@ -67,12 +75,13 @@ function AddMenu({ projectId, reload, driveOn }: { projectId: string; reload: ()
         <button type="button" role="menuitem" disabled={!driveOn} title={driveOn ? 'Paste a Drive link' : 'Connect Google Drive in Plugins first'} onClick={() => setSub(sub === 'drive' ? null : 'drive')}><ConnectorIcon name="google-drive" size={15} />Add a Google Drive file</button>
         <button type="button" role="menuitem" disabled={!driveOn} title={driveOn ? 'Paste a Drive folder link' : 'Connect Google Drive in Plugins first'} onClick={() => setSub(sub === 'drive' ? null : 'drive')}><ConnectorIcon name="google-drive" size={15} />Add a Google Drive folder</button>
         {sub === 'drive' && <div className="pop-sub cx-inline">
-          <input autoFocus className="inp" placeholder="https://drive.google.com/…" aria-label="Google Drive link" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void safe(api.call('addDriveContext', projectId, text.trim())).then((r) => r !== undefined && done('Drive item added')) }} />
+          <input autoFocus className="inp" placeholder="https://drive.google.com/…" aria-label="Google Drive link" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void safe(api.call('addDriveContext', projectId, text.trim())).then((r) => r && done('Drive item added')) }} />
         </div>}
         <button type="button" role="menuitem" onClick={() => setSub(sub === 'artifact' ? null : 'artifact')}><I n="artifacts" s={15} />Add an artifact</button>
         {sub === 'artifact' && <div className="pop-sub">
-          {arts.length === 0 && <div className="cx-none">No artifacts yet</div>}
-          {arts.slice(0, 12).map((a) => <button key={a.path} type="button" role="menuitem" title={a.path} onClick={() => void safe(api.call('addContextFiles', projectId, [a.path])).then(() => done('Artifact added'))}>{fileIcon(a.path, false, 14)}<span style={{ overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 220 }}>{a.title}</span></button>)}
+          {!arts && <div className="cx-none">Loading artifacts…</div>}
+          {arts?.length === 0 && <div className="cx-none">No artifacts yet</div>}
+          {arts?.map((path) => <button key={path} type="button" role="menuitem" title={path} onClick={() => void safe(api.call('addContextFiles', projectId, [path])).then((r) => r && done('Artifact added'))}>{fileIcon(path, false, 14)}<span style={{ overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 220 }}>{path.split('/').pop()}</span></button>)}
         </div>}
         <button type="button" role="menuitem" onClick={() => setSub(sub === 'folder' ? null : 'folder')}><I n="folderplus" s={15} />New folder</button>
         {sub === 'folder' && <div className="pop-sub cx-inline">
@@ -98,7 +107,7 @@ export function ContextTab({ session }: { session: Session }) {
   const reload = () => void api.call('projectFiles', projectId).then(setData).catch(() => {})
   useEffect(reload, [projectId, contextVersion])
   useEffect(() => { void api.call('instructions', projectId).then(setInstr) }, [projectId])
-  useEffect(() => { void api.call('connectorStatus', projectId, false).then((r) => setDriveOn(r.some((c) => c.id === 'google-drive' && c.claude.state === 'connected'))).catch(() => {}) }, [projectId])
+  useEffect(() => { void api.call('connectorStatus', projectId, false).then((r) => setDriveOn(r.some((c) => c.id === 'google-drive' && (c.claude.state === 'connected' || c.codex.state === 'connected')))).catch(() => {}) }, [projectId])
   const items = useMemo(() => {
     const list = (data?.items ?? []).filter((i) => !q || i.name.toLowerCase().includes(q.toLowerCase()) || i.path.toLowerCase().includes(q.toLowerCase()))
     const k = (i: Item) => (sort.by === 'name' ? i.name.toLowerCase() : sort.by === 'size' ? i.size : i.mtime)
@@ -110,13 +119,15 @@ export function ContextTab({ session }: { session: Session }) {
     setOver(false)
     const paths = [...e.dataTransfer.files].map((f) => window.relay.pathForFile(f)).filter(Boolean)
     if (!paths.length) return
-    void safe(api.call('addContextFiles', projectId, paths)).then(async () => { for (const p of paths) await api.call('pinContext', projectId, p, true); reload(); toast(`Pinned ${paths.length} item${paths.length > 1 ? 's' : ''}`) })
+    void safe(api.call('addContextFiles', projectId, paths, true)).then((count) => {
+      if (count) toast(`Pinned ${count} item${count > 1 ? 's' : ''}`)
+    })
   }
   const head = (by: 'name' | 'edited', label: string) => (
     <button type="button" className={`cx-sort ${sort.by === by ? 'on' : ''}`} onClick={() => setSort({ by, desc: sort.by === by ? !sort.desc : by !== 'name' })}>{label}{sort.by === by && <span>{sort.desc ? '↓' : '↑'}</span>}</button>
   )
   const row = (i: Item) => (
-    <div key={i.id} className={`cx-row${i.exists ? '' : ' gone'}`} role="button" tabIndex={0} title={i.path} onClick={() => (i.kind === 'drive' ? api.call('openExternal', i.path) : openFile(i.path))} onKeyDown={(e) => e.key === 'Enter' && openFile(i.path)}>
+    <div key={i.id} className={`cx-row${i.exists ? '' : ' gone'}`} role="button" tabIndex={0} title={i.path} onClick={() => (i.kind === 'drive' ? api.call('openExternal', i.path) : openFile(i.path))} onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === 'Enter') e.currentTarget.click() }}>
       <Thumb item={i} />
       <span className="cx-main">
         <span className="cx-name">{i.name}{i.isDir && !i.stored && <span className="cx-where">This computer</span>}</span>

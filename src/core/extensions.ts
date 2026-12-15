@@ -39,7 +39,7 @@ export async function discoverClaude(bin: string | null, cwd: string): Promise<E
   if (!init) return []
   const skills = new Set<string>(init.skills ?? [])
   const out: Extension[] = []
-  for (const c of (init.slash_commands ?? []) as string[]) {
+  for (const c of new Set<string>([...(init.slash_commands ?? []), ...skills])) {
     const plugin = c.includes(':') ? c.split(':')[0]! : null
     out.push({ engine: 'claude', kind: skills.has(c) ? 'skill' : 'command', name: c, description: describeClaude(c, cwd), plugin, invoke: `/${c}` })
   }
@@ -70,11 +70,11 @@ function describeClaude(name: string, cwd: string): string {
   return ''
 }
 
-export async function discoverCodex(request: (<T>(method: string, params?: unknown) => Promise<T>) | null, cwd: string): Promise<Extension[]> {
+export async function discoverCodex(request: (<T>(method: string, params?: unknown) => Promise<T>) | null, cwd: string, refresh = false): Promise<Extension[]> {
   const out: Extension[] = []
   if (request) {
     try {
-      const res = await request<{ data: { skills: { name: string; description: string; shortDescription?: string; enabled: boolean; pluginId?: string | null }[] }[] }>('skills/list', { cwds: [cwd] })
+      const res = await request<{ data: { skills: { name: string; description: string; shortDescription?: string; enabled: boolean; pluginId?: string | null }[] }[] }>('skills/list', { cwds: [cwd], forceReload: refresh })
       const seen = new Set<string>()
       for (const entry of res.data ?? []) for (const s of entry.skills ?? []) {
         if (!s.enabled || seen.has(s.name)) continue
@@ -91,4 +91,11 @@ export async function discoverCodex(request: (<T>(method: string, params?: unkno
     }
   }
   return out
+}
+
+// The Codex app-server takes text input. Expand the saved command before starting its turn.
+export function expandPrompt(name: string, args: string, home = homedir()): string {
+  if (!name || /[\\/]/.test(name)) throw new Error('Invalid command name.')
+  const body = readFileSync(join(home, '.codex', 'prompts', name + '.md'), 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '').trim()
+  return body.includes('$ARGUMENTS') ? body.replaceAll('$ARGUMENTS', () => args) : [body, args].filter(Boolean).join('\n\n')
 }
