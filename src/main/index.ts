@@ -96,14 +96,17 @@ function createWindow(): void {
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 }
 
+let menuState = { session: false, thread: false, canBack: false, canForward: false, closed: false, project: false }
+
 function buildMenu(): void {
+  const m = (id: string) => () => send('menu', id)
   const template: Electron.MenuItemConstructorOptions[] = [
     {
       label: 'Relay',
       submenu: [
         { role: 'about', label: 'About Relay' },
         { type: 'separator' },
-        { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => send('menu', 'settings') },
+        { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: m('settings') },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
@@ -117,28 +120,78 @@ function buildMenu(): void {
     {
       label: 'File',
       submenu: [
-        { label: 'New chat', accelerator: 'CmdOrCtrl+N', click: () => send('menu', 'new-chat') },
-        { label: 'Open project…', accelerator: 'CmdOrCtrl+O', click: () => send('menu', 'open-project') },
+        { label: 'New Session', accelerator: 'CmdOrCtrl+N', click: m('new-chat') },
+        { label: 'New Window', accelerator: 'Alt+CmdOrCtrl+N', click: () => newMainWindow() },
+        { label: 'New Side Chat', enabled: menuState.session, click: m('side-chat') },
+        { label: 'New Project…', click: m('open-project') },
+        { label: 'New Thread', enabled: menuState.project, click: m('new-thread') },
         { type: 'separator' },
-        { role: 'close' }
+        { label: 'Open File…', accelerator: 'CmdOrCtrl+O', click: async () => {
+          const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow() ?? win!, { properties: ['openFile'] })
+          if (!r.canceled && r.filePaths[0]) send('open-file', r.filePaths[0])
+        } },
+        { label: 'Open Folder…', accelerator: 'Shift+CmdOrCtrl+O', click: m('open-project') },
+        { label: 'Reopen Closed Session', accelerator: 'Shift+CmdOrCtrl+T', enabled: menuState.closed, click: m('reopen') },
+        { type: 'separator' },
+        { role: 'close' },
+        { label: 'Close All', accelerator: 'Alt+CmdOrCtrl+W', click: () => { for (const w of BrowserWindow.getAllWindows()) if (w !== win) w.close(); send('menu', 'close-all') } }
       ]
     },
     { role: 'editMenu' },
     {
       label: 'View',
       submenu: [
-        { label: 'Search', accelerator: 'CmdOrCtrl+K', click: () => send('menu', 'search') },
-        { label: 'Toggle side pane', accelerator: 'CmdOrCtrl+\\', click: () => send('menu', 'toggle-pane') },
-        { label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => send('menu', 'settings') },
+        { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+B', click: m('toggle-sidebar') },
+        { label: 'Toggle Right Panel', accelerator: 'CmdOrCtrl+\\', click: m('toggle-pane') },
+        { label: 'Search', accelerator: 'CmdOrCtrl+K', click: m('search') },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
         { type: 'separator' },
         { role: 'reload' },
         { role: 'toggleDevTools' },
         { role: 'togglefullscreen' }
       ]
     },
-    { role: 'windowMenu' }
+    {
+      label: 'Go',
+      submenu: [
+        { label: 'Back', accelerator: 'CmdOrCtrl+[', enabled: menuState.canBack, click: m('back') },
+        { label: 'Forward', accelerator: 'CmdOrCtrl+]', enabled: menuState.canForward, click: m('forward') },
+        { type: 'separator' },
+        { label: 'Previous Thread', accelerator: 'Alt+CmdOrCtrl+Up', enabled: menuState.thread, click: m('prev-thread') },
+        { label: 'Next Thread', accelerator: 'Alt+CmdOrCtrl+Down', enabled: menuState.thread, click: m('next-thread') },
+        { label: 'Resolve Thread', accelerator: 'Alt+CmdOrCtrl+Enter', enabled: menuState.thread, click: m('resolve-thread') }
+      ]
+    },
+    { role: 'windowMenu' },
+    {
+      role: 'help',
+      submenu: [
+        { label: 'Keyboard Shortcuts', click: m('shortcuts') },
+        { label: 'Relay on GitHub', click: () => void shell.openExternal('https://github.com/sumanthtps/relay') }
+      ]
+    }
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+function newMainWindow(): void {
+  const w = new BrowserWindow({
+    width: 1200, height: 820, minWidth: 960, minHeight: 620, show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#F5F4EF',
+    titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 14 },
+    webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, plugins: true }
+  })
+  trusted.add(w.webContents.id)
+  const wid = w.webContents.id
+  w.on('closed', () => trusted.delete(wid))
+  w.once('ready-to-show', () => w.show())
+  w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) void shell.openExternal(url); return { action: 'deny' } })
+  w.webContents.on('will-navigate', (e) => e.preventDefault())
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void w.loadURL(`${process.env.ELECTRON_RENDERER_URL}#window`)
+  else void w.loadFile(join(import.meta.dirname, '../renderer/index.html'), { hash: 'window' })
 }
 
 app.setName('Relay')
@@ -224,6 +277,7 @@ else app.whenReady().then(async () => {
     openPathDefault: (path: string) => void shell.openPath(path),
     openTerminal: (dir: string) => { execFile('/usr/bin/open', ['-a', 'Terminal', dir]) },
     openThreadWindow: (planId: string) => openThreadWindow(planId),
+    setMenuState: (st) => { const next = { ...menuState, ...st }; if (JSON.stringify(next) !== JSON.stringify(menuState)) { menuState = next; buildMenu() } },
     emit: send
   })
   for (const [name, fn] of Object.entries(api)) {

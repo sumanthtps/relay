@@ -23,6 +23,7 @@ export interface Host {
   browser: (action: import('../shared/types').BrowserAction) => Promise<string | void>
   openTerminal: (dir: string) => void
   openThreadWindow: (planId: string) => void
+  setMenuState: (st: Record<string, boolean>) => void
   openPathDefault: (p: string) => void
   saveFile: (name: string) => Promise<string | null>
   pickFolder: () => Promise<string | null>
@@ -174,6 +175,7 @@ export function buildApi(relay: Relay, host: Host) {
       return file
     },
     openThreadWindow: (planId: string) => host.openThreadWindow(planId),
+    menuState: (st: Record<string, boolean>) => host.setMenuState(st),
     getPlan: (planId: string) => relay.db.getPlan(planId),
     connectorStatus: (projectId: string | null, refresh = false) => relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null, refresh),
     connectAction: async (id: string) => {

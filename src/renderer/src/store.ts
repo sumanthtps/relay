@@ -338,12 +338,21 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'ready':
       void loadState()
       break
+    case 'open-file':
+      set({ viewer: d })
+      break
     case 'menu':
+      void menuAction(d)
       if (d === 'new-chat') void newChat(null)
       if (d === 'open-project') void openProject()
       if (d === 'settings') set({ settingsOpen: true })
       if (d === 'search') set({ palette: true })
       if (d === 'toggle-pane') set((s) => ({ browsing: false, pane: s.browsing ? 'panel' : s.pane ? null : 'panel' }))
+      if (d === 'toggle-sidebar') set((s) => ({ sidebarHidden: !s.sidebarHidden }))
+      if (d === 'back') goBack()
+      if (d === 'forward') goForward()
+      if (d === 'shortcuts') set({ settingsOpen: true, settingsTab: 'shortcuts' })
+      if (d === 'close-all') set({ viewer: null, pane: null, browsing: false, projectSettings: null, settingsOpen: false })
       break
   }
 }
@@ -386,4 +395,43 @@ export async function openThread(sessionId: string, planId: string): Promise<voi
 export function addQuote(id: string, text: string): void {
   set((s) => ({ quote: { ...s.quote, [id]: [...new Set([...(s.quote[id] ?? []), text])] } }))
   window.getSelection()?.removeAllRanges()
+}
+
+const closedStack: string[] = []
+let lastSession: string | null = null
+
+export async function menuAction(d: string): Promise<void> {
+  const st = getState()
+  const sess = st.sessions.find((x) => x.id === st.currentSessionId)
+  const plans = sess ? st.plans[sess.id] ?? [] : []
+  const plan = plans.find((p) => p.id === st.openPlanId)
+  if (d === 'reopen') {
+    const id = closedStack.pop()
+    if (id) await openSession(id)
+    return
+  }
+  if (d === 'side-chat' && sess) {
+    const mod = await import('./Chat')
+    await mod.askInSideChat(sess, '')
+    return
+  }
+  if (d === 'new-thread' && sess?.projectId) {
+    set((s) => ({ pane: 'panel', browsing: false, openPlanId: null, newThreadTick: (s.newThreadTick ?? 0) + 1 }))
+    return
+  }
+  if ((d === 'prev-thread' || d === 'next-thread' || d === 'resolve-thread') && plan) {
+    const { orderedThreads } = await import('./Thread')
+    if (d === 'resolve-thread') { await api.call('updateThread', plan.id, { resolved: !plan.resolvedAt }); toast(plan.resolvedAt ? 'Thread reopened' : 'Thread resolved'); return }
+    const list = orderedThreads(plans)
+    const next = list[list.findIndex((p) => p.id === plan.id) + (d === 'prev-thread' ? -1 : 1)]
+    if (next) set({ openPlanId: next.id })
+  }
+}
+
+export function syncMenuState(): void {
+  const st = getState()
+  if (lastSession && lastSession !== st.currentSessionId && !closedStack.includes(lastSession)) closedStack.push(lastSession)
+  lastSession = st.currentSessionId
+  const sess = st.sessions.find((x) => x.id === st.currentSessionId)
+  void api.call('menuState', { session: !!sess, project: !!sess?.projectId, thread: !!st.openPlanId, canBack: st.canBack, canForward: st.canForward, closed: closedStack.length > 0 }).catch(() => {})
 }

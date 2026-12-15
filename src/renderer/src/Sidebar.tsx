@@ -166,7 +166,6 @@ export function Sidebar() {
       {more && (
         <>
           {nav('usage', 'doc', 'Usage', () => set({ page: 'usage' }), page === 'usage')}
-          {nav('open', 'folder', 'Open folder…', () => void openProject(), false)}
         </>
       )}
 

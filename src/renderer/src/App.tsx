@@ -9,7 +9,7 @@ import { ArtifactsPage, ExtensionsPage, Onboarding, Palette, ProjectsPage, Sched
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
 import { FileViewer } from './files'
-import { api, getState, goBack, goForward, handleEvent, loadSessionData, loadState, newChat, openProject, set, toast as toastFn, useStore } from './store'
+import { api, getState, goBack, goForward, handleEvent, loadSessionData, loadState, newChat, openProject, set, toast as toastFn, useStore, syncMenuState } from './store'
 import type { Settings } from '../../shared/types'
 
 function useSystem(query: string): boolean {
@@ -46,7 +46,7 @@ function TitleNav() {
   const hidden = useStore((s) => s.sidebarHidden)
   return (
     <div className="titlenav nodrag">
-      <button type="button" className="ib" title="Toggle sidebar ⌘B or ⌘\\" aria-label="Toggle sidebar" onClick={() => set({ sidebarHidden: !hidden })}><I n="sidebar" s={17} /></button>
+      <button type="button" className="ib" title="Toggle sidebar ⌘B" aria-label="Toggle sidebar" onClick={() => set({ sidebarHidden: !hidden })}><I n="sidebar" s={17} /></button>
       <button type="button" className="ib" title="Back ⌘[" aria-label="Back" disabled={!canBack} onClick={goBack}><I n="back" s={18} /></button>
       <button type="button" className="ib" title="Forward ⌘]" aria-label="Forward" disabled={!canForward} onClick={goForward}><I n="chevr" s={18} /></button>
     </div>
@@ -145,7 +145,7 @@ function MainApp() {
         set({ settingsOpen: true })
         return
       }
-      if (e.metaKey && (e.key.toLowerCase() === 'b' || e.key === '\\')) {
+      if (e.metaKey && e.key.toLowerCase() === 'b') {
         e.preventDefault()
         set({ sidebarHidden: !getState().sidebarHidden })
         return
@@ -182,6 +182,12 @@ function MainApp() {
       window.removeEventListener('resize', onResize)
     }
   }, [])
+
+  const curId = useStore((s) => s.currentSessionId)
+  const planIdNow = useStore((s) => s.openPlanId)
+  const cb = useStore((s) => s.canBack)
+  const cf = useStore((s) => s.canForward)
+  useEffect(() => { syncMenuState() }, [curId, planIdNow, cb, cf])
 
   useEffect(() => {
     document.documentElement.style.colorScheme = cls.startsWith('lt') ? 'light' : 'dark'
