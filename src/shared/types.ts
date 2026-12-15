@@ -317,4 +317,4 @@ export interface Profile {
 
 export type BrowserAction = { kind: 'navigate'; url: string } |
   { kind: 'bounds'; x: number; y: number; width: number; height: number } |
-  { kind: 'hide' | 'close' | 'back' | 'forward' | 'reload' | 'stop' | 'quote' }
+  { kind: 'hide' | 'close' | 'back' | 'forward' | 'reload' | 'stop' | 'quote' | 'devtools' }

@@ -1,4 +1,4 @@
-import { WebContentsView, type BrowserWindow } from 'electron'
+import { Menu, WebContentsView, type BrowserWindow } from 'electron'
 import type { BrowserAction } from '../shared/types'
 
 export function webAddress(input: string): string {
@@ -47,6 +47,33 @@ export function createBrowser(win: BrowserWindow, send: (type: string, data: unk
     wc.on('did-stop-loading', notify)
     wc.on('did-navigate', notify)
     wc.on('did-navigate-in-page', notify)
+    const toggleDevTools = () => (wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools({ mode: 'detach', activate: true }))
+    wc.on('before-input-event', (e, input) => {
+      if (input.type !== 'keyDown') return
+      const k = input.key.toLowerCase()
+      if ((input.meta && input.alt && k === 'i') || input.key === 'F12') {
+        e.preventDefault()
+        toggleDevTools()
+      } else if (input.meta && input.alt && k === 'c') {
+        e.preventDefault()
+        wc.openDevTools({ mode: 'detach', activate: true })
+      }
+    })
+    wc.on('context-menu', (_e, params) => {
+      const items: Electron.MenuItemConstructorOptions[] = []
+      if (params.linkURL && /^https?:/i.test(params.linkURL)) items.push({ label: 'Open link', click: () => void navigate(params.linkURL).catch(() => {}) }, { type: 'separator' })
+      if (params.selectionText) items.push({ label: 'Copy', role: 'copy' })
+      if (params.isEditable) items.push({ label: 'Cut', role: 'cut' }, { label: 'Paste', role: 'paste' })
+      if (items.length && items[items.length - 1].type !== 'separator') items.push({ type: 'separator' })
+      items.push(
+        { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
+        { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
+        { label: 'Reload', click: () => wc.reload() },
+        { type: 'separator' },
+        { label: 'Inspect Element', accelerator: 'Alt+Cmd+I', click: () => { wc.inspectElement(params.x, params.y); if (wc.isDevToolsOpened()) wc.devToolsWebContents?.focus() } }
+      )
+      Menu.buildFromTemplate(items).popup({ window: win })
+    })
     wc.on('render-process-gone', () => { error = 'Page stopped responding. Reload to try again.'; notify() })
     return v
   }
@@ -77,6 +104,7 @@ export function createBrowser(win: BrowserWindow, send: (type: string, data: unk
       case 'back': if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); break
       case 'forward': if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward(); break
       case 'reload': wc.reload(); break
+      case 'devtools': wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools({ mode: 'detach', activate: true }); break
       case 'stop': wc.stop(); break
       case 'quote': {
         const selection = await wc.executeJavaScriptInIsolatedWorld(1, [{ code: 'String(window.getSelection()).trim().slice(0, 4000)' }])

@@ -39,6 +39,7 @@ export function BrowserPane() {
         const text = await act({ kind: 'quote' })
         if (text) addQuote(session, text)
       }}><I n="quote" />Quote</button>}
+      <button className="ib nodrag" title="Developer tools (⌥⌘I). Right-click the page for Inspect Element." aria-label="Developer tools" disabled={!info.url} onClick={() => void act({ kind: 'devtools' })}><I n="code" /></button>
       <button className="ib nodrag" aria-label="Close browser" onClick={() => {
         void act({ kind: 'close' })
         set({ browsing: false, browser: { url: '', back: false, forward: false, loading: false, error: '' } })
