@@ -232,7 +232,7 @@ export class EngineManager extends EventEmitter {
     const w: LimitWindow = { label, usedPercent: Math.round(pct), resetsAt: info.resetsAt ?? Date.now() + (label.startsWith('Weekly') ? 10080 : 300) * 60_000, windowMins: label.startsWith('Weekly') ? 10080 : 300, exact: info.utilization !== null }
     this.claudeLimits.windows.set(label, w)
     if (info.status === 'rejected') this.claudeLimits.exhaustedUntil = info.resetsAt ?? Date.now() + 30 * 60_000
-    if (w.exact) this.calibrators.claude.observePercent(w.usedPercent)
+    if (w.exact && label === '5-hour') this.calibrators.claude.observePercent(w.usedPercent)
     this.opts.onLimitSnapshot?.('claude', w)
     this.status.claude.windows = [...this.claudeLimits.windows.values()]
     this.recompute('claude')

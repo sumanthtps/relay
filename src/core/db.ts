@@ -314,7 +314,7 @@ export class RelayDb {
   }
 
   history(): HistorySample[] {
-    return (this.db.prepare("SELECT kind, model, project_id, SUM(heavy_eq) AS h FROM usage WHERE role = 'worker' AND kind IS NOT NULL GROUP BY subtask_id, session_id ORDER BY MAX(at) DESC LIMIT 5000").all() as any[]).map((r) => ({
+    return (this.db.prepare("SELECT kind, model, project_id, SUM(heavy_eq) AS h FROM usage WHERE role = 'worker' AND kind IS NOT NULL GROUP BY subtask_id, session_id, engine, model ORDER BY MAX(at) DESC LIMIT 5000").all() as any[]).map((r) => ({
       kind: r.kind,
       model: r.model,
       projectId: r.project_id,
@@ -329,7 +329,7 @@ export class RelayDb {
   }
 
   sessionUsage(sessionId: string): { engine: string; heavyEq: number; tokens: number }[] {
-    return (this.db.prepare('SELECT engine, SUM(heavy_eq) AS h, SUM(input + output + cache_read) AS t FROM usage WHERE session_id = ? GROUP BY engine').all(sessionId) as any[]).map((r) => ({
+    return (this.db.prepare('SELECT engine, SUM(heavy_eq) AS h, SUM(input + output + cache_read + cache_write) AS t FROM usage WHERE session_id = ? GROUP BY engine').all(sessionId) as any[]).map((r) => ({
       engine: r.engine,
       heavyEq: r.h,
       tokens: r.t
