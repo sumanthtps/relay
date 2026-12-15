@@ -341,7 +341,9 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
     const plan = plans.find((p) => p.id === meta.planId)
     if (plan && session.projectId && meta.thread && plan.status === 'done') return null
     if (plan && session.projectId && meta.thread && plan.status !== 'draft') return <ThreadLink plan={plan} started />
-    return plan ? <><PlanDecision plan={plan} /><PlanActivity plan={plan} /></> : null
+    if (!plan) return null
+    if (plan.status === 'draft' || plan.rows.length < 2) return <><PlanDecision plan={plan} /><PlanActivity plan={plan} /></>
+    return <ProgressCard plan={plan} />
   }
   const streaming = meta.streaming === true
   const text = streaming ? (lane?.text ?? '') : m.content
@@ -572,5 +574,47 @@ function ProjectMenu({ projectId, path }: { projectId: string; path: string }) {
         <button type="button" role="menuitem" onClick={act(() => { void api.call('copyText', path); toast('Path copied') })}><I n="copy" s={14} />Copy path</button>
       </div>}
     </span>
+  )
+}
+
+function StepStatus({ status }: { status: string }) {
+  if (status === 'done') return <span className="pc-ic done" aria-label="Done"><I n="check" s={11} w={3} /></span>
+  if (status === 'running') return <span className="pc-ic spin" aria-label="Running" />
+  if (status === 'failed') return <span className="pc-ic fail" aria-label="Failed"><I n="x" s={11} w={3} /></span>
+  if (status === 'skipped') return <span className="pc-ic skip" aria-label="Skipped" />
+  return <span className="pc-ic wait" aria-label="Queued" />
+}
+
+function ProgressCard({ plan }: { plan: Plan }) {
+  const [more, setMore] = useState(false)
+  const rows = plan.rows
+  const firstOpen = rows.findIndex((r) => r.status !== 'done' && r.status !== 'skipped')
+  const start = more ? 0 : Math.max(0, Math.min(firstOpen < 0 ? rows.length - 5 : firstOpen - 1, rows.length - 5))
+  const shown = more ? rows : rows.slice(start, start + 5)
+  const hidden = rows.length - shown.length
+  const tokens = (u?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }) => (u ? u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheWriteTokens : 0)
+  return (
+    <div className={`progress-card rise${plan.status === 'running' ? ' live' : ''}`}>
+      <button type="button" className="pc-head" onClick={() => set({ openPlanId: plan.id, pane: 'panel' })} title="Open plan details">
+        <span className={`dot${plan.status === 'running' ? ' pulse' : ''}`} style={{ background: plan.status === 'done' ? 'var(--ok)' : plan.status === 'running' ? 'var(--ac)' : 'var(--bd)' }} />
+        <span className="pc-title">{plan.title}</span>
+        <span className="pc-count">{rows.filter((r) => r.status === 'done').length}/{rows.length}</span>
+      </button>
+      <ul className="pc-list">
+        {shown.map((r) => {
+          const t = tokens(r.usage)
+          const model = modelInfo(r.assignment.model)
+          return (
+            <li key={r.id} className={`pc-row ${r.status}`} title={`${r.title}\n${model?.label ?? r.assignment.model} · ${r.assignment.effort} effort${t ? ` · ${t.toLocaleString()} tokens` : ''}${r.assignment.reason ? `\n${r.assignment.reason}` : ''}`}>
+              <StepStatus status={r.status} />
+              <span className="pc-text">{r.title}</span>
+              <span className="pc-model"><span className="dot" style={{ background: engineColor(r.assignment.engine), width: 6, height: 6 }} />{model?.label.replace(/^GPT-/, '').replace(/ \d+(\.\d+)?$/, '') ?? r.assignment.model}</span>
+              <EffortIcon effort={r.assignment.effort} size={12} />
+            </li>
+          )
+        })}
+      </ul>
+      {(hidden > 0 || more) && <button type="button" className="pc-more" onClick={() => setMore(!more)}>{more ? 'Show less' : `Show ${hidden} more`}</button>}
+    </div>
   )
 }
