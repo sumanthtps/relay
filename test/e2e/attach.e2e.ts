@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
-import { mkdtempSync, mkdirSync, copyFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, copyFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
@@ -29,10 +29,13 @@ execFileSync('osascript', ['-l', 'JavaScript', '-e', `ObjC.import('AppKit'); con
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.paste())
 await win.locator('.attach.img img').first().waitFor({ timeout: 10000 })
 check(true, 'pasted screenshot shows a thumbnail')
-const jxa = `ObjC.import('AppKit'); const pb = $.NSPasteboard.generalPasteboard; pb.clearContents; pb.writeObjects($(${JSON.stringify([join(files, 'sample.pdf'), join(files, 'sample.csv'), files])}.map((p) => $.NSURL.fileURLWithPath(p))));`
-execFileSync('osascript', ['-l', 'JavaScript', '-e', jxa])
+const jxa = `ObjC.import('AppKit'); const pb = $.NSPasteboard.generalPasteboard; pb.clearContents; pb.writeObjects($(${JSON.stringify([join(realpathSync(files), 'sample.pdf'), join(realpathSync(files), 'sample.csv'), realpathSync(files)])}.map((p) => $.NSURL.fileURLWithPath(p))));`
+for (let i = 0; i < 5; i++) {
+  execFileSync('osascript', ['-l', 'JavaScript', '-e', jxa])
+  if ((await win.evaluate(() => window.relay.call('clipboardFiles'))).length === 3) break
+}
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.paste())
-await win.locator('.attach-file').nth(2).waitFor({ timeout: 10000 })
+await win.locator('.attach.file').nth(2).waitFor({ timeout: 10000 })
 check((await win.locator('.attachments .attach').count()) === 4, `Finder copy of 2 files and a folder adds chips (${await win.locator('.attachments .attach').count()} attachments)`)
 await win.screenshot({ path: join(shots, 'attach-chips.png') })
 await win.locator('.attach').nth(2).hover()
@@ -42,7 +45,7 @@ await box.fill('CHECK_CONTEXT what is in these?')
 await box.press('Enter')
 await win.locator('.sent-img').first().waitFor({ timeout: 20000 })
 const reply = await win.locator('.md').last().innerText({ timeout: 20000 })
-check(/"images":1/.test(reply) && reply.includes('sample.pdf') && reply.includes('Attached files'), `model got 1 image and the file paths (${reply.slice(0, 160).replace(/\n/g, ' ')})`)
+check(/"images":1/.test(reply) && reply.includes('sample.pdf') && reply.includes('Attached files'), `model got 1 image and the file paths (${reply.replace(/\n/g, ' ').slice(-200)})`)
 await win.screenshot({ path: join(shots, 'attach-sent.png') })
 await app.close()
 console.log(process.exitCode ? 'attach e2e FAILED' : 'attach e2e passed')

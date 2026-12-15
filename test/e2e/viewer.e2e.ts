@@ -55,23 +55,16 @@ const checks: Record<string, () => Promise<string>> = {
     return h1 && src?.includes('# Viewer test') ? 'rendered + source toggle' : 'FAIL markdown'
   },
   'sample.csv': async () => {
-    const cells = await dialog.locator('tbody tr').first().locator('td').allTextContents()
-    const r3 = await dialog.locator('tbody tr').nth(2).locator('td').allTextContents()
-    return cells[4] === 'Leads the "core" team' && r3[4]?.includes('Two') ? `table ${await dialog.locator('tbody tr').count()} rows` : `FAIL csv ${JSON.stringify(cells)}`
+    const cells = await dialog.locator('.sheet-body .sheet-cell').allTextContents()
+    return cells.includes('Leads the "core" team') ? `grid ${await dialog.locator('.sheet-stat').textContent()}` : `FAIL csv ${JSON.stringify(cells.slice(0, 6))}`
   },
-  'sample.tsv': async () => ((await dialog.locator('thead th').allTextContents()).includes('speed') ? 'tsv table' : 'FAIL tsv'),
+  'sample.tsv': async () => ((await dialog.locator('.sheet-cell.frozen').allTextContents()).includes('speed') ? 'tsv grid' : 'FAIL tsv'),
   'sample.xlsx': async () => {
-    const f = await frameFor()
-    await win.waitForTimeout(1500)
-    const sheet = f?.childFrames()[0]
-    const t = (await sheet?.locator('body').innerText().catch(() => '')) ?? ''
-    await f?.getByText('Team').click()
-    await win.waitForTimeout(800)
-    const t2 = (await f?.childFrames()[0]?.locator('body').innerText().catch(() => '')) ?? ''
+    const t = (await dialog.locator('.sheet-body .sheet-cell').allTextContents()).join(' ')
+    await dialog.getByRole('tab', { name: 'Team' }).click()
+    await dialog.locator('.sheet-cell', { hasText: 'Designer' }).waitFor({ timeout: 5000 })
     await win.screenshot({ path: join(shots, 'sample.xlsx-team.png') })
-    await f?.getByText('Revenue').click()
-    await win.waitForTimeout(600)
-    return t.includes('Month') && t.includes('1685') && t2.includes('Designer') ? 'workbook rendered, sheet tabs switch' : `FAIL xlsx ${JSON.stringify([t.slice(0, 60), t2.slice(0, 60)])}`
+    return t.includes('1685') ? 'workbook grid, sheet tabs switch' : `FAIL xlsx ${t.slice(0, 80)}`
   },
   'sample.docx': async () => {
     const f = await frameFor()

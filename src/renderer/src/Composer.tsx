@@ -221,19 +221,15 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   }
   const onPaste = async (e: React.ClipboardEvent) => {
     const items = [...e.clipboardData.files]
-    const withPath = items.map((f) => ({ f, path: window.relay.pathForFile(f) }))
+    const withPath = items.map((f) => window.relay.pathForFile(f)).filter(Boolean)
     const hasText = !!e.clipboardData.getData('text/plain')
-    if (withPath.some((x) => x.path)) {
-      e.preventDefault()
-      attach(withPath.flatMap((x) => (x.path ? [x.path] : [])))
-      return
-    }
-    const finder = await api.call('clipboardFiles').catch(() => [] as string[])
-    if (finder.length && !items.length && !hasText) { attach(finder); return }
-    if (finder.length && items.length) { e.preventDefault(); attach(finder); return }
+    const uris = e.clipboardData.getData('text/uri-list').split(/\r?\n/).filter((l) => l.startsWith('file://')).map((l) => { try { return decodeURIComponent(new URL(l).pathname).replace(/\/$/, '') } catch { return '' } }).filter(Boolean)
+    if (withPath.length || uris.length) e.preventDefault()
+    const finder = uris.length ? uris : await api.call('clipboardFiles').catch(() => [] as string[])
+    if (withPath.length || (finder.length && items.length)) { attach([...new Set([...withPath, ...finder])]); return }
+    if (finder.length && !hasText) { attach(finder); return }
     const imgs = items.filter((f) => f.type.startsWith('image/'))
     if (!imgs.length) return
-    e.preventDefault()
     const saved: string[] = []
     for (const f of imgs) {
       const buf = new Uint8Array(await f.arrayBuffer())
@@ -413,12 +409,14 @@ function AttachmentChip({ path, image, onRemove }: { path: string; image?: boole
   const [url, setUrl] = useState<string | null>(null)
   useEffect(() => { if (image) void api.call('thumbUrl', path).then(setUrl).catch(() => {}) }, [path, image])
   const name = path.split('/').pop() ?? path
+  const isDir = !/\.[a-z0-9]{1,8}$/i.test(name)
+  const type = isDir ? 'FOLDER' : (name.split('.').pop() ?? '').toUpperCase()
   return (
     <div className={`attach ${image ? 'img' : 'file'}`} title={path}>
-      {image ? (url ? <img src={url} alt={name} onClick={() => openFile(path)} /> : <span className="attach-ph" />) : (
-        <button type="button" className="attach-file" onClick={() => openFile(path)}>{fileIcon(path, !/\.[a-z0-9]{1,8}$/i.test(name), 16)}<span>{middleTruncate(name, 26)}</span></button>
-      )}
-      <button type="button" className="attach-x" aria-label={`Remove ${name}`} onClick={onRemove}><I n="x" s={10} /></button>
+      <button type="button" className="attach-card" aria-label={`Open ${name}`} onClick={() => openFile(path)}>
+        {image ? (url ? <img src={url} alt={name} /> : null) : <><span className="attach-name">{name}</span><span className="attach-type">{type}</span></>}
+      </button>
+      <button type="button" className="attach-x" aria-label={`Remove ${name}`} onClick={onRemove}><I n="x" s={11} /></button>
     </div>
   )
 }

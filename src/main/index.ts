@@ -26,7 +26,7 @@ function openThreadWindow(planId: string): void {
     minWidth: 420,
     minHeight: 420,
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#FAF9F7',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#F5F4EF',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 14 },
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true }
@@ -70,7 +70,7 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 620,
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#FAF9F7',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#F5F4EF',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 14 },
     webPreferences: {
