@@ -98,7 +98,22 @@ function createWindow(): void {
 
 function buildMenu(): void {
   const template: Electron.MenuItemConstructorOptions[] = [
-    { role: 'appMenu' },
+    {
+      label: 'Relay',
+      submenu: [
+        { role: 'about', label: 'About Relay' },
+        { type: 'separator' },
+        { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => send('menu', 'settings') },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide', label: 'Hide Relay' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit', label: 'Quit Relay' }
+      ]
+    },
     {
       label: 'File',
       submenu: [
@@ -126,6 +141,8 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
+app.setName('Relay')
+app.setAboutPanelOptions({ applicationName: 'Relay', applicationVersion: app.getVersion(), copyright: 'Claude Code and Codex in one app' })
 registerScheme()
 
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -137,6 +154,7 @@ else app.whenReady().then(async () => {
     win.focus()
   })
   buildMenu()
+  if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(join(import.meta.dirname, '../../build/icon.png'))
   setPreviewCache(join(app.getPath('temp'), 'relay-previews'))
   handleScheme()
   relay = new Relay(dataDir)

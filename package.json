@@ -51,7 +51,8 @@
     "appId": "dev.relay.app",
     "productName": "Relay",
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "build"
     },
     "files": [
       "out/**",
@@ -64,7 +65,8 @@
         "dmg"
       ],
       "identity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": false,
+      "icon": "build/icon.icns"
     },
     "asar": true,
     "dmg": {
