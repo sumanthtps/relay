@@ -91,3 +91,47 @@ describe('thread routing', async () => {
     expect(matchThread('write a release note for v2', threads, now)).toBeNull()
   })
 })
+
+it('enforces provider capacity and a writer lock across plans, without blocking other reads', async () => {
+  const { WorkerQueue } = await import('../src/core/scheduler')
+  const queue = new WorkerQueue(() => 1)
+  const controller = new AbortController()
+  const first = await queue.acquire('claude', '/work', controller.signal)
+  const second = queue.acquire('codex', '/work', controller.signal)
+  const read = await queue.acquire('codex', null, controller.signal)
+  const cancellation = new AbortController()
+  const queued = queue.acquire('claude', null, cancellation.signal)
+  cancellation.abort()
+  expect(await queued).toBeNull()
+  let started = false
+  void second.then(() => { started = true })
+  first!()
+  await Promise.resolve()
+  expect(started).toBe(false)
+  read!()
+  const release = await second
+  expect(started).toBe(true)
+  release!()
+})
+
+it('reads compressed Codex history, successful Claude writes and deduplicates by provider', async () => {
+  const { scanArtifacts, mergeArtifacts } = await import('../src/core/artifacts')
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { zstdCompressSync } = await import('node:zlib')
+  const home = mkdtempSync(join(tmpdir(), 'relay-artifacts-'))
+  try {
+    const root = join(home, '.codex/sessions')
+    const claude = join(home, '.claude/projects/demo')
+    for (const dir of [root, claude]) mkdirSync(dir, { recursive: true })
+    const codex = [{ type: 'session_meta', payload: { cwd: home, id: 'abc' } },
+      { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'FileChange', changes: { 'test.ts': { type: 'update', unified_diff: '+ok' } } } } }]
+    writeFileSync(join(root, 'test.jsonl.zst'), zstdCompressSync(Buffer.from(codex.map((o) => JSON.stringify(o)).join('\n'))))
+    writeFileSync(join(claude, 'a.jsonl'), JSON.stringify({ cwd: home, toolUseResult: { filePath: 'test.ts' } }))
+    const result = await scanArtifacts(home)
+    expect(result.skipped).toBe(0)
+    expect(mergeArtifacts([...result.items, ...result.items])).toHaveLength(2)
+    expect(result.items.find((i) => i.engine === 'codex')).toMatchObject({ path: join(home, 'test.ts'), diff: '+ok' })
+  } finally { rmSync(home, { recursive: true, force: true }) }
+})

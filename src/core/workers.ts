@@ -176,7 +176,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   let threadId: string
   try {
     if (req.resumeId) {
-      const r = await s.resumeThread(req.resumeId, { model: req.model, cwd: req.cwd, approvalPolicy: req.ctx.permMode === 'full' ? 'never' : req.ctx.permMode === 'manual' ? 'untrusted' : 'on-request', sandbox: req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'), excludeTurns: true, ...(req.instructions ? { developerInstructions: req.instructions } : {}) } as any)
+      const r = await s.resumeThread(req.resumeId, { model: req.model, cwd: req.cwd, approvalPolicy: req.noTools || req.ctx.permMode === 'manual' ? 'untrusted' : req.ctx.permMode === 'full' ? 'never' : 'on-request', sandbox: req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'), excludeTurns: true, ...(req.instructions ? { developerInstructions: req.instructions } : {}) } as any)
       threadId = r.thread.id
     } else {
       const r = await s.startThread({
@@ -203,6 +203,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   let errorText: string | null = null
   let limit: { resetsAt: number | null } | null = null
 
+  let cleanup = () => {}
   const done = new Promise<{ status: string; error: string | null }>((resolve) => {
     const onNote = (method: string, params: any) => {
       if (!params || params.threadId !== threadId) return
@@ -247,22 +248,28 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
           break
         }
         case 'error': {
+          if (params.willRetry) break
           const info = params.error?.codexErrorInfo
           errorText = params.error?.message ?? 'Codex error'
           if (info === 'usageLimitExceeded' || info === 'rateLimitExceeded' || /usage limit/i.test(errorText ?? '')) limit = { resetsAt: null }
-          if (!params.willRetry) req.emit('error', { message: errorText, code: info ?? null })
+          req.emit('error', { message: errorText, code: info ?? null })
           break
         }
         case 'turn/completed': {
           const turn = params.turn
           if (turnId && turn.id !== turnId) return
-          s.off('notification', onNote)
           resolve({ status: turn.status, error: turn.error?.message ?? null })
           break
         }
       }
     }
+    const onExit = () => resolve({ status: 'failed', error: 'Codex disconnected during the turn. Retry your message.' })
     s.on('notification', onNote)
+    s.once('exit', onExit)
+    cleanup = () => {
+      s.off('notification', onNote)
+      s.off('exit', onExit)
+    }
   })
 
   const onAbort = () => {
@@ -305,6 +312,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
     return { ok: false, text: '', structured: null, usage: ZERO_USAGE, nativeId: threadId, limitReached: limitFromError((e as Error).message), error: (e as Error).message, cancelled: false }
   } finally {
     req.signal?.removeEventListener('abort', onAbort)
+    cleanup()
     deps.unregisterThread(threadId)
   }
 }

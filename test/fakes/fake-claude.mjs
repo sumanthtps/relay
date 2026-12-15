@@ -65,6 +65,19 @@ rl.on('line', async (line) => {
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'tests failed', session_id: sessionId, usage, num_turns: 1 })
     return
   }
+  if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, instructions: flag('--append-system-prompt'), images: content.length - 1, sessionId })
+  if (text.includes('ASK_INPUT')) {
+    const a = await askApproval('AskUserQuestion', { questions: [{ question: 'Which color?', options: [{ label: 'Blue' }, { label: 'Green' }] }] })
+    reply += ' answer=' + (a.updatedInput?.answers['Which color?'] ?? 'skipped')
+  }
+  if (text.includes('ACTIVITY_TEST') || text.includes('Check the dashboard before release')) {
+    const commands = ['git status', 'ls src', 'npm run typecheck', 'npm test', 'npm test -- dashboard', 'npm run build', 'git diff --stat']
+    reply = '**The dashboard builds successfully.** One test still fails when the date range is empty.\n\nThe chart expects a start date before the user has picked one. I’d add an empty state and rerun the dashboard tests before release.'
+    for (let i = 1; i <= 7; i++) {
+      out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't' + i, name: 'Bash', input: { command: commands[i - 1] } }] } })
+      out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't' + i, content: i === 4 ? 'Expected an empty chart when no date is selected.' : 'Passed', is_error: i === 4 }] } })
+    }
+  }
   if (text.includes('USE_BASH')) {
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'rm -rf build' } }] }, session_id: sessionId, parent_tool_use_id: null })
     const answer = await askApproval('Bash', { command: 'rm -rf build' })

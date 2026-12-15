@@ -1,0 +1,88 @@
+import { WebContentsView, type BrowserWindow } from 'electron'
+import type { BrowserAction } from '../shared/types'
+
+export function webAddress(input: string): string {
+  let raw = input.trim()
+  if (!raw) throw new Error('Enter a web address.')
+  if (/^(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(raw)) raw = 'http://' + raw
+  else if (!/^[a-z][a-z\d+.-]*:/i.test(raw)) raw = 'https://' + raw
+  const url = new URL(raw)
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('Use an HTTP or HTTPS address without embedded credentials.')
+  return url.href
+}
+
+export function createBrowser(win: BrowserWindow, send: (type: string, data: unknown) => void) {
+  let view: WebContentsView | undefined
+  let error = ''
+  function notify() {
+    if (!view || view.webContents.isDestroyed()) return
+    const wc = view.webContents
+    send('browser', { url: wc.getURL(), loading: wc.isLoading(), back: wc.navigationHistory.canGoBack(), forward: wc.navigationHistory.canGoForward(), error })
+  }
+  function close() {
+    const old = view
+    view = undefined
+    if (!old) return
+    if (!win.isDestroyed()) win.contentView.removeChildView(old)
+    if (!old.webContents.isDestroyed()) old.webContents.close()
+    error = ''
+  }
+  win.once('closed', close)
+  function create() {
+    const v = new WebContentsView({ webPreferences: {
+      partition: 'relay-browser', nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true
+    } })
+    v.setVisible(false)
+    win.contentView.addChildView(v)
+    const wc = v.webContents
+    wc.session.setPermissionRequestHandler((_web, _perm, callback) => callback(false))
+    wc.session.setPermissionCheckHandler(() => false)
+    wc.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) void navigate(url).catch(() => {})
+      return { action: 'deny' }
+    })
+    wc.on('will-navigate', (e) => { if (!/^https?:\/\//i.test(e.url)) e.preventDefault() })
+    wc.on('will-redirect', (e) => { if (!/^https?:\/\//i.test(e.url)) e.preventDefault() })
+    wc.on('did-start-loading', () => { error = ''; notify() })
+    wc.on('did-stop-loading', notify)
+    wc.on('did-navigate', notify)
+    wc.on('did-navigate-in-page', notify)
+    wc.on('render-process-gone', () => { error = 'Page stopped responding. Reload to try again.'; notify() })
+    return v
+  }
+  async function navigate(input: string) {
+    const url = webAddress(input)
+    const v = view ??= create()
+    try { await v.webContents.loadURL(url) }
+    catch (e) {
+      if (v !== view || (e as { code?: string }).code === 'ERR_ABORTED') return
+      error = (e as Error).message
+      notify()
+    }
+  }
+  return async (action: BrowserAction): Promise<string | void> => {
+    if (action.kind === 'close') return close()
+    if (action.kind === 'hide') return view?.setVisible(false)
+    if (action.kind === 'navigate') return navigate(action.url)
+    const v = view ??= create()
+    const wc = v.webContents
+    switch (action.kind) {
+      case 'bounds': {
+        const { x, y, width, height } = action
+        v.setBounds({ x, y, width, height })
+        v.setVisible(true)
+        notify()
+        break
+      }
+      case 'back': if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); break
+      case 'forward': if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward(); break
+      case 'reload': wc.reload(); break
+      case 'stop': wc.stop(); break
+      case 'quote': {
+        const selection = await wc.executeJavaScriptInIsolatedWorld(1, [{ code: 'String(window.getSelection()).trim().slice(0, 4000)' }])
+        if (selection) return `${selection}\nSource: ${wc.getURL()}`
+        throw new Error('Select text on the page first.')
+      }
+    }
+  }
+}

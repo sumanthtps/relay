@@ -70,3 +70,8 @@ describe('buildClaudeArgs', () => {
     expect(args).not.toContain('def')
   })
 })
+
+it('recognizes the Claude Desktop five-hour reset wording', () => {
+  const now = new Date(2026, 11, 15, 1, 0)
+  expect(detectLimitMessage("You've hit your 5-hour limit · resets 2:20am (Asia/Calcutta)", now.getTime())?.resetsAt).toBe(new Date(2026, 11, 15, 2, 20).getTime())
+})

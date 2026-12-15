@@ -219,7 +219,7 @@ function Orchestrator({ s, save }: { s: Settings; save: (p: Partial<Settings>) =
       </Row>
       <Row label="Failover" hint="When one plan hits its limit, continue on the other."><Toggle label="Failover" on={s.failover} onChange={(failover) => save({ failover })} /></Row>
       <Row label="Near-limit threshold" hint="Above this share of a window, routing moves work to the other plan (%)."><input className="inp" style={{ width: 64 }} type="number" min={10} max={99} value={s.nearLimitPercent} onChange={(e) => save({ nearLimitPercent: Number(e.target.value) })} /></Row>
-      <Row label="Workers per tool" hint="Steps that run at once on each plan. Keep it low to stay human-paced."><input className="inp" style={{ width: 64 }} type="number" min={1} max={4} value={s.maxWorkersPerEngine} onChange={(e) => save({ maxWorkersPerEngine: Math.max(1, Math.min(4, Number(e.target.value))) })} /></Row>
+      <Row label="Workers per tool" hint="Maximum concurrent workers across all plans."><input className="inp" style={{ width: 64 }} type="number" min={1} max={4} value={s.maxWorkersPerEngine} onChange={(e) => save({ maxWorkersPerEngine: Math.max(1, Math.min(4, Number(e.target.value))) })} /></Row>
       <H>Routing rules</H>
       <Note>Your rules come first, then the defaults: connector reads and summaries on a light model, routine edits on mid, hard work on heavy.</Note>
       {rules.map((r) => (

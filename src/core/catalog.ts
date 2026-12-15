@@ -83,3 +83,8 @@ export function effortForTier(tier: Tier, difficulty: number): Effort {
 export function findModel(catalog: ModelInfo[], id: string): ModelInfo | null {
   return catalog.find((m) => m.id === id) ?? null
 }
+
+export function supportedEffort(model: ModelInfo | null, requested: Effort): Effort {
+  if (!model || model.efforts.includes(requested)) return requested
+  return model.efforts.includes(model.defaultEffort) ? model.defaultEffort : model.efforts[0] ?? 'medium'
+}

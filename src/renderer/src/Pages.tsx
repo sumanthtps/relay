@@ -165,7 +165,7 @@ export function ProjectsPage() {
           </button>
           <span style={{ color: 'var(--tx3)', fontSize: 12 }}>{sessions.filter((s) => s.projectId === p.id).length} chats</span>
           <button type="button" className="ib" title={p.pinned ? 'Unpin' : 'Pin'} aria-label={p.pinned ? 'Unpin' : 'Pin'} onClick={() => void safe(api.call('updateProject', p.id, { pinned: !p.pinned })).then(() => set((st) => ({ projects: st.projects.map((x) => (x.id === p.id ? { ...x, pinned: !p.pinned } : x)) })))}><I n="pin" s={14} style={{ color: p.pinned ? 'var(--ac)' : undefined }} /></button>
-          <button type="button" className="ib" title="New chat" aria-label="New chat" onClick={() => void openProjectChat(p.id)}><I n="plus" s={14} /></button>
+          <button type="button" className="ib" title="New chat" aria-label="New chat" onClick={() => void newChat(p.id)}><I n="plus" s={14} /></button>
           <button type="button" className="ib" title="Remove from Relay" aria-label="Remove from Relay" onClick={() => { if (confirm(`Remove ${p.name} from Relay? Files stay on disk.`)) void safe(api.call('removeProject', p.id)).then(() => set((st) => ({ projects: st.projects.filter((x) => x.id !== p.id) }))) }}><I n="trash" s={14} /></button>
         </div>
       ))}
@@ -207,7 +207,7 @@ export function Onboarding() {
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button type="button" className="btn gh" onClick={() => void safe(api.call('refreshEngines'))}><I n="refresh" />Check again</button>
-          <button type="button" className="btn pr" disabled={!anyReady} onClick={() => void safe(api.call('saveSettings', { onboarded: true })).then(() => newChat(null))}>Start</button>
+          <button type="button" className="btn pr" disabled={!anyReady} onClick={() => void safe(api.call('saveSettings', { onboarded: true })).then((saved) => { if (saved && !getState().currentSessionId) void newChat(null) })}>Start</button>
         </div>
       </div>
     </div>
@@ -216,7 +216,7 @@ export function Onboarding() {
 
 export function Palette() {
   const open = useStore((s) => s.palette)
-  const sessions = useStore((s) => s.sessions).filter((x) => !x.parentId)
+  const sessions = useStore((s) => s.sessions)
   const projects = useStore((s) => s.projects)
   const currentId = useStore((s) => s.currentSessionId)
   const msgs = useStore((s) => (s.currentSessionId ? s.messages[s.currentSessionId] : null)) ?? []
@@ -227,7 +227,7 @@ export function Palette() {
   useEffect(() => {
     if (!open) return
     if (!q.trim()) {
-      setHits(sessions.slice(0, 20))
+      setHits(sessions.filter((x) => !x.parentId).slice(0, 20))
       return
     }
     if (/^outline/i.test(q.trim())) return
@@ -268,25 +268,53 @@ export function Palette() {
 }
 
 export function ArtifactsPage() {
-  const [items, setItems] = useState<Awaited<ReturnType<typeof api.call<'artifacts'>>>>([])
+  const [items, setItems] = useState<import('../../shared/types').ArtifactItem[]>([])
   const [open, setOpen] = useState<string | null>(null)
-  useEffect(() => void api.call('artifacts').then(setItems), [])
-  const home = (p: string) => p.replace(/^\/Users\/[^/]+/, '~')
+  const [filter, setFilter] = useState('all')
+  const [query, setQuery] = useState('')
+  const [limit, setLimit] = useState(80)
+  const [progress, setProgress] = useState('Scanning local history…')
+  const [status, setStatus] = useState('')
+  const [refresh, setRefresh] = useState(0)
+  useEffect(() => {
+    let active = true
+    setProgress('Scanning local history…')
+    const off = api.on(({ type, data }) => {
+      if (type === 'artifact-progress') setProgress(`Scanning ${data.n} of ${data.total} sessions…`)
+    })
+    void api.call('artifacts').then(({ items, skipped, scanned }) => {
+      if (!active) return
+      setItems(items)
+      setStatus(`${scanned} local sessions${skipped ? ` · ${skipped} unreadable` : ''}`)
+    }).catch((e) => { if (active) setStatus(e.message) }).finally(() => { if (active) setProgress('') })
+    return () => { active = false; off() }
+  }, [refresh])
+  const matches = items.filter((a) => (filter === 'all' || a.engine === filter) && (a.path + ' ' + a.sessionTitle).toLowerCase().includes(query.toLowerCase()))
   return (
-    <Page title="Artifacts">
-      <div style={{ fontSize: 12.5, color: 'var(--tx3)' }}>Files that Claude Code and Codex created or changed in your chats.</div>
-      {items.length === 0 && <div className="empty">Nothing yet. Files written or edited in chats show up here.</div>}
+    <Page title="Artifacts" action={<button className="btn" disabled={!!progress} onClick={() => setRefresh(refresh + 1)}><I n="refresh" />Refresh</button>}>
+      <div style={{ fontSize: 12.5, color: 'var(--tx3)', display: 'flex', alignItems: 'center', gap: 10 }}>
+        <span style={{ flexGrow: 1 }}>Files that Claude Code and Codex created, changed or linked in local sessions.</span>
+        <label className="sw" title="Also list files in ~/Documents/Codex. macOS asks once for access to Documents."><input type="checkbox" checked={!!getState().settings?.scanCodexOutputs} onChange={(e) => void safe(api.call('saveSettings', { scanCodexOutputs: e.target.checked })).then(() => setRefresh(refresh + 1))} /><span className="tr"><span className="kn" /></span><span style={{ whiteSpace: 'nowrap' }}>Include Codex outputs folder</span></label>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div className="seg">{['all', 'claude', 'codex'].map((id) => <button key={id} className={filter === id ? 'on' : ''} aria-pressed={filter === id} onClick={() => { setFilter(id); setLimit(80) }}>{id === 'all' ? 'All' : id === 'codex' ? 'Codex' : 'Claude'}</button>)}</div>
+        <input className="inp" placeholder="Search files and folders" value={query} onChange={(e) => { setQuery(e.target.value); setLimit(80) }} />
+      </div>
+      <div role="status" style={{ color: 'var(--tx3)', fontSize: 12 }}>{progress || `${matches.length} files · ${status}`}</div>
+      {!progress && matches.length === 0 && <div className="empty">No matching files.</div>}
       <div>
-        {items.map((a) => (
+        {matches.slice(0, limit).map((a) => (
           <div key={a.id}>
             <PathLabel path={a.path} right={<>
-              <span style={{ fontSize: 12, color: 'var(--tx3)', whiteSpace: 'nowrap' }}>{a.sessionTitle} · {new Date(a.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+              <span style={{ fontSize: 12, color: 'var(--tx3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '38%' }}>{a.engine === 'claude' ? 'Claude' : 'Codex'} · {a.sessionTitle} · {new Date(a.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
               {a.diff && <button type="button" className="ib" title="Show changes" aria-label="Show changes" onClick={(e) => { e.stopPropagation(); setOpen(open === a.id ? null : a.id) }}><I n="edit" s={15} /></button>}
-              <button type="button" className="ib" title="Open chat" aria-label="Open chat" onClick={(e) => { e.stopPropagation(); void openSession(a.sessionId) }}><I n="chevr" s={15} /></button>
+              <button className="ib" aria-label="Reveal in Finder" onClick={(e) => { e.stopPropagation(); void api.call('reveal', a.path) }}><I n="folder" /></button>
+              {!a.native && <button type="button" className="ib" title="Open chat" aria-label="Open chat" onClick={(e) => { e.stopPropagation(); void openSession(a.sessionId) }}><I n="chevr" s={15} /></button>}
             </>} />
             {open === a.id && a.diff && <div style={{ padding: '6px 0 10px' }}><Markdown text={'```diff\n' + a.diff.slice(0, 20000) + '\n```'} /></div>}
           </div>
         ))}
+        {matches.length > limit && <button className="btn" onClick={() => setLimit(limit + 80)}>Show more</button>}
       </div>
     </Page>
   )
@@ -297,7 +325,7 @@ export function ScheduledPage() {
   const projects = useStore((s) => s.projects)
   const catalog = useStore((s) => s.catalog)
   const blank = { title: '', prompt: '', projectId: null as string | null, model: catalog.find((m) => m.tier === 'light')?.id ?? 'haiku', effort: 'low' as Effort, every: 'daily' as const, time: '09:00', mode: 'auto' as OrchestratorMode }
-  const [draft, setDraft] = useState<typeof blank | null>(null)
+  const [draft, setDraft] = useState<(Omit<typeof blank, 'every'> & { every: 'daily' | 'weekdays' | 'hourly'; id?: string }) | null>(null)
   return (
     <Page title="Scheduled" action={<button type="button" className="btn" onClick={() => setDraft(blank)}><I n="plus" />New task</button>}>
       <div style={{ fontSize: 12.5, color: 'var(--tx3)' }}>Recurring tasks run while Relay is open, on the model you pick. Light models keep them cheap on your limits.</div>
@@ -313,7 +341,7 @@ export function ScheduledPage() {
             <Dropdown label="Effort" value={draft.effort} onChange={(effort) => setDraft({ ...draft, effort })} options={EFFORT_OPTIONS} />
             <div style={{ flexGrow: 1 }} />
             <button type="button" className="btn gh" onClick={() => setDraft(null)}>Cancel</button>
-            <button type="button" className="btn pr" disabled={!draft.prompt.trim()} onClick={() => void safe(api.call('saveSchedule', { ...draft, title: draft.title || undefined })).then(() => setDraft(null))}>Save</button>
+            <button type="button" className="btn pr" disabled={!draft.prompt.trim() || !draft.time} onClick={() => void safe(api.call('saveSchedule', { ...draft, title: draft.title || undefined })).then((r) => { if (r) setDraft(null) })}>Save</button>
           </div>
         </div>
       )}
@@ -325,6 +353,7 @@ export function ScheduledPage() {
             <div style={{ fontSize: 13.5 }}>{t.title}</div>
             <div style={{ fontSize: 12, color: 'var(--tx3)' }}>{t.every === 'hourly' ? `Hourly at :${t.time.split(':')[1]}` : `${t.every === 'weekdays' ? 'Weekdays' : 'Daily'} at ${t.time}`} · {catalog.find((m) => m.id === t.model)?.label ?? t.model}{t.nextRun ? ` · next ${new Date(t.nextRun).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}{t.lastRun ? ` · last ${new Date(t.lastRun).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}</div>
           </div>
+          <button className="ib" title="Edit task" aria-label="Edit task" onClick={() => setDraft(t)}><I n="edit" /></button>
           <label className="sw" aria-label={`Enable ${t.title}`}><input type="checkbox" checked={t.enabled} onChange={(e) => void safe(api.call('saveSchedule', { ...t, enabled: e.target.checked }))} /><span className="tr"><span className="kn" /></span></label>
           <button type="button" className="ib" title="Run now" aria-label="Run now" onClick={() => void safe(api.call('runSchedule', t.id))}><I n="play" s={16} /></button>
           {t.sessionId && <button type="button" className="ib" title="Open chat" aria-label="Open chat" onClick={() => void openSession(t.sessionId)}><I n="chevr" s={16} /></button>}

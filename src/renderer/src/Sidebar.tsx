@@ -44,6 +44,17 @@ function SessionRow({ s, depth = 0 }: { s: Session; depth?: number }) {
   const current = useStore((st) => st.currentSessionId)
   const [menu, setMenu] = useState(false)
   const mref = usePopover(menu, setMenu)
+  const [renaming, setRenaming] = useState(false)
+  if (renaming) return <input className="inp" aria-label="Rename chat" autoFocus defaultValue={s.title}
+    onFocus={(e) => e.currentTarget.select()}
+    onBlur={() => setRenaming(false)}
+    onKeyDown={(e) => {
+      if (e.key === 'Escape') setRenaming(false)
+      if (e.key === 'Enter' && e.currentTarget.value.trim()) {
+        void safe(api.call('updateSession', s.id, { title: e.currentTarget.value.trim() }))
+        setRenaming(false)
+      }
+    }} />
   const busy = s.status !== 'idle'
   return (
     <div ref={mref as React.RefObject<HTMLDivElement>} style={{ position: 'relative' }}>
@@ -57,7 +68,7 @@ function SessionRow({ s, depth = 0 }: { s: Session; depth?: number }) {
       {menu && (
         <div className="pop rise" style={{ right: 4, top: 30 }}>
           <button type="button" onClick={() => { void safe(api.call('updateSession', s.id, { pinned: !s.pinned })); setMenu(false) }}><I n="pin" />{s.pinned ? 'Unpin' : 'Pin'}</button>
-          <button type="button" onClick={() => { const t = prompt('Rename chat', s.title); if (t) void safe(api.call('updateSession', s.id, { title: t })); setMenu(false) }}><I n="edit" />Rename</button>
+          <button type="button" onClick={() => { setMenu(false); setRenaming(true) }}><I n="edit" />Rename</button>
           <button type="button" onClick={() => { void safe(api.call('updateSession', s.id, { archived: true })).then(() => set((st) => ({ sessions: st.sessions.filter((x) => x.id !== s.id), currentSessionId: st.currentSessionId === s.id ? null : st.currentSessionId }))); setMenu(false) }}><I n="archive" />Archive</button>
           <button type="button" style={{ color: 'var(--bd)' }} onClick={() => { if (confirm(`Delete “${s.title}” from Relay? The Claude Code or Codex session files stay.`)) void safe(api.call('deleteSession', s.id)).then(() => set((st) => ({ sessions: st.sessions.filter((x) => x.id !== s.id), currentSessionId: st.currentSessionId === s.id ? null : st.currentSessionId }))); setMenu(false) }}><I n="trash" />Delete</button>
         </div>

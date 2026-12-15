@@ -75,6 +75,17 @@ export class EngineManager extends EventEmitter {
     return { claude: this.calibrators.claude.value, codex: this.calibrators.codex.value }
   }
 
+  expireLimits(now = Date.now()): void {
+    for (const engine of ['claude', 'codex'] as const) {
+      const st = this.status[engine]
+      const fresh = st.windows.filter((w) => !w.resetsAt || w.resetsAt > now)
+      if (fresh.length === st.windows.length && (!st.resetsAt || st.resetsAt > now)) continue
+      st.windows = fresh
+      if (engine === 'claude') this.claudeLimits.windows = new Map(fresh.map((w) => [w.label, w]))
+      this.recompute(engine)
+    }
+  }
+
   async refreshAll(): Promise<EngineStatus[]> {
     await Promise.all([this.refreshClaude(), this.refreshCodex()])
     return this.getStatus()
@@ -134,7 +145,10 @@ export class EngineManager extends EventEmitter {
         try {
           const models = await server.listModels()
           const cx = codexCatalog(models as any)
-          if (cx.length) this.catalog = [...CLAUDE_CATALOG, ...cx]
+          if (cx.length) {
+            this.catalog = [...CLAUDE_CATALOG, ...cx]
+            this.emit('catalog', this.catalog)
+          }
         } catch {
           void 0
         }
@@ -187,6 +201,7 @@ export class EngineManager extends EventEmitter {
       this.calibrators.codex.observePercent(primary.usedPercent)
       this.opts.onLimitSnapshot?.('codex', primary)
     }
+    if (fresh.length && !snapshot?.rateLimitReachedType && fresh.every((w) => w.usedPercent < 100)) this.codexExhaustedUntil = null
     if (snapshot?.rateLimitReachedType) {
       const reset = merged.filter((w) => w.usedPercent >= 100).map((w) => w.resetsAt ?? 0)
       this.codexExhaustedUntil = reset.length ? Math.max(...reset) : Date.now() + 15 * 60_000
@@ -213,8 +228,8 @@ export class EngineManager extends EventEmitter {
   recordClaudeRateLimit(info: { status: string; resetsAt: number | null; limitType: string | null; utilization: number | null }): void {
     const lt = info.limitType ?? 'five_hour'
     const label = lt === 'five_hour' ? '5-hour' : lt.startsWith('seven_day') ? `Weekly${lt.length > 9 ? ' ' + lt.slice(10).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : ''}` : lt.includes('week') ? 'Weekly' : lt
-    const pct = info.utilization !== null ? (info.utilization <= 1 ? info.utilization * 100 : info.utilization) : info.status === 'rejected' ? 100 : info.status === 'allowed_warning' ? Math.max(this.opts.nearLimitPercent, this.claudeLimits.windows.get(label)?.usedPercent ?? 0) : (this.claudeLimits.windows.get(label)?.usedPercent ?? 0)
-    const w: LimitWindow = { label, usedPercent: Math.round(pct), resetsAt: info.resetsAt, windowMins: label.startsWith('Weekly') ? 10080 : 300, exact: info.utilization !== null }
+    const pct = info.status === 'rejected' ? 100 : info.utilization !== null ? (info.utilization <= 1 ? info.utilization * 100 : info.utilization) : info.status === 'allowed_warning' ? Math.max(this.opts.nearLimitPercent, this.claudeLimits.windows.get(label)?.usedPercent ?? 0) : (this.claudeLimits.windows.get(label)?.usedPercent ?? 0)
+    const w: LimitWindow = { label, usedPercent: Math.round(pct), resetsAt: info.resetsAt ?? Date.now() + (label.startsWith('Weekly') ? 10080 : 300) * 60_000, windowMins: label.startsWith('Weekly') ? 10080 : 300, exact: info.utilization !== null }
     this.claudeLimits.windows.set(label, w)
     if (info.status === 'rejected') this.claudeLimits.exhaustedUntil = info.resetsAt ?? Date.now() + 30 * 60_000
     if (w.exact) this.calibrators.claude.observePercent(w.usedPercent)
@@ -243,7 +258,7 @@ export class EngineManager extends EventEmitter {
       w.usedPercent = Math.min(100, w.usedPercent + heavyEq / this.calibrators.claude.value)
       this.status.claude.windows = [...this.claudeLimits.windows.values()]
     } else if (!w) {
-      this.claudeLimits.windows.set('5-hour', { label: '5-hour', usedPercent: heavyEq / this.calibrators.claude.value, resetsAt: null, windowMins: 300, exact: false })
+      this.claudeLimits.windows.set('5-hour', { label: '5-hour', usedPercent: heavyEq / this.calibrators.claude.value, resetsAt: Date.now() + 300 * 60_000, windowMins: 300, exact: false })
       this.status.claude.windows = [...this.claudeLimits.windows.values()]
     }
     this.recompute('claude')
@@ -265,8 +280,8 @@ export class EngineManager extends EventEmitter {
       else this.codexExhaustedUntil = null
     }
     st.state = state
-    st.resetsAt = state === 'exhausted' ? (until ?? Math.min(...st.windows.filter((w) => w.usedPercent >= 100 && w.resetsAt).map((w) => w.resetsAt as number), Infinity)) : null
-    if (st.resetsAt === Infinity) st.resetsAt = null
+    st.resetsAt = state === 'exhausted' ? (until ?? Math.max(...st.windows.filter((w) => w.usedPercent >= 100 && w.resetsAt).map((w) => w.resetsAt as number), -Infinity)) : null
+    if (st.resetsAt === -Infinity) st.resetsAt = null
     this.emit('status', this.getStatus())
   }
 

@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs'
-import { basename, dirname } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import type { ApprovalDecision } from '../shared/types'
 
 export type SideEffect = 'read' | 'write' | 'exec' | 'unknown'
@@ -37,11 +37,17 @@ const DESTRUCTIVE = [
   /\bdrop\s+(table|database)\b/i
 ]
 
-const SAFE_CMDS = new Set(['ls', 'cat', 'pwd', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'which', 'echo', 'printf', 'stat', 'file', 'du', 'df', 'tree', 'sort', 'uniq', 'cut', 'diff', 'date', 'whoami', 'uname', 'env', 'true', 'basename', 'dirname', 'realpath', 'jq', 'node', 'python3', 'python'])
+const SAFE_CMDS = new Set(['rg', 'fd', 'ls', 'cat', 'pwd', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'which', 'echo', 'printf', 'stat', 'file', 'du', 'df', 'tree', 'sort', 'uniq', 'cut', 'diff', 'date', 'whoami', 'uname', 'env', 'true', 'basename', 'dirname', 'realpath', 'jq', 'node', 'python3', 'python'])
 const SAFE_PREFIXES = [/^[\w.-]+ (--version|-v|-V|version)$/, /^git (status|diff|log|show|branch|rev-parse|ls-files|blame|remote -v)\b/, /^(npm|pnpm|yarn|bun) (test|run (test|lint|build|typecheck))\b/, /^npx (tsc|vitest|jest|eslint|prettier --check)\b/, /^(pytest|go test|cargo test|cargo check|make test)\b/, /^gh (pr (view|diff|list|checks)|issue (view|list)|repo view)\b/]
 
+export function unwrapShell(cmd: string): string {
+  const m = cmd.trim().match(/^(?:\/bin\/|\/usr\/bin\/)?(?:zsh|bash|sh)\s+-l?c\s+(['"])([\s\S]*)\1$/)
+  if (!m) return cmd.trim()
+  return m[1] === "'" ? m[2].replace(/'"'"'/g, "'") : m[2].replace(/\\"/g, '"')
+}
+
 export function isSafeCommand(cmd: string): boolean {
-  const c = cmd.trim()
+  const c = unwrapShell(cmd)
   if (!c || /[>`]|\$\(/.test(c.replace(/2>&1|>\s*\/dev\/null/g, ''))) return false
   if (/\b(node|python3?)\b\s+(-e|-c)\b/.test(c)) return false
   const parts = c.split(/&&|\|\||;|\|/).map((x) => x.trim()).filter(Boolean)
@@ -55,7 +61,8 @@ export function isSafeCommand(cmd: string): boolean {
 }
 
 export function isDestructiveCommand(cmd: string): boolean {
-  return DESTRUCTIVE.some((r) => r.test(cmd))
+  const c = unwrapShell(cmd)
+  return DESTRUCTIVE.some((r) => r.test(c) || r.test(cmd))
 }
 
 export interface PolicyInput {
@@ -103,8 +110,8 @@ function real(p: string): string {
 }
 
 export function pathInside(path: string, root: string): boolean {
-  if (!path || !path.startsWith('/')) return true
-  const a = real(path)
+  if (!path) return false
+  const a = real(resolve(root, path))
   const b = real(root)
   return a === b || a.startsWith(b + '/')
 }
@@ -112,6 +119,8 @@ export function pathInside(path: string, root: string): boolean {
 export function evaluatePolicy(p: PolicyInput): PolicyVerdict {
   const key = ruleKey(p.tool, p.input)
   const effect = classifyTool(p.tool)
+  if (effect === 'exec' && isDestructiveCommand(String(p.input?.command ?? ''))) return { decision: 'ask', reason: 'destructive command' }
+  if (effect === 'write' && !p.tool.startsWith('mcp__') && !pathInside(p.input?.file_path ?? p.input?.notebook_path ?? '', p.cwd)) return { decision: 'ask', reason: 'file outside the project' }
   if (p.alwaysAllowed.has(key) || p.alwaysAllowed.has(p.tool)) {
     if (!(effect === 'exec' && isDestructiveCommand(String(p.input?.command ?? '')))) return { decision: 'allow', reason: 'always-allow rule' }
   }

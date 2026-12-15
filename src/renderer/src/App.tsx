@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { BrowserPane } from './Browser'
 import { Sidebar } from './Sidebar'
 import { ChatView } from './Chat'
 import { Pane } from './Pane'
@@ -51,6 +52,7 @@ function TitleNav() {
 }
 
 export function App() {
+  const browsing = useStore((s) => s.browsing)
   const ready = useStore((s) => s.ready)
   const settings = useStore((s) => s.settings)
   const page = useStore((s) => s.page)
@@ -68,8 +70,9 @@ export function App() {
     void loadState()
     const onKey = (e: KeyboardEvent) => {
       const st = getState()
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-        const plan = st.currentSessionId ? (st.plans[st.currentSessionId] ?? []).find((p) => p.status === 'draft') : null
+      if (document.querySelector('dialog[open]') || st.viewer || st.settingsOpen || st.palette) return
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && st.page === 'chat') {
+        const plan = st.currentSessionId ? (st.plans[st.currentSessionId] ?? []).find((p) => p.status === 'draft' && p.id === st.openPlanId) : null
         if (plan) void api.call('approvePlan', plan.id)
         return
       }
@@ -170,7 +173,7 @@ export function App() {
             </div>
           ))}
         </div>
-        {page === 'chat' && session && <Pane session={session} />}
+        {page === 'chat' && (browsing ? <BrowserPane /> : session && <Pane key={session.id} session={session} />)}
       </main>
       <Palette />
       <SettingsModal />

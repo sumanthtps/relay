@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { I } from './icons'
 import { Markdown } from './md'
 import { ActivityLine, ApprovalCard, StepsRow, estLine, fmtPct } from './Chat'
@@ -8,6 +8,7 @@ import { ChatView } from './Chat'
 import { PathLabel, openFile } from './files'
 import { Dropdown } from './Dropdown'
 import { modelOptions } from './Settings'
+import { stepKey } from '../../shared/types'
 import type { Effort, Plan, PlanRow, Session } from '../../shared/types'
 
 function StepIcon({ r }: { r: PlanRow }) {
@@ -20,8 +21,8 @@ function StepIcon({ r }: { r: PlanRow }) {
 
 function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Session }) {
   const catalog = useStore((s) => s.catalog)
-  const lane = useStore((s) => s.lanes[laneKey(session.id, r.id)])
-  const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id && a.subtaskId === r.id)
+  const lane = useStore((s) => s.lanes[laneKey(session.id, stepKey(plan, r))])
+  const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id && a.subtaskId === stepKey(plan, r))
   const [open, setOpen] = useState(false)
   const editable = plan.status === 'draft'
   const est = r.estimate[r.assignment.engine]
@@ -65,7 +66,8 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
             {r.assignment.reason}
             {r.attempts > 1 ? ` · attempt ${r.attempts}` : ''}
           </div>
-          {lane && r.status === 'running' ? <ActivityLine events={lane.events} engine={r.assignment.engine} /> : lane ? <StepsRow events={lane.events} /> : null}
+          {lane && <StepsRow events={lane.events} live={r.status === 'running'} title={r.title} />}
+          {lane && r.status === 'running' && <ActivityLine events={lane.events} engine={r.assignment.engine} />}
           {lane?.text ? <Markdown text={lane.text.slice(-6000)} /> : r.resultSummary ? <Markdown text={r.resultSummary} /> : null}
         </div>
       )}
@@ -117,7 +119,7 @@ function PlanCard({ plan, session }: { plan: Plan; session: Session }) {
         {plan.status === 'draft' && (
           <>
             <label className="sw" title="Start plans within budget without asking. Writes still ask.">
-              <input type="checkbox" checked={plan.autoApprove} onChange={(e) => { if (!e.target.checked) void safe(api.call('cancelAutoApprove', plan.id)); else void safe(api.call('saveSettings', { autoApprove: true })) }} />
+              <input type="checkbox" aria-label="Auto-approve this plan" disabled={!plan.withinBudget} checked={!!counting} onChange={(e) => void safe(api.call('setAutoApprove', plan.id, e.target.checked))} />
               <span className="tr"><span className="kn" /></span><span style={{ whiteSpace: 'nowrap' }}>Start automatically</span>
             </label>
             {counting && <span style={{ fontSize: 12.5, color: 'var(--ac)', whiteSpace: 'nowrap' }}>in {Math.ceil((autoAt - now) / 1000)}s</span>}
@@ -135,7 +137,7 @@ function PlanCard({ plan, session }: { plan: Plan; session: Session }) {
           <>
             <span style={{ fontSize: 12.5, color: 'var(--tx2)' }}>{done} of {plan.rows.length} done</span>
             <div style={{ flexGrow: 1 }} />
-            <button type="button" className="btn gh" onClick={() => void safe(api.call('stop', session.id))}>Stop</button>
+            <button type="button" className="btn gh" onClick={() => void safe(api.call('stop', session.id, plan.id))}>Stop</button>
           </>
         )}
         {!running && plan.status !== 'draft' && (
@@ -194,16 +196,14 @@ function TaskRow({ p }: { p: Plan }) {
 }
 
 function Environment({ session }: { session: Session }) {
+  const contextVersion = useStore((s) => s.contextVersion)
   const [ctx, setCtx] = useState<Awaited<ReturnType<typeof api.call<'projectContext'>>> | null>(null)
   const [items, setItems] = useState<{ id: string; kind: string; path: string }[]>([])
-  const [instr, setInstr] = useState<string>('')
-  const [editing, setEditing] = useState(false)
   const [over, setOver] = useState(false)
   useEffect(() => {
     void api.call('projectContext', session.projectId).then(setCtx)
     void api.call('contextItems', session.projectId).then(setItems)
-    void api.call('instructions', session.projectId).then(setInstr)
-  }, [session.projectId])
+  }, [session.projectId, contextVersion])
   const onDrop = (e: React.DragEvent) => {
     e.preventDefault()
     setOver(false)
@@ -224,18 +224,7 @@ function Environment({ session }: { session: Session }) {
           <PathLabel path={i.path} root={path} isDir={i.kind === 'folder'} right={<button type="button" className="ib pcopy" style={{ opacity: 1 }} aria-label={`Remove ${i.path}`} title="Remove" onClick={(e) => { e.stopPropagation(); void safe(api.call('unpin', i.id)).then(() => setItems(items.filter((x) => x.id !== i.id))) }}><I n="x" s={14} /></button>} />
         </div>
       ))}
-      <button type="button" className="erow" onClick={() => setEditing(!editing)}>
-        <I n="note" s={17} /><span className="tx">Instructions{instr ? <span style={{ color: 'var(--tx3)' }}> · {instr.slice(0, 40)}</span> : null}</span><span className="erow-r">{instr ? 'Edit' : 'Add'}</span>
-      </button>
-      {editing && (
-        <div style={{ padding: '2px 4px 8px 32px' }}>
-          <textarea autoFocus className="inp" style={{ height: 84, padding: 8, resize: 'vertical' }} placeholder="How every thread should work in this project, e.g. small PRs, tests must pass" value={instr} onChange={(e) => setInstr(e.target.value)} />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 6 }}>
-            <button type="button" className="btn gh" onClick={() => setEditing(false)}>Cancel</button>
-            <button type="button" className="btn" onClick={() => { void safe(api.call('setInstructions', session.projectId, instr)); setEditing(false) }}>Save</button>
-          </div>
-        </div>
-      )}
+      <Instructions key={session.projectId} session={session} />
       {ctx?.memory.length ? (
         ctx.memory.map((m) => (
           <button key={m.name} type="button" className="erow" onClick={() => openFile(`${path}/${m.name}`)}>
@@ -253,12 +242,16 @@ function ContextSec({ session }: { session: Session; tick: number }) {
   return <ConnectorsRow session={session} />
 }
 
-function UsageSec({ session, tick }: { session: Session; tick: number }) {
+function UsageSec({ session }: { session: Session }) {
+  const tick = useStore((s) => s.messages[session.id])
+  const plans = useStore((s) => s.plans[session.id])
   const [stats, setStats] = useState<Awaited<ReturnType<typeof api.call<'sessionStats'>>> | null>(null)
   const engines = useStore((s) => s.engines)
   useEffect(() => {
-    void api.call('sessionStats', session.id).then(setStats)
-  }, [session.id, tick])
+    let current = true
+    void safe(api.call('sessionStats', session.id)).then((r) => { if (current) setStats(r) })
+    return () => { current = false }
+  }, [session.id, tick, plans, session.status])
   return (
     <Sec title="Usage">
       {(stats?.usage ?? []).length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Nothing used in this chat yet.</div>}
@@ -266,21 +259,21 @@ function UsageSec({ session, tick }: { session: Session; tick: number }) {
         <div key={u.engine} className="it" title={`${Math.round(u.tokens / 1000)}k tokens`}>
           <span className="dot" style={{ background: engineColor(u.engine) }} />
           <span style={{ flexGrow: 1 }}>This chat on {u.engine === 'claude' ? 'Claude' : 'Codex'}</span>
-          <span style={{ fontSize: 12, color: 'var(--tx2)' }}>≈{fmtPct(u.percent)}% of 5-hour</span>
+          <span style={{ fontSize: 12, color: 'var(--tx2)' }}>{u.percent > 0 && u.percent < 0.1 ? '' : '≈'}{fmtPct(u.percent)}% of 5-hour</span>
         </div>
       ))}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
         {engines.filter((e) => e.signedIn).map((e) => {
-          const w = e.windows[0]
+          const w = [...e.windows].sort((a, b) => b.usedPercent - a.usedPercent)[0]
           const left = w ? Math.max(0, 100 - w.usedPercent) : 100
           return (
             <div key={e.engine}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--tx3)' }}>
-                <span>{e.engine === 'claude' ? 'Claude' : 'Codex'} plan{w && !w.exact ? ' ≈' : ''}</span>
-                <span>{Math.round(left)}% left{w?.resetsAt ? ` · resets ${new Date(w.resetsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}</span>
+                <span>{e.engine === 'claude' ? 'Claude' : 'Codex'} {w?.label ?? 'plan'}{w && !w.exact ? ' ≈' : ''}</span>
+                <span>{e.state === 'exhausted' ? 'At limit' : w ? `${Math.round(left)}% left` : 'No reading yet'}{w?.resetsAt ? ` · resets ${new Date(w.resetsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}</span>
               </div>
-              <div className="bar"><i style={{ width: `${left}%`, background: engineColor(e.engine) }} /></div>
-              {e.windows.slice(1).map((w2) => (
+              {w && <div className="bar"><i style={{ width: `${left}%`, background: engineColor(e.engine) }} /></div>}
+              {e.windows.filter((other) => other !== w).map((w2) => (
                 <div key={w2.label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: 'var(--tx3)', marginTop: 3 }}>
                   <span>{w2.label}{w2.exact ? '' : ' ≈'}</span>
                   <span>{Math.max(0, Math.round(100 - w2.usedPercent))}% left</span>
@@ -298,7 +291,7 @@ function UsageSec({ session, tick }: { session: Session; tick: number }) {
 function ProjectThreads({ session }: { session: Session }) {
   const plans = useStore((s) => s.plans[session.id]) ?? []
   const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id)
-  const needs = plans.filter((p) => p.status === 'draft' || (p.status === 'running' && approvals.some((a) => a.subtaskId && p.rows.some((r) => r.id === a.subtaskId)))).reverse()
+  const needs = plans.filter((p) => p.status === 'draft' || (p.status === 'running' && approvals.some((a) => a.subtaskId && p.rows.some((r) => stepKey(p, r) === a.subtaskId)))).reverse()
   const running = plans.filter((p) => p.status === 'running' && !needs.includes(p)).reverse()
   const finished = plans.filter((p) => !['running', 'draft'].includes(p.status)).reverse()
   return (
@@ -342,14 +335,14 @@ function ThreadDetail({ session }: { session: Session }) {
         <span className="pill">v{open.version}</span>
       </div>
       <PlanCard plan={open} session={session} />
-      <Steer plan={open} />
+      <Steer key={open.id} plan={open} />
     </div>
   )
 }
 
 function Steer({ plan }: { plan: Plan }) {
   const [t, setT] = useState('')
-  const busy = plan.status === 'running' || plan.status === 'draft'
+  const busy = !['done', 'failed'].includes(plan.status)
   const send = () => {
     if (!t.trim() || busy) return
     void safe(api.call('steerThread', plan.id, t.trim()))
@@ -422,7 +415,8 @@ function ChatContextItems({ session }: { session: Session }) {
   const key = `chat:${session.id}`
   const [items, setItems] = useState<{ id: string; kind: string; path: string }[]>([])
   const [over, setOver] = useState(false)
-  useEffect(() => void api.call('contextItems', key).then(setItems), [key])
+  const contextVersion = useStore((s) => s.contextVersion)
+  useEffect(() => void api.call('contextItems', key).then(setItems), [key, contextVersion])
   return (
     <div
       style={{ outline: over ? '2px dashed var(--ac)' : 'none', borderRadius: 8 }}
@@ -447,14 +441,61 @@ function ChatContextItems({ session }: { session: Session }) {
   )
 }
 
+function Instructions({ session }: { session: Session }) {
+  const project = session.projectId
+  const name = useStore((s) => s.projects.find((p) => p.id === project)?.name)
+  const [saved, setSaved] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    void safe(project ? api.call('instructions', project) : api.call('chatInstructions', session.id)).then(setSaved)
+  }, [project, session.id])
+  const save = async () => {
+    if (saving) return
+    setSaving(true)
+    try {
+      if (project) await api.call('setInstructions', project, draft)
+      else await api.call('setChatInstructions', session.id, draft)
+      setSaved(draft)
+      dialog.current?.close()
+    } catch (e) { setError((e as Error).message) }
+    finally { setSaving(false) }
+  }
+  return <>
+    <button type="button" className="erow" disabled={saved === null} aria-haspopup="dialog" onClick={() => {
+      setDraft(saved ?? '')
+      setError('')
+      dialog.current?.showModal()
+      dialog.current?.querySelector('textarea')?.focus()
+    }}>
+      <I n="note" s={17} /><span className="tx">Instructions{saved && <span style={{ color: 'var(--tx3)' }}> · {saved.slice(0, 40)}</span>}</span><span className="erow-r">{saved ? 'Edit' : 'Add'}</span>
+    </button>
+    <dialog ref={dialog} className="instructions-dialog" aria-label="Instructions" onKeyDown={(e) => {
+      e.stopPropagation()
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') void save()
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <strong style={{ fontSize: 17 }}>{project ? 'Project instructions' : 'Chat instructions'}</strong>
+        <button className="ib" aria-label="Close instructions" onClick={() => dialog.current?.close()}><I n="x" /></button>
+      </div>
+      <p style={{ color: 'var(--tx2)', margin: '4px 0 14px' }}>{project ? `Applies to every chat and thread in ${name}.` : 'Applies to this chat and its side chats.'}</p>
+      <textarea aria-label="Instructions" className="inp" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="How should Relay work on your requests?" />
+      {error && <div role="alert">{error}</div>}
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+        <button className="btn gh" onClick={() => dialog.current?.close()}>Cancel</button>
+        <button className="btn pr" disabled={saving} onClick={() => void save()}>Save</button>
+      </div>
+    </dialog>
+  </>
+}
+
 function ChatEnvironment({ session }: { session: Session }) {
   const memories = useStore((st) => st.memories)
   const [folder, setFolder] = useState<string>('')
-  const [instr, setInstr] = useState('')
-  const [editing, setEditing] = useState(false)
   useEffect(() => {
     void api.call('chatFolder', session.id).then(setFolder)
-    void api.call('chatInstructions', session.id).then(setInstr)
     void api.call('memories').then((m) => set({ memories: m }))
   }, [session.id])
   const home = (p: string) => p.replace(/^\/Users\/[^/]+/, '~')
@@ -467,18 +508,7 @@ function ChatEnvironment({ session }: { session: Session }) {
         <I n="folder" s={17} /><span className="tx" title={home(folder)}>{name}</span><span className="erow-r">Change</span>
       </button>
       <ChatContextItems session={session} />
-      <button type="button" className="erow" onClick={() => setEditing(!editing)}>
-        <I n="note" s={17} /><span className="tx">Instructions{instr ? <span style={{ color: 'var(--tx3)' }}> · {instr.slice(0, 40)}</span> : null}</span><span className="erow-r">{instr ? 'Edit' : 'Add'}</span>
-      </button>
-      {editing && (
-        <div style={{ padding: '2px 4px 8px 32px' }}>
-          <textarea autoFocus className="inp" style={{ height: 84, padding: 8, resize: 'vertical' }} placeholder="Instructions for this chat, e.g. answer in bullet points" value={instr} onChange={(e) => setInstr(e.target.value)} />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 6 }}>
-            <button type="button" className="btn gh" onClick={() => setEditing(false)}>Cancel</button>
-            <button type="button" className="btn" onClick={() => { void safe(api.call('setChatInstructions', session.id, instr)); setEditing(false) }}>Save</button>
-          </div>
-        </div>
-      )}
+      <Instructions key={session.id} session={session} />
       <button type="button" className="erow" onClick={() => set({ settingsOpen: true, settingsTab: 'personal' })}>
         <I n="brain" s={17} /><span className="tx">Memory</span><span className="erow-r">{memories.length ? `${memories.length} saved` : ''}</span>
       </button>
@@ -537,7 +567,6 @@ function Panel({ session }: { session: Session }) {
       <Outputs session={session} tick={tick} />
       {background.length > 0 && <Sec title="Background tasks" count={background.length}>{background.map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
       {finished.length > 0 && <Sec title="Finished tasks" count={finished.length} defaultOpen={false}>{finished.slice(0, 20).map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
-      <UsageSec session={session} tick={tick} />
     </div>
   )
 }
@@ -550,12 +579,13 @@ export function Pane({ session }: { session: Session }) {
   const plans = useStore((s) => s.plans[session.id]) ?? []
   const needCount = useStore((s) => s.approvals.filter((a) => a.sessionId === session.id && a.subtaskId).length) + plans.filter((p) => p.status === 'draft').length
   const isProject = !!session.projectId
+  const sideQuotes = useStore((s) => sideId ? s.quote[sideId] : undefined)
   const [tab, setTab] = useState<'threads' | 'context' | 'overview' | 'side'>(isProject ? 'threads' : 'overview')
   useEffect(() => {
     if (sideId) setTab('side')
-  }, [sideId])
+  }, [sideId, sideQuotes])
   useEffect(() => {
-    if (openPlanId && tab === 'side') setTab(isProject ? 'threads' : 'overview')
+    if (openPlanId) setTab(isProject ? 'threads' : 'overview')
   }, [openPlanId])
   useEffect(() => {
     setTab(isProject ? 'threads' : 'overview')
@@ -585,13 +615,14 @@ export function Pane({ session }: { session: Session }) {
       </div>
       {cur === 'side' && side ? (
         <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-          <ChatView session={side} compact />
+          <ChatView key={side.id} session={side} compact />
         </div>
       ) : (
         <div className="scroll" style={{ flexGrow: 1, minHeight: 0, padding: '0 12px 16px' }}>
           {showDetail ? <ThreadDetail session={session} /> : cur === 'threads' ? <ProjectThreads session={session} /> : cur === 'context' ? <><Environment session={session} /><ProjectFiles session={session} /><ContextSec session={session} tick={0} /></> : <Panel session={session} />}
         </div>
       )}
+      <footer className="usage-dock scroll"><UsageSec session={cur === 'side' && side ? side : session} /></footer>
     </aside>
   )
 }

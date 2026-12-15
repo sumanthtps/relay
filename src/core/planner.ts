@@ -104,7 +104,7 @@ export function parsePlan(input: unknown): RawPlan {
   if (ids.size !== plan.subtasks.length) throw new Error('duplicate subtask ids')
   for (const s of plan.subtasks) for (const d of s.depends_on) if (!ids.has(d)) throw new Error(`subtask ${s.id} depends on unknown ${d}`)
   if (hasCycle(plan.subtasks.map((s) => ({ id: s.id, deps: s.depends_on })))) throw new Error('dependency cycle in plan')
-  if (!plan.subtasks.length) throw new Error('plan has no subtasks')
+  if (plan.needs_plan && !plan.subtasks.length) throw new Error('plan has no subtasks')
   return plan
 }
 
@@ -165,15 +165,16 @@ export function autoDecide(text: string): AutoDecision {
   const files = new Set((text.match(FILE_WORDS) ?? []).map((f) => f.toLowerCase())).size
   const steps = (text.match(STEP_WORDS) ?? []).length
   const sentences = text.split(/[.!?]\s+/).filter((s) => s.trim().split(/\s+/).length > 2).length
+  if (/^(what (is|are)|explain|define|how does)\b/i.test(text.trim()) && !steps && files < 2 && words <= 12 && !/\b(my|our|latest|recent|unread)\b/i.test(text)) return { plan: false, reason: 'short question' }
   if (CONNECTOR_WORDS.test(text) && (steps > 0 || sentences > 1 || words > 12)) return { plan: true, reason: 'connector work and more than one step' }
   if (CONNECTOR_WORDS.test(text) && words <= 12) return { plan: true, reason: 'connector lookup, runs on a light model' }
   if (files > 1) return { plan: true, reason: 'more than one file' }
-  if (steps >= 2 || sentences >= 3) return { plan: true, reason: 'several steps' }
+  if (steps >= 2 || sentences >= 3 || (steps && /\bthen\b/i.test(text) && isWork(text))) return { plan: true, reason: 'several steps' }
   if (words > 80) return { plan: true, reason: 'long task' }
   return { plan: false, reason: words <= 25 ? 'short ask' : 'single step' }
 }
 
-const WORK_VERBS = /^(please\s+)?(fix|implement|add|build|create|write|refactor|update|change|rename|remove|delete|migrate|debug|investigate|test|run|set up|setup|make|convert|port|upgrade|bump|optimi[sz]e|clean up|document|draft|generate|review|deploy|integrate|wire|hook up|move|split|merge)\b/i
+const WORK_VERBS = /^(?:(?:can|could|would) you )?(please\s+)?(fix|implement|add|build|create|write|refactor|update|change|rename|remove|delete|migrate|debug|investigate|test|run|set up|setup|make|convert|port|upgrade|bump|optimi[sz]e|clean up|document|draft|generate|review|deploy|integrate|wire|hook up|move|split|merge)\b/i
 const QUESTION = /^(what|why|how|when|where|who|which|is|are|does|do|can|could|should|would|explain|tell me|describe)\b|\?\s*$/i
 
 export function isWork(text: string): boolean {
@@ -228,7 +229,7 @@ export interface ThreadRef {
 export function matchThread(text: string, threads: ThreadRef[], now = Date.now()): ThreadRef | null {
   if (!threads.length) return null
   const t = text.trim().toLowerCase()
-  const words = new Set((t.match(/[a-z0-9_.-]{3,}/g) ?? []).filter((w) => !['the', 'and', 'for', 'with', 'this', 'that', 'also', 'please', 'can', 'you', 'now', 'then', 'make', 'into', 'from'].includes(w)))
+  const words = new Set((t.match(/[a-z0-9_.-]{3,}/g) ?? []).filter((w) => !['the', 'and', 'for', 'with', 'this', 'that', 'also', 'please', 'can', 'you', 'now', 'then', 'make', 'into', 'from', 'fix', 'add', 'run', 'test', 'tests', 'build', 'update', 'bug'].includes(w)))
   let best: { th: ThreadRef; score: number } | null = null
   for (const th of threads) {
     const tw = new Set((`${th.title} ${th.goal}`.toLowerCase().match(/[a-z0-9_.-]{3,}/g) ?? []))

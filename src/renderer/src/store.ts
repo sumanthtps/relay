@@ -10,6 +10,8 @@ export interface LaneState {
 }
 
 export interface State {
+  browsing: boolean
+  browser: { url: string; loading: boolean; back: boolean; forward: boolean; error: string }
   ready: boolean
   settings: Settings | null
   projects: Project[]
@@ -21,7 +23,9 @@ export interface State {
   currentSessionId: string | null
   page: Page
   pane: 'panel' | null
-  quote: Record<string, string>
+  contextVersion: number
+  quote: Record<string, string[]>
+  drafts: Record<string, string>
   sideChat: Record<string, string | null>
   settingsOpen: boolean
   settingsTab: string | null
@@ -44,6 +48,8 @@ export interface State {
 }
 
 let state: State = {
+  browsing: false,
+  browser: { url: '', loading: false, back: false, forward: false, error: '' },
   ready: false,
   settings: null,
   projects: [],
@@ -55,6 +61,8 @@ let state: State = {
   currentSessionId: null,
   page: 'chat',
   pane: window.innerWidth < 1180 ? null : 'panel',
+  contextVersion: 0,
+  drafts: {},
   quote: {},
   sideChat: {},
   settingsOpen: false,
@@ -98,6 +106,7 @@ export function set(patch: Partial<State> | ((s: State) => Partial<State>)): voi
   const p = typeof patch === 'function' ? patch(state) : patch
   const before = viewOf(state)
   state = { ...state, ...p }
+  if (p.openPlanId || p.sideChat) state = { ...state, browsing: false }
   const after = viewOf(state)
   if (!navigating && state.ready && !same(before, after) && (before.sessionId || before.page !== 'chat')) {
     back.push(before)
@@ -156,7 +165,7 @@ export function laneKey(sessionId: string, subtaskId: string | null): string {
 
 export async function loadState(): Promise<void> {
   const s = await api.call('state')
-  const firstProject = state.currentProjectId ?? s.projects[0]?.id ?? null
+  const firstProject = state.currentProjectId
   void api.call('profile').then((profile) => set({ profile }))
   void api.call('recentPlans').then((list) => {
     const by: Record<string, import('../../shared/types').Plan[]> = {}
@@ -173,8 +182,8 @@ export async function loadState(): Promise<void> {
 }
 
 export async function openSession(id: string | null): Promise<void> {
-  set({ currentSessionId: id, page: 'chat', openPlanId: null })
   const sess = state.sessions.find((x) => x.id === id)
+  set({ currentSessionId: id, page: 'chat', openPlanId: null, currentProjectId: sess?.projectId ?? null })
   if (id && sess && !sess.parentId) {
     localStorage.setItem(`relay.last.${sess.projectId ?? 'none'}`, id)
     localStorage.setItem('relay.lastAny', id)
@@ -188,19 +197,20 @@ export async function loadSessionData(id: string): Promise<void> {
   const d = await api.call('sessionDetail', id)
   if (!d.session) return
   const lanes: Record<string, LaneState> = { ...state.lanes }
+  for (const k of Object.keys(lanes)) if (k.startsWith(id + ':')) lanes[k] = { ...lanes[k], events: [] }
   for (const e of d.events) {
     const k = laneKey(id, e.subtaskId)
     const lane = lanes[k] ?? { text: '', thinking: '', events: [] }
-    if (e.kind === 'text' && e.payload.final) lanes[k] = { ...lane, text: String(e.payload.text ?? '') }
+    if (e.kind === 'text' && e.payload.final) lanes[k] = { ...lane, text: state.lanes[k]?.text || String(e.payload.text ?? '') }
     else lanes[k] = { ...lane, events: [...lane.events, e] }
   }
   const lastPlan = d.plans[d.plans.length - 1]
-  const isSide = !!d.session.parentId
+  const isSide = !!d.session.parentId || state.currentSessionId !== id
   set((st) => ({
     messages: { ...st.messages, [id]: d.messages },
     plans: { ...st.plans, [id]: d.plans },
     lanes,
-    currentProjectId: isSide ? st.currentProjectId : (d.session!.projectId ?? st.currentProjectId),
+    currentProjectId: isSide ? st.currentProjectId : d.session!.projectId,
     approvals: [...st.approvals.filter((a) => a.sessionId !== id), ...d.approvals],
     openPlanId: isSide ? st.openPlanId : lastPlan && ['draft', 'running'].includes(lastPlan.status) ? lastPlan.id : null
   }))
@@ -228,11 +238,11 @@ export function handleEvent(msg: { type: string; data: any }): void {
         const list = s.messages[m.sessionId] ?? []
         const lanes = { ...s.lanes }
         if (m.role === 'assistant' && m.meta && (m.meta as any).streaming === false) {
-          const k = laneKey(m.sessionId, (m.meta as any).kind === 'final' ? '__final__' : null)
+          const k = laneKey(m.sessionId, (m.meta as any).kind === 'final' ? `final:${(m.meta as any).planId}` : null)
           if (lanes[k]) lanes[k] = { ...lanes[k], text: '', thinking: '' }
         }
         if (m.role === 'assistant' && m.meta && (m.meta as any).streaming === true) {
-          const k = laneKey(m.sessionId, (m.meta as any).kind === 'final' ? '__final__' : null)
+          const k = laneKey(m.sessionId, (m.meta as any).kind === 'final' ? `final:${(m.meta as any).planId}` : null)
           lanes[k] = { text: '', thinking: '', events: lanes[k]?.events ?? [] }
         }
         return { messages: { ...s.messages, [m.sessionId]: upsert(list, m) }, lanes }
@@ -254,7 +264,8 @@ export function handleEvent(msg: { type: string; data: any }): void {
       set((s) => {
         const lane = s.lanes[k] ?? { text: '', thinking: '', events: [] }
         let next: LaneState
-        if (e.kind === 'text') next = e.payload.final ? { ...lane, text: String(e.payload.text ?? '') } : { ...lane, text: lane.text + String(e.payload.delta ?? '') }
+        if (e.kind === 'status' && ['running', 'steer'].includes(String(e.payload.state))) next = { ...lane, text: '', thinking: '', events: [...lane.events, e] }
+        else if (e.kind === 'text') next = e.payload.final ? { ...lane, text: String(e.payload.text ?? '') } : { ...lane, text: lane.text + String(e.payload.delta ?? '') }
         else if (e.kind === 'thinking') next = { ...lane, thinking: (lane.thinking + String(e.payload.delta ?? '')).slice(-2000) }
         else next = { ...lane, events: [...lane.events, e].slice(-300) }
         return { lanes: { ...s.lanes, [k]: next } }
@@ -266,6 +277,15 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'approval-resolved':
       set((s) => ({ approvals: s.approvals.filter((a) => a.id !== d.id) }))
+      break
+    case 'browser':
+      set({ browser: d })
+      break
+    case 'context-changed':
+      set((s) => ({ contextVersion: s.contextVersion + 1 }))
+      break
+    case 'catalog':
+      set({ catalog: d })
       break
     case 'status':
       set({ engines: d as EngineStatus[] })
@@ -308,7 +328,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
       if (d === 'open-project') void openProject()
       if (d === 'settings') set({ settingsOpen: true })
       if (d === 'search') set({ palette: true })
-      if (d === 'toggle-pane') set((s) => ({ pane: s.pane ? null : 'panel' }))
+      if (d === 'toggle-pane') set((s) => ({ browsing: false, pane: s.browsing ? 'panel' : s.pane ? null : 'panel' }))
       break
   }
 }
@@ -343,7 +363,12 @@ export async function openProjectChat(projectId: string | null): Promise<void> {
 }
 
 export async function openThread(sessionId: string, planId: string): Promise<void> {
-  if (state.currentSessionId !== sessionId) await openSession(sessionId)
+  if (state.page !== 'chat' || state.currentSessionId !== sessionId) await openSession(sessionId)
   set({ openPlanId: planId, pane: 'panel' })
   void api.call('setLastView', { sessionId, planId })
+}
+
+export function addQuote(id: string, text: string): void {
+  set((s) => ({ quote: { ...s.quote, [id]: [...new Set([...(s.quote[id] ?? []), text])] } }))
+  window.getSelection()?.removeAllRanges()
 }

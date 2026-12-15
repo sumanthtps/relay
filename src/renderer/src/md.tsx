@@ -2,7 +2,7 @@ import { memo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
-import { api } from './store'
+import { openBrowser } from './Browser'
 import { looksLikePath, PathChip } from './files'
 
 function CodeBlock({ children, ...rest }: React.HTMLAttributes<HTMLPreElement>) {
@@ -30,7 +30,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
               href={href}
               onClick={(e) => {
                 e.preventDefault()
-                if (href && /^https?:\/\//.test(href)) void api.call('openExternal', href)
+                if (href && /^https?:\/\//.test(href)) openBrowser(href)
               }}
             >
               {children}

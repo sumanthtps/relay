@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Relay } from '../src/core/relay'
@@ -198,5 +198,115 @@ describe('permission modes', () => {
     const msgs = relay.sessionDetail(side.id).messages
     expect((msgs[0].meta as any).quote).toBe('echo text')
     expect(msgs[1].content).toContain('This is a side chat')
+  })
+})
+
+describe('coordinator and chat regressions', () => {
+  it('isolates simultaneous project countdowns and routes follow-ups to the correct native thread', async () => {
+    relay.saveSettings({ autoApproveDelaySec: 1, maxWorkersPerEngine: 1 })
+    const s = relay.createSession({ projectId: relay.db.addProject(dir).id })
+    await relay.send(s.id, 'Fix checkout styling', { newThread: true })
+    await relay.send(s.id, 'Fix login validation', { newThread: true })
+    const [a,b] = relay.db.listPlans(s.id)
+    relay.cancelAutoApprove(a.id)
+    await waitFor(() => relay.db.getPlan(b.id)?.status === 'done')
+    expect(relay.db.getPlan(a.id)?.status).toBe('draft')
+    await relay.approvePlan(a.id)
+    const ids = relay.db.engineSessions(s.id)
+    expect(new Set(ids.map((r) => r.subtaskId)).size).toBe(2)
+    await relay.steerThread(b.id, 'CHECK_CONTEXT')
+    expect(relay.db.engineSessions(s.id).at(-1)?.nativeId).toBe(ids[0].nativeId)
+    expect(relay.db.listMessages(s.id).at(-1)?.content).toContain(ids[0].nativeId)
+  })
+
+  it('cancels only the selected plan and rechecks the budget at dispatch', async () => {
+    relay.saveSettings({ autoApprove: false })
+    const s = relay.createSession({ projectId: relay.db.addProject(dir).id })
+    await relay.send(s.id, 'Fix a spelling mistake', { newThread: true })
+    await relay.send(s.id, 'Fix another issue locally', { newThread: true })
+    const [a,b] = relay.db.listPlans(s.id)
+    relay.setAutoApprove(b.id, true)
+    relay.stop(s.id, a.id)
+    relay.saveSettings({ budgetPercentPerPlan: 0 })
+    await waitFor(() => !relay.db.getPlan(b.id)?.autoApprove)
+    expect(relay.db.getPlan(a.id)?.status).toBe('cancelled')
+    expect(relay.db.getPlan(b.id)?.status).toBe('draft')
+  })
+
+  it('respects Direct mode in projects and refreshes context for an existing Codex chat', async () => {
+    const project = relay.db.addProject(dir)
+    const s = relay.createSession({ projectId: project.id, mode: 'off', model: 'gpt-6.2-sol' })
+    await relay.send(s.id, 'Fix something')
+    expect(relay.db.listPlans(s.id)).toEqual([])
+    const file = join(dir, 'reference.md')
+    writeFileSync(file, 'fresh project file text')
+    relay.db.pinItem(project.id, 'file', file)
+    relay.setProjectInstructions(project.id, 'only use short answers')
+    await relay.send(s.id, 'CHECK_CONTEXT')
+    const reply = relay.db.listMessages(s.id).at(-1)!.content
+    expect(reply).toContain('fresh project file text')
+    expect(reply).toContain('only use short answers')
+  })
+
+  it('passes the parent context and instructions to side chats, without leaking to other chats', async () => {
+    const s = relay.createSession({ projectId: null, mode: 'off' })
+    const file = join(dir, 'notes.txt')
+    writeFileSync(file, 'context text')
+    relay.db.pinItem('chat:' + s.id, 'file', file)
+    relay.setChatInstructions(s.id, 'answer briefly')
+    const side = relay.createSideChat(s.id)
+    await relay.send(side.id, 'CHECK_CONTEXT')
+    const msg = relay.db.listMessages(side.id).at(-1)!.content
+    expect(msg).toContain('context text')
+    expect(msg).toContain('answer briefly')
+    const other = relay.createSession({ projectId: null, mode: 'off' })
+    await relay.send(other.id, 'CHECK_CONTEXT')
+    expect(relay.db.listMessages(other.id).at(-1)!.content).not.toContain('context text')
+  })
+
+  it('keeps the request and attached images through project workers and follow-ups', async () => {
+    const p = relay.db.addProject(dir)
+    relay.saveSettings({ autoApprove: false })
+    const s = relay.createSession({ projectId: p.id })
+    const path = join(dir, 'img.png')
+    writeFileSync(path, 'test')
+    await relay.send(s.id, 'Fix CHECK_CONTEXT', { images: [{ path, mediaType: 'image/png', base64: 'dGVzdA==' }] })
+    const [plan] = relay.db.listPlans(s.id)
+    expect(plan.request).toBe('Fix CHECK_CONTEXT')
+    await relay.approvePlan(plan.id)
+    expect(JSON.parse(relay.db.listMessages(s.id).at(-1)!.content).images).toBe(1)
+    const file = join(dir, 'added.txt')
+    writeFileSync(file, 'updated content')
+    relay.db.pinItem(p.id, 'file', file)
+    await relay.steerThread(plan.id, 'CHECK_CONTEXT')
+    expect(relay.db.listMessages(s.id).at(-1)!.content).toContain('updated content')
+  })
+
+  it.each(['sonnet', 'gpt-6.2-sol'])('returns a user answer to %s', async (model) => {
+    const s = relay.createSession({ projectId: null, model, mode: 'off' })
+    relay.on('approval', (a: ApprovalRequest) => relay.answerQuestions(a.id, [['Blue']]))
+    await relay.send(s.id, 'ASK_INPUT')
+    expect(relay.db.listMessages(s.id).at(-1)!.content).toContain('answer=Blue')
+    expect(relay.pendingApprovals()).toEqual([])
+  })
+
+  it('respects disabled failover and clears expired limit windows', async () => {
+    relay.saveSettings({ failover: false })
+    const s = relay.createSession({ projectId: null, model: 'sonnet', mode: 'off' })
+    await relay.send(s.id, 'LIMIT')
+    expect(relay.db.getSession(s.id)?.engine).toBe('claude')
+    expect(relay.db.listMessages(s.id)).toHaveLength(2)
+    relay.engines.markExhausted('claude', Date.now() - 1)
+    relay.engines.expireLimits(Date.now() + 7200_000)
+    expect(relay.engines.statusOf('claude').state).toBe('available')
+  })
+
+  it('recovers when Codex exits during a turn', async () => {
+    const s = relay.createSession({ projectId: null, model: 'gpt-6.2-sol', mode: 'off' })
+    await relay.send(s.id, 'DISCONNECT')
+    expect(relay.db.listMessages(s.id).at(-1)!.content).toContain('disconnected')
+    expect(relay.db.getSession(s.id)?.status).toBe('idle')
+    await relay.send(s.id, 'retry')
+    expect(relay.db.listMessages(s.id).at(-1)!.content).toContain('retry')
   })
 })

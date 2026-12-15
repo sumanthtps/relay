@@ -1,5 +1,5 @@
 import type { Assignment, EngineId, EngineState, ModelInfo, PlanSubtask, SubtaskKind, Tier } from '../shared/types'
-import { compareTier, effortForTier, preferredModel, tierUp } from './catalog'
+import { compareTier, effortForTier, preferredModel, supportedEffort, tierUp } from './catalog'
 
 export interface RoutingRule {
   id: string
@@ -113,7 +113,7 @@ export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
     engine = pickEngine(ctx, tier, avoid)
     if (avoid && engine && engine !== avoid) reasons.push('other tool reviews')
   }
-  if (!engine) engine = ctx.engines.find((e) => e.state !== 'missing' && e.state !== 'signed_out')?.engine ?? ctx.preferEngine
+  if (!engine) engine = ctx.engines.find(usable)?.engine ?? ctx.preferEngine
 
   let model =
     (rule?.modelId && rule.engine === engine ? ctx.catalog.find((m) => m.id === rule.modelId) : null) ?? preferredModel(ctx.catalog, engine, tier)
@@ -123,18 +123,19 @@ export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
       t = tierUp(t)
       if (t) model = preferredModel(ctx.catalog, engine, t)
     }
-    model = model ?? ctx.catalog.find((m) => m.engine === engine) ?? ctx.catalog[0]
+    model = model ?? ctx.catalog.find((m) => m.engine === engine && m.isDefault) ?? ctx.catalog.find((m) => m.engine === engine) ?? ctx.catalog[0]
     tier = model.tier
   }
   if (ctx.needsImages?.(s) && !model.images) {
     const alt = ctx.catalog.find((m) => m.engine === engine && m.tier === tier && m.images)
     if (alt) model = alt
   }
+  tier = model.tier
   return {
     subtaskId: s.id,
     engine,
     model: model.id,
-    effort: effortForTier(tier, s.difficulty),
+    effort: supportedEffort(model, effortForTier(tier, s.difficulty)),
     tier,
     reason: reasons.filter(Boolean).join(', '),
     pinned: !!pinned
@@ -182,11 +183,11 @@ export const FAILOVER_PAIRS: Record<string, string> = {
 
 export function failoverAssignment(a: Assignment, ctx: RouteContext): Assignment | null {
   const other: EngineId = a.engine === 'claude' ? 'codex' : 'claude'
-  if (!usable(ctx.engines.find((e) => e.engine === other))) return null
+  if (a.pinned || !usable(ctx.engines.find((e) => e.engine === other))) return null
   const pairId = FAILOVER_PAIRS[a.model]
-  const model = (pairId && ctx.catalog.find((m) => m.id === pairId)) || preferredModel(ctx.catalog, other, a.tier)
+  const model = (pairId && ctx.catalog.find((m) => m.id === pairId)) || preferredModel(ctx.catalog, other, a.tier) || ctx.catalog.find((m) => m.engine === other && m.isDefault)
   if (!model) return null
-  return { ...a, engine: other, model: model.id, reason: `moved: ${a.engine === 'claude' ? 'Claude' : 'Codex'} limit reached`, pinned: false }
+  return { ...a, engine: other, model: model.id, tier: model.tier, effort: supportedEffort(model, a.effort), reason: `moved: ${a.engine === 'claude' ? 'Claude' : 'Codex'} limit reached`, pinned: false }
 }
 
 export function escalateAssignment(a: Assignment, ctx: RouteContext): Assignment | null {
@@ -194,5 +195,5 @@ export function escalateAssignment(a: Assignment, ctx: RouteContext): Assignment
   if (!next) return null
   const model = preferredModel(ctx.catalog, a.engine, next)
   if (!model) return null
-  return { ...a, tier: next, model: model.id, effort: effortForTier(next, 3), reason: `escalated from ${a.model}` }
+  return { ...a, tier: next, model: model.id, effort: supportedEffort(model, effortForTier(next, 3)), reason: `escalated from ${a.model}` }
 }

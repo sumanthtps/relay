@@ -103,6 +103,7 @@ export interface UsageRange {
 }
 
 export interface PlanRow extends PlanSubtask {
+  usage?: Usage
   assignment: Assignment
   estimate: Record<EngineId, UsageRange>
   status: SubtaskStatus
@@ -113,7 +114,14 @@ export interface PlanRow extends PlanSubtask {
 export type SubtaskStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped' | 'blocked'
 export type PlanStatus = 'draft' | 'approved' | 'running' | 'done' | 'failed' | 'cancelled' | 'paused'
 
+export function stepKey(plan: Plan, row: PlanRow): string {
+  return `${plan.id}/${row.id}`
+}
+
 export interface Plan {
+  request?: string
+  imagePaths?: string[]
+  plannerModel?: string
   id: string
   sessionId: string
   version: number
@@ -126,7 +134,17 @@ export interface Plan {
   createdAt: number
 }
 
+export interface UserQuestion {
+  id: string
+  question: string
+  options: { label: string; description: string }[]
+  multiple: boolean
+  secret: boolean
+}
+
 export interface ApprovalRequest {
+  questions?: UserQuestion[]
+  onceOnly?: boolean
   id: string
   sessionId: string
   subtaskId: string | null
@@ -211,6 +229,7 @@ export interface Settings {
   memorySensitive: boolean
   notifyDone: boolean
   notifyApproval: boolean
+  scanCodexOutputs: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -248,7 +267,8 @@ export const DEFAULT_SETTINGS: Settings = {
   memoryGenerate: false,
   memorySensitive: false,
   notifyDone: true,
-  notifyApproval: true
+  notifyApproval: true,
+  scanCodexOutputs: false
 }
 
 export interface MemoryItem {
@@ -276,6 +296,8 @@ export interface ScheduledTask {
 }
 
 export interface ArtifactItem {
+  engine: EngineId
+  native?: boolean
   id: string
   sessionId: string
   sessionTitle: string
@@ -292,3 +314,7 @@ export interface Profile {
   work: string
   photo: string | null
 }
+
+export type BrowserAction = { kind: 'navigate'; url: string } |
+  { kind: 'bounds'; x: number; y: number; width: number; height: number } |
+  { kind: 'hide' | 'close' | 'back' | 'forward' | 'reload' | 'stop' | 'quote' }

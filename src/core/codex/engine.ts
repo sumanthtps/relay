@@ -48,8 +48,8 @@ export class CodexAppServer extends EventEmitter {
   }
 
   start(): Promise<void> {
-    if (this.running) return Promise.resolve()
     if (this.starting) return this.starting
+    if (this.running) return Promise.resolve()
     this.stopping = false
     this.starting = this.doStart().finally(() => {
       this.starting = null
@@ -80,16 +80,19 @@ export class CodexAppServer extends EventEmitter {
       this.emit('exit', code, signal)
       if (!this.stopping && this.opts.autoRestart !== false && this.restarts < 5) {
         this.restarts++
-        setTimeout(() => void this.start().catch((e) => this.emit('error', e)), 500 * this.restarts)
+        setTimeout(() => {
+          if (!this.stopping && this.proc === proc) void this.start().catch((e) => this.emit('server-error', e))
+        }, 500 * this.restarts).unref()
       }
     })
     proc.on('error', (err) => {
       conn.close(err)
-      this.emit('error', err)
+      this.emit('server-error', err)
     })
+    proc.stdin.on('error', (err) => conn.close(err))
     await conn.request('initialize', {
       clientInfo: { name: 'relay', title: 'Relay', version: this.opts.clientVersion ?? '0.1.0' },
-      capabilities: null
+      capabilities: { experimentalApi: true, requestAttestation: false }
     })
     conn.notify('initialized')
     this.emit('ready')
@@ -101,7 +104,7 @@ export class CodexAppServer extends EventEmitter {
     this.conn?.close()
     this.conn = null
     this.proc = null
-    if (proc && proc.exitCode === null) {
+    if (proc?.pid && proc.exitCode === null && proc.signalCode === null) {
       proc.kill('SIGTERM')
       await new Promise<void>((resolve) => {
         const t = setTimeout(() => {

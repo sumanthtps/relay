@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { I } from './icons'
+import { siClaude } from 'simple-icons'
+import { openBrowser } from './Browser'
 import { Markdown } from './md'
 import { PathChip, middleTruncate } from './files'
 import { Composer, engineColor } from './Composer'
-import { api, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, useStore } from './store'
+import { addQuote, api, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, useStore } from './store'
+
+import { stepKey } from '../../shared/types'
+import type { ApprovalRequest, ChatMessage, Plan, RelayEvent, Session } from '../../shared/types'
 
 const modelLabel = (id: string) => modelInfo(id)?.label ?? id
-import type { ApprovalRequest, ChatMessage, Plan, RelayEvent, Session } from '../../shared/types'
 
 export function fmtPct(n: number): string {
   if (n > 0 && n < 0.1) return '<0.1'
@@ -28,7 +32,36 @@ export function estLine(plan: Plan): string {
   return parts.join(' · ') || 'under 1%'
 }
 
+function Questions({ a }: { a: ApprovalRequest }) {
+  const questions = a.questions!
+  const [choices, setChoices] = useState<string[][]>(() => questions.map(() => []))
+  const [custom, setCustom] = useState<string[]>(() => questions.map(() => ''))
+  const answers = choices.map((list, i) => custom[i].trim() ? [...list, custom[i].trim()] : list)
+  const submit = (values: string[][]) => void safe(api.call('answerQuestions', a.id, values))
+  return <div className="card" style={{ padding: 14 }} role="group" aria-label="Questions">
+    {questions.map((q, i) => <div key={i} style={{ display: 'grid', gap: 8, marginBottom: 12 }}>
+      <strong>{q.question}</strong>
+      {q.options.map((o) => <label key={o.label}>
+        <input type={q.multiple ? 'checkbox' : 'radio'} checked={choices[i].includes(o.label)} onChange={(e) => {
+          const next = !q.multiple ? [o.label] : e.target.checked ? [...choices[i], o.label] : choices[i].filter((c) => c !== o.label)
+          setChoices(choices.map((v, j) => i === j ? next : v))
+          if (!q.multiple) setCustom(custom.map((v, j) => i === j ? '' : v))
+        }} /> {o.label} <span style={{ color: 'var(--tx3)' }}>{o.description}</span>
+      </label>)}
+      <input className="inp" type={q.secret ? 'password' : 'text'} placeholder="Your answer" value={custom[i]} onChange={(e) => {
+        setCustom(custom.map((v, j) => i === j ? e.target.value : v))
+        if (!q.multiple) setChoices(choices.map((v, j) => i === j ? [] : v))
+      }} />
+    </div>)}
+    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+      <button className="btn gh" onClick={() => submit([])}>Skip</button>
+      <button className="btn pr" disabled={answers.some((v) => !v.length)} onClick={() => submit(answers)}>Submit answers</button>
+    </div>
+  </div>
+}
+
 export function ApprovalCard({ a }: { a: ApprovalRequest }) {
+  if (a.questions) return <Questions a={a} />
   const danger = a.sideEffect === 'exec' || a.sideEffect === 'write'
   const decide = (d: 'allow_once' | 'allow_session' | 'always' | 'deny') => void safe(api.call('resolveApproval', a.id, d))
   return (
@@ -42,90 +75,85 @@ export function ApprovalCard({ a }: { a: ApprovalRequest }) {
       </div>
       <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
         <button type="button" className="btn dn" onClick={() => decide('deny')}>Deny</button>
-        <button type="button" className="btn gh" onClick={() => decide('always')} title="Always allow this in this project">Always</button>
-        <button type="button" className="btn gh" onClick={() => decide('allow_session')}>This chat</button>
+        {!a.onceOnly && <><button type="button" className="btn gh" onClick={() => decide('always')} title="Always allow this in this project">Always</button>
+        <button type="button" className="btn gh" onClick={() => decide('allow_session')}>This chat</button></>}
         <button type="button" className="btn pr" onClick={() => decide('allow_once')}>Allow</button>
       </div>
     </div>
   )
 }
 
-export function ToolEvents({ events, limit = 8 }: { events: RelayEvent[]; limit?: number }) {
-  const calls = events.filter((e) => e.kind === 'tool_call' || e.kind === 'diff' || e.kind === 'error' || (e.kind === 'status' && ['escalated', 'rerouted', 'failed'].includes(String(e.payload.state))))
-  const shown = calls.slice(-limit)
-  if (!shown.length) return null
+export function StepsRow({ events, title = 'Activity', live = false }: { events: RelayEvent[]; title?: string; live?: boolean }) {
+  const [open, setOpen] = useState(true)
+  const actions = events.filter((e) => ['tool_call', 'diff', 'error'].includes(e.kind) ||
+    (e.kind === 'status' && ['escalated', 'rerouted', 'failed'].includes(String(e.payload.state)))).slice(-5)
+  if (!actions.length) return null
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, margin: '4px 0' }}>
-      {calls.length > shown.length && <div className="tool">… {calls.length - shown.length} earlier</div>}
-      {shown.map((e) => {
-        if (e.kind === 'tool_call')
-          return (
-            <div key={e.id} className="tool">
-              <I n="terminal" s={11} />
-              <span className="mono" style={{ fontSize: 11.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {String(e.payload.tool)} {summarizeInput(e.payload.input)}
-              </span>
-            </div>
-          )
-        if (e.kind === 'diff')
-          return (
-            <div key={e.id} className="tool" style={{ flexWrap: 'wrap' }}><I n="edit" s={14} />{((e.payload.files as any[]) ?? []).map((f) => <PathChip key={f.path} text={f.path} />)}</div>
-          )
-        if (e.kind === 'error') return <div key={e.id} className="tool" style={{ color: 'var(--bd)' }}><I n="x" s={11} />{String(e.payload.message)}</div>
-        return (
-          <div key={e.id} className="tool" style={{ color: e.payload.state === 'failed' ? 'var(--bd)' : 'var(--wn)' }}>
-            <I n="refresh" s={11} />
-            {e.payload.state === 'escalated' ? `Retried on ${e.payload.model}: ${String(e.payload.reason ?? '').slice(0, 120)}` : e.payload.state === 'rerouted' ? `Moved to ${e.payload.model}: ${e.payload.reason}` : `Failed: ${String(e.payload.reason ?? '').slice(0, 160)}`}
+    <div className="activity-log">
+      <button className="steps-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span>{title}</span><I n="chev" s={14} style={{ transform: open ? 'none' : 'rotate(-90deg)' }} />
+      </button>
+      {open && <div className="timeline" aria-label="Latest activity" role="list">
+        {actions.map((e) => {
+          const p = e.payload
+          const result = e.kind === 'tool_call' ? events.find((r) => r.kind === 'tool_result' && r.subtaskId === e.subtaskId && r.at >= e.at && r.payload.id === p.id) : null
+          const failed = !!result?.payload.isError || e.kind === 'error' || p.state === 'failed'
+          const pending = live && e.kind === 'tool_call' && !result && p.tool !== 'WebSearch'
+          const ms = result ? result.at - e.at : 0
+          const command = (p.input as { command?: string })?.command
+          const detail = command || (e.kind === 'diff' ? (p.files as { path: string }[]).map((f) => f.path).join(', ') :
+            e.kind === 'tool_call' ? `${p.tool} ${summarizeInput(p.input)}` : String(p.message ?? p.reason ?? p.state))
+          const verb = failed ? (command ? 'Command failed' : 'Failed') : pending ? 'Running' : command ? (result ? 'Ran' : 'Command') : e.kind === 'diff' ? 'Changed' : ''
+          return <div role="listitem" key={e.id}>
+            <details>
+              <summary title={detail}>
+                <I n={e.kind === 'diff' ? 'edit' : 'terminal'} s={15} color={failed ? 'var(--bd)' : pending ? 'var(--ac)' : undefined} />
+                <span>{verb}{failed ? ' · ' : ' '}{detail}</span>
+                {ms >= 1000 && <small>in {Math.round(ms / 1000)}s</small>}
+              </summary>
+              <pre>{detail}{result?.payload.content ? `\n\n${result.payload.content}` : ''}</pre>
+            </details>
           </div>
-        )
-      })}
+        })}
+      </div>}
     </div>
   )
 }
 
-const VERBS = ['Thinking', 'Pondering', 'Tinkering', 'Untangling', 'Noodling', 'Puzzling', 'Brewing', 'Wrangling', 'Mulling', 'Sleuthing', 'Conjuring', 'Dilly-dallying']
+function PlanActivity({ plan }: { plan: Plan }) {
+  const lanes = useStore((s) => s.lanes)
+  const events = plan.rows.flatMap((r) => lanes[laneKey(plan.sessionId, stepKey(plan, r))]?.events ?? []).sort((a, b) => a.at - b.at)
+  return <StepsRow events={events} title={plan.title} live={plan.status === 'running'} />
+}
 
-export function ActivityLine({ events, engine, since }: { events: RelayEvent[]; engine?: string; since?: number }) {
-  const [i, setI] = useState(() => Math.floor(Math.random() * VERBS.length))
-  useEffect(() => {
-    const t = setInterval(() => setI((x) => (x + 1) % VERBS.length), 3000)
-    return () => clearInterval(t)
-  }, [])
-  const last = [...events].reverse().find((e) => e.kind === 'tool_call' && (!since || e.at >= since))
-  const current = last ? `${toolVerb(String(last.payload.tool))} ${summarizeInput(last.payload.input)}`.trim() : ''
+export function ActivityLine({ events, engine }: { events: RelayEvent[]; engine?: string }) {
+  const completed = new Set<unknown>()
+  let status = 'Working'
+  for (let i = events.length - 1; i >= 0; i--) {
+    const { kind, payload } = events[i]
+    if (kind === 'tool_result') completed.add(payload.id)
+    if (kind === 'tool_call' && !completed.has(payload.id)) {
+      status = toolVerb(String(payload.tool))
+      break
+    }
+  }
   const color = engine === 'codex' ? 'var(--cx)' : engine === 'claude' ? 'var(--cl)' : 'var(--ac)'
   return (
     <div className="activity" role="status" aria-live="polite">
       <span className="dots" style={{ color }}><i /><i /><i /></span>
-      <span style={{ color: 'var(--tx2)' }}>{VERBS[i]}</span>
-      {current && <span className="mono" style={{ color: 'var(--tx3)', fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>· {current}</span>}
+      <span style={{ color: 'var(--tx2)' }}>{status}</span>
     </div>
   )
 }
 
 function toolVerb(tool: string): string {
-  if (tool === 'Bash') return 'Running'
+  if (tool === 'Bash') return 'Running a command'
   if (tool === 'Read') return 'Reading'
   if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') return 'Editing'
   if (tool === 'Grep' || tool === 'Glob' || tool === 'WebSearch') return 'Searching'
   if (tool === 'WebFetch') return 'Fetching'
   if (tool.startsWith('mcp__')) return tool.split('__')[1] ?? 'Using'
   return tool
-}
-
-export function StepsRow({ events }: { events: RelayEvent[] }) {
-  const [open, setOpen] = useState(false)
-  const n = events.filter((e) => e.kind === 'tool_call' || e.kind === 'diff').length
-  if (!n) return null
-  return (
-    <div>
-      <button type="button" className="steps-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <I n="chevr" s={14} style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }} />
-        {n} step{n === 1 ? '' : 's'}
-      </button>
-      {open && <ToolEvents events={events} limit={200} />}
-    </div>
-  )
 }
 
 function summarizeInput(input: unknown): string {
@@ -154,16 +182,17 @@ export async function askInSideChat(session: Session, text: string): Promise<voi
     sideId = side.id
     set((s) => ({ sessions: [...s.sessions.filter((x) => x.id !== side.id), side] }))
   }
-  set((s) => ({ sideChat: { ...s.sideChat, [session.id]: sideId }, quote: { ...s.quote, [sideId!]: text }, pane: 'panel' }))
+  set((s) => ({ sideChat: { ...s.sideChat, [session.id]: sideId }, pane: 'panel' }))
+  addQuote(sideId, text)
 }
 
 function MsgActions({ text, session }: { text: string; session: Session }) {
-  const sm = { width: 26, height: 26, minWidth: 26 }
+  const sm = { height: 28, minWidth: 28 }
   return (
     <div className="acts">
-      <button type="button" className="ib" style={sm} title="Quote and ask here" aria-label="Quote and ask here" onClick={() => set((s) => ({ quote: { ...s.quote, [session.id]: quoteSelection(session.id, text) } }))}><I n="quote" s={13} /></button>
-      {!session.parentId && <button type="button" className="ib" style={sm} title="Ask in a side chat" aria-label="Ask in a side chat" onClick={() => void askInSideChat(session, quoteSelection(session.id, text))}><I n="threads" s={13} /></button>}
-      <button type="button" className="ib" style={sm} title="Copy" aria-label="Copy" onClick={() => void navigator.clipboard.writeText(text)}><I n="copy" s={13} /></button>
+      <button type="button" className="ib" style={sm} title="Quote and ask here" aria-label="Quote and ask here" onClick={() => addQuote(session.id, quoteSelection(session.id, text))}><I n="quote" s={14} />Quote</button>
+      {!session.parentId && <button type="button" className="ib" style={sm} title="Ask in a side chat" aria-label="Ask in a side chat" onClick={() => void askInSideChat(session, quoteSelection(session.id, text))}><I n="threads" s={14} />Side chat</button>}
+      <button type="button" className="ib" style={sm} title="Copy" aria-label="Copy" onClick={() => void navigator.clipboard.writeText(text)}><I n="copy" s={14} />Copy</button>
     </div>
   )
 }
@@ -270,11 +299,11 @@ function ReviewCard({ m, session }: { m: ChatMessage; session: Session }) {
 function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Session; plans: Plan[]; until?: number }) {
   const meta = (m.meta ?? {}) as Record<string, any>
   const isFinal = meta.kind === 'final'
-  const lane = useStore((s) => s.lanes[laneKey(session.id, isFinal ? '__final__' : null)])
+  const lane = useStore((s) => s.lanes[laneKey(session.id, isFinal ? `final:${meta.planId}` : null)])
   if (m.role === 'user')
     return (
       <div className="msg" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
-        {(m.meta as any)?.quote && <div style={{ fontSize: 12, color: 'var(--tx3)', borderLeft: '2px solid var(--ln2)', paddingLeft: 8, maxWidth: '80%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{String((m.meta as any).quote)}</div>}
+        {(m.meta as any)?.quote && <div style={{ fontSize: 12, color: 'var(--tx3)', borderLeft: '2px solid var(--ln2)', paddingLeft: 8, maxWidth: '80%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{String(meta.quote).split('\n\n…\n\n').map((q, i) => <div key={i} title={q} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{q}</div>)}</div>}
         <div style={{ background: 'var(--rs)', borderRadius: 16, padding: '9px 14px', maxWidth: '80%', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.content}</div>
       </div>
     )
@@ -294,29 +323,29 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
   if (meta.kind === 'review') return <ReviewCard m={m} session={session} />
   if (meta.kind === 'plan') {
     const plan = plans.find((p) => p.id === meta.planId)
-    return plan ? <PlanDecision plan={plan} /> : null
+    return plan ? <><PlanDecision plan={plan} /><PlanActivity plan={plan} /></> : null
   }
   const streaming = meta.streaming === true
   const text = streaming ? (lane?.text ?? '') : m.content
+  const tokens = meta.usage && ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'].reduce((n, k) => n + (meta.usage[k] ?? 0), 0)
+  const claude = meta.engine === 'claude'
+  const name = claude ? 'Claude' : 'Codex'
   return (
-    <div className="msg" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      {!streaming && !isFinal && lane && <StepsRow events={lane.events.filter((e) => e.at >= m.createdAt && (!until || e.at < until))} />}
+    <div className="msg assistant-reply">
+      {meta.model && <div className="answer-header" title={meta.reason}>
+        <span className="provider-symbol" style={{ color: engineColor(meta.engine) }}>
+          {claude ? <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d={siClaude.path} fill="currentColor" /></svg> : <I n="terminal" s={18} />}
+        </span>
+        <strong>{name}</strong>
+        <span className="answer-model">{modelLabel(meta.model)}</span>
+        {meta.effort && <span className="answer-effort">{meta.effort === 'xhigh' ? 'Extra high' : meta.effort} effort</span>}
+        {tokens > 0 && <span className="answer-tokens" title={`${tokens.toLocaleString()} tokens including cached context`}>{tokens >= 1000 ? `${+(tokens / 1000).toFixed(1)}k` : tokens} tokens</span>}
+      </div>}
+      {!isFinal && lane && <StepsRow live={streaming} title={streaming ? 'Working on your request' : 'Activity'} events={lane.events.filter((e) => e.at >= m.createdAt && (!until || e.at < until))} />}
       {text ? <Markdown text={text} /> : streaming ? null : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
-      {meta.error && !streaming && <div style={{ color: 'var(--bd)', fontSize: 12.5 }}>{String(meta.error).slice(0, 400)}</div>}
+      {meta.error && meta.error !== text && !streaming && <div style={{ color: 'var(--bd)', fontSize: 12.5 }}>{String(meta.error).slice(0, 400)}</div>}
       {streaming && <ActivityLine events={(lane?.events ?? []).filter((e) => e.at >= m.createdAt)} engine={meta.engine} />}
-      {!streaming && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {meta.model && (
-            <span style={{ fontSize: 11.5, color: 'var(--tx3)', display: 'inline-flex', alignItems: 'center', gap: 5 }} title={meta.reason ? `Why: ${meta.reason}` : undefined}>
-              <span className="dot" style={{ background: engineColor(meta.engine), width: 6, height: 6 }} />
-              {modelLabel(meta.model)}
-              {meta.effort ? ` · ${meta.effort}` : ''}
-              {meta.usage ? ` · ${Math.round((meta.usage.inputTokens + meta.usage.cacheReadTokens + meta.usage.outputTokens) / 100) / 10}k tokens` : ''}
-            </span>
-          )}
-          <MsgActions text={m.content} session={session} />
-        </div>
-      )}
+      {!streaming && text && <MsgActions text={m.content} session={session} />}
     </div>
   )
 }
@@ -358,7 +387,7 @@ function SelectionPopover({ session, container }: { session: Session; container:
   }
   return (
     <div className="selpop rise" role="toolbar" aria-label="Selection actions" style={{ position: 'absolute', left: pos.x, top: Math.max(4, pos.y), transform: 'translateX(-50%)', zIndex: 30 }}>
-      <button type="button" onClick={() => { set((s) => ({ quote: { ...s.quote, [session.id]: pos.text } })); done(); setTimeout(() => document.getElementById('composer')?.focus(), 0) }}><I n="quote" s={15} />Reply</button>
+      <button type="button" onClick={() => { addQuote(session.id, pos.text); done() }}><I n="quote" s={15} />Reply</button>
       {!session.parentId && <button type="button" onClick={() => { void askInSideChat(session, pos.text); done() }}><I n="threads" s={15} />Ask in side chat</button>}
       <button type="button" aria-label="Copy" title="Copy" onClick={() => { void navigator.clipboard.writeText(pos.text); done() }}><I n="copy" s={15} /></button>
     </div>
@@ -376,9 +405,10 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
   const mainLane = useStore((s) => s.lanes[laneKey(session.id, null)])
   const scroller = useRef<HTMLDivElement>(null)
   const end = useRef<HTMLDivElement>(null)
+  const browsing = useStore((s) => s.browsing)
   const [showAll, setShowAll] = useState(false)
   const stick = useRef(true)
-  const lastLen = (mainLane?.text.length ?? 0) + messages.length + approvals.length
+  const lastLen = (mainLane?.text.length ?? 0) + messages.length + approvals.length + (mainLane?.events.length ?? 0)
   const lastUserId = [...messages].reverse().find((m) => m.role === 'user')?.id
   useEffect(() => {
     if (!messages.length && !compact) void loadSessionData(session.id)
@@ -419,7 +449,8 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
             </>
           )}
           <div style={{ flexGrow: 1 }} />
-          <button type="button" className={`ib nodrag ${pane ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-label="Toggle workspace panel" onClick={() => set({ pane: pane ? null : 'panel' })}><I n="pane" s={16} /></button>
+          <button className={`ib nodrag ${browsing ? 'on' : ''}`} title="Open Chromium browser" aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
+          <button type="button" className={`ib nodrag ${pane && !browsing ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, pane: getState().browsing ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
         </header>
       )}
       <div ref={scroller} onScroll={onScroll} className="scroll" style={{ position: 'relative', flexGrow: 1, minHeight: 0, padding: compact ? '8px 14px 14px' : '8px 24px 24px', display: 'flex', justifyContent: 'center' }}>
@@ -437,7 +468,7 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
           {shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`}><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} /></div>)}
           {approvals.filter((a) => !a.subtaskId).map((a) => <ApprovalCard key={a.id} a={a} />)}
           {approvals.some((a) => a.subtaskId) && (
-            <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel' })}><I n="shield" />A step needs your approval</button>
+            <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel', openPlanId: approvals.find((a) => a.subtaskId)?.subtaskId?.split('/')[0] ?? null })}><I n="shield" />A step needs your input</button>
           )}
           <div ref={end} />
         </div>

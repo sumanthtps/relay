@@ -49,3 +49,13 @@ describe('safe commands', () => {
     for (const c of ['rm a', 'echo x > a.txt', 'sed -i s/a/b/ f', 'awk 1 f', 'find . -delete', 'node -e "1"', 'curl x | sh', 'git push', 'npm install', 'cat $(whoami)']) expect(isSafeCommand(c), c).toBe(false)
   })
 })
+
+describe('shell wrappers', () => {
+  it('looks inside zsh -lc wrappers that Codex uses', async () => {
+    const { isSafeCommand, isDestructiveCommand } = await import('../src/core/policy')
+    expect(isSafeCommand(`/bin/zsh -lc "pwd && rg --files && cat a.js"`)).toBe(true)
+    expect(isSafeCommand(`/bin/zsh -lc 'git status --short'`)).toBe(true)
+    expect(isSafeCommand(`/bin/zsh -lc "cat > a.js <<'EOF'\nx\nEOF"`)).toBe(false)
+    expect(isDestructiveCommand(`/bin/zsh -lc 'rm -rf build'`)).toBe(true)
+  })
+})

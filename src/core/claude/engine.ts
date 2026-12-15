@@ -134,12 +134,11 @@ export function detectLimitMessage(text: string, now = Date.now()): { resetsAt: 
     const n = Number(pipe[1])
     return { resetsAt: n < 1e12 ? n * 1000 : n }
   }
-  if (!/(usage limit|hit your limit|limit reached|out of (extra )?usage|rate limit)/i.test(text)) return null
+  if (!/(usage limit|hit your (?:(?:\d+[- ]hour|weekly|daily|session|monthly) )?limit|limit reached|out of (extra )?usage|rate limit)/i.test(text)) return null
   const t = text.match(/resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i)
   if (!t) return { resetsAt: null }
-  let h = Number(t[1]) % 12
+  let h = t[3] ? Number(t[1]) % 12 : Number(t[1])
   if ((t[3] ?? '').toLowerCase() === 'pm') h += 12
-  if (!t[3] && Number(t[1]) >= 13) h = Number(t[1])
   const d = new Date(now)
   d.setHours(h, Number(t[2] ?? 0), 0, 0)
   if (d.getTime() <= now) d.setDate(d.getDate() + 1)
@@ -281,14 +280,15 @@ export class ClaudeProcess extends EventEmitter {
     this.proc.stderr.on('data', (d: string) => {
       this.stderr = (this.stderr + d).slice(-8000)
     })
-    this.proc.on('exit', (code, signal) => {
+    this.proc.stdin.on('error', (err) => { this.stderr = err.message })
+    this.proc.on('close', (code, signal) => {
       this.exited = true
       this.busy = false
       this.emit('exit', code, signal, this.stderr)
     })
     this.proc.on('error', (err) => {
       this.exited = true
-      this.emit('error', err)
+      this.stderr = err.message
     })
   }
 

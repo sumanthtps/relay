@@ -24,6 +24,12 @@ async function turn(threadId, turnId, params) {
     return
   }
   if (params.outputSchema) reply = JSON.stringify({ title: 'Codex plan', needs_plan: true, direct_answer: null, subtasks: [{ id: 's1', title: 'Summarise', kind: 'summarize', goal: 'sum', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }] })
+  if (text.includes('ASK_INPUT')) {
+    const a = await ask('item/tool/requestUserInput', { threadId, turnId, questions: [{ id: 'color', question: 'Which color?', options: [{ label: 'Blue' }] }] })
+    reply += ' answer=' + (a.answers.color?.answers.join(', ') ?? 'skipped')
+  }
+  if (text.includes('DISCONNECT')) process.exit(1)
+  if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, images: params.input.length - 1, threadId })
   if (text.includes('CMD')) {
     out({ method: 'item/started', params: { threadId, turnId, item: { type: 'commandExecution', id: 'c1', command: 'git push --force', cwd: '/tmp' } } })
     const res = await ask('item/commandExecution/requestApproval', { threadId, turnId, itemId: 'c1', command: 'git push --force', cwd: '/tmp', kind: 'command', startedAtMs: Date.now(), environmentId: null })

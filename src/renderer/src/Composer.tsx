@@ -162,13 +162,16 @@ function LimitBanner({ session, isProject }: { session: Session; isProject: bool
 const DIRECT_ESTIMATE: Record<string, [number, number]> = { light: [0.05, 0.4], mid: [0.3, 2], heavy: [1, 6] }
 
 export function Composer({ session, compact }: { session: Session; compact?: boolean }) {
-  const quote = useStore((s) => s.quote[session.id] ?? null)
+  const quotes = useStore((s) => s.quote[session.id])
   const catalog = useStore((s) => s.catalog)
   const engines = useStore((s) => s.engines)
   const project = useStore((s) => s.projects.find((p) => p.id === session.projectId))
   const isProject = !!project && !session.parentId
   const busy = !isProject && session.status !== 'idle' && session.status !== 'awaiting_approval'
-  const [text, setText] = useState('')
+  const text = useStore((s) => s.drafts[session.id] ?? '')
+  const setText = (value: string) => set((s) => ({ drafts: { ...s.drafts, [session.id]: value } }))
+  const composerId = compact ? 'side-composer' : 'composer'
+  const sending = useRef(false)
   const [images, setImages] = useState<string[]>([])
   const [plus, setPlus] = useState(false)
   const plusRef = usePopover(plus, setPlus)
@@ -185,14 +188,15 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   const ta = useRef<HTMLTextAreaElement>(null)
   const model = catalog.find((m) => m.id === session.model)
   const st = engines.find((e) => e.engine === session.engine)
-  const used = st ? Math.max(0, ...st.windows.map((w) => w.usedPercent)) : 0
+  const windowLimit = st?.windows.reduce((max, w) => max.usedPercent >= w.usedPercent ? max : w, st.windows[0])
+  const used = windowLimit?.usedPercent ?? 0
   const est = DIRECT_ESTIMATE[model?.tier ?? 'mid']
   const left = Math.max(0, 100 - used)
-  const ringTip = `${Math.round(used)}% of the ${st?.windows[0]?.label ?? '5-hour'} window used${st?.windows[0] && !st.windows[0].exact ? ' (estimated)' : ''} · ${session.mode === 'off' ? 'Direct' : session.mode === 'on' ? 'Planned' : 'Auto'} · about ${est[0]}–${est[1]}% of the ${st?.windows[0]?.label ?? '5-hour'} window per message · ${Math.round(left)}% left${st?.windows[0] && !st.windows[0].exact ? ' (estimated)' : ''}`
+  const ringTip = `${Math.round(used)}% of the ${windowLimit?.label ?? '5-hour'} window used${windowLimit && !windowLimit.exact ? ' (estimated)' : ''} · ${session.mode === 'off' ? 'Direct' : session.mode === 'on' ? 'Planned' : 'Auto'} · about ${est[0]}–${est[1]}% of the ${windowLimit?.label ?? '5-hour'} window per message · ${Math.round(left)}% left${windowLimit && !windowLimit.exact ? ' (estimated)' : ''}`
 
   useEffect(() => {
     ta.current?.focus()
-  }, [session.id, quote])
+  }, [session.id, quotes])
 
   useEffect(() => {
     const el = ta.current
@@ -203,13 +207,14 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
 
   const send = async () => {
     const t = text.trim()
-    if (!t || busy) return
-    setText('')
-    const imgs = images
+    if (!t || busy || sending.current) return
+    sending.current = true
+    const ok = await safe(api.call('send', session.id, t, images, undefined, quotes?.join('\n\n…\n\n') || null))
+    sending.current = false
+    if (!ok) return
+    if (getState().drafts[session.id] === text) setText('')
     setImages([])
-    const q = quote
-    set((s) => ({ quote: { ...s.quote, [session.id]: '' } }))
-    await safe(api.call('send', session.id, t, imgs, undefined, q || null))
+    if (getState().quote[session.id] === quotes) set((s) => ({ quote: { ...s.quote, [session.id]: [] } }))
   }
 
   const setMode = (mode: OrchestratorMode) => void safe(api.call('updateSession', session.id, { mode }))
@@ -218,13 +223,13 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
     <div style={{ padding: compact ? '0 12px 12px' : '0 24px 18px', display: 'flex', justifyContent: 'center' }}>
       <div ref={wrap} style={{ width: '100%', maxWidth: 'var(--tw)' }}>
         {!compact && <LimitBanner session={session} isProject={isProject} />}
-        {quote && (
-          <div className="rise" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', marginBottom: 6, borderRadius: 10, background: 'var(--hv)', fontSize: 12.5, color: 'var(--tx2)' }}>
+        <div className="scroll" style={{ maxHeight: '16vh' }}>{quotes?.map((quote, i) => (
+          <div key={i} title={quote} className="rise" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', marginBottom: 6, borderRadius: 10, background: 'var(--hv)', fontSize: 12.5, color: 'var(--tx2)' }}>
             <I n="quote" s={13} />
             <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{quote}</span>
-            <button type="button" className="ib" style={{ width: 22, height: 22, minWidth: 22, padding: 0 }} title="Remove quote" aria-label="Remove quote" onClick={() => set((s) => ({ quote: { ...s.quote, [session.id]: '' } }))}><I n="x" s={11} /></button>
+            <button type="button" className="ib" style={{ width: 22, height: 22, minWidth: 22, padding: 0 }} title="Remove quote" aria-label="Remove quote" onClick={() => set((s) => ({ quote: { ...s.quote, [session.id]: quotes.filter((_, j) => i !== j) } }))}><I n="x" s={11} /></button>
           </div>
-        )}
+        ))}</div>
         {images.length > 0 && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
             {images.map((p) => (
@@ -251,9 +256,9 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             if (rest.length) void safe(api.call('addContextPaths', session.projectId ?? `chat:${session.parentId ?? session.id}`, rest)).then((r) => r && toast(`Added ${rest.length} item${rest.length > 1 ? 's' : ''} to context`))
           }}
         >
-          <label htmlFor="composer" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Message</label>
+          <label htmlFor={composerId} style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Message</label>
           <textarea
-            id="composer"
+            id={composerId}
             ref={ta}
             rows={1}
             value={text}
@@ -268,7 +273,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
                 toast(`${next.label}: ${next.hint}`)
                 return
               }
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
                 void send()
               }
@@ -286,7 +291,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
                 </div>
               )}
             </span>
-            {!compact && !isProject && <div className="seg" role="radiogroup" aria-label="Orchestrator">
+            {!compact && <div className="seg" role="radiogroup" aria-label="Orchestrator">
               {(['off', 'auto', 'on'] as OrchestratorMode[]).map((m) => (
                 <button key={m} type="button" role="radio" aria-checked={session.mode === m} className={session.mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'off' ? 'Direct: one model answers, no plan' : m === 'auto' ? 'Auto: plans only when splitting the work saves usage' : 'Plan: always split into steps and route each to the lightest model'}>
                   {m === 'off' ? 'Direct' : m === 'auto' ? 'Auto' : 'Plan'}
@@ -297,7 +302,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             <ModelPicker session={session} label={isProject ? 'Coordinator model' : session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
             <EffortPicker iconOnly={compact || narrow} value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />
             <div style={{ flexGrow: 1 }} />
-            <Ring used={used} fraction={used / 100} danger={est[1] > left || st?.state === 'exhausted'} tip={ringTip} />
+            {windowLimit && <Ring used={used} fraction={used / 100} danger={est[1] > left || st?.state === 'exhausted'} tip={ringTip} />}
             {busy ? (
               <button type="button" className="ib" style={{ width: 32, height: 32, background: 'var(--sendb)', color: 'var(--sendf)', borderRadius: 9 }} title="Stop" aria-label="Stop" onClick={() => void safe(api.call('stop', session.id))}><I n="stop" s={13} /></button>
             ) : (

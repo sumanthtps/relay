@@ -1,13 +1,17 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, nativeTheme, Menu, Notification } from 'electron'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
+import { createBrowser } from './browser'
 import { Relay } from '../core/relay'
 import { buildApi, type RelayApi } from './api'
 
+let browser: ReturnType<typeof createBrowser> | undefined
 let win: BrowserWindow | null = null
 let relay: Relay | null = null
 
+// Isolate Chromium storage as well as SQLite in previews and tests.
 if (process.env.RELAY_USER_DATA) app.setPath('userData', process.env.RELAY_USER_DATA)
+else if (process.env.RELAY_DATA_DIR) app.setPath('userData', join(process.env.RELAY_DATA_DIR, 'profile'))
 const dataDir = process.env.RELAY_DATA_DIR || join(app.getPath('userData'), 'data')
 
 function send(type: string, data: unknown): void {
@@ -32,18 +36,17 @@ function createWindow(): void {
       plugins: true
     }
   })
+  browser = createBrowser(win, send)
   win.once('ready-to-show', () => win?.show())
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith('http://localhost') && !url.startsWith('file://')) {
-      e.preventDefault()
-      if (/^https?:\/\//.test(url)) void shell.openExternal(url)
-    }
+    e.preventDefault()
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url)
   })
-  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 }
 
@@ -77,7 +80,14 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
-app.whenReady().then(async () => {
+if (!app.requestSingleInstanceLock()) app.quit()
+else app.whenReady().then(async () => {
+  app.on('second-instance', () => {
+    if (!win || win.isDestroyed()) return createWindow()
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  })
   buildMenu()
   relay = new Relay(dataDir)
   relay.remote.on('state', (st: unknown) => send('remote', st))
@@ -102,10 +112,11 @@ app.whenReady().then(async () => {
   relay.on('approval', (r: any) => {
     if (relay!.getSettings().notifyApproval) notify('Relay needs your approval', r.summary, r.sessionId)
   })
-  for (const ev of ['event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'memories', 'profile']) {
+  for (const ev of ['event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   const api: RelayApi = buildApi(relay, {
+    browser: async (action) => browser?.(action),
     pickFolder: async () => {
       const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'] })
       return r.canceled ? null : r.filePaths[0]
@@ -132,6 +143,7 @@ app.whenReady().then(async () => {
   })
   for (const [name, fn] of Object.entries(api)) {
     ipcMain.handle(`relay:${name}`, async (_e, ...args: unknown[]) => {
+      if (_e.sender !== win?.webContents || _e.senderFrame !== win.webContents.mainFrame) return { ok: false, error: 'Unknown sender' }
       try {
         return { ok: true, value: await (fn as (...a: unknown[]) => unknown)(...args) }
       } catch (e) {

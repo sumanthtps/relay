@@ -17,7 +17,8 @@ db.addProject(projectDir, 'demo-app')
 db.close()
 
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } } : { args: ['.'], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
+const env = { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud'), ...(!real ? { HOME: dataDir } : {}) }
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['.'], env })
 const win = await app.firstWindow()
 const errors: string[] = []
 win.on('pageerror', (e) => errors.push(String(e)))

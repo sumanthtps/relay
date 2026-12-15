@@ -46,6 +46,24 @@ export class RelayDb {
     if (!cols.includes('perm_mode')) this.db.exec("ALTER TABLE session ADD COLUMN perm_mode TEXT NOT NULL DEFAULT 'manual'")
   }
 
+  recoverInterrupted(): void {
+    // Recover only work which could not have survived a process restart.
+    const plans = this.db.prepare("SELECT body FROM plan WHERE status IN ('running','approved','draft')").all()
+    for (const row of plans) {
+      const plan = JSON.parse(String(row.body)) as Plan
+      plan.autoApprove = false
+      if (plan.status !== 'draft') {
+        plan.status = 'cancelled'
+        for (const step of plan.rows) if (['running', 'pending'].includes(step.status)) step.status = 'skipped'
+      }
+      this.savePlan(plan)
+    }
+    this.db.exec(`UPDATE message SET content = CASE WHEN content = '' THEN 'Interrupted when Relay closed.' ELSE content END,
+      meta = json_set(meta, '$.streaming', json('false'), '$.cancelled', json('true'))
+      WHERE role = 'assistant' AND json_extract(meta, '$.streaming') = 1;
+      UPDATE session SET status = 'idle' WHERE status != 'idle'`)
+  }
+
   close(): void {
     this.db.close()
   }
@@ -234,7 +252,7 @@ export class RelayDb {
   }
 
   listPlans(sessionId: string): Plan[] {
-    return (this.db.prepare('SELECT body FROM plan WHERE session_id = ? ORDER BY created_at').all(sessionId) as any[]).map((r) => JSON.parse(r.body))
+    return (this.db.prepare('SELECT body FROM plan WHERE session_id = ? ORDER BY created_at, rowid').all(sessionId) as any[]).map((r) => JSON.parse(r.body))
   }
 
   addEvent(e: RelayEvent): void {
@@ -242,7 +260,7 @@ export class RelayDb {
   }
 
   listEvents(sessionId: string, limit = 2000): RelayEvent[] {
-    return (this.db.prepare('SELECT * FROM event WHERE session_id = ? ORDER BY at, rowid LIMIT ?').all(sessionId, limit) as any[]).map((r) => ({
+    return (this.db.prepare('SELECT * FROM (SELECT rowid AS seq, * FROM event WHERE session_id = ? ORDER BY at DESC, rowid DESC LIMIT ?) ORDER BY at, seq').all(sessionId, limit) as any[]).map((r) => ({
       id: r.id,
       sessionId: r.session_id,
       subtaskId: r.subtask_id,
@@ -310,7 +328,7 @@ export class RelayDb {
   }
 
   engineSessions(sessionId: string): { subtaskId: string | null; engine: string; nativeId: string; model: string | null }[] {
-    return (this.db.prepare('SELECT * FROM engine_session WHERE session_id = ? ORDER BY at').all(sessionId) as any[]).map((r) => ({ subtaskId: r.subtask_id, engine: r.engine, nativeId: r.native_id, model: r.model }))
+    return (this.db.prepare('SELECT * FROM engine_session WHERE session_id = ? ORDER BY at, rowid').all(sessionId) as any[]).map((r) => ({ subtaskId: r.subtask_id, engine: r.engine, nativeId: r.native_id, model: r.model }))
   }
 
   searchMessages(words: string[], excludeSession: string, limit: number): ChatMessage[] {
@@ -332,10 +350,17 @@ export class RelayDb {
     return new Set([...a, ...b])
   }
 
-  artifacts(limit = 200): { id: string; sessionId: string; sessionTitle: string; kind: string; payload: any; at: number }[] {
+  artifacts(sessionId?: string): { id: string; sessionId: string; sessionTitle: string; kind: string; payload: any; at: number }[] {
     return (this.db
-      .prepare("SELECT e.id, e.session_id, s.title, e.kind, e.payload, e.at FROM event e JOIN session s ON s.id = e.session_id WHERE e.kind = 'diff' OR (e.kind = 'tool_call' AND (e.payload LIKE '%\"tool\":\"Write\"%' OR e.payload LIKE '%\"tool\":\"Edit\"%' OR e.payload LIKE '%\"tool\":\"MultiEdit\"%')) ORDER BY e.at DESC LIMIT ?")
-      .all(limit) as any[]).map((r) => ({ id: r.id, sessionId: r.session_id, sessionTitle: r.title, kind: r.kind, payload: JSON.parse(r.payload), at: r.at }))
+      .prepare(`SELECT e.id, e.session_id, s.title, e.kind, e.payload, e.at
+        FROM event e JOIN session s ON s.id = e.session_id
+        WHERE (${sessionId ? 'e.session_id = ?' : '1'}) AND (
+          e.kind = 'diff' OR (e.kind = 'tool_call' AND json_extract(e.payload, '$.tool') IN ('Write','Edit','MultiEdit','NotebookEdit')
+          AND EXISTS (SELECT 1 FROM event r WHERE r.session_id=e.session_id AND r.kind='tool_result'
+            AND r.at >= e.at AND json_extract(r.payload,'$.id') = json_extract(e.payload,'$.id')
+            AND NOT coalesce(json_extract(r.payload,'$.isError'),0))))
+        ORDER BY e.at DESC`)
+      .all(...(sessionId ? [sessionId] : [])) as any[]).map((r) => ({ id: r.id, sessionId: r.session_id, sessionTitle: r.title, kind: r.kind, payload: JSON.parse(r.payload), at: r.at }))
   }
 
   listRules(): RoutingRule[] {

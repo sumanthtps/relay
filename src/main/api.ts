@@ -2,6 +2,8 @@ import { readdirSync, statSync, readFileSync, existsSync } from 'node:fs'
 import { join, extname } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { Worker } from 'node:worker_threads'
+import { mergeArtifacts, type scanArtifacts } from '../core/artifacts'
 import type { Relay } from '../core/relay'
 import { readConnectors, addConnector, removeConnector, PRIORITY_CONNECTORS } from '../core/connectors'
 import { INSTALL_COMMANDS } from '../core/env'
@@ -13,6 +15,7 @@ import type { RoutingRule } from '../core/router'
 const run = promisify(execFile)
 
 export interface Host {
+  browser: (action: import('../shared/types').BrowserAction) => Promise<string | void>
   openTerminal: (dir: string) => void
   openPathDefault: (p: string) => void
   saveFile: (name: string) => Promise<string | null>
@@ -27,7 +30,34 @@ export interface Host {
 const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }
 
 export function buildApi(relay: Relay, host: Host) {
+  type Scan = Awaited<ReturnType<typeof scanArtifacts>>
+  let scanner: Worker | undefined
+  let running: Promise<Scan> | undefined
+  function scan(): Promise<Scan> {
+    if (running) return running
+    const worker = scanner ??= new Worker(join(import.meta.dirname, 'artifacts.js'))
+    running = new Promise<Scan>((resolve, reject) => {
+      const onMessage = (msg: { progress?: unknown; result?: Scan; error?: string }) => {
+        if (msg.progress) host.emit('artifact-progress', msg.progress)
+        else if (msg.result) resolve(msg.result)
+        else reject(new Error(msg.error))
+      }
+      const onError = (e: Error) => { scanner = undefined; reject(e) }
+      worker.on('message', onMessage)
+      worker.once('error', onError)
+      worker.once('exit', () => { scanner = undefined; reject(new Error('Artifact scanner stopped. Refresh to retry.')) })
+      worker.postMessage({ home: homedir(), documents: !!relay.getSettings().scanCodexOutputs })
+      worker.unref()
+    }).finally(() => {
+      worker.removeAllListeners('message')
+      worker.removeAllListeners('error')
+      worker.removeAllListeners('exit')
+      running = undefined
+    })
+    return running
+  }
   return {
+    browser: host.browser,
     state: () => ({
       settings: relay.getSettings(),
       projects: relay.db.listProjects(),
@@ -100,17 +130,22 @@ export function buildApi(relay: Relay, host: Host) {
     externalSessions: (projectId: string | null) => relay.externalSessions(projectId),
     importSession: (e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null) => relay.importSession(e, projectId),
     send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null) => {
-      const images = imagePaths
-        .filter((p) => existsSync(p) && MIME[extname(p).toLowerCase()])
-        .map((p) => ({ path: p, mediaType: MIME[extname(p).toLowerCase()], base64: readFileSync(p).toString('base64') }))
+      relay.checkSend(id)
+      const images = imagePaths.map((path) => {
+        const mediaType = MIME[extname(path).toLowerCase()]
+        if (!mediaType || !statSync(path).isFile()) throw new Error(`Cannot attach ${path}`)
+        if (statSync(path).size > 20_000_000) throw new Error('Images must be 20 MB or smaller.')
+        return { path, mediaType, base64: readFileSync(path).toString('base64') }
+      })
       relay.send(id, text, { images, forceMode, quote }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
       return true
     },
-    stop: (id: string) => relay.stop(id),
+    stop: (id: string, planId?: string) => relay.stop(id, planId),
     approvePlan: (planId: string) => {
       void relay.approvePlan(planId)
       return true
     },
+    setAutoApprove: (id: string, enabled: boolean) => relay.setAutoApprove(id, enabled),
     cancelAutoApprove: (planId: string) => relay.cancelAutoApprove(planId),
     editPlanRow: (planId: string, rowId: string, patch: { model?: string; effort?: Effort; skip?: boolean }) => relay.editPlanRow(planId, rowId, patch),
     steerThread: (planId: string, text: string) => {
@@ -123,6 +158,7 @@ export function buildApi(relay: Relay, host: Host) {
       const p = relay.db.getPlan(planId)
       return p ? relay.planTotals(p) : null
     },
+    answerQuestions: (id: string, values: string[][]) => relay.answerQuestions(id, values),
     resolveApproval: (id: string, d: ApprovalDecision) => relay.resolveApproval(id, d),
     rules: () => relay.db.listRules(),
     saveRule: (r: RoutingRule) => relay.db.saveRule(r),
@@ -193,12 +229,14 @@ export function buildApi(relay: Relay, host: Host) {
       const paths = await host.pickContext()
       const have = new Set(relay.db.listPinned(projectId).map((i) => i.path))
       for (const p of paths) if (!have.has(p)) relay.db.pinItem(projectId, statSync(p).isDirectory() ? 'folder' : 'file', p)
+      host.emit('context-changed', projectId)
       return relay.db.listPinned(projectId)
     },
     contextItems: (projectId: string | null) => relay.db.listPinned(projectId),
     addContextPaths: (projectId: string | null, paths: string[]) => {
       const have = new Set(relay.db.listPinned(projectId).map((i) => i.path))
       for (const p of paths) if (p && existsSync(p) && !have.has(p)) relay.db.pinItem(projectId, statSync(p).isDirectory() ? 'folder' : 'file', p)
+      host.emit('context-changed', projectId)
       return relay.db.listPinned(projectId)
     },
     instructions: (projectId: string | null) => relay.projectInstructions(projectId),
@@ -209,10 +247,13 @@ export function buildApi(relay: Relay, host: Host) {
     saveSchedule: (t: Parameters<Relay['saveSchedule']>[0]) => relay.saveSchedule(t),
     deleteSchedule: (id: string) => relay.deleteSchedule(id),
     runSchedule: (id: string) => {
-      void relay.runSchedule(id)
+      void relay.runSchedule(id).catch((e) => host.emit('error', { message: (e as Error).message }))
       return true
     },
-    artifacts: () => relay.artifacts(),
+    artifacts: async () => {
+      const { items, skipped, scanned } = await scan()
+      return { items: mergeArtifacts([...relay.artifacts(), ...items]), skipped, scanned }
+    },
     postReview: (sessionId: string, messageId: string, include: number[]) => relay.postPrReview(sessionId, messageId, include),
     githubStatus: () => ghStatus(),
     githubLogin: () => {
