@@ -194,9 +194,12 @@ export class RelayDb {
   }
 
   deleteSession(id: string): void {
-    this.kvDelete(`notes:chat:${id}`)
-    for (const t of ['message', 'plan', 'event']) this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(id)
-    this.db.prepare('DELETE FROM session WHERE id = ?').run(id)
+    const children = (this.db.prepare('SELECT id FROM session WHERE parent_id = ?').all(id) as any[]).map((r) => String(r.id))
+    for (const sid of [id, ...children]) {
+      for (const k of [`notes:chat:${sid}`, `instructions:session:${sid}`, `cwd:session:${sid}`, `output:session:${sid}`]) this.kvDelete(k)
+      for (const t of ['message', 'plan', 'event', 'engine_session']) this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid)
+      this.db.prepare('DELETE FROM session WHERE id = ?').run(sid)
+    }
   }
 
   private rowToSession(r: any): Session {

@@ -1,5 +1,5 @@
 import { unwrapShell } from './policy'
-import type { ChatMessage, Plan, RelayEvent, Usage } from '../shared/types'
+import { stepKey, type ChatMessage, type Plan, type RelayEvent, type Usage } from '../shared/types'
 
 export interface AuditRow {
   subtaskId: string | null
@@ -66,12 +66,12 @@ export function buildLogs(messages: ChatMessage[], plans: Plan[], events: RelayE
   const groups = new Map<string, LogGroup>()
   const order: string[] = []
   const rowInfo = new Map<string, { plan: Plan; row: Plan['rows'][number] }>()
-  for (const p of plans) for (const r of p.rows) rowInfo.set(`${p.id}/${r.id}`, { plan: p, row: r })
+  for (const p of plans) for (const r of p.rows) { rowInfo.set(stepKey(p, r), { plan: p, row: r }); for (let v = 0; v < (r.revision ?? 0); v++) rowInfo.set(`${p.id}/${r.id}${v ? `/retry${v}` : ''}`, { plan: p, row: r }) }
   const users = messages.filter((m) => m.role === 'user').sort((a, b) => a.createdAt - b.createdAt)
   const finals = messages.filter((m) => m.role === 'assistant' && (m.meta?.kind === 'final' || m.meta?.path === 'direct'))
   const turnOf = (at: number) => {
     let t: ChatMessage | null = null
-    for (const u of users) if (u.createdAt <= at + 50) t = u
+    for (const u of users) if (u.createdAt <= at) t = u
     return t
   }
   const groupFor = (subtaskId: string | null, at: number): LogGroup => {
@@ -117,10 +117,10 @@ export function buildLogs(messages: ChatMessage[], plans: Plan[], events: RelayE
       const d = describe(String(p.tool ?? ''), p.input)
       const entry: LogEntry = { id: e.id, at: e.at, kind: d.kind, title: d.title, detail: d.detail, result: null, resultText: '', decision: null, durationMs: null, input: { tool: p.tool, ...(p.input ?? {}) } }
       groupFor(e.subtaskId, e.at).entries.push(entry)
-      if (p.id) calls.set(String(p.id), entry)
+      if (p.id) calls.set(`${e.subtaskId ?? ''}|${p.id}`, entry)
       unmatched.push({ entry, tool: String(p.tool ?? ''), subtaskId: e.subtaskId })
     } else if (e.kind === 'tool_result') {
-      const entry = calls.get(String(p.id))
+      const entry = calls.get(`${e.subtaskId ?? ''}|${p.id}`)
       if (entry) {
         entry.result = p.isError ? 'error' : 'ok'
         entry.resultText = String(p.content ?? '')
@@ -129,7 +129,7 @@ export function buildLogs(messages: ChatMessage[], plans: Plan[], events: RelayE
       }
     } else if (e.kind === 'diff') {
       const files = Array.isArray(p.files) ? p.files : []
-      const entry = calls.get(String(p.id))
+      const entry = calls.get(`${e.subtaskId ?? ''}|${p.id}`)
       if (entry) {
         entry.kind = 'edit'
         entry.title = files.length > 1 ? `Edited ${files.length} files` : 'Edited a file'

@@ -856,18 +856,25 @@ export class Relay extends EventEmitter {
   setOutputFolder(sessionId: string, path: string | null): { path: string; isDefault: boolean } {
     const s = this.db.getSession(sessionId)
     if (!s) throw new Error('Chat not found.')
-    if (path) this.db.kvSet(this.outputKey(s), path)
+    if (path) {
+      let ok = false
+      try { ok = statSync(path).isDirectory() } catch { ok = false }
+      if (!ok) throw new Error('Choose a folder for outputs.')
+      this.db.kvSet(this.outputKey(s), path)
+    }
     else this.db.kvDelete(this.outputKey(s))
     this.emit('session', s)
     return this.outputFolder(sessionId)
   }
 
   private ensureOutputFolder(session: Session): string | null {
+    const { path, isDefault } = this.outputFolder(session.id)
     try {
-      const { path } = this.outputFolder(session.id)
       mkdirSync(path, { recursive: true })
+      if (!statSync(path).isDirectory()) throw new Error('not a folder')
       return path
     } catch {
+      if (!isDefault) throw new Error(`The output folder ${path} is not available. Change it in the right panel, then try again.`)
       return null
     }
   }
