@@ -112,9 +112,17 @@ export function App() {
       }
     }
     window.addEventListener('keydown', onKey)
+    let wide = window.innerWidth >= 1180
+    const onResize = () => {
+      const now = window.innerWidth >= 1180
+      if (wide && !now) set({ pane: null })
+      wide = now
+    }
+    window.addEventListener('resize', onResize)
     return () => {
       off()
       window.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', onResize)
     }
   }, [])
 
