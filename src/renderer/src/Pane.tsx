@@ -1,3 +1,4 @@
+import { LogsPanel } from './Logs'
 import { Resizer, usePanelWidth } from './resize'
 import { useEffect, useRef, useState } from 'react'
 import { I } from './icons'
@@ -587,7 +588,7 @@ export function Pane({ session }: { session: Session }) {
   const needCount = useStore((s) => s.approvals.filter((a) => a.sessionId === session.id && a.subtaskId).length) + plans.filter((p) => p.status === 'draft').length
   const isProject = !!session.projectId
   const sideQuotes = useStore((s) => sideId ? s.quote[sideId] : undefined)
-  const [tab, setTab] = useState<'threads' | 'context' | 'overview' | 'side'>(isProject ? 'threads' : 'overview')
+  const [tab, setTab] = useState<'threads' | 'context' | 'overview' | 'logs' | 'side'>(isProject ? 'threads' : 'overview')
   useEffect(() => {
     if (sideId) setTab('side')
   }, [sideId, sideQuotes])
@@ -601,8 +602,8 @@ export function Pane({ session }: { session: Session }) {
   const cur = tab === 'side' && !side ? (isProject ? 'threads' : 'overview') : tab
   const showDetail = !!openPlanId && plans.some((p) => p.id === openPlanId) && cur !== 'side'
   const tabs: { id: typeof tab; label: string; icon: string; badge?: number }[] = isProject
-    ? [{ id: 'threads', label: 'Threads', icon: 'threads', badge: needCount }, { id: 'context', label: 'Context', icon: 'ctx' }]
-    : [{ id: 'overview', label: 'Overview', icon: 'ctx', badge: needCount }]
+    ? [{ id: 'threads', label: 'Threads', icon: 'threads', badge: needCount }, { id: 'context', label: 'Context', icon: 'ctx' }, { id: 'logs', label: 'Logs', icon: 'logs' }]
+    : [{ id: 'overview', label: 'Overview', icon: 'ctx', badge: needCount }, { id: 'logs', label: 'Logs', icon: 'logs' }]
   return (
     <aside className="rise pane" style={{ width: pnw, maxWidth: '92vw', flexShrink: 0, borderLeft: '1px solid var(--ln)', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
       <div className="drag" style={{ height: 48, display: 'flex', alignItems: 'center', gap: 2, padding: '0 8px', flexShrink: 0 }} role="tablist" aria-label="Pane">
@@ -626,7 +627,7 @@ export function Pane({ session }: { session: Session }) {
         </div>
       ) : (
         <div className="scroll" style={{ flexGrow: 1, minHeight: 0, padding: '0 12px 16px' }}>
-          {showDetail ? <ThreadDetail session={session} /> : cur === 'threads' ? <ProjectThreads session={session} /> : cur === 'context' ? <><Environment session={session} /><ProjectFiles session={session} /><ContextSec session={session} tick={0} /></> : <Panel session={session} />}
+          {showDetail ? <ThreadDetail session={session} /> : cur === 'threads' ? <ProjectThreads session={session} /> : cur === 'logs' ? <LogsPanel session={session} /> : cur === 'context' ? <><Environment session={session} /><ProjectFiles session={session} /><ContextSec session={session} tick={0} /></> : <Panel session={session} />}
         </div>
       )}
       <footer className="usage-dock scroll"><UsageSec session={cur === 'side' && side ? side : session} /></footer>

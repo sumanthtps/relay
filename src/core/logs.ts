@@ -68,7 +68,7 @@ export function buildLogs(messages: ChatMessage[], plans: Plan[], events: RelayE
   const rowInfo = new Map<string, { plan: Plan; row: Plan['rows'][number] }>()
   for (const p of plans) for (const r of p.rows) rowInfo.set(`${p.id}/${r.id}`, { plan: p, row: r })
   const users = messages.filter((m) => m.role === 'user').sort((a, b) => a.createdAt - b.createdAt)
-  const finals = messages.filter((m) => m.role === 'assistant' && m.meta?.kind === 'final')
+  const finals = messages.filter((m) => m.role === 'assistant' && (m.meta?.kind === 'final' || m.meta?.path === 'direct'))
   const turnOf = (at: number) => {
     let t: ChatMessage | null = null
     for (const u of users) if (u.createdAt <= at + 50) t = u
@@ -94,8 +94,8 @@ export function buildLogs(messages: ChatMessage[], plans: Plan[], events: RelayE
       id = `turn:${u?.id ?? 'start'}`
       title = u ? u.content.replace(/\s+/g, ' ').trim().slice(0, 80) || 'Message' : 'Earlier activity'
       const next = u ? users.find((x) => x.createdAt > u.createdAt) : undefined
-      const f = finals.find((m) => !m.meta?.planId && (!u || m.createdAt >= u.createdAt) && (!next || m.createdAt < next.createdAt))
-      meta = { status: f ? (f.meta?.error ? 'failed' : 'done') : 'running', engine: (f?.meta?.engine as string) ?? null, model: (f?.meta?.model as string) ?? null, effort: (f?.meta?.effort as string) ?? null, usage: (f?.meta?.usage as Usage) ?? null }
+      const f = finals.find((m) => (!u || m.createdAt >= u.createdAt) && (!next || m.createdAt < next.createdAt))
+      meta = { status: !f || f.meta?.streaming ? 'running' : f.meta?.error ? 'failed' : f.meta?.cancelled ? 'stopped' : 'done', engine: (f?.meta?.engine as string) ?? null, model: (f?.meta?.model as string) ?? null, effort: (f?.meta?.effort as string) ?? null, usage: (f?.meta?.usage as Usage) ?? null }
     }
     let g = groups.get(id)
     if (!g) {
@@ -164,7 +164,14 @@ export function buildLogs(messages: ChatMessage[], plans: Plan[], events: RelayE
   }
 
   for (const a of [...audits].sort((x, y) => x.at - y.at)) {
-    const idx = unmatched.findIndex((u) => u.tool === a.tool && (u.subtaskId ?? null) === (a.subtaskId ?? null) && Math.abs(u.entry.at - a.at) < 15000)
+    let idx = -1
+    let best = Infinity
+    unmatched.forEach((u, k) => {
+      if (u.tool !== a.tool || (u.subtaskId ?? null) !== (a.subtaskId ?? null)) return
+      const d = a.at - u.entry.at
+      const score = d >= -2000 ? Math.abs(d) : Infinity
+      if (score < best && score < 120000) { best = score; idx = k }
+    })
     const who = a.decidedBy === 'you' ? 'you' : a.decidedBy
     const text = a.decision === 'deny' ? `Blocked (${who})` : a.decidedBy === 'you' ? 'Allowed by you' : `Allowed automatically (${who})`
     if (idx >= 0) {

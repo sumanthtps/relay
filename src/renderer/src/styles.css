@@ -285,3 +285,26 @@ body.resizing webview,body.resizing iframe{pointer-events:none}
 .attach-x{position:absolute;top:-6px;right:-6px;width:18px;height:18px;display:flex;align-items:center;justify-content:center;border-radius:9px;border:1px solid var(--ln2);background:var(--pn);color:var(--tx2);cursor:pointer;opacity:0;transition:opacity .12s}
 .attach:hover .attach-x,.attach-x:focus-visible{opacity:1}
 .sent-img{max-width:220px;max-height:160px;border-radius:12px;border:1px solid var(--ln2);cursor:zoom-in;display:block}
+.logs{display:flex;flex-direction:column;gap:8px;padding-top:2px}
+.logs-bar{display:flex;align-items:center;gap:8px;position:sticky;top:0;z-index:2;background:var(--bg);padding:4px 0 6px}
+.logs-sum{margin-left:auto;font-size:11.5px;color:var(--tx3)}
+.log-group{border:1px solid var(--ln);border-radius:10px;background:var(--pn);overflow:hidden}
+.log-head{display:flex;align-items:center;gap:7px;width:100%;padding:8px 10px 2px;border:0;background:none;color:var(--tx);font-size:13px;font-weight:600;text-align:left;cursor:pointer}
+.log-gtitle{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.log-count{font-size:11.5px;font-weight:400;color:var(--tx3)}
+.log-meta{display:flex;align-items:center;gap:6px;padding:0 10px 8px 30px;font-size:11.5px;color:var(--tx3)}
+.log-list{list-style:none;margin:0;padding:2px 0 6px;border-top:1px solid var(--ln)}
+.log-row{display:flex;align-items:center;gap:7px;width:100%;padding:4px 10px;border:0;background:none;color:var(--tx2);font-size:12px;text-align:left;cursor:pointer}
+.log-row:hover{background:var(--hv)}
+.log-time{flex-shrink:0;font-size:10.5px;color:var(--tx3)}
+.log-title{flex-shrink:0;color:var(--tx)}
+.log-detail{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--tx3)}
+.log-badge{flex-shrink:0;font-size:10.5px;padding:1px 6px;border-radius:6px}
+.log-badge.err{color:var(--bd);background:color-mix(in srgb,var(--bd) 12%,transparent)}
+.log-badge.warn{color:var(--wn);background:color-mix(in srgb,var(--wn) 14%,transparent)}
+.log-badge.acc{color:var(--ac);background:var(--acb)}
+.log-more{margin:2px 10px 8px 64px;font-size:11.5px;color:var(--tx2)}
+.log-more dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:0 0 6px}
+.log-more dt{color:var(--tx3)}.log-more dd{margin:0}
+.log-label{margin:6px 0 2px;color:var(--tx3);font-size:11px}
+.log-pre{margin:0;max-height:220px;overflow:auto;padding:6px 8px;border-radius:6px;background:var(--code);font:11px/1.45 var(--cfont);white-space:pre-wrap;word-break:break-word;color:var(--tx)}
