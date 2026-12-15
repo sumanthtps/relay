@@ -60,63 +60,59 @@ export function ExtensionsPage() {
 
 export function ExtensionsBody() {
   const projectId = useStore((s) => s.currentProjectId)
-  const engines = useStore((s) => s.engines)
-  const [data, setData] = useState<Awaited<ReturnType<typeof api.call<'connectors'>>> | null>(null)
+  const [rows, setRows] = useState<Awaited<ReturnType<typeof api.call<'connectorStatus'>>> | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [checking, setChecking] = useState(false)
   const [custom, setCustom] = useState({ name: '', url: '' })
-  const load = () => void api.call('connectors', projectId).then(setData)
-  useEffect(load, [projectId])
+  const engines = useStore((s) => s.engines)
   const targets = { claude: !!engines.find((e) => e.engine === 'claude')?.cliPath, codex: !!engines.find((e) => e.engine === 'codex')?.cliPath }
-  const installedNames = new Set((data?.installed ?? []).map((c) => c.name))
-  const add = async (id: string) => {
+  const load = (refresh = false) => {
+    setChecking(true)
+    void api.call('connectorStatus', projectId, refresh).then(setRows).finally(() => setChecking(false))
+  }
+  useEffect(() => load(), [projectId])
+  useEffect(() => {
+    const onFocus = () => { if (busy === 'account') { setBusy(null); load(true) } }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [busy])
+  const act = async (id: string) => {
     setBusy(id)
-    const r = await safe(api.call('addConnector', id, targets))
+    const r = await safe(api.call('connectAction', id))
+    if (r === 'account') { setBusy('account'); toast('Connect it in your Claude account, then come back') ; return }
     setBusy(null)
-    if (r) toast(`Claude Code: ${r.claude ?? 'skipped'} · Codex: ${r.codex ?? 'skipped'}. Sign in to it from the first chat that uses it.`)
     load()
   }
+  const label = (st: string) => (st === 'connected' ? 'on' : st === 'needs_auth' ? 'sign-in needed' : st === 'failed' ? 'failed' : 'off')
   return (
     <>
-      <Section title="Active" hint="MCP servers configured in Claude Code (CC) and Codex (CX). Relay reads and writes the tools' own config, so you set each up once.">
-        {data?.installed.length === 0 && <div style={{ fontSize: 13, color: 'var(--tx3)' }}>No connectors yet.</div>}
-        {data?.installed.map((c) => (
-          <div key={c.name} className="row">
-            <ConnectorIcon name={c.name} />
-            <div style={{ flexGrow: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 13.5 }}>{c.name}</div>
-              <div className="mono" style={{ color: 'var(--tx3)', fontSize: 11.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.transport} · {c.target}</div>
-            </div>
-            <span className="pill" style={{ opacity: c.inClaude ? 1 : 0.35 }} title={c.inClaude ? 'In Claude Code' : 'Not in Claude Code'}>CC</span>
-            <span className="pill" style={{ opacity: c.inCodex ? 1 : 0.35 }} title={c.inCodex ? 'In Codex' : 'Not in Codex'}>CX</span>
-            {(!c.inClaude || !c.inCodex) && c.transport === 'http' && (
-              <button type="button" className="btn gh" onClick={() => void safe(api.call('addCustomConnector', c.name, c.target, { claude: !c.inClaude && targets.claude, codex: !c.inCodex && targets.codex })).then(load)}>Add to {c.inClaude ? 'Codex' : 'Claude Code'}</button>
-            )}
-            <button type="button" className="ib" aria-label={`Remove ${c.name}`} title="Remove from both" onClick={() => { if (confirm(`Remove ${c.name} from Claude Code and Codex?`)) void safe(api.call('removeConnector', c.name, { claude: c.inClaude, codex: c.inCodex })).then(load) }}><I n="trash" s={13} /></button>
+      <div className="conn-head">
+        <span>Connectors</span>
+        <button type="button" className="ib sm" title="Check again" aria-label="Check connectors again" disabled={checking} onClick={() => load(true)}><I n="refresh" s={13} /></button>
+        {checking && <span className="conn-checking">Checking…</span>}
+      </div>
+      <div className="conn-list">
+        {!rows && <div className="conn-empty">Checking Claude Code and Codex…</div>}
+        {rows?.map((r) => (
+          <div key={r.id} className="conn-row" title={r.tip}>
+            <ConnectorIcon name={r.id} size={20} />
+            <span className="conn-name">{r.label}</span>
+            <span className="conn-eng" title={`Claude Code: ${label(r.claude.state)}${r.claude.account ? ' (Claude account)' : ''}`}><span className="dot" style={{ background: r.claude.state === 'connected' ? 'var(--cl)' : 'var(--ln2)' }} />CC</span>
+            <span className="conn-eng" title={`Codex: ${label(r.codex.state)}`}><span className="dot" style={{ background: r.codex.state === 'connected' ? 'var(--cx)' : 'var(--ln2)' }} />CX</span>
+            <span className="conn-act">
+              {r.action === 'none' && (r.claude.state === 'connected' || r.codex.state === 'connected') && <span className="conn-ok">Connected</span>}
+              {r.action === 'codex_login' && <button type="button" className="btn gh sm" title="Claude Code is connected. Sign Codex in too." disabled={busy === r.id} onClick={() => void act(r.id)}>{busy === r.id ? 'Signing in…' : 'Add to Codex'}</button>}
+              {(r.action === 'account' || r.action === 'add') && <button type="button" className="btn sm" disabled={busy === r.id} onClick={() => void act(r.id)}>{busy === r.id ? 'Connecting…' : r.claude.state === 'needs_auth' ? 'Reconnect' : 'Connect'}</button>}
+            </span>
+            {r.removable && <button type="button" className="ib sm conn-rm" aria-label={`Remove ${r.label}`} title="Remove from Claude Code and Codex" onClick={() => { if (confirm(`Remove ${r.label} from Claude Code and Codex?`)) void safe(api.call('disconnectConnector', r.id)).then(() => load()) }}><I n="trash" s={12} /></button>}
           </div>
         ))}
-      </Section>
-      <Section title="Not active">
-        {data?.catalog
-          .filter((c) => !installedNames.has(c.id))
-          .map((c) => (
-            <div key={c.id} className="row">
-              <ConnectorIcon name={c.id} />
-              <div style={{ flexGrow: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 13.5 }}>{c.label} <span style={{ color: 'var(--tx3)', fontSize: 12 }}>· {c.tier} tier</span></div>
-                <div style={{ color: c.needsSetup ? 'var(--wn)' : 'var(--tx3)', fontSize: 12 }}>{c.needsSetup ?? (c.url ?? c.command?.join(' '))}</div>
-              </div>
-              <button type="button" className="btn" disabled={busy === c.id} onClick={() => void add(c.id)}>{busy === c.id ? 'Adding…' : 'Connect'}</button>
-            </div>
-          ))}
-        <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-          <input className="inp" style={{ width: 160 }} placeholder="Name" value={custom.name} onChange={(e) => setCustom({ ...custom, name: e.target.value })} />
-          <input className="inp" placeholder="https://… remote MCP URL" value={custom.url} onChange={(e) => setCustom({ ...custom, url: e.target.value })} />
-          <button type="button" className="btn" disabled={!/^[a-z0-9_-]+$/i.test(custom.name) || !/^https:\/\//.test(custom.url)} onClick={() => void safe(api.call('addCustomConnector', custom.name, custom.url, targets)).then(() => { setCustom({ name: '', url: '' }); load() })}>Add</button>
-        </div>
-      </Section>
-      <Section title="Skills, commands and hooks" hint="Both tools load their own skills, slash commands, hooks and subagents when Relay starts them. Manage them in each tool for now.">
-        <div style={{ fontSize: 12.5, color: 'var(--tx3)' }}>A combined list with Copy to Claude Code and Copy to Codex is planned for the next phase.</div>
-      </Section>
+      </div>
+      <div className="conn-add">
+        <input className="inp" style={{ width: 130 }} placeholder="Name" value={custom.name} onChange={(e) => setCustom({ ...custom, name: e.target.value })} />
+        <input className="inp" placeholder="Custom MCP URL (https://…)" value={custom.url} onChange={(e) => setCustom({ ...custom, url: e.target.value })} />
+        <button type="button" className="btn sm" disabled={!/^[a-z0-9_-]+$/i.test(custom.name) || !/^https:\/\//.test(custom.url)} onClick={() => void safe(api.call('addCustomConnector', custom.name, custom.url, targets)).then(() => { setCustom({ name: '', url: '' }); load(true) })}>Add</button>
+      </div>
     </>
   )
 }

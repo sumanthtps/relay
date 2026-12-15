@@ -8,6 +8,7 @@ import { Worker } from 'node:worker_threads'
 import { mergeArtifacts, type scanArtifacts } from '../core/artifacts'
 import type { Relay } from '../core/relay'
 import { readConnectors, addConnector, removeConnector, PRIORITY_CONNECTORS } from '../core/connectors'
+import { KNOWN, codexLogin } from '../core/connstatus'
 import { INSTALL_COMMANDS } from '../core/env'
 import { ghLogin, ghStatus } from '../core/review'
 import type { ApprovalDecision, Effort, EngineId, OrchestratorMode, Profile, Settings } from '../shared/types'
@@ -147,6 +148,31 @@ export function buildApi(relay: Relay, host: Host) {
     },
     readSheet: (p: string, index: number) => readSheet(p, index),
     logs: (sessionId: string) => relay.logs(sessionId),
+    connectorStatus: (projectId: string | null, refresh = false) => relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null, refresh),
+    connectAction: async (id: string) => {
+      const rows = await relay.connectorStatus(null)
+      const row = rows.find((r) => r.id === id)
+      if (!row) throw new Error('Unknown connector')
+      if (row.action === 'account') { host.openExternal('https://claude.ai/settings/connectors'); return 'account' }
+      if (row.action === 'codex_login' && relay.engines.codexCli.path && row.codex.name) { await codexLogin(relay.engines.codexCli.path, row.codex.name); await relay.connectorStatus(null, true); return 'logged_in' }
+      if (row.action === 'add') {
+        const k = KNOWN.find((x) => x.id === id)!
+        const r = await addConnector({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path }, { name: k.id, url: k.local?.url, command: k.local?.command }, { claude: true, codex: true })
+        await relay.connectorStatus(null, true)
+        if (r.claude?.startsWith('failed') && r.codex?.startsWith('failed')) throw new Error(r.claude)
+        return 'added'
+      }
+      return 'none'
+    },
+    disconnectConnector: async (id: string) => {
+      const rows = await relay.connectorStatus(null)
+      const row = rows.find((r) => r.id === id)
+      if (!row) return
+      const bins = { claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path }
+      if (row.claude.name && !row.claude.account) await removeConnector(bins, row.claude.name, { claude: true, codex: false })
+      if (row.codex.name) await removeConnector(bins, row.codex.name, { claude: false, codex: true })
+      await relay.connectorStatus(null, true)
+    },
     outputFolder: (sessionId: string) => { const o = relay.outputFolder(sessionId); try { mkdirSync(o.path, { recursive: true }) } catch { } return o },
     setOutputFolder: async (sessionId: string, mode: 'pick' | 'reset') => {
       if (mode === 'reset') return relay.setOutputFolder(sessionId, null)

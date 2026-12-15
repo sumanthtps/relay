@@ -3,7 +3,7 @@ import {
   ArrowUp, Square, PanelRight, ListTree, LayoutPanelLeft, X, Check, Play, Image, File, Copy, Pin, RefreshCw, ShieldCheck, Zap, Link, SquareTerminal,
   Hash, PanelLeft, Monitor, Bell, Code2, Laptop, StickyNote, Pencil, Trash2, Archive, Quote, Boxes, CalendarClock, GitPullRequest, Hand, FilePen, Map, Rocket, User, Brain, Keyboard, Palette, Cpu, ScrollText, type LucideIcon
 } from 'lucide-react'
-import { siGithub, siGmail, siGooglechrome, siGooglecalendar, siGoogledrive, siLinear, siNotion } from 'simple-icons'
+import { siClaude, siGithub, siGmail, siGooglechrome, siGooglecalendar, siGoogledocs, siGooglesheets, siGoogleslides, siGoogledrive, siLinear, siNotion } from 'simple-icons'
 
 const MAP: Record<string, LucideIcon> = {
   browser: Globe, plus: Plus, search: Search, folder: Folder, doc: FileText, plug: Puzzle, dots: MoreHorizontal, clock: Clock, grid: LayoutGrid, gear: Settings,
@@ -26,11 +26,11 @@ export function I({ n, s = 15, w = 2, style, color }: { n: string; s?: number; w
 }
 
 const BRANDS: Record<string, { path: string; hex: string; title: string }> = {
-  github: siGithub, linear: siLinear, notion: siNotion, gmail: siGmail, 'google-drive': siGoogledrive, 'google-calendar': siGooglecalendar, chrome: siGooglechrome
+  github: siGithub, linear: siLinear, notion: siNotion, gmail: siGmail, 'google-drive': siGoogledrive, 'google-calendar': siGooglecalendar, 'google-docs': siGoogledocs, 'google-sheets': siGooglesheets, 'google-slides': siGoogleslides, 'claude-docs': siClaude, chrome: siGooglechrome
 }
 
 export function brandFor(name: string): { path: string; hex: string; title: string } | null {
-  const k = name.toLowerCase()
+  const k = name.toLowerCase().replace(/^claude\.ai\s+/, '').replace(/\s+/g, '-')
   if (BRANDS[k]) return BRANDS[k]
   for (const [key, v] of Object.entries(BRANDS)) if (k.includes(key.replace('google-', ''))) return v
   return null

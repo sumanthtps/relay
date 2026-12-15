@@ -95,6 +95,7 @@ else app.whenReady().then(async () => {
   setPreviewCache(join(app.getPath('temp'), 'relay-previews'))
   handleScheme()
   relay = new Relay(dataDir)
+  setTimeout(() => void relay?.connectorStatus(null).catch(() => {}), 4000)
   relay.remote.on('state', (st: unknown) => send('remote', st))
   const notify = (title: string, body: string, sessionId: string) => {
     if (!Notification.isSupported() || (win && win.isFocused())) return

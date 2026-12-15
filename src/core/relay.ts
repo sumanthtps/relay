@@ -11,6 +11,7 @@ import { RelayDb } from './db'
 import { EngineManager } from './engines'
 import { ApprovalServer, type ApprovalAnswer, type ApprovalAsk } from './approval-server'
 import { buildLogs, type LogGroup } from './logs'
+import { buildRows, readClaudeList, readCodexList, type ClaudeServer, type ConnectorRow } from './connstatus'
 import { pathInside } from './policy'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand } from './policy'
 import { runClaudeTurn, runCodexTurn, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
@@ -512,6 +513,25 @@ export class Relay extends EventEmitter {
     for (const t of this.schedules()) if (t.enabled && t.nextRun && t.nextRun <= now) void this.runSchedule(t.id).catch(() => undefined)
   }
 
+  private connCache: { at: number; rows: ConnectorRow[]; claude: ClaudeServer[] } | null = null
+  private connPending: Promise<ConnectorRow[]> | null = null
+
+  async connectorStatus(projectPath: string | null, refresh = false): Promise<ConnectorRow[]> {
+    if (!refresh && this.connCache && Date.now() - this.connCache.at < 120000) return this.connCache.rows
+    if (this.connPending) return this.connPending
+    this.connPending = (async () => {
+      const [claude, codex] = await Promise.all([readClaudeList(this.engines.claudeCli.path, projectPath ?? homedir()), readCodexList(this.engines.codexCli.path)])
+      const rows = buildRows(claude, codex)
+      this.connCache = { at: Date.now(), rows, claude }
+      return rows
+    })().finally(() => { this.connPending = null })
+    return this.connPending
+  }
+
+  accountConnectors(): { name: string; inClaude: boolean; inCodex: boolean }[] {
+    return (this.connCache?.claude ?? []).filter((c) => c.account && c.state === 'connected').map((c) => ({ name: c.name.replace(/[^A-Za-z0-9]+/g, '_'), inClaude: true, inCodex: false }))
+  }
+
   logs(sessionId: string): LogGroup[] {
     return buildLogs(this.db.listMessages(sessionId), this.db.listPlans(sessionId), this.db.listEvents(sessionId, 5000), this.db.listAudit(sessionId))
   }
@@ -750,14 +770,17 @@ export class Relay extends EventEmitter {
       if (session) {
         req = await attachContext(req, this.contextItems(session), imagePaths)
         req.instructions ??= this.allInstructions(session)
+        if (req.resumeId && req.engine === 'codex' && req.instructions) {
+          req.prompt = `Current Relay instructions (replace previous Relay preferences):\n${req.instructions}\n\n${req.prompt}`
+        }
         const out = this.ensureOutputFolder(session)
         if (out && !req.noTools) {
           req.addDirs = [...new Set([...(req.addDirs ?? []), out])]
+        }
+        if (out && !req.noTools && !(req.resumeId && req.engine === 'codex')) {
+          req.addDirs = [...new Set([...(req.addDirs ?? []), out])]
           const note = `Output folder: ${out}\nSave files you generate for the user (documents, reports, images, data exports, slides) in this folder unless they name another place. Code changes stay in the working folder.`
           req.instructions = req.instructions ? `${req.instructions}\n\n${note}` : note
-        }
-        if (req.resumeId && req.engine === 'codex' && req.instructions) {
-          req.prompt = `Current Relay instructions (replace previous Relay preferences):\n${req.instructions}\n\n${req.prompt}`
         }
       }
       if (req.signal?.aborted) return { ...failed('Stopped.'), cancelled: true }
@@ -1079,7 +1102,7 @@ export class Relay extends EventEmitter {
     this.setStatus(session.id, 'planning')
     let plan: Plan | null = null
     try {
-      const available = readConnectors(this.cwdFor(session))
+      const available = [...readConnectors(this.cwdFor(session)), ...this.accountConnectors()]
       const connectors = available.map((c) => c.name)
       let ctx = this.makeContext(session, null, session.engine, [], false)
       let orchestratorId = this.db.orchestratorSessionId(session.id)

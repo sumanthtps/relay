@@ -1,7 +1,7 @@
 import { LogsPanel } from './Logs'
 import { Resizer, usePanelWidth } from './resize'
 import { useEffect, useRef, useState } from 'react'
-import { I } from './icons'
+import { ConnectorIcon, I } from './icons'
 import { Markdown } from './md'
 import { ActivityLine, ApprovalCard, StepsRow, estLine, fmtPct } from './Chat'
 import { engineColor, EffortPicker } from './Composer'
@@ -527,14 +527,14 @@ function ChatEnvironment({ session }: { session: Session }) {
 }
 
 function ConnectorsRow({ session }: { session: Session }) {
-  const [conn, setConn] = useState<Awaited<ReturnType<typeof api.call<'connectors'>>> | null>(null)
-  useEffect(() => void api.call('connectors', session.projectId).then(setConn), [session.projectId])
-  const n = conn?.installed.length ?? 0
+  const [rows, setRows] = useState<Awaited<ReturnType<typeof api.call<'connectorStatus'>>> | null>(null)
+  useEffect(() => void api.call('connectorStatus', session.projectId, false).then(setRows).catch(() => {}), [session.projectId])
+  const on = (rows ?? []).filter((r) => r.claude.state === 'connected' || r.codex.state === 'connected')
   return (
     <div className="sec">
-      <button type="button" className="erow" style={{ fontWeight: 600, color: 'var(--tx)' }} onClick={() => set({ page: 'extensions' })}>
+      <button type="button" className="erow" style={{ fontWeight: 600, color: 'var(--tx)' }} title={on.map((r) => r.label).join(', ')} onClick={() => set({ page: 'extensions' })}>
         <span className="tx">Connectors <I n="chevr" s={14} style={{ verticalAlign: -2 }} /></span>
-        <span className="erow-r" style={{ fontWeight: 400 }}>{n ? `${n} active` : 'None'}</span>
+        <span className="erow-r" style={{ fontWeight: 400, display: 'inline-flex', gap: 3, alignItems: 'center' }}>{rows ? (on.length ? <>{on.slice(0, 5).map((r) => <ConnectorIcon key={r.id} name={r.id} size={16} />)}{on.length > 5 ? ` +${on.length - 5}` : ''}</> : 'None') : '…'}</span>
       </button>
     </div>
   )
