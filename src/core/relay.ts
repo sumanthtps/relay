@@ -785,8 +785,9 @@ export class Relay extends EventEmitter {
 
   defaultOutputFolder(session: Session): string {
     const project = session.projectId ? this.db.getProject(session.projectId) : null
-    const name = (project?.name ?? 'Chats').replace(/[/:\\]/g, '-').trim() || 'Chats'
-    return join(homedir(), 'Documents', 'Relay', name)
+    if (project) return project.path
+    const root = process.env.RELAY_OUTPUT_ROOT ?? (process.env.VITEST || process.env.RELAY_DATA_DIR ? join(this.dataDir, 'outputs') : join(homedir(), 'Documents', 'Relay'))
+    return join(root, 'Chats')
   }
 
   outputFolder(sessionId: string): { path: string; isDefault: boolean } {
@@ -1025,7 +1026,7 @@ export class Relay extends EventEmitter {
           req.prompt = `Current Relay instructions (replace previous Relay preferences):\n${req.instructions}\n\n${req.prompt}`
         }
         const out = req.noTools ? null : this.ensureOutputFolder(session)
-        if (out) {
+        if (out && out !== req.cwd) {
           req.addDirs = [...new Set([...(req.addDirs ?? []), out])]
           const note = `Output folder: ${out}\nSave files you generate for the user (documents, reports, images, data exports, slides) in this folder unless they name another place. Code changes and named project files, including documentation, stay in the working folder.`
           req.instructions = req.instructions ? `${req.instructions}\n\n${note}` : note
