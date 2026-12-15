@@ -33,6 +33,7 @@ export interface State {
   projectMeta: Record<string, any>
   settingsTab: string | null
   viewer: string | null
+  fileTabs: string[]
   canBack: boolean
   remote: Record<string, { key: string; running: boolean; url: string | null; output: string; error: string | null; question: string | null; connected?: boolean }>
   canForward: boolean
@@ -74,6 +75,7 @@ let state: State = {
   projectMeta: {},
   settingsTab: null,
   viewer: null,
+  fileTabs: [],
   canBack: false,
   remote: {},
   canForward: false,
@@ -339,7 +341,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
       void loadState()
       break
     case 'open-file':
-      set({ viewer: d })
+      set((s) => ({ viewer: d, fileTabs: s.fileTabs.includes(d) ? s.fileTabs : [...s.fileTabs, d] }))
       break
     case 'menu':
       void menuAction(d)
@@ -352,7 +354,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
       if (d === 'back') goBack()
       if (d === 'forward') goForward()
       if (d === 'shortcuts') set({ settingsOpen: true, settingsTab: 'shortcuts' })
-      if (d === 'close-all') set({ viewer: null, pane: null, browsing: false, projectSettings: null, settingsOpen: false })
+      if (d === 'close-all') set({ viewer: null, fileTabs: [], pane: null, browsing: false, projectSettings: null, settingsOpen: false })
       break
   }
 }

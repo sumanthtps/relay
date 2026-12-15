@@ -84,6 +84,7 @@ export function App() {
 }
 
 function MainApp() {
+  const viewer = useStore((s) => s.viewer)
   const browsing = useStore((s) => s.browsing)
   const ready = useStore((s) => s.ready)
   const settings = useStore((s) => s.settings)
@@ -102,7 +103,7 @@ function MainApp() {
     void loadState()
     const onKey = (e: KeyboardEvent) => {
       const st = getState()
-      if (document.querySelector('dialog[open]') || st.viewer || st.settingsOpen || st.palette || st.projectSettings) return
+      if (document.querySelector('dialog[open]') || st.settingsOpen || st.palette || st.projectSettings) return
       if (e.metaKey && st.openPlanId && st.currentSessionId) {
         const plans = st.plans[st.currentSessionId] ?? []
         const plan = plans.find((p) => p.id === st.openPlanId)
@@ -232,11 +233,10 @@ function MainApp() {
             </div>
           ))}
         </div>
-        {page === 'chat' && (browsing ? <BrowserPane /> : session && <Pane key={session.id} session={session} />)}
+        {viewer ? <FileViewer /> : page === 'chat' && (browsing ? <BrowserPane /> : session && <Pane key={session.id} session={session} />)}
       </main>
       <Palette />
       <SettingsModal />
-      <FileViewer />
       <ProjectSettings />
       <TitleNav />
       {toast}

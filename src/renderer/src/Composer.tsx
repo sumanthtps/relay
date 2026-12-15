@@ -225,7 +225,8 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
     const hasText = !!e.clipboardData.getData('text/plain')
     const uris = e.clipboardData.getData('text/uri-list').split(/\r?\n/).filter((l) => l.startsWith('file://')).map((l) => { try { return decodeURIComponent(new URL(l).pathname).replace(/\/$/, '') } catch { return '' } }).filter(Boolean)
     if (withPath.length || uris.length) e.preventDefault()
-    const finder = uris.length ? uris : await api.call('clipboardFiles').catch(() => [] as string[])
+    const viaApi = await api.call('clipboardFiles').catch(() => [] as string[])
+    const finder = [...new Set([...uris, ...viaApi.map((p) => p.replace(/\/$/, ''))])]
     if (withPath.length || (finder.length && items.length)) { attach([...new Set([...withPath, ...finder])]); return }
     if (finder.length && !hasText) { attach(finder); return }
     const imgs = items.filter((f) => f.type.startsWith('image/'))

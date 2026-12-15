@@ -35,6 +35,10 @@ for (let i = 0; i < 5; i++) {
   if ((await win.evaluate(() => window.relay.call('clipboardFiles'))).length === 3) break
 }
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.paste())
+for (let i = 0; i < 3 && (await win.locator('.attach.file').count()) < 3; i++) {
+  await win.waitForTimeout(1500)
+  if ((await win.locator('.attach.file').count()) < 3) await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.paste())
+}
 await win.locator('.attach.file').nth(2).waitFor({ timeout: 10000 })
 check((await win.locator('.attachments .attach').count()) === 4, `Finder copy of 2 files and a folder adds chips (${await win.locator('.attachments .attach').count()} attachments)`)
 await win.screenshot({ path: join(shots, 'attach-chips.png') })

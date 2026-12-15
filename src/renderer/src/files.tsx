@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { File, FileCode, FileImage, FileText, FileJson, Folder, FileSpreadsheet, FileArchive, FileVideo, FileAudio, Presentation, Copy, ExternalLink, FolderOpen, X } from 'lucide-react'
 import { Markdown } from './md'
+import { Resizer, usePanelWidth } from './resize'
 import { SheetGrid } from './SheetGrid'
 import { api, getState, set, toast, useStore } from './store'
 
@@ -34,7 +35,15 @@ export function middleTruncate(s: string, max = 42): string {
 }
 
 export function openFile(path: string): void {
-  set({ viewer: path })
+  set((s) => ({ viewer: path, fileTabs: s.fileTabs.includes(path) ? s.fileTabs : [...s.fileTabs, path].slice(-8) }))
+}
+
+export function closeFileTab(path: string): void {
+  set((s) => {
+    const tabs = s.fileTabs.filter((t) => t !== path)
+    const i = s.fileTabs.indexOf(path)
+    return { fileTabs: tabs, viewer: s.viewer === path ? (tabs[Math.min(i, tabs.length - 1)] ?? null) : s.viewer }
+  })
 }
 
 export function PathLabel({ path, root, isDir, onClick, right }: { path: string; root?: string | null; isDir?: boolean; onClick?: () => void; right?: React.ReactNode }) {
@@ -123,6 +132,8 @@ function Body({ data, path, name, view }: { data: FileData; path: string; name: 
 
 export function FileViewer() {
   const path = useStore((s) => s.viewer)
+  const tabs = useStore((s) => s.fileTabs)
+  const [fw, setFw] = usePanelWidth('files', Math.round(window.innerWidth * 0.45))
   const [data, setData] = useState<FileData | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [view, setView] = useState<'preview' | 'source'>('preview')
@@ -137,38 +148,40 @@ export function FileViewer() {
   }, [path])
   useEffect(() => {
     if (!path) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && set({ viewer: null })
-    const onMsg = (e: MessageEvent) => { if (e.data?.relay === 'escape' && (e.origin === 'null' || String(e.origin).startsWith('relayfile:'))) set({ viewer: null }) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('.modal-bg')) closeFileTab(path) }
+    const onMsg = (e: MessageEvent) => { if (e.data?.relay === 'escape' && (e.origin === 'null' || String(e.origin).startsWith('relayfile:'))) closeFileTab(path) }
     window.addEventListener('keydown', onKey)
     window.addEventListener('message', onMsg)
     return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('message', onMsg) }
   }, [path])
   if (!path) return null
   const name = path.split('/').pop() ?? path
-  const close = () => set({ viewer: null })
+  const close = () => closeFileTab(path)
   const canToggle = data && ((data.kind === 'sheet' && data.text != null) || (data.kind === 'text' && /\.(md|markdown|mdx)$/i.test(path)))
   const slow = /\.(docx?|pptx?|key|pages|rtf|od[tp])$/i.test(path)
   return (
-    <div className="modal-bg" style={{ paddingTop: '5vh' }} onClick={close}>
-      <div role="dialog" aria-modal="true" aria-label={`File ${name}`} className="card rise" style={{ width: 'min(1100px, 94vw)', height: '88vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: 'var(--sh)' }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px 10px 16px', borderBottom: '1px solid var(--ln)' }}>
+    <aside role="dialog" aria-modal="false" aria-label={`File ${name}`} className="file-pane" style={{ width: fw, maxWidth: '92vw' }}>
+      <Resizer side="left" label="Resize file panel" width={fw} setWidth={setFw} min={360} max={() => Math.min(1300, window.innerWidth * 0.92 - (window.innerWidth >= 1180 ? 420 : 0))} def={Math.round(window.innerWidth * 0.45)} />
+      {tabs.length > 1 && <div className="file-tabs drag" role="tablist" aria-label="Open files">{tabs.map((t) => <span key={t} className={`file-tab nodrag ${t === path ? 'on' : ''}`} role="tab" aria-selected={t === path} title={t}><button type="button" onClick={() => set({ viewer: t })}>{fileIcon(t, false, 13)}<span>{middleTruncate(t.split('/').pop() ?? t, 22)}</span></button><button type="button" className="file-tab-x" aria-label={`Close ${t.split('/').pop()}`} onClick={() => closeFileTab(t)}><X size={11} /></button></span>)}</div>}
+      <div className={tabs.length > 1 ? '' : 'drag'} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 8px 8px 14px', borderBottom: '1px solid var(--ln)', minHeight: 48 }}>
           {fileIcon(path, data?.kind === 'dir', 18)}
           <div style={{ minWidth: 0, flexGrow: 1 }}>
             <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</div>
             <div className="mono" style={{ fontSize: 11.5, color: 'var(--tx3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={path}>{middleTruncate(path.replace(/^\/Users\/[^/]+/, '~').split('/').slice(0, -1).join('/'), 70)}{data && data.kind !== 'dir' ? ` · ${formatSize(data.size)}` : ''}</div>
           </div>
           {canToggle && <div className="seg" role="radiogroup" aria-label="View">{(['preview', 'source'] as const).map((v) => <button key={v} type="button" role="radio" aria-checked={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{v === 'preview' ? (data.kind === 'sheet' ? 'Table' : 'Preview') : 'Source'}</button>)}</div>}
+          <span className="nodrag" style={{ display: 'inline-flex', gap: 2 }}>
           <button type="button" className="ib" title="Copy path" aria-label="Copy path" onClick={() => { void navigator.clipboard.writeText(path); toast('Path copied') }}><Copy size={16} /></button>
           <button type="button" className="ib" title="Open in default app" aria-label="Open in default app" onClick={() => void api.call('openInApp', path)}><ExternalLink size={16} /></button>
           <button type="button" className="ib" title="Show in Finder" aria-label="Show in Finder" onClick={() => void api.call('reveal', path)}><FolderOpen size={16} /></button>
           <button type="button" className="ib" title="Close (Esc)" aria-label="Close" onClick={close}><X size={18} /></button>
+          </span>
         </div>
         <div className={data && ['pdf', 'office', 'sheet', 'image', 'media'].includes(data.kind) ? '' : 'scroll'} style={{ flexGrow: 1, minHeight: 0, overflow: data && ['pdf', 'office', 'sheet'].includes(data.kind) ? 'hidden' : 'auto' }}>
           {err && <Fallback path={path} why={err} />}
           {!data && !err && <div className="empty" style={{ paddingTop: '18vh' }}>{slow ? 'Rendering preview…' : 'Loading…'}</div>}
           {data && <Body data={data} path={path} name={name} view={view} />}
         </div>
-      </div>
-    </div>
+    </aside>
   )
 }
