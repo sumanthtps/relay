@@ -394,6 +394,20 @@ export class Relay extends EventEmitter {
     if (m) this.emit('message', m)
   }
 
+  react(sessionId: string, messageId: string, emoji: string, by = 'you'): void {
+    const m = this.db.listMessages(sessionId).find((x) => x.id === messageId)
+    if (!m) return
+    const meta = { ...(m.meta ?? {}) } as Record<string, any>
+    const r: Record<string, string[]> = { ...(meta.reactions ?? {}) }
+    const who = new Set(r[emoji] ?? [])
+    if (who.has(by)) who.delete(by)
+    else who.add(by)
+    if (who.size) r[emoji] = [...who]
+    else delete r[emoji]
+    meta.reactions = r
+    this.updateMsg(sessionId, messageId, m.content, meta)
+  }
+
   async reviewPr(session: Session, ref: PrRef, text: string): Promise<void> {
     const run = this.trackRun(session.id, null)
     this.setStatus(session.id, 'running')
@@ -1002,7 +1016,8 @@ export class Relay extends EventEmitter {
     if (opts.images?.length) { meta.images = opts.images.length; meta.imagePaths = opts.images.flatMap((i) => (i.path ? [i.path] : [])) }
     if (opts.files?.length) meta.files = opts.files
     if (opts.quote) meta.quote = opts.quote
-    this.addMessage({ sessionId, role: 'user', content: text, meta: Object.keys(meta).length ? meta : null })
+    const userMsg = this.addMessage({ sessionId, role: 'user', content: text, meta: Object.keys(meta).length ? meta : null })
+    if (session.projectId && !session.parentId) setTimeout(() => this.react(sessionId, userMsg.id, '👍', 'ai'), 400)
     const request = text
     if (opts.files?.length) text = `${text}\n\nAttached files and folders (read them as needed):\n${opts.files.map((f) => `- ${f}`).join('\n')}`
     if (opts.quote) text = `About this excerpt (quoted from the conversation):\n${opts.quote.split('\n').map((l) => `> ${l}`).join('\n')}\n\n${text}`

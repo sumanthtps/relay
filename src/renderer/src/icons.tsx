@@ -1,7 +1,7 @@
 import {
   Globe, Plus, Search, Folder, FileText, Puzzle, MoreHorizontal, Clock, LayoutGrid, Settings, Sun, Moon, ChevronDown, ChevronRight, ChevronLeft,
   ArrowUp, Square, PanelRight, ListTree, LayoutPanelLeft, X, Check, Play, Image, File, Copy, Pin, RefreshCw, ShieldCheck, Zap, Link, SquareTerminal,
-  Hash, PanelLeft, Monitor, Bell, Code2, Laptop, StickyNote, Pencil, Trash2, Archive, Quote, Boxes, CalendarClock, GitPullRequest, Hand, FilePen, Map, Rocket, User, Brain, Keyboard, Palette, Cpu, ScrollText, Maximize2, Minimize2, Settings2, Upload, FolderPlus, ArrowUpDown, type LucideIcon
+  Hash, PanelLeft, Monitor, Bell, Code2, Laptop, StickyNote, Pencil, Trash2, Archive, Quote, Boxes, CalendarClock, GitPullRequest, Hand, FilePen, Map, Rocket, User, Brain, Keyboard, Palette, Cpu, ScrollText, Maximize2, Minimize2, Settings2, Upload, FolderPlus, ArrowUpDown, Smile, Reply, ArrowDown, type LucideIcon
 } from 'lucide-react'
 import { siClaude, siGithub, siGmail, siGooglechrome, siGooglecalendar, siGoogledocs, siGooglesheets, siGoogleslides, siGoogledrive, siLinear, siNotion } from 'simple-icons'
 
@@ -10,7 +10,7 @@ const MAP: Record<string, LucideIcon> = {
   sun: Sun, moon: Moon, chev: ChevronDown, chevr: ChevronRight, back: ChevronLeft, send: ArrowUp, stop: Square, pane: PanelRight, threads: ListTree,
   ctx: LayoutPanelLeft, close: X, check: Check, x: X, play: Play, image: Image, file: File, copy: Copy, pin: Pin, refresh: RefreshCw, shield: ShieldCheck,
   bolt: Zap, link: Link, terminal: SquareTerminal, edit: Pencil, trash: Trash2, archive: Archive, quote: Quote, artifacts: Boxes, scheduled: CalendarClock,
-  pr: GitPullRequest, sidebar: PanelLeft, monitor: Monitor, bell: Bell, code: Code2, laptop: Laptop, note: StickyNote, hand: Hand, accept: FilePen, map: Map, rocket: Rocket, user: User, brain: Brain, keyboard: Keyboard, palette: Palette, cpu: Cpu, logs: ScrollText, expand: Maximize2, shrink: Minimize2, sliders: Settings2, upload: Upload, folderplus: FolderPlus, sort: ArrowUpDown
+  pr: GitPullRequest, sidebar: PanelLeft, monitor: Monitor, bell: Bell, code: Code2, laptop: Laptop, note: StickyNote, hand: Hand, accept: FilePen, map: Map, rocket: Rocket, user: User, brain: Brain, keyboard: Keyboard, palette: Palette, cpu: Cpu, logs: ScrollText, expand: Maximize2, shrink: Minimize2, sliders: Settings2, upload: Upload, folderplus: FolderPlus, sort: ArrowUpDown, smile: Smile, reply: Reply, down: ArrowDown
 }
 
 export function I({ n, s = 15, w = 2, style, color }: { n: string; s?: number; w?: number; style?: React.CSSProperties; color?: string }) {

@@ -162,6 +162,7 @@ export function buildApi(relay: Relay, host: Host) {
     },
     readSheet: (p: string, index: number) => readSheet(p, index),
     logs: (sessionId: string) => relay.logs(sessionId),
+    react: (sessionId: string, messageId: string, emoji: string) => relay.react(sessionId, messageId, emoji),
     updateThread: (planId: string, patch: { title?: string; pinned?: boolean; resolved?: boolean; remindAt?: number | null }) => relay.updateThread(planId, patch),
     deleteThread: (planId: string) => relay.deleteThread(planId),
     threadLink: (planId: string) => `relay://thread/${planId}`,

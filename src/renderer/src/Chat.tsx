@@ -192,11 +192,12 @@ export async function askInSideChat(session: Session, text: string): Promise<voi
   addQuote(sideId, text)
 }
 
-function MsgActions({ text, session }: { text: string; session: Session }) {
+function MsgActions({ text, session, m }: { text: string; session: Session; m?: ChatMessage }) {
   const [copied, setCopied] = useState(false)
   const sm = { height: 28, minWidth: 28 }
   return (
     <div className="acts">
+      {m && <ReactButton m={m} session={session} />}
       <button type="button" className="ib" style={sm} title="Quote and ask here" aria-label="Quote and ask here" onClick={() => addQuote(session.id, quoteSelection(session.id, text))}><I n="quote" s={14} /></button>
       {!session.parentId && <button type="button" className="ib" style={sm} title="Ask in a side chat" aria-label="Ask in a side chat" onClick={() => void askInSideChat(session, quoteSelection(session.id, text))}><I n="threads" s={14} /></button>}
       <button type="button" className="ib" style={sm} title="Copy" aria-label="Copy" onClick={() => { void api.call('copyText', text); setCopied(true); setTimeout(() => setCopied(false), 1200) }}><I n={copied ? 'check' : 'copy'} s={14} /></button>
@@ -320,15 +321,21 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
           {((meta.imagePaths as string[]) ?? []).map((p) => <SentImage key={p} path={p} />)}
           {((meta.files as string[]) ?? []).map((p) => <button key={p} type="button" className="attach-file" title={p} onClick={() => openFile(p)}>{fileIcon(p, !/\.[a-z0-9]{1,8}$/i.test(p), 16)}<span>{middleTruncate(p.split('/').pop() ?? p, 26)}</span></button>)}
         </div>}
-        <div style={{ background: 'var(--rs)', borderRadius: 16, padding: '9px 14px', maxWidth: '80%', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.content}</div>
+        <div className="user-bubble-wrap">
+          <UserTools m={m} session={session} />
+          <div style={{ background: 'var(--rs)', borderRadius: 16, padding: '9px 14px', maxWidth: '100%', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.content}</div>
+        </div>
+        <Reactions m={m} session={session} align="end" />
       </div>
     )
-  if (m.role === 'system' && meta.kind === 'routed')
+  if (m.role === 'system' && meta.kind === 'routed') {
+    const target = plans.find((p) => p.id === meta.planId)
     return (
-      <button type="button" className="steps-toggle" style={{ alignSelf: 'flex-start' }} onClick={() => set({ openPlanId: meta.planId, pane: 'panel' })}>
-        <I n="threads" s={14} />{m.content}<I n="chevr" s={14} />
+      <button type="button" className="fw-marker" title="Open the thread" onClick={() => set({ openPlanId: meta.planId, pane: 'panel', browsing: false })}>
+        → {target?.title ?? m.content.replace(/^Sent to thread “|”$/g, '')}
       </button>
     )
+  }
   if (m.role === 'system')
     return (
       <div style={{ fontSize: 12.5, color: meta.kind === 'error' ? 'var(--bd)' : 'var(--wn)', display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -367,7 +374,8 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
       {text ? <Markdown text={text} /> : streaming ? null : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
       {meta.error && meta.error !== text && !streaming && <div style={{ color: 'var(--bd)', fontSize: 12.5 }}>{String(meta.error).slice(0, 400)}</div>}
       {streaming && <ActivityLine events={(lane?.events ?? []).filter((e) => e.at >= m.createdAt)} engine={meta.engine} />}
-      {!streaming && text && <MsgActions text={m.content} session={session} />}
+      {!streaming && text && <MsgActions text={m.content} session={session} m={m} />}
+      <Reactions m={m} session={session} align="start" />
     </div>
   )
 }
@@ -444,9 +452,12 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
       end.current?.scrollIntoView({ block: 'end' })
     }
   }, [lastUserId])
+  const [away, setAway] = useState(false)
   const onScroll = () => {
     const el = scroller.current
-    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    if (!el) return
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 400)
   }
   const virtual = settings?.virtualization !== false && !showAll && messages.length > 60
   const shown = virtual ? messages.slice(-60) : messages
@@ -492,7 +503,9 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
           {approvals.some((a) => a.subtaskId) && (
             <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel', openPlanId: approvals.find((a) => a.subtaskId)?.subtaskId?.split('/')[0] ?? null })}><I n="shield" />A step needs your input</button>
           )}
+          {busy && !plans.some((p) => p.status === 'running') && !messages.some((x) => (x.meta as any)?.streaming) && <Typing since={session.updatedAt} />}
           <div ref={end} />
+          {away && <button type="button" className="jump-bottom" aria-label="Jump to latest" title="Jump to latest" onClick={() => { stick.current = true; end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }) }}><I n="down" s={16} /></button>}
         </div>
       </div>
       <Composer key={session.id} session={session} compact={compact} />
@@ -617,4 +630,47 @@ function ProgressCard({ plan }: { plan: Plan }) {
       {(hidden > 0 || more) && <button type="button" className="pc-more" onClick={() => setMore(!more)}>{more ? 'Show less' : `Show ${hidden} more`}</button>}
     </div>
   )
+}
+
+const EMOJI = ['👍', '❤️', '😂', '🎉', '👀', '✅', '🙏', '🔥']
+
+function ReactButton({ m, session }: { m: ChatMessage; session: Session }) {
+  const [open, setOpen] = useState(false)
+  const ref = usePopover(open, setOpen)
+  return (
+    <span ref={ref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
+      <button type="button" className="ib" style={{ height: 28, minWidth: 28 }} title="React" aria-label="Add reaction" aria-expanded={open} onClick={() => setOpen(!open)}><I n="smile" s={14} /></button>
+      {open && <div className="pop rise emoji-pop" role="menu" style={{ bottom: 32, left: 0 }}>{EMOJI.map((e) => <button key={e} type="button" role="menuitem" aria-label={`React ${e}`} onClick={() => { setOpen(false); void api.call('react', session.id, m.id, e) }}>{e}</button>)}</div>}
+    </span>
+  )
+}
+
+function UserTools({ m, session }: { m: ChatMessage; session: Session }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <div className="user-tools">
+      <ReactButton m={m} session={session} />
+      <button type="button" className="ib" style={{ height: 28, minWidth: 28 }} title="Reply" aria-label="Reply" onClick={() => addQuote(session.id, m.content.slice(0, 600))}><I n="reply" s={14} /></button>
+      <button type="button" className="ib" style={{ height: 28, minWidth: 28 }} title="Copy" aria-label="Copy message" onClick={() => { void api.call('copyText', m.content); setCopied(true); setTimeout(() => setCopied(false), 1200) }}><I n={copied ? 'check' : 'copy'} s={14} /></button>
+    </div>
+  )
+}
+
+function Reactions({ m, session, align }: { m: ChatMessage; session: Session; align: 'start' | 'end' }) {
+  const r = ((m.meta as any)?.reactions ?? {}) as Record<string, string[]>
+  const list = Object.entries(r).filter(([, who]) => who.length)
+  if (!list.length) return null
+  return (
+    <div className="reactions" style={{ justifyContent: align === 'end' ? 'flex-end' : 'flex-start' }}>
+      {list.map(([e, who]) => <button key={e} type="button" className={`rx ${who.includes('you') ? 'mine' : ''}`} title={who.map((w) => (w === 'ai' ? 'Relay' : 'You')).join(', ')} onClick={() => void api.call('react', session.id, m.id, e)}>{e} <span>{who.length}</span></button>)}
+      <ReactButton m={m} session={session} />
+    </div>
+  )
+}
+
+function Typing({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
+  const sec = Math.max(0, Math.round((now - since) / 1000))
+  return <div className="typing" role="status"><span className="dots"><i /><i /><i /></span>Working {sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`}</div>
 }
