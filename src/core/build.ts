@@ -164,6 +164,7 @@ export function evidenceSummary(row: PlanRow): string {
   return [
     row.acceptance && `Criterion: ${row.acceptance.slice(0, 600)}`,
     e?.files.length && `Files: ${e.files.join(', ').slice(0, 800)}`,
+    ...Object.entries(e?.latest ?? {}).map(([cmd, r]) => `${r.passed ? 'Test passed' : 'TEST STILL FAILING'}: ${cmd}`),
     ...(e?.checks.slice(-5).map((c) => `${c.passed ? 'Exit OK' : 'Failed'}: ${c.command}`) ?? [])
   ].filter(Boolean).join('\n')
 }

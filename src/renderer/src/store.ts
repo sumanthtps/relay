@@ -137,7 +137,8 @@ function go(from: View[], to: View[]): void {
   to.push(viewOf(state))
   navigating = true
   const exists = !v.sessionId || state.sessions.some((x) => x.id === v.sessionId)
-  set({ page: v.page, currentSessionId: exists ? v.sessionId : state.currentSessionId, openPlanId: v.planId })
+  const sid = exists ? v.sessionId : state.currentSessionId
+  set({ page: v.page, currentSessionId: sid, currentProjectId: state.sessions.find((x) => x.id === sid)?.projectId ?? null, openPlanId: v.planId })
   navigating = false
   if (v.sessionId && exists && !state.messages[v.sessionId]) void loadSessionData(v.sessionId)
 }
@@ -277,7 +278,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
       const p = d as Plan
       set((s) => ({
         plans: { ...s.plans, [p.sessionId]: upsert(s.plans[p.sessionId] ?? [], p) },
-        openPlanId: s.currentSessionId === p.sessionId && (['draft', 'paused'].includes(p.status) || s.openPlanId === null) ? p.id : s.openPlanId,
+        openPlanId: s.currentSessionId === p.sessionId && s.openPlanId === null && ['draft', 'paused'].includes(p.status) ? p.id : s.openPlanId,
         pane: s.currentSessionId === p.sessionId && ['draft', 'paused'].includes(p.status) ? 'panel' : s.pane
       }))
       break
@@ -336,7 +337,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
       set((s) => ({ projectMeta: { ...s.projectMeta, [d.projectId]: d.meta } }))
       break
     case 'plan-deleted':
-      set((s) => ({ plans: { ...s.plans, [d.sessionId]: (s.plans[d.sessionId] ?? []).filter((p) => p.id !== d.id) }, openPlanId: s.openPlanId === d.id ? null : s.openPlanId }))
+      set((s) => ({ plans: { ...s.plans, [d.sessionId]: (s.plans[d.sessionId] ?? []).filter((p) => p.id !== d.id) }, messages: { ...s.messages, [d.sessionId]: (s.messages[d.sessionId] ?? []).filter((m) => (m.meta as any)?.planId !== d.id) }, openPlanId: s.openPlanId === d.id ? null : s.openPlanId }))
       break
     case 'remote':
       set((st) => ({ remote: { ...st.remote, [d.key]: d } }))

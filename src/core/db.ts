@@ -53,8 +53,8 @@ export class RelayDb {
       const plan = JSON.parse(String(row.body)) as Plan
       plan.autoApprove = false
       if (plan.status !== 'draft') {
-        plan.status = 'cancelled'
-        for (const step of plan.rows) if (['running', 'pending'].includes(step.status)) step.status = 'skipped'
+        plan.status = 'failed'
+        for (const step of plan.rows) if (step.status === 'running') { step.status = 'failed'; step.resultSummary = 'Interrupted when Relay closed. Check the folder for partial changes before retrying.' }
       }
       this.savePlan(plan)
     }
@@ -375,7 +375,7 @@ export class RelayDb {
       .prepare(`SELECT e.id, e.session_id, s.title, e.kind, e.payload, e.at
         FROM event e JOIN session s ON s.id = e.session_id
         WHERE (${sessionId ? 'e.session_id = ?' : '1'}) AND (
-          e.kind = 'diff' OR (e.kind = 'tool_call' AND json_extract(e.payload, '$.tool') IN ('Write','Edit','MultiEdit','NotebookEdit')
+          (e.kind = 'diff' AND NOT coalesce(json_extract(e.payload,'$.isError'),0)) OR (e.kind = 'tool_call' AND json_extract(e.payload, '$.tool') IN ('Write','Edit','MultiEdit','NotebookEdit')
           AND EXISTS (SELECT 1 FROM event r WHERE r.session_id=e.session_id AND r.kind='tool_result'
             AND r.at >= e.at AND json_extract(r.payload,'$.id') = json_extract(e.payload,'$.id')
             AND NOT coalesce(json_extract(r.payload,'$.isError'),0))))

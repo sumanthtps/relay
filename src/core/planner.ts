@@ -232,7 +232,7 @@ export function matchThread(text: string, threads: ThreadRef[], now = Date.now()
     const tw = new Set((`${th.title} ${th.goal}`.toLowerCase().match(/[a-z0-9_.-]{3,}/g) ?? []))
     let score = 0
     for (const w of words) if (tw.has(w)) score += /\.[a-z]{1,5}$/.test(w) ? 2 : 1
-    if (!best || score > best.score) best = { th, score }
+    if (!best || score > best.score || (score === best.score && th.createdAt > best.th.createdAt)) best = { th, score }
   }
   if (best && best.score >= 2) return best.th
   const latest = [...threads].sort((a, b) => b.createdAt - a.createdAt)[0]

@@ -1015,7 +1015,7 @@ export class Relay extends EventEmitter {
   }
 
   restoreReminders(): void {
-    for (const p of this.db.recentPlans(500)) if (p.remindAt) this.scheduleReminder(p)
+    for (const r of this.db.prepare(`SELECT body FROM plan WHERE body LIKE '%"remindAt":1%'`).all() as any[]) { const p = JSON.parse(r.body) as Plan; if (p.remindAt) this.scheduleReminder(p) }
   }
 
   threadMarkdown(planId: string): string {
@@ -1279,7 +1279,7 @@ export class Relay extends EventEmitter {
     let reason = mode === 'on' ? 'Orchestrator on' : 'Orchestrator off'
     let quickThread = false
     if (isProject && mode === 'auto' && !opts.newThread && !opts.quote) {
-      const threads = this.db.listPlans(session.id).filter((p) => p.rows.length === 1 && p.status !== 'cancelled').map((p) => ({ id: p.id, title: p.title, goal: p.rows[0].goal, status: p.status, createdAt: p.createdAt }))
+      const threads = this.db.listPlans(session.id).filter((p) => p.rows.length === 1 && p.status !== 'cancelled' && !p.resolvedAt).map((p) => ({ id: p.id, title: p.title, goal: p.rows[0].goal, status: p.status, createdAt: p.createdAt }))
       const target = opts.threadId ? threads.find((t) => t.id === opts.threadId) ?? null : matchThread(text, threads)
       if (target && ['done', 'failed'].includes(target.status)) {
         this.addMessage({ sessionId, role: 'system', content: `Sent to thread “${target.title}”`, meta: { kind: 'routed', planId: target.id } })
@@ -1287,7 +1287,11 @@ export class Relay extends EventEmitter {
         return
       }
     }
-    if (isProject && mode === 'auto') {
+    if (isProject && opts.newThread) {
+      plan = true
+      quickThread = true
+      reason = 'new thread'
+    } else if (isProject && mode === 'auto') {
       const d = autoDecide(request)
       plan = d.plan || isWork(request) || !!opts.newThread
       quickThread = plan && !d.plan
@@ -1735,7 +1739,7 @@ export class Relay extends EventEmitter {
 
   prepareRetry(planId: string, reviseId?: string): Plan {
     const plan = this.db.getPlan(planId)
-    if (!plan || plan.status !== 'failed') throw new Error('Only failed plans can be reopened.')
+    if (!plan || (plan.status !== 'failed' && plan.status !== 'cancelled')) throw new Error('Only failed or interrupted plans can be reopened.')
     const revise = plan.rows.find((r) => r.id === reviseId)
     if (reviseId && (!revise || revise.status !== 'done' || revise.kind === 'connector_write')) throw new Error('Cannot revise this step.')
     const reset = new Set<string>()
