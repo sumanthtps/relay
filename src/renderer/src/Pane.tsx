@@ -38,7 +38,7 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
           <button type="button" style={{ all: 'unset', flexGrow: 1, minWidth: 0, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 13.5, color: r.status === 'skipped' ? 'var(--tx3)' : 'var(--tx)', textDecoration: r.status === 'skipped' ? 'line-through' : 'none' }} onClick={() => setOpen(!open)} aria-expanded={open}>
             {r.title}
           </button>
-          <span className="mono" style={{ color: 'var(--tx3)', fontSize: 11.5, textAlign: 'right' }} title="Estimated share of this plan's 5-hour window">
+          <span className="mono" style={{ color: 'var(--tx3)', fontSize: 11.5, textAlign: 'right', whiteSpace: 'nowrap' }} title="Estimated share of this plan's 5-hour window">
             {fmtPct(est.low)}–{fmtPct(est.high)}%
           </span>
           {editable && (
@@ -108,7 +108,7 @@ function PlanCard({ plan, session }: { plan: Plan; session: Session }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px' }}>
         <span style={{ fontWeight: 600, flexGrow: 1 }}>{plan.title}</span>
         {plan.status === 'draft' && <FitWarning plan={plan} />}
-        <span style={{ fontSize: 12, color: plan.withinBudget ? 'var(--tx3)' : 'var(--wn)' }} title={`Estimated share of each plan's 5-hour window. Budget per plan: ${settings?.budgetPercentPerPlan ?? 25}%`}>
+        <span style={{ fontSize: 12, whiteSpace: 'nowrap', color: plan.withinBudget ? 'var(--tx3)' : 'var(--wn)' }} title={`Estimated share of each plan's 5-hour window. Budget per plan: ${settings?.budgetPercentPerPlan ?? 25}%`}>
           {estLine(plan)}
         </span>
       </div>
