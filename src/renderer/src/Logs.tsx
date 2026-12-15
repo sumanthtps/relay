@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { I } from './icons'
 import { api, useStore } from './store'
-import { engineColor } from './Composer'
+import { EffortIcon, engineColor } from './Composer'
 import type { Session } from '../../shared/types'
 
 type Group = Awaited<ReturnType<typeof api.call<'logs'>>>[number]
@@ -61,7 +61,7 @@ function EntryRow({ e }: { e: Entry }) {
 
 function GroupCard({ g, first }: { g: Group; first: boolean }) {
   const [open, setOpen] = useState(first)
-  const meta = [g.model, g.effort && `${g.effort} effort`, tokens(g), dur(g.endedAt - g.startedAt)].filter(Boolean).join(' · ')
+  const meta = [g.model, tokens(g), dur(g.endedAt - g.startedAt)].filter(Boolean).join(' · ')
   return (
     <section className="log-group">
       <button type="button" className="log-head" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -72,7 +72,7 @@ function GroupCard({ g, first }: { g: Group; first: boolean }) {
       </button>
       <div className="log-meta">
         {g.engine && <span className="dot" style={{ background: engineColor(g.engine), width: 6, height: 6 }} />}
-        <span>{meta}</span>
+        <span>{meta}</span>{g.effort && <EffortIcon effort={g.effort} size={11} />}
         <span style={{ marginLeft: 'auto' }}>{time(g.startedAt)}</span>
       </div>
       {open && <ol className="log-list">{g.entries.map((e) => <EntryRow key={e.id} e={e} />)}</ol>}

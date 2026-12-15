@@ -5,7 +5,7 @@ import { siClaude } from 'simple-icons'
 import { openBrowser } from './Browser'
 import { Markdown } from './md'
 import { PathChip, middleTruncate, openFile, fileIcon } from './files'
-import { Composer, engineColor } from './Composer'
+import { Composer, EffortIcon, engineColor } from './Composer'
 import { threadColor } from './Thread'
 import { ProjectIcon } from './ProjectSettings'
 import { usePopover } from './popover'
@@ -193,12 +193,13 @@ export async function askInSideChat(session: Session, text: string): Promise<voi
 }
 
 function MsgActions({ text, session }: { text: string; session: Session }) {
+  const [copied, setCopied] = useState(false)
   const sm = { height: 28, minWidth: 28 }
   return (
     <div className="acts">
-      <button type="button" className="ib" style={sm} title="Quote and ask here" aria-label="Quote and ask here" onClick={() => addQuote(session.id, quoteSelection(session.id, text))}><I n="quote" s={14} />Quote</button>
-      {!session.parentId && <button type="button" className="ib" style={sm} title="Ask in a side chat" aria-label="Ask in a side chat" onClick={() => void askInSideChat(session, quoteSelection(session.id, text))}><I n="threads" s={14} />Side chat</button>}
-      <button type="button" className="ib" style={sm} title="Copy" aria-label="Copy" onClick={() => void navigator.clipboard.writeText(text)}><I n="copy" s={14} />Copy</button>
+      <button type="button" className="ib" style={sm} title="Quote and ask here" aria-label="Quote and ask here" onClick={() => addQuote(session.id, quoteSelection(session.id, text))}><I n="quote" s={14} /></button>
+      {!session.parentId && <button type="button" className="ib" style={sm} title="Ask in a side chat" aria-label="Ask in a side chat" onClick={() => void askInSideChat(session, quoteSelection(session.id, text))}><I n="threads" s={14} /></button>}
+      <button type="button" className="ib" style={sm} title="Copy" aria-label="Copy" onClick={() => { void api.call('copyText', text); setCopied(true); setTimeout(() => setCopied(false), 1200) }}><I n={copied ? 'check' : 'copy'} s={14} /></button>
     </div>
   )
 }
@@ -357,7 +358,7 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
         </span>
         <strong>{name}</strong>
         <span className="answer-model">{modelLabel(meta.model)}</span>
-        {meta.effort && <span className="answer-effort">{meta.effort === 'xhigh' ? 'Extra high' : meta.effort} effort</span>}
+        {meta.effort && <EffortIcon effort={meta.effort} size={13} />}
         {tokens > 0 && <span className="answer-tokens" title={`${tokens.toLocaleString()} tokens including cached context`}>{tokens >= 1000 ? `${+(tokens / 1000).toFixed(1)}k` : tokens} tokens</span>}
       </div>}
       {!isFinal && lane && <StepsRow live={streaming} title={streaming ? 'Working on your request' : 'Activity'} events={lane.events.filter((e) => e.at >= m.createdAt && (!until || e.at < until))} />}

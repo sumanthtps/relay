@@ -40,12 +40,12 @@ await step('chat', async () => {
 })
 await step('menus', async () => {
   await win.getByTitle(/Chat model|Planner and chat model/).first().click(); await shot('menu-model'); await win.keyboard.press('Escape')
-  await win.getByTitle('Reasoning effort').click(); await shot('menu-effort'); await win.keyboard.press('Escape')
-  await win.getByTitle(/^Permissions/).click(); await shot('menu-perm'); await win.keyboard.press('Escape')
+  await win.getByLabel(/^Effort:/).click(); await shot('menu-effort'); await win.keyboard.press('Escape')
+  await win.getByLabel(/^Permissions:/).click(); await shot('menu-perm'); await win.keyboard.press('Escape')
   await win.getByRole('button', { name: 'Add images' }).click(); await shot('menu-plus'); await win.keyboard.press('Escape')
 })
 await step('approval', async () => {
-  await win.getByTitle(/^Permissions/).click(); await win.getByRole('menuitemradio', { name: 'Ask' }).click()
+  await win.getByLabel(/^Permissions:/).click(); await win.getByRole('menuitemradio', { name: 'Ask' }).click()
   await send('USE_BASH now'); await win.getByRole('group', { name: 'Permission request' }).waitFor(); await shot('approval')
   await win.getByRole('button', { name: 'Deny', exact: true }).click(); await win.getByText(/approval=deny/).first().waitFor()
 })
@@ -70,12 +70,11 @@ await step('project', async () => {
   await send('Fix the login bug in auth.ts'); await win.locator('.si').filter({ hasText: 'Fix the login bug' }).first().waitFor({ timeout: 30000 }); await win.waitForTimeout(2500)
   await shot('project-thread')
   await win.getByRole('tab', { name: /Context/ }).click(); await shot('project-context')
-  await win.getByRole('button', { name: /Project files/ }).click(); await win.locator('.pathrow').filter({ hasText: 'auth.ts' }).first().click(); await shot('file-viewer'); await win.keyboard.press('Escape')
 })
 await step('settings', async () => {
   await win.getByRole('button', { name: 'Settings', exact: true }).click()
   console.log('font before settings', await win.evaluate(() => getComputedStyle(document.querySelector('.app') as HTMLElement).fontFamily))
-  for (const t of ['General', 'Orchestrator', 'Instructions and memory', 'Profile and accounts', 'Connectors', 'Shortcuts']) { await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: t, exact: true }).click(); await shot(`settings-${t.split(' ')[0].toLowerCase()}`) }
+  for (const t of ['Account', 'Appearance', 'Your Relay', 'Permissions', 'Orchestrator', 'Connectors', 'Shortcuts']) { await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: t, exact: true }).click(); await shot(`settings-${t.split(' ')[0].toLowerCase()}`) }
   await win.keyboard.press('Escape')
 })
 await step('pages', async () => {

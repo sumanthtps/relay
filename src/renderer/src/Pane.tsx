@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ConnectorIcon, I } from './icons'
 import { Markdown } from './md'
 import { ActivityLine, ApprovalCard, StepsRow, estLine, fmtPct } from './Chat'
-import { engineColor, EffortPicker } from './Composer'
+import { engineColor, EffortPicker, EffortIcon } from './Composer'
 import { api, laneKey, openSession, safe, set, useStore } from './store'
 import { ChatView } from './Chat'
 import { PathLabel, openFile } from './files'
@@ -57,7 +57,7 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
           {editable ? (
             <EffortPicker compact value={r.assignment.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort: Effort) => void safe(api.call('editPlanRow', plan.id, r.id, { effort }))} />
           ) : (
-            <span style={{ fontSize: 12, color: 'var(--tx3)' }}>{r.assignment.effort}</span>
+            <EffortIcon effort={r.assignment.effort} size={13} />
           )}
           <span style={{ fontSize: 11.5, color: 'var(--tx3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>· {r.assignment.reason}</span>
         </div>

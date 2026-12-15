@@ -135,3 +135,10 @@ it('reads compressed Codex history, successful Claude writes and deduplicates by
     expect(result.items.find((i) => i.engine === 'codex')).toMatchObject({ path: join(home, 'test.ts'), diff: '+ok' })
   } finally { rmSync(home, { recursive: true, force: true }) }
 })
+
+import { safeOverrides } from '../src/core/relay'
+import { it as it2, expect as expect2 } from 'vitest'
+it2('never uses the test echo CLIs outside tests', () => {
+  expect2(safeOverrides({ claudePathOverride: '/x/test/fakes/fake-claude.mjs', codexPathOverride: '/opt/codex' }, {})).toEqual({ claude: null, codex: '/opt/codex' })
+  expect2(safeOverrides({ claudePathOverride: '/x/test/fakes/fake-claude.mjs' }, { RELAY_DATA_DIR: '/tmp/x' }).claude).toBe('/x/test/fakes/fake-claude.mjs')
+})

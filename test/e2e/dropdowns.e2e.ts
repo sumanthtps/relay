@@ -25,8 +25,8 @@ const crop = async (name: string) => {
   await win.keyboard.press('Escape')
 }
 await win.getByTitle(/Chat model|Planner and chat model/).first().click(); await crop('model')
-await win.getByTitle('Reasoning effort').click(); await crop('effort')
-await win.getByTitle(/^Permissions/).click(); await crop('perm')
+await win.getByLabel(/^Effort:/).click(); await crop('effort')
+await win.getByLabel(/^Permissions:/).click(); await crop('perm')
 await win.getByRole('button', { name: 'Settings', exact: true }).click()
 const dlg = win.getByRole('dialog', { name: 'Settings' })
 await dlg.getByRole('button', { name: /Response font/ }).click(); await crop('response-font')

@@ -4,7 +4,7 @@ import { Markdown } from './md'
 import { usePopover } from './popover'
 import { openBrowser } from './Browser'
 import { ActivityLine, ApprovalCard, StepsRow } from './Chat'
-import { engineColor } from './Composer'
+import { EffortIcon, EffortPicker, ModelPicker, PermPicker, engineColor } from './Composer'
 import { api, laneKey, modelInfo, safe, set, toast, useStore } from './store'
 import { stepKey } from '../../shared/types'
 import type { ChatMessage, Plan, Session } from '../../shared/types'
@@ -153,7 +153,11 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
         <div className="card thread-box">
           <textarea rows={1} aria-label="Reply in thread" placeholder={canReply ? 'Reply in thread' : running ? 'Working… reply when it finishes' : 'Approve the plan to start this thread'} disabled={!canReply} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
           <div className="thread-ctl">
-            {row && <span className="thread-model" title={row.assignment.reason}><span className="dot" style={{ background: engineColor(row.assignment.engine), width: 6, height: 6 }} />{model?.label ?? row.assignment.model} · {row.assignment.effort}</span>}
+            {row && <span className="thread-model">
+              <ModelPicker session={{ model: row.assignment.model, engine: row.assignment.engine }} label="Thread model" onPick={(m) => void safe(api.call('setThreadModel', plan.id, { model: m.id }))} />
+              <EffortPicker compact value={row.assignment.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('setThreadModel', plan.id, { effort }))} />
+              <PermPicker session={session} iconOnly />
+            </span>}
             {running ? (
               <button type="button" className="ib send" title="Stop" aria-label="Stop thread" onClick={() => void safe(api.call('stop', session.id, plan.id))}><I n="stop" s={13} /></button>
             ) : (

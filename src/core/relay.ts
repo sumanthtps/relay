@@ -78,6 +78,13 @@ interface ActiveRun {
   planId: string | null
 }
 
+const FAKE_CLI = /(^|\/)fake-(claude|codex)\.mjs$/
+export function safeOverrides(s: { claudePathOverride?: string | null; codexPathOverride?: string | null }, env = process.env): { claude: string | null; codex: string | null } {
+  const testing = !!env.RELAY_DATA_DIR || !!env.VITEST
+  const ok = (p?: string | null) => (p && (testing || !FAKE_CLI.test(p)) ? p : null)
+  return { claude: ok(s.claudePathOverride), codex: ok(s.codexPathOverride) }
+}
+
 export interface ProjectMeta {
   icon: string
   color: string
@@ -121,7 +128,7 @@ export class Relay extends EventEmitter {
     // Existing chats retain their chosen permission mode.
     const tpp = this.db.kvGet<Record<EngineId, number>>('tokensPerPercent') ?? undefined
     this.engines = new EngineManager({
-      overrides: { claude: this.settings.claudePathOverride, codex: this.settings.codexPathOverride },
+      overrides: safeOverrides(this.settings),
       nearLimitPercent: this.settings.nearLimitPercent,
       initialTokensPerPercent: tpp,
       onLimitSnapshot: (engine, w) => this.db.addLimitSnapshot(engine, w.label, w.usedPercent, w.resetsAt, w.exact)
@@ -195,7 +202,7 @@ export class Relay extends EventEmitter {
     this.workers.pump()
     if (patch.autoApprove === false) for (const id of this.autoTimers.keys()) this.cancelAutoApprove(id)
     this.engines.setNearLimit(this.settings.nearLimitPercent)
-    this.engines.setOverrides({ claude: this.settings.claudePathOverride, codex: this.settings.codexPathOverride })
+    this.engines.setOverrides(safeOverrides(this.settings))
     this.emit('settings', this.settings)
     return this.settings
   }
@@ -1378,6 +1385,22 @@ export class Relay extends EventEmitter {
 
   cancelAutoApprove(planId: string): void {
     this.setAutoApprove(planId, false)
+  }
+
+  setThreadModel(planId: string, patch: { model?: string; effort?: Effort }): Plan {
+    const plan = this.db.getPlan(planId)
+    if (!plan) throw new Error('Thread not found')
+    if (plan.status === 'running') throw new Error('Wait for this thread to finish before switching models.')
+    const row = plan.rows[plan.rows.length - 1]
+    if (!row) return plan
+    if (patch.model) {
+      const m = findModel(this.catalog(), patch.model)
+      if (!m) throw new Error('That model is not available')
+      row.assignment = { ...row.assignment, engine: m.engine, model: m.id, tier: m.tier, effort: supportedEffort(m, patch.effort ?? row.assignment.effort), reason: 'your choice', pinned: true }
+    }
+    if (patch.effort) row.assignment.effort = supportedEffort(findModel(this.catalog(), row.assignment.model), patch.effort)
+    this.savePlan(plan)
+    return plan
   }
 
   editPlanRow(planId: string, rowId: string, patch: { model?: string; effort?: Effort; skip?: boolean }): Plan | null {

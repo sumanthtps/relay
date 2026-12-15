@@ -6,7 +6,13 @@ import { fileIcon, middleTruncate, openFile } from './files'
 import { api, getState, safe, set, toast, useStore } from './store'
 import type { Effort, ModelInfo, OrchestratorMode, PermMode, Session } from '../../shared/types'
 
-const EFFORT_LABEL: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
+export const EFFORT_LABEL: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
+export const EFFORT_COLOR: Record<Effort, string> = { low: 'var(--tx3)', medium: '#5B8DEF', high: '#E2A33B', xhigh: '#E0664F', max: '#A46BE0' }
+
+export function EffortIcon({ effort, size = 14 }: { effort: string; size?: number }) {
+  const e = (effort in EFFORT_COLOR ? effort : 'medium') as Effort
+  return <span className="effort-ic" title={`${EFFORT_LABEL[e]} effort`} aria-label={`${EFFORT_LABEL[e]} effort`} role="img" style={{ color: EFFORT_COLOR[e] }}><I n="bolt" s={size} /></span>
+}
 const TIER_LABEL = { light: 'Light', mid: 'Mid', heavy: 'Heavy' }
 
 export function engineColor(engine: string): string {
@@ -71,21 +77,20 @@ export function ModelPicker({ session, onPick, label }: { session: Pick<Session,
   )
 }
 
-export function EffortPicker({ value, efforts, onPick, compact, iconOnly }: { value: Effort; efforts: Effort[]; onPick: (e: Effort) => void; compact?: boolean; iconOnly?: boolean }) {
+export function EffortPicker({ value, efforts, onPick, compact }: { value: Effort; efforts: Effort[]; onPick: (e: Effort) => void; compact?: boolean; iconOnly?: boolean }) {
   const [open, setOpen] = useState(false)
   const pref = usePopover(open, setOpen)
   return (
     <span ref={pref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
-      <button type="button" className="ib" style={{ fontSize: compact ? 12 : 13, color: 'var(--tx3)', height: compact ? 24 : 30 }} aria-haspopup="menu" aria-expanded={open} title="Reasoning effort" onClick={() => setOpen(!open)}>
+      <button type="button" className="ib" style={{ color: EFFORT_COLOR[value], height: compact ? 24 : 30, minWidth: compact ? 24 : 30 }} aria-haspopup="menu" aria-expanded={open} title={`${EFFORT_LABEL[value]} effort`} aria-label={`Effort: ${EFFORT_LABEL[value]}`} onClick={() => setOpen(!open)}>
         <I n="bolt" s={compact ? 14 : 16} />
-        {!iconOnly && EFFORT_LABEL[value]}
       </button>
       {open && (
         <div className="pop rise" role="menu" style={{ bottom: compact ? 28 : 36, left: 0, minWidth: 160 }}>
           <div className="ph">Effort</div>
           {efforts.map((e) => (
             <button key={e} type="button" role="menuitemradio" aria-checked={e === value} className={e === value ? 'ck' : ''} onClick={() => { onPick(e); setOpen(false) }}>
-              <span style={{ flexGrow: 1 }}>{EFFORT_LABEL[e]}</span>
+              <span style={{ color: EFFORT_COLOR[e], display: 'inline-flex' }}><I n="bolt" s={13} /></span><span style={{ flexGrow: 1 }}>{EFFORT_LABEL[e]}</span>
               {e === value && <I n="check" s={13} />}
             </button>
           ))}
@@ -109,9 +114,8 @@ export function PermPicker({ session, iconOnly }: { session: Session; iconOnly?:
   const danger = cur.id === 'full'
   return (
     <span ref={pref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
-      <button type="button" className="ib" style={{ fontSize: 13, color: danger ? 'var(--wn)' : 'var(--tx3)' }} aria-haspopup="menu" aria-expanded={open} title={`Permissions: ${cur.hint} (⇧⇥ to switch)`} onClick={() => setOpen(!open)}>
+      <button type="button" className="ib" style={{ fontSize: 13, color: danger ? 'var(--wn)' : 'var(--tx3)' }} aria-haspopup="menu" aria-expanded={open} title={`${cur.label}: ${cur.hint} (⇧⇥ to switch)`} aria-label={`Permissions: ${cur.label}`} onClick={() => setOpen(!open)}>
         <I n={cur.icon} s={16} />
-        {!iconOnly && cur.label}
       </button>
       {open && (
         <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 160 }}>

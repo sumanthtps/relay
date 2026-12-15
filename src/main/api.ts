@@ -258,6 +258,7 @@ export function buildApi(relay: Relay, host: Host) {
     },
     setAutoApprove: (id: string, enabled: boolean) => relay.setAutoApprove(id, enabled),
     cancelAutoApprove: (planId: string) => relay.cancelAutoApprove(planId),
+    setThreadModel: (planId: string, patch: { model?: string; effort?: Effort }) => relay.setThreadModel(planId, patch),
     editPlanRow: (planId: string, rowId: string, patch: { model?: string; effort?: Effort; skip?: boolean }) => relay.editPlanRow(planId, rowId, patch),
     steerThread: (planId: string, text: string) => {
       relay.steerThread(planId, text).catch((e) => host.emit('error', { message: (e as Error).message }))
