@@ -80,8 +80,10 @@ export function captureEvidence(row: PlanRow, emit: Emit): Emit {
       const command = commands.get(id)
       const denied = payload.isError && /permission (?:denied|was denied)|user (?:denied|declined|rejected)|tool use rejected|command not found|no such file or directory/i.test(String(payload.content))
       if (command && !denied && payload.exitCode !== null && typeof payload.isError === 'boolean') {
-        evidence.checks.push({ command: command.slice(0, 500), passed: !payload.isError })
+        const output = String(payload.content ?? '').slice(-600)
+        evidence.checks.push({ command: command.slice(0, 500), passed: !payload.isError, output })
         evidence.checks = evidence.checks.slice(-16)
+        if (TEST_CMD.test(command)) { evidence.latest ??= {}; evidence.latest[command.slice(0, 500)] = { passed: !payload.isError, output } }
       }
       if (payload.isError === false) file(edits.get(id))
       commands.delete(id)
@@ -105,7 +107,21 @@ function testRun(row: PlanRow) {
     /^(?:(?:npm|pnpm|yarn|bun) (?:run )?test(?:[: ][\w./:@ -]+)?|(?:npx )?(?:vitest|jest|pytest|playwright test)|python3? -m (?:pytest|unittest)|node --test|cargo test|go test|swift test|dotnet test|make test|mvn test|\.\/gradlew test)(?:\s+[^;&|<>\n`]+)?$/.test(c.command))
 }
 
-export function checkOutcome(row: PlanRow, rows: PlanRow[], res: TurnResult): TurnResult {
+const TEST_CMD = /(?:^|\s|&&|;)(?:(?:npm|pnpm|yarn|bun) (?:run )?test|(?:npx )?(?:vitest|jest|pytest|playwright test|mocha)|python3? -m (?:pytest|unittest)|node --test|cargo test|go test|swift test|dotnet test|make test|mvn test|\.\/gradlew test)\b/
+const SETUP_ERROR = /missing script|command not found|cannot find module|module not found|no such file or directory|ENOENT|ERR_MODULE_NOT_FOUND|SyntaxError|is not recognized|no tests? (?:found|ran)|collected 0 items/i
+const FILE_RE = /\b(?:write|create|add|generate|produce|save|output)\b[^.\n]{0,60}?`?((?:[\w.-]+\/)*[\w-]+\.(?:md|txt|json|csv|ts|tsx|js|mjs|py|html|css|yaml|yml|sql|sh|pdf|docx|xlsx|pptx))`?/gi
+
+export function requestedFiles(...texts: (string | null | undefined)[]): string[] {
+  const out = new Set<string>()
+  for (const t of texts) for (const m of (t ?? '').matchAll(FILE_RE)) out.add(m[1]!)
+  return [...out]
+}
+
+export function unresolvedTests(row: PlanRow): string[] {
+  return Object.entries(row.evidence?.latest ?? {}).filter(([, v]) => !v.passed).map(([k]) => k)
+}
+
+export function checkOutcome(row: PlanRow, rows: PlanRow[], res: TurnResult, cwd?: string, exists?: (p: string) => boolean): TurnResult {
   if (!res.ok) return res
   const reject = (error: string): TurnResult => ({ ...res, ok: false, error, retryBlocked: true })
   if (row.role === 'evaluator') {
@@ -124,6 +140,15 @@ export function checkOutcome(row: PlanRow, rows: PlanRow[], res: TurnResult): Tu
   }
   const run = testRun(row)
   if (row.role === 'oracle' && (!run || run.passed)) return reject('No failing test run was observed. Check the test and the specification.')
+  if (row.role === 'oracle' && run && SETUP_ERROR.test(row.evidence?.latest?.[run.command]?.output ?? '')) return reject('The test run failed on setup, not on an assertion. Fix the test setup first.')
+  if (row.role !== 'oracle') {
+    const failing = unresolvedTests(row)
+    if (failing.length) return reject(`A test run still fails: ${failing[0]}`)
+    if (cwd && exists) {
+      const missing = requestedFiles(row.goal, row.acceptance).filter((f) => !exists(f.startsWith('/') ? f : `${cwd}/${f}`) && !(row.evidence?.files ?? []).some((x) => x.endsWith(f)))
+      if (missing.length) return reject(`${missing.join(', ')} ${missing.length > 1 ? 'were' : 'was'} not created.`)
+    }
+  }
   if (row.role === 'implementer') {
     const oracle = rows.find((r) => r.role === 'oracle' && row.dependsOn.includes(r.id))
     const red = oracle?.status === 'done' && testRun(oracle)

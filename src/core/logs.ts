@@ -135,9 +135,9 @@ export function buildLogs(messages: ChatMessage[], plans: Plan[], events: RelayE
         entry.title = files.length > 1 ? `Edited ${files.length} files` : 'Edited a file'
         entry.detail = files.map((f: any) => f.path).join(', ')
         entry.resultText = files.map((f: any) => f.diff).join('\n')
-        entry.result = entry.result ?? 'ok'
+        entry.result = p.isError ? 'error' : entry.result ?? 'ok'
       } else {
-        groupFor(e.subtaskId, e.at).entries.push({ id: e.id, at: e.at, kind: 'edit', title: files.length > 1 ? `Edited ${files.length} files` : 'Edited a file', detail: files.map((f: any) => f.path).join(', '), result: 'ok', resultText: files.map((f: any) => f.diff).join('\n'), decision: null, durationMs: null, input: null })
+        groupFor(e.subtaskId, e.at).entries.push({ id: e.id, at: e.at, kind: 'edit', title: files.length > 1 ? `Edited ${files.length} files` : 'Edited a file', detail: files.map((f: any) => f.path).join(', '), result: p.isError ? 'error' : 'ok', resultText: files.map((f: any) => f.diff).join('\n'), decision: null, durationMs: null, input: null })
       }
     } else if (e.kind === 'approval') {
       if (p.state === 'asked') {

@@ -131,8 +131,9 @@ export function stepKey(plan: Plan, row: PlanRow): string {
 
 export interface StepEvidence {
   usedTools?: boolean
-  checks: { command: string; passed: boolean }[]
+  checks: { command: string; passed: boolean; output?: string }[]
   files: string[]
+  latest?: Record<string, { passed: boolean; output?: string }>
 }
 
 export type BuildAction = 'review' | 'continuous' | 'oracle' | 'evaluate' | 'remove'

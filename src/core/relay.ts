@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { accessSync, constants, mkdirSync, opendirSync, readdirSync, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdirSync, opendirSync, readdirSync, statSync } from 'node:fs'
 import { isFolderError } from '../shared/folder'
 import { canSteer, waves, nextWave, downstreamDepth, refreshSkips, setSkipped } from '../shared/waves'
 import { addEvaluator, addOracle, removeExtra, buildReport, captureEvidence, checkOutcome, evidenceSummary, EVALUATION_SCHEMA, roleInstructions } from './build'
@@ -699,6 +699,24 @@ export class Relay extends EventEmitter {
     return list.find((e) => e.kind !== 'plugin' && e.kind !== 'agent' && e.invoke.trim() === `${m[1]}${m[2]}`) ?? list.find((e) => e.kind !== 'plugin' && e.kind !== 'agent' && e.name === m[2]) ?? null
   }
 
+  serviceSession(): Session {
+    const id = this.db.kvGet<string>('service:session')
+    const existing = id ? this.db.getSession(id) : null
+    if (existing) return existing
+    const s = this.db.createSession({ projectId: null, title: 'Relay services', mode: 'off', model: 'haiku', engine: 'claude', effort: 'low', permMode: 'full' })
+    this.db.updateSession(s.id, { archived: true })
+    this.db.kvSet('service:session', s.id)
+    return this.db.getSession(s.id)!
+  }
+
+  async oneShot(o: { engine: EngineId; model: string; effort: Effort; prompt: string; jsonSchema?: object | null; tools?: boolean; signal?: AbortSignal; cwd?: string }): Promise<TurnResult> {
+    const session = this.serviceSession()
+    const ctx = this.makeContext({ ...session, permMode: 'full' }, null, o.engine, [], true)
+    const res = await this.runTurn({ engine: o.engine, model: o.model, effort: o.effort, cwd: o.cwd ?? ctx.cwd, prompt: o.prompt, jsonSchema: o.jsonSchema ?? null, noTools: !o.tools, persist: false, ctx, emit: () => undefined, signal: o.signal })
+    this.recordUsage(session, { id: 'service', kind: 'review' }, o.engine, o.model, res.usage, 'worker')
+    return res
+  }
+
   logs(sessionId: string): LogGroup[] {
     return buildLogs(this.db.listMessages(sessionId), this.db.listPlans(sessionId), this.db.listEvents(sessionId, 5000), this.db.listAudit(sessionId))
   }
@@ -1301,7 +1319,7 @@ export class Relay extends EventEmitter {
     try {
       const ctx = this.makeContext(session, key, row.assignment.engine, row.toolsNeeded, false)
       const sink = { text: '' }
-      const res = await this.runTurn({
+      const raw = await this.runTurn({
         engine: row.assignment.engine,
         model: row.assignment.model,
         effort: row.assignment.effort,
@@ -1311,20 +1329,27 @@ export class Relay extends EventEmitter {
         resumeId: native?.nativeId ?? null,
         instructions: this.allInstructions(session),
         ctx,
-        emit: this.makeEmit(session.id, key, sink),
+        emit: captureEvidence(row, this.makeEmit(session.id, key, sink)),
         signal: run.controller.signal,
         name: `${session.title}: ${row.title}`
       }, session, [], row)
+      const res = checkOutcome({ ...row, role: row.role === 'evaluator' || row.role === 'oracle' ? undefined : row.role } as PlanRow, plan.rows, raw, ctx.cwd, existsSync)
+      if (row.usage) addUsage(row.usage, res.usage)
+      else row.usage = { ...res.usage }
       this.recordUsage(session, { id: key, kind: row.kind }, row.assignment.engine, row.assignment.model, res.usage, 'worker')
       if (run.controller.signal.aborted) return
       if (res.nativeId) this.db.addEngineSession(session.id, key, row.assignment.engine, res.nativeId, row.assignment.model)
       const out = res.ok ? res.text || sink.text : res.error || res.text
       if (out) this.emitEvent(session.id, key, 'text', { text: out, final: true })
-      row.status = res.ok ? 'done' : 'failed'
-      row.resultSummary = (out || res.error || '').slice(0, 3000)
-      plan.status = res.ok ? 'done' : 'failed'
-      this.savePlan(plan)
-      this.addMessage({ sessionId: session.id, role: 'assistant', content: out || row.resultSummary, meta: { kind: 'final', planId, model: row.assignment.model, engine: row.assignment.engine, effort: row.assignment.effort, usage: res.usage, steer: true } })
+      const fresh = this.db.getPlan(planId) ?? plan
+      const frow = fresh.rows.find((r) => r.id === row.id) ?? row
+      frow.status = res.ok ? 'done' : 'failed'
+      frow.resultSummary = (out || res.error || '').slice(0, 3000)
+      frow.usage = row.usage
+      frow.evidence = row.evidence
+      fresh.status = res.ok ? 'done' : 'failed'
+      this.savePlan(fresh)
+      this.addMessage({ sessionId: session.id, role: 'assistant', content: out || frow.resultSummary, meta: { kind: 'final', planId, model: row.assignment.model, engine: row.assignment.engine, effort: row.assignment.effort, usage: res.usage, steer: true } })
     } finally {
       this.untrackRun(session.id, run)
       if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
@@ -1895,7 +1920,7 @@ export class Relay extends EventEmitter {
           signal: run.controller.signal,
           name: `${session.title}: ${row.title}`
         }, evaluator ? undefined : session, evaluator ? [] : plan.imagePaths, row, () => this.saveProgress(plan))
-        const res = checkOutcome(row, plan.rows, raw)
+        const res = checkOutcome(row, plan.rows, raw, ctx.cwd, existsSync)
         if (row.usage) addUsage(row.usage, res.usage)
         else row.usage = { ...res.usage }
         this.recordUsage(session, { id: key, kind: row.kind }, row.assignment.engine, row.assignment.model, res.usage, 'worker')

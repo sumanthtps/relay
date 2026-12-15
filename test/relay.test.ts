@@ -497,7 +497,7 @@ describe('build waves and outcome gates', () => {
     await relay.approvePlan(p.id)
     const result = relay.db.getPlan(p.id)!
     expect(result.rows.map((r) => r.status)).toEqual(Array(5).fill('done'))
-    expect(result.rows.slice(2, 4).map((r) => r.evidence?.checks)).toEqual([[{ command: 'npm test', passed: false }], [{ command: 'npm test', passed: true }]])
+    expect(result.rows.slice(2, 4).map((r) => r.evidence?.checks)).toMatchObject([[{ command: 'npm test', passed: false }], [{ command: 'npm test', passed: true }]])
     expect(result.rows[4].resultSummary).toBe('Reviewed worker evidence')
     expect(relay.threadMarkdown(p.id)).toContain('Failed: npm test')
     await expect(relay.steerThread(p.id, 'override')).rejects.toThrow(/follow-up/)

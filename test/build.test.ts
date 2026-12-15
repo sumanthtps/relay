@@ -79,7 +79,7 @@ describe('worker evidence', () => {
     emit('tool_result', { id: 4, isError: true })
     emit('diff', { isError: true, files: [{ path: 'declined' }] })
     emit('diff', { isError: false, files: [{ path: 'x' }, { path: 'x' }] })
-    expect(row.evidence).toEqual({ files: ['x'], checks: [{ command: 'npm test 1', passed: true }] })
+    expect(row.evidence).toMatchObject({ files: ['x'], checks: [{ command: 'npm test 1', passed: true }] })
   })
 
   it.each(['npm test && false', 'npm test; false', 'echo red', 'npm test $(false)', 'npm test\nfalse', 'npm test ' + 'x'.repeat(500)])('ignores unsupported observations %s', (command) => {
