@@ -16,8 +16,52 @@ else if (process.env.RELAY_DATA_DIR) app.setPath('userData', join(process.env.RE
 const dataDir = process.env.RELAY_DATA_DIR || join(app.getPath('userData'), 'data')
 
 function send(type: string, data: unknown): void {
-  if (win && !win.isDestroyed()) win.webContents.send('relay:event', { type, data })
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('relay:event', { type, data })
 }
+
+function openThreadWindow(planId: string): void {
+  const w = new BrowserWindow({
+    width: 760,
+    height: 860,
+    minWidth: 420,
+    minHeight: 420,
+    show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#FAF9F7',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 14, y: 14 },
+    webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+  })
+  trusted.add(w.webContents.id)
+  const wid = w.webContents.id
+  w.on('closed', () => trusted.delete(wid))
+  w.once('ready-to-show', () => w.show())
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//.test(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  w.webContents.on('will-navigate', (e) => e.preventDefault())
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void w.loadURL(`${process.env.ELECTRON_RENDERER_URL}#thread=${planId}`)
+  else void w.loadFile(join(import.meta.dirname, '../renderer/index.html'), { hash: `thread=${planId}` })
+}
+
+function openThreadLink(url: string): void {
+  const m = /^relay:\/\/thread\/([\w-]+)/.exec(url)
+  if (!m || !relay) return
+  const plan = relay.db.getPlan(m[1]!)
+  if (!plan) return
+  if (!win || win.isDestroyed()) createWindow()
+  win?.show()
+  win?.focus()
+  send('open-thread', { planId: plan.id, sessionId: plan.sessionId })
+}
+
+const trusted = new Set<number>()
+let pendingLink: string | null = null
+app.on('open-url', (e, url) => {
+  e.preventDefault()
+  if (relay) openThreadLink(url)
+  else pendingLink = url
+})
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -37,6 +81,7 @@ function createWindow(): void {
       plugins: true
     }
   })
+  trusted.add(win.webContents.id)
   browser = createBrowser(win, send)
   win.once('ready-to-show', () => win?.show())
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -118,7 +163,18 @@ else app.whenReady().then(async () => {
   relay.on('approval', (r: any) => {
     if (relay!.getSettings().notifyApproval) notify('Relay needs your approval', r.summary, r.sessionId)
   })
-  for (const ev of ['event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  relay.on('reminder', (r: any) => {
+    if (Notification.isSupported()) {
+      const n = new Notification({ title: 'Thread reminder', body: r.title })
+      n.on('click', () => { win?.show(); win?.focus(); send('open-thread', { planId: r.planId, sessionId: r.sessionId }) })
+      n.show()
+    }
+    send('open-thread', { planId: r.planId, sessionId: r.sessionId, reminder: true })
+  })
+  relay.restoreReminders()
+  if (app.isPackaged) app.setAsDefaultProtocolClient('relay')
+  if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
+  for (const ev of ['project-meta', 'plan-deleted', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   const api: RelayApi = buildApi(relay, {
@@ -139,17 +195,22 @@ else app.whenReady().then(async () => {
       const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }] })
       return r.canceled ? [] : r.filePaths
     },
+    pickAnyFiles: async () => {
+      const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'] })
+      return r.canceled ? [] : r.filePaths
+    },
     openExternal: (url: string) => {
       if (/^https:\/\//.test(url)) void shell.openExternal(url)
     },
     reveal: (path: string) => shell.showItemInFolder(path),
     openPathDefault: (path: string) => void shell.openPath(path),
     openTerminal: (dir: string) => { execFile('/usr/bin/open', ['-a', 'Terminal', dir]) },
+    openThreadWindow: (planId: string) => openThreadWindow(planId),
     emit: send
   })
   for (const [name, fn] of Object.entries(api)) {
     ipcMain.handle(`relay:${name}`, async (_e, ...args: unknown[]) => {
-      if (_e.sender !== win?.webContents || _e.senderFrame !== win.webContents.mainFrame) return { ok: false, error: 'Unknown sender' }
+      if (!trusted.has(_e.sender.id) || _e.senderFrame !== _e.sender.mainFrame) return { ok: false, error: 'Unknown sender' }
       try {
         return { ok: true, value: await (fn as (...a: unknown[]) => unknown)(...args) }
       } catch (e) {

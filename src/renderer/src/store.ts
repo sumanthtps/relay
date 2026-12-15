@@ -28,6 +28,9 @@ export interface State {
   drafts: Record<string, string>
   sideChat: Record<string, string | null>
   settingsOpen: boolean
+  projectSettings: string | null
+  projectSettingsTab?: string
+  projectMeta: Record<string, any>
   settingsTab: string | null
   viewer: string | null
   canBack: boolean
@@ -38,6 +41,7 @@ export interface State {
   messages: Record<string, ChatMessage[]>
   plans: Record<string, Plan[]>
   lanes: Record<string, LaneState>
+  newThreadTick?: number
   autoApprove: Record<string, number>
   toast: string | null
   login: { engine: string; url?: string; text?: string; done?: boolean; ok?: boolean; error?: string } | null
@@ -66,6 +70,8 @@ let state: State = {
   quote: {},
   sideChat: {},
   settingsOpen: false,
+  projectSettings: null,
+  projectMeta: {},
   settingsTab: null,
   viewer: null,
   canBack: false,
@@ -301,6 +307,15 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'open-session':
       void openSession(d)
+      break
+    case 'open-thread':
+      void (async () => { if (getState().currentSessionId !== d.sessionId) await openSession(d.sessionId); set({ openPlanId: d.planId, pane: 'panel', browsing: false }) })()
+      break
+    case 'project-meta':
+      set((s) => ({ projectMeta: { ...s.projectMeta, [d.projectId]: d.meta } }))
+      break
+    case 'plan-deleted':
+      set((s) => ({ plans: { ...s.plans, [d.sessionId]: (s.plans[d.sessionId] ?? []).filter((p) => p.id !== d.id) }, openPlanId: s.openPlanId === d.id ? null : s.openPlanId }))
       break
     case 'remote':
       set((st) => ({ remote: { ...st.remote, [d.key]: d } }))

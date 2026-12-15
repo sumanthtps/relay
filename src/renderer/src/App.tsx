@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
 import { BrowserPane } from './Browser'
 import { Sidebar } from './Sidebar'
+import { ProjectSettings } from './ProjectSettings'
+import { orderedThreads, ThreadView } from './Thread'
 import { ChatView } from './Chat'
 import { Pane } from './Pane'
 import { ArtifactsPage, ExtensionsPage, Onboarding, Palette, ProjectsPage, ScheduledPage, UsagePage } from './Pages'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
 import { FileViewer } from './files'
-import { api, getState, goBack, goForward, handleEvent, loadState, newChat, openProject, set, useStore } from './store'
+import { api, getState, goBack, goForward, handleEvent, loadSessionData, loadState, newChat, openProject, set, toast as toastFn, useStore } from './store'
 import type { Settings } from '../../shared/types'
 
 function useSystem(query: string): boolean {
@@ -51,7 +53,37 @@ function TitleNav() {
   )
 }
 
+function ThreadWindow({ planId }: { planId: string }) {
+  const ready = useStore((s) => s.ready)
+  const settings = useStore((s) => s.settings)
+  const [sessionId, setSessionId] = useState<string | null>(null)
+  const plan = useStore((s) => (sessionId ? (s.plans[sessionId] ?? []).find((p) => p.id === planId) : undefined))
+  const session = useStore((s) => s.sessions.find((x) => x.id === sessionId))
+  const sysDark = useSystem('(prefers-color-scheme: dark)')
+  const { cls, style } = appearance(settings, sysDark, false, false)
+  useEffect(() => {
+    const off = window.relay.on(handleEvent)
+    void loadState().then(async () => {
+      const p = await api.call('getPlan', planId)
+      if (p) { await loadSessionData(p.sessionId); setSessionId(p.sessionId); document.title = p.title }
+    })
+    return off
+  }, [planId])
+  return (
+    <div className={`app ${cls}`} style={{ ...style, flexDirection: 'column' }}>
+      <div className="drag" style={{ height: 30, flexShrink: 0 }} />
+      {ready && session && plan ? <ThreadView session={session} plan={plan} inWindow /> : <div className="empty" style={{ margin: 'auto' }}>{ready && sessionId === null ? 'Loading…' : 'Loading…'}</div>}
+    </div>
+  )
+}
+
 export function App() {
+  const threadHash = /^#thread=([\w-]+)/.exec(window.location.hash)?.[1]
+  if (threadHash) return <ThreadWindow planId={threadHash} />
+  return <MainApp />
+}
+
+function MainApp() {
   const browsing = useStore((s) => s.browsing)
   const ready = useStore((s) => s.ready)
   const settings = useStore((s) => s.settings)
@@ -70,7 +102,29 @@ export function App() {
     void loadState()
     const onKey = (e: KeyboardEvent) => {
       const st = getState()
-      if (document.querySelector('dialog[open]') || st.viewer || st.settingsOpen || st.palette) return
+      if (document.querySelector('dialog[open]') || st.viewer || st.settingsOpen || st.palette || st.projectSettings) return
+      if (e.metaKey && st.openPlanId && st.currentSessionId) {
+        const plans = st.plans[st.currentSessionId] ?? []
+        const plan = plans.find((p) => p.id === st.openPlanId)
+        if (plan && e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+          e.preventDefault()
+          const list = orderedThreads(plans)
+          const i = list.findIndex((p) => p.id === plan.id)
+          const next = list[i + (e.key === 'ArrowUp' ? -1 : 1)]
+          if (next) set({ openPlanId: next.id })
+          return
+        }
+        if (plan && e.altKey && e.key === 'Enter') {
+          e.preventDefault()
+          void api.call('updateThread', plan.id, { resolved: !plan.resolvedAt }).then(() => toastFn(plan.resolvedAt ? 'Thread reopened' : 'Thread resolved'))
+          return
+        }
+        if (plan && !e.altKey && e.key.toLowerCase() === 'l') {
+          e.preventDefault()
+          void api.call('threadLink', plan.id).then((l) => api.call('copyText', l)).then(() => toastFn('Link copied'))
+          return
+        }
+      }
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && st.page === 'chat') {
         const plan = st.currentSessionId ? (st.plans[st.currentSessionId] ?? []).find((p) => p.status === 'draft' && p.id === st.openPlanId) : null
         if (plan) void api.call('approvePlan', plan.id)
@@ -177,6 +231,7 @@ export function App() {
       <Palette />
       <SettingsModal />
       <FileViewer />
+      <ProjectSettings />
       <TitleNav />
       {toast}
     </div>

@@ -255,6 +255,15 @@ export class RelayDb {
     return r ? (JSON.parse(r.body) as Plan) : null
   }
 
+  prepare(sql: string) {
+    return this.db.prepare(sql)
+  }
+
+  deletePlan(id: string): void {
+    this.db.prepare('DELETE FROM plan WHERE id = ?').run(id)
+    this.db.prepare("DELETE FROM event WHERE subtask_id LIKE ? OR subtask_id = ?").run(`${id}/%`, `final:${id}`)
+  }
+
   listPlans(sessionId: string): Plan[] {
     return (this.db.prepare('SELECT body FROM plan WHERE session_id = ? ORDER BY created_at, rowid').all(sessionId) as any[]).map((r) => JSON.parse(r.body))
   }

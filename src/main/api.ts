@@ -1,6 +1,6 @@
-import { app, clipboard as clip } from 'electron'
+import { app, shell, clipboard as clip } from 'electron'
 const clipboard = clip as unknown as { writeText: (t: string) => void; read: () => Promise<unknown[]> }
-import { readdirSync, statSync, readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { readdirSync, statSync, statfsSync, readFileSync, existsSync, mkdirSync, writeFileSync, cpSync } from 'node:fs'
 import { join, extname } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -22,11 +22,13 @@ const run = promisify(execFile)
 export interface Host {
   browser: (action: import('../shared/types').BrowserAction) => Promise<string | void>
   openTerminal: (dir: string) => void
+  openThreadWindow: (planId: string) => void
   openPathDefault: (p: string) => void
   saveFile: (name: string) => Promise<string | null>
   pickFolder: () => Promise<string | null>
   pickContext: () => Promise<string[]>
   pickFiles: () => Promise<string[]>
+  pickAnyFiles: () => Promise<string[]>
   openExternal: (url: string) => void
   reveal: (path: string) => void
   emit: (type: string, data: unknown) => void
@@ -84,6 +86,16 @@ export function buildApi(relay: Relay, host: Host) {
     addProject: (path: string) => relay.db.addProject(path),
     updateProject: (id: string, patch: { name?: string; pinned?: boolean }) => relay.db.updateProject(id, patch),
     removeProject: (id: string) => relay.db.removeProject(id),
+    projectMeta: (id: string) => relay.projectMeta(id),
+    setProjectMeta: (id: string, patch: Partial<import('../core/relay').ProjectMeta>) => relay.setProjectMeta(id, patch),
+    revealPath: (p: string) => host.reveal(p),
+    ensureMemoryFile: (projectId: string, name: 'CLAUDE.md' | 'AGENTS.md') => {
+      const p = relay.db.getProject(projectId)
+      if (!p) throw new Error('Project not found')
+      const f = join(p.path, name)
+      if (!existsSync(f)) writeFileSync(f, `# ${p.name}\n\n`)
+      return f
+    },
     sessions: (opts: { projectId?: string | null; archived?: boolean; search?: string }) => relay.db.listSessions(opts),
     createSession: (o: { projectId: string | null; mode?: OrchestratorMode; model?: string; effort?: Effort }) => relay.createSession(o),
     updateSession: (id: string, patch: Record<string, unknown>) => relay.updateSession(id, patch as any),
@@ -104,6 +116,7 @@ export function buildApi(relay: Relay, host: Host) {
     setRemote: (id: string, on: boolean) => relay.setRemote(id, on),
     answerRemote: (id: string, yes: boolean) => relay.remote.answer(id, yes),
     openTerminalHere: (id: string) => host.openTerminal(relay.folderForRemote(id)),
+    openTerminalAt: (dir: string) => { if (relay.db.listProjects().some((p) => p.path === dir)) host.openTerminal(dir) },
     chatInstructions: (id: string) => relay.chatInstructions(id),
     setChatInstructions: (id: string, text: string) => relay.setChatInstructions(id, text),
     chatFolder: (id: string) => relay.chatFolder(id),
@@ -148,6 +161,20 @@ export function buildApi(relay: Relay, host: Host) {
     },
     readSheet: (p: string, index: number) => readSheet(p, index),
     logs: (sessionId: string) => relay.logs(sessionId),
+    updateThread: (planId: string, patch: { title?: string; pinned?: boolean; resolved?: boolean; remindAt?: number | null }) => relay.updateThread(planId, patch),
+    deleteThread: (planId: string) => relay.deleteThread(planId),
+    threadLink: (planId: string) => `relay://thread/${planId}`,
+    exportThread: async (planId: string) => {
+      const plan = relay.db.getPlan(planId)
+      if (!plan) throw new Error('Thread not found')
+      const file = await host.saveFile(`${plan.title.replace(/[/:\\]/g, '-').slice(0, 60)}.md`)
+      if (!file) return null
+      writeFileSync(file, relay.threadMarkdown(planId))
+      host.reveal(file)
+      return file
+    },
+    openThreadWindow: (planId: string) => host.openThreadWindow(planId),
+    getPlan: (planId: string) => relay.db.getPlan(planId),
     connectorStatus: (projectId: string | null, refresh = false) => relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null, refresh),
     connectAction: async (id: string) => {
       const rows = await relay.connectorStatus(null)
@@ -213,7 +240,7 @@ export function buildApi(relay: Relay, host: Host) {
     },
     externalSessions: (projectId: string | null) => relay.externalSessions(projectId),
     importSession: (e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null) => relay.importSession(e, projectId),
-    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = []) => {
+    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = [], extra: { newThread?: boolean } = {}) => {
       relay.checkSend(id)
       const images = imagePaths.map((path) => {
         const mediaType = MIME[extname(path).toLowerCase()]
@@ -221,7 +248,7 @@ export function buildApi(relay: Relay, host: Host) {
         if (statSync(path).size > 20_000_000) throw new Error('Images must be 20 MB or smaller.')
         return { path, mediaType, base64: readFileSync(path).toString('base64') }
       })
-      relay.send(id, text, { images, forceMode, quote, files: files.filter((f) => existsSync(f)) }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
+      relay.send(id, text, { images, forceMode, quote, files: files.filter((f) => existsSync(f)), newThread: !!extra.newThread }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
       return true
     },
     stop: (id: string, planId?: string) => relay.stop(id, planId),
@@ -317,6 +344,73 @@ export function buildApi(relay: Relay, host: Host) {
       return relay.db.listPinned(projectId)
     },
     contextItems: (projectId: string | null) => relay.db.listPinned(projectId),
+    projectFiles: async (projectId: string) => {
+      const store = join(relay.dataDir, 'project-files', projectId)
+      const pins = new Set(relay.db.kvGet<string[]>(`pinned:context:${projectId}`) ?? [])
+      const items = relay.db.listPinned(projectId).map((i) => {
+        let size = 0, mtime = 0, isDir = i.kind === 'folder', exists = i.kind === 'drive'
+        if (i.kind !== 'drive') try { const st = statSync(i.path); size = st.size; mtime = st.mtimeMs; isDir = st.isDirectory(); exists = true } catch { }
+        return { ...i, name: i.kind === 'drive' ? 'Google Drive item' : i.path.split('/').pop() ?? i.path, size, mtime, isDir, exists, stored: i.path.startsWith(store + '/'), pinned: pins.has(i.path) }
+      })
+      let used = 0
+      const walk = (d: string, depth: number) => { let n: string[] = []; try { n = readdirSync(d) } catch { return } for (const x of n) { const p = join(d, x); try { const st = statSync(p); if (st.isDirectory()) { if (depth < 4) walk(p, depth + 1) } else used += st.size } catch { } } }
+      walk(store, 0)
+      let free = 0
+      try { const st = statfsSync(relay.dataDir); free = st.bavail * st.bsize } catch { }
+      return { items, used, free, store }
+    },
+    uploadContext: async (projectId: string, mode: 'files' | 'folder') => {
+      const picked = mode === 'folder' ? [await host.pickFolder()].filter(Boolean) as string[] : await host.pickAnyFiles()
+      const store = join(relay.dataDir, 'project-files', projectId)
+      mkdirSync(store, { recursive: true })
+      for (const src of picked) {
+        let dest = join(store, src.split('/').pop()!)
+        for (let i = 2; existsSync(dest); i++) dest = join(store, src.split('/').pop()!.replace(/(\.[^.]*)?$/, ` ${i}$1`))
+        cpSync(src, dest, { recursive: true })
+        relay.db.pinItem(projectId, statSync(dest).isDirectory() ? 'folder' : 'file', dest)
+      }
+      relay.emit('context-changed', projectId)
+      return picked.length
+    },
+    newContextFolder: (projectId: string, name: string) => {
+      const clean = name.replace(/[/:\\]/g, '-').trim()
+      if (!clean) throw new Error('Name the folder')
+      const dir = join(relay.dataDir, 'project-files', projectId, clean)
+      if (existsSync(dir)) throw new Error('A folder with that name exists')
+      mkdirSync(dir, { recursive: true })
+      relay.db.pinItem(projectId, 'folder', dir)
+      relay.emit('context-changed', projectId)
+      return dir
+    },
+    linkContextFolder: async (projectId: string) => {
+      const p = await host.pickFolder()
+      if (!p) return null
+      if (!relay.db.listPinned(projectId).some((i) => i.path === p)) relay.db.pinItem(projectId, 'folder', p)
+      relay.emit('context-changed', projectId)
+      return p
+    },
+    addDriveContext: (projectId: string, url: string) => {
+      if (!/^https:\/\/(drive|docs)\.google\.com\//.test(url)) throw new Error('Paste a Google Drive or Docs link')
+      relay.db.pinItem(projectId, 'drive', url)
+      relay.emit('context-changed', projectId)
+    },
+    addContextFiles: (projectId: string, paths: string[]) => {
+      for (const p of paths) if (existsSync(p) && !relay.db.listPinned(projectId).some((i) => i.path === p)) relay.db.pinItem(projectId, statSync(p).isDirectory() ? 'folder' : 'file', p)
+      relay.emit('context-changed', projectId)
+    },
+    pinContext: (projectId: string, path: string, pinned: boolean) => {
+      const list = new Set(relay.db.kvGet<string[]>(`pinned:context:${projectId}`) ?? [])
+      if (pinned) list.add(path)
+      else list.delete(path)
+      relay.db.kvSet(`pinned:context:${projectId}`, [...list])
+    },
+    removeContext: async (projectId: string, id: string) => {
+      const item = relay.db.listPinned(projectId).find((i) => i.id === id)
+      if (!item) return
+      relay.db.unpinItem(id)
+      if (item.path.startsWith(join(relay.dataDir, 'project-files', projectId) + '/')) await shell.trashItem(item.path).catch(() => {})
+      relay.emit('context-changed', projectId)
+    },
     addContextPaths: (projectId: string | null, paths: string[]) => {
       const have = new Set(relay.db.listPinned(projectId).map((i) => i.path))
       for (const p of paths) if (p && existsSync(p) && !have.has(p)) relay.db.pinItem(projectId, statSync(p).isDirectory() ? 'folder' : 'file', p)

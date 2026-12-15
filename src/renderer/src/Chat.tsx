@@ -6,7 +6,10 @@ import { openBrowser } from './Browser'
 import { Markdown } from './md'
 import { PathChip, middleTruncate, openFile, fileIcon } from './files'
 import { Composer, engineColor } from './Composer'
-import { addQuote, api, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, useStore } from './store'
+import { threadColor } from './Thread'
+import { ProjectIcon } from './ProjectSettings'
+import { usePopover } from './popover'
+import { addQuote, api, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, toast, useStore } from './store'
 
 import { folderFailure } from '../../shared/folder'
 import { stepKey } from '../../shared/types'
@@ -306,6 +309,8 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
   if (folderFailure(m)) return <div className="folder-failure" title={m.content}>
     <I n="folder" s={15} />{meta.engine === 'claude' ? 'Claude' : 'Relay'} couldn’t open the working folder.
   </div>
+  if (m.role === 'user' && meta.planId && session.projectId) return null
+  if (meta.steer && session.projectId) return null
   if (m.role === 'user')
     return (
       <div className="msg" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
@@ -333,6 +338,8 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
   if (meta.kind === 'review') return <ReviewCard m={m} session={session} />
   if (meta.kind === 'plan') {
     const plan = plans.find((p) => p.id === meta.planId)
+    if (plan && session.projectId && meta.thread && plan.status === 'done') return null
+    if (plan && session.projectId && meta.thread && plan.status !== 'draft') return <ThreadLink plan={plan} started />
     return plan ? <><PlanDecision plan={plan} /><PlanActivity plan={plan} /></> : null
   }
   const streaming = meta.streaming === true
@@ -340,8 +347,10 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
   const tokens = meta.usage && ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'].reduce((n, k) => n + (meta.usage[k] ?? 0), 0)
   const claude = meta.engine === 'claude'
   const name = claude ? 'Claude' : 'Codex'
+  const threadPlan = session.projectId && isFinal && meta.planId ? plans.find((p) => p.id === meta.planId) : undefined
   return (
     <div className="msg assistant-reply">
+      {threadPlan && <ThreadLink plan={threadPlan} />}
       {meta.model && <div className="answer-header" title={meta.reason}>
         <span className="provider-symbol" style={{ color: engineColor(meta.engine) }}>
           {claude ? <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d={siClaude.path} fill="currentColor" /></svg> : <I n="terminal" s={18} />}
@@ -446,10 +455,9 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
         <header className="drag" style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: `0 10px 0 ${sidebarHidden ? 190 : 20}px` }}>
           {project ? (
             <>
-              <span className="bi" style={{ background: 'var(--acb)', color: 'var(--ac)', width: 26, height: 26 }} aria-hidden="true"><I n="folder" s={15} /></span>
-              <span style={{ fontWeight: 650, fontSize: 15, whiteSpace: 'nowrap' }}>{project.name}</span>
-              <span className="pill" style={{ height: 22 }}>Project</span>
-              <span style={{ color: 'var(--tx3)', fontSize: 12, whiteSpace: 'nowrap' }} className="mono" title={project.path}>{middleTruncate(project.path.replace(/^\/Users\/[^/]+/, '~'), 44)}</span>
+              <ProjectIcon projectId={project.id} />
+              <span style={{ fontWeight: 650, fontSize: 15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={project.path}>{project.name}</span>
+              <span className="nodrag"><ProjectMenu projectId={project.id} path={project.path} /></span>
               {plans.some((p) => p.status === 'running') && <span className="pill" style={{ height: 22 }}><span className="dot pulse" style={{ background: 'var(--ac)' }} />{plans.filter((p) => p.status === 'running').length} running</span>}
             </>
           ) : (
@@ -459,6 +467,7 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
             </>
           )}
           <div style={{ flexGrow: 1 }} />
+          {project && <button type="button" className="ib nodrag" title="Project settings" aria-label="Project settings" onClick={() => set({ projectSettings: project.id })}><I n="gear" s={16} /></button>}
           <button className={`ib nodrag ${browsing ? 'on' : ''}`} title="Open Chromium browser" aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
           <button type="button" className={`ib nodrag ${pane && !browsing ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, pane: getState().browsing ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
         </header>
@@ -536,4 +545,31 @@ function SentImage({ path }: { path: string }) {
   const [url, setUrl] = useState<string | null>(null)
   useEffect(() => { void api.call('thumbUrl', path).then(setUrl).catch(() => {}) }, [path])
   return url ? <img className="sent-img" src={url} alt={path.split('/').pop()} title={path} onClick={() => openFile(path)} /> : null
+}
+
+function ThreadLink({ plan, started }: { plan: Plan; started?: boolean }) {
+  return (
+    <button type="button" className="thread-link" title={`Open “${plan.title}”`} onClick={() => set({ openPlanId: plan.id, pane: 'panel', browsing: false })}>
+      <span aria-hidden="true">↳</span>
+      <span className={`dot${plan.status === 'running' ? ' pulse' : ''}`} style={{ background: threadColor(plan), width: 6, height: 6 }} />
+      <span className="tt">{started ? `Started thread · ${plan.title}` : plan.title}</span>
+    </button>
+  )
+}
+
+function ProjectMenu({ projectId, path }: { projectId: string; path: string }) {
+  const [open, setOpen] = useState(false)
+  const ref = usePopover(open, setOpen)
+  const act = (f: () => void) => () => { setOpen(false); f() }
+  return (
+    <span ref={ref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
+      <button type="button" className="ib" title="Project menu" aria-label="Project menu" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><I n="dots" s={16} /></button>
+      {open && <div className="pop rise" role="menu" style={{ top: 32, left: 0 }}>
+        <button type="button" role="menuitem" onClick={act(() => set({ projectSettings: projectId }))}><I n="gear" s={14} />Project settings</button>
+        <button type="button" role="menuitem" onClick={act(() => void api.call('revealPath', path))}><I n="folder" s={14} />Show in Finder</button>
+        <button type="button" role="menuitem" onClick={act(() => void api.call('openTerminalAt', path))}><I n="terminal" s={14} />Open in Terminal</button>
+        <button type="button" role="menuitem" onClick={act(() => { void api.call('copyText', path); toast('Path copied') })}><I n="copy" s={14} />Copy path</button>
+      </div>}
+    </span>
+  )
 }

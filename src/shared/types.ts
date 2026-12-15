@@ -119,6 +119,9 @@ export function stepKey(plan: Plan, row: PlanRow): string {
 }
 
 export interface Plan {
+  pinned?: boolean
+  resolvedAt?: number | null
+  remindAt?: number | null
   request?: string
   imagePaths?: string[]
   plannerModel?: string

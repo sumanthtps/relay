@@ -15,6 +15,10 @@ export async function attachContext(req: TurnRequest, items: Item[], imagePaths:
   for (const { path, kind } of [...imagePaths.map((path) => ({ path, kind: 'image' })), ...items]) {
     if (seen.has(path)) continue
     seen.add(path)
+    if (kind === 'drive') {
+      refs.push(`Google Drive item ${path} (open it with the Google Drive connector when needed)`)
+      continue
+    }
     try {
       const st = await stat(path)
       if (st.isDirectory()) {

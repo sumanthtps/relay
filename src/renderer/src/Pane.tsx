@@ -1,4 +1,6 @@
 import { LogsPanel } from './Logs'
+import { ContextTab } from './ContextTab'
+import { ThreadView, threadColor } from './Thread'
 import { Resizer, usePanelWidth } from './resize'
 import { useEffect, useRef, useState } from 'react'
 import { ConnectorIcon, I } from './icons'
@@ -179,20 +181,22 @@ export function Pulse({ color = 'var(--ac)' }: { color?: string }) {
   return <span className="dot pulse" style={{ background: color }} aria-label="In progress" role="img" />
 }
 
+function ago(t: number): string {
+  const m = Math.round((Date.now() - t) / 60000)
+  return m < 1 ? 'now' : m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`
+}
+
 function TaskRow({ p }: { p: Plan }) {
   const done = p.rows.filter((r) => r.status === 'done').length
-  const live = p.status === 'running' || p.status === 'draft'
-  const color = p.status === 'done' ? 'var(--ok)' : p.status === 'running' ? 'var(--ac)' : p.status === 'draft' ? 'var(--wn)' : 'var(--bd)'
+  const sub = p.status === 'draft' ? `Waiting for you · ${estLine(p)}` : p.status === 'running' ? (p.rows.length > 1 ? `${done} of ${p.rows.length} steps` : 'Working…') : p.resolvedAt ? 'Resolved' : p.status === 'done' ? 'Done' : p.status === 'cancelled' ? 'Stopped' : 'Problems'
   return (
-    <button type="button" className="si" style={{ alignItems: 'flex-start', padding: '7px 8px' }} onClick={() => set({ openPlanId: p.id })}>
-      <span style={{ marginTop: 7 }}>{p.status === 'running' ? <Pulse /> : <span className="dot" style={{ background: color }} />}</span>
-      <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flexGrow: 1 }}>
-        <span className="tx" style={{ color: 'var(--tx)' }}>{p.title}</span>
-        <span style={{ fontSize: 12, color: 'var(--tx3)' }}>
-          {live ? (p.status === 'draft' ? `Waiting for you · ${estLine(p)}` : `${done} of ${p.rows.length} steps`) : `${p.status === 'done' ? 'Done' : p.status === 'cancelled' ? 'Cancelled' : 'Problems'} · ${new Date(p.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
-        </span>
+    <button type="button" className="trow" onClick={() => set({ openPlanId: p.id })}>
+      <span className={`dot${p.status === 'running' ? ' pulse' : ''}`} style={{ background: threadColor(p) }} />
+      <span className="trow-main">
+        <span className="trow-title">{p.pinned && <I n="pin" s={11} style={{ marginRight: 3, color: 'var(--tx3)' }} />}{p.title}</span>
+        <span className="trow-sub">{sub}{p.remindAt ? ' · reminder set' : ''}</span>
       </span>
-      <I n="chevr" s={13} style={{ color: 'var(--tx3)', marginTop: 4 }} />
+      <span className="trow-time">{ago(p.createdAt)}</span>
     </button>
   )
 }
@@ -294,15 +298,31 @@ function UsageSec({ session }: { session: Session }) {
 function ProjectThreads({ session }: { session: Session }) {
   const plans = useStore((s) => s.plans[session.id]) ?? []
   const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id)
-  const needs = plans.filter((p) => p.status === 'draft' || (p.status === 'running' && approvals.some((a) => a.subtaskId && p.rows.some((r) => stepKey(p, r) === a.subtaskId)))).reverse()
-  const running = plans.filter((p) => p.status === 'running' && !needs.includes(p)).reverse()
-  const finished = plans.filter((p) => !['running', 'draft'].includes(p.status)).reverse()
+  const [draft, setDraft] = useState('')
+  const newRef = useRef<HTMLInputElement>(null)
+  const newThread = useStore((s) => s.newThreadTick)
+  useEffect(() => { if (newThread) newRef.current?.focus() }, [newThread])
+  const needs = plans.filter((p) => !p.resolvedAt && (p.status === 'draft' || (p.status === 'running' && approvals.some((a) => a.subtaskId?.startsWith(`${p.id}/`))))).reverse()
+  const pinned = plans.filter((p) => p.pinned && !p.resolvedAt && !needs.includes(p)).reverse()
+  const active = plans.filter((p) => !p.pinned && !p.resolvedAt && !needs.includes(p)).reverse()
+  const resolved = plans.filter((p) => p.resolvedAt).reverse()
+  const start = () => {
+    const t = draft.trim()
+    if (!t) return
+    void safe(api.call('send', session.id, t, [], undefined, null, [], { newThread: true }))
+    setDraft('')
+  }
   return (
-    <div>
-      {!plans.length && <div className="empty" style={{ padding: '16px 8px' }}>Threads appear here when a task is planned.</div>}
+    <div className="threads">
+      <div className="thread-new card">
+        <I n="plus" s={14} />
+        <input ref={newRef} aria-label="Start a new thread" placeholder="Start a new thread…" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) start() }} />
+      </div>
+      {!plans.length && <div className="empty" style={{ padding: '16px 8px' }}>Tasks you start here, or ask for in the project chat, run as threads.</div>}
       {needs.length > 0 && <Sec title="Needs you" count={needs.length}>{needs.map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
-      <Sec title="Background" count={running.length}>{running.length ? running.map((p) => <TaskRow key={p.id} p={p} />) : <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Nothing running.</div>}</Sec>
-      <Sec title="Finished" count={finished.length}>{finished.length ? finished.slice(0, 30).map((p) => <TaskRow key={p.id} p={p} />) : <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Nothing finished yet.</div>}</Sec>
+      {pinned.length > 0 && <Sec title="Pinned" count={pinned.length}>{pinned.map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
+      {active.length > 0 && <Sec title="Threads" count={active.length}>{active.slice(0, 50).map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
+      {resolved.length > 0 && <Sec title="Resolved" count={resolved.length} defaultOpen={false}>{resolved.slice(0, 50).map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
       <EarlierSessions projectId={session.projectId} />
     </div>
   )
@@ -600,18 +620,21 @@ export function Pane({ session }: { session: Session }) {
   useEffect(() => {
     setTab(isProject ? 'threads' : 'overview')
   }, [session.id])
+  const [wide, setWide] = useState(false)
   if (!pane) return null
   const cur = tab === 'side' && !side ? (isProject ? 'threads' : 'overview') : tab
+  const activeCount = plans.filter((p) => !p.resolvedAt && (p.status === 'running' || p.status === 'draft')).length
   const showDetail = !!openPlanId && plans.some((p) => p.id === openPlanId) && cur !== 'side'
-  const tabs: { id: typeof tab; label: string; icon: string; badge?: number }[] = isProject
-    ? [{ id: 'threads', label: 'Threads', icon: 'threads', badge: needCount }, { id: 'context', label: 'Context', icon: 'ctx' }, { id: 'logs', label: 'Logs', icon: 'logs' }]
+  const openPlan = plans.find((p) => p.id === openPlanId)
+  const tabs: { id: typeof tab; label: string; icon: string; badge?: number; count?: number }[] = isProject
+    ? [{ id: 'threads', label: 'Threads', icon: 'threads', badge: needCount, count: activeCount }, { id: 'context', label: 'Context', icon: 'ctx' }, { id: 'logs', label: 'Logs', icon: 'logs' }]
     : [{ id: 'overview', label: 'Overview', icon: 'ctx', badge: needCount }, { id: 'logs', label: 'Logs', icon: 'logs' }]
   return (
-    <aside className="rise pane" style={{ width: pnw, maxWidth: '92vw', flexShrink: 0, borderLeft: '1px solid var(--ln)', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
+    <aside className="rise pane" style={{ width: wide ? Math.min(window.innerWidth * 0.62, 1100) : pnw, maxWidth: '92vw', flexShrink: 0, borderLeft: '1px solid var(--ln)', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
       <div className="drag" style={{ height: 48, display: 'flex', alignItems: 'center', gap: 2, padding: '0 8px', flexShrink: 0 }} role="tablist" aria-label="Pane">
         {tabs.map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={cur === t.id} className={`tabi nodrag ${cur === t.id ? 'on' : ''}`} onClick={() => { setTab(t.id); set({ openPlanId: null }) }}>
-            <I n={t.icon} s={16} />{t.label}{t.badge ? <span className="dot" style={{ background: 'var(--wn)' }} /> : null}
+            <I n={t.icon} s={16} />{t.label}{t.count ? <span className="tab-count" style={t.badge ? { background: 'var(--wn)' } : undefined}>{t.count}</span> : t.badge ? <span className="dot" style={{ background: 'var(--wn)' }} /> : null}
           </button>
         ))}
         {side && (
@@ -620,19 +643,23 @@ export function Pane({ session }: { session: Session }) {
             <button type="button" className="ib" style={{ minWidth: 28, height: 28 }} title="Close side chat" aria-label="Close side chat" onClick={() => { set((s) => ({ sideChat: { ...s.sideChat, [session.id]: null } })); setTab(isProject ? 'threads' : 'overview') }}><I n="x" s={14} /></button>
           </span>
         )}
+        {isProject && <button type="button" className="ib nodrag" style={{ minWidth: 28, height: 28 }} title="New thread" aria-label="New thread" onClick={() => { setTab('threads'); set((st) => ({ openPlanId: null, newThreadTick: (st.newThreadTick ?? 0) + 1 })) }}><I n="plus" s={16} /></button>}
         <div style={{ flexGrow: 1 }} />
+        <button type="button" className="ib nodrag" style={{ minWidth: 28, height: 28 }} title={wide ? 'Collapse' : 'Expand'} aria-label={wide ? 'Collapse pane' : 'Expand pane'} aria-pressed={wide} onClick={() => setWide(!wide)}><I n={wide ? 'shrink' : 'expand'} s={15} /></button>
         <button type="button" className="ib nodrag" style={{ minWidth: 28, height: 28 }} title="Close pane" aria-label="Close pane" onClick={() => set({ pane: null })}><I n="close" s={16} /></button>
       </div>
       {cur === 'side' && side ? (
         <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           <ChatView key={side.id} session={side} compact />
         </div>
+      ) : isProject && showDetail && cur === 'threads' && openPlan ? (
+        <ThreadView key={openPlan.id} session={session} plan={openPlan} />
       ) : (
         <div className="scroll" style={{ flexGrow: 1, minHeight: 0, padding: '0 12px 16px' }}>
-          {showDetail ? <ThreadDetail session={session} /> : cur === 'threads' ? <ProjectThreads session={session} /> : cur === 'logs' ? <LogsPanel session={session} /> : cur === 'context' ? <><Environment session={session} /><ProjectFiles session={session} /><ContextSec session={session} tick={0} /></> : <Panel session={session} />}
+          {showDetail ? <ThreadDetail session={session} /> : cur === 'threads' ? <ProjectThreads session={session} /> : cur === 'logs' ? <LogsPanel session={session} /> : cur === 'context' ? <><ContextTab session={session} /><Sec title="Environment" defaultOpen={false}><Environment session={session} /><ContextSec session={session} tick={0} /></Sec></> : <Panel session={session} />}
         </div>
       )}
-      <footer className="usage-dock scroll"><UsageSec session={cur === 'side' && side ? side : session} /></footer>
+      {!(isProject && showDetail && cur === 'threads') && <footer className="usage-dock scroll"><UsageSec session={cur === 'side' && side ? side : session} /></footer>}
       <Resizer side="left" label="Resize right panel" width={pnw} setWidth={setPnw} min={300} max={() => Math.min(760, window.innerWidth * 0.92 - (window.innerWidth >= 1180 ? 600 : 0))} def={380} />
     </aside>
   )

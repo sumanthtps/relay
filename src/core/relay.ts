@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { accessSync, constants, mkdirSync, opendirSync, readdirSync, statSync } from 'node:fs'
 import { isFolderError } from '../shared/folder'
-import { stepKey } from '../shared/types'
+import { stepKey, type PermMode } from '../shared/types'
 import { attachContext } from './context'
 import { WorkerQueue } from './scheduler'
 import { RelayDb } from './db'
@@ -76,6 +76,14 @@ interface PendingApproval {
 interface ActiveRun {
   controller: AbortController
   planId: string | null
+}
+
+export interface ProjectMeta {
+  icon: string
+  color: string
+  archived: boolean
+  defaults: { model?: string; effort?: Effort; mode?: OrchestratorMode; permMode?: PermMode }
+  disabledConnectors: string[]
 }
 
 export interface SendOptions {
@@ -202,6 +210,8 @@ export class Relay extends EventEmitter {
   }
 
   createSession(o: { projectId: string | null; mode?: OrchestratorMode; model?: string; engine?: EngineId; effort?: Effort; title?: string }): Session {
+    const pd = o.projectId ? this.projectMeta(o.projectId).defaults : {}
+    o = { ...o, model: o.model ?? pd.model, effort: o.effort ?? pd.effort, mode: o.mode ?? pd.mode, engine: o.engine ?? (pd.model ? findModel(this.catalog(), pd.model)?.engine : undefined) }
     const engine = o.engine ?? this.settings.defaultEngine
     const model = o.model ?? (findModel(this.catalog(), this.settings.defaultModel)?.engine === engine ? this.settings.defaultModel : (preferredModel(this.catalog(), engine, 'mid')?.id ?? this.settings.defaultModel))
     const s = this.db.createSession({
@@ -211,7 +221,7 @@ export class Relay extends EventEmitter {
       model,
       engine: findModel(this.catalog(), model)?.engine ?? engine,
       effort: supportedEffort(findModel(this.catalog(), model), o.effort ?? this.settings.defaultEffort),
-      permMode: this.settings.defaultPermMode
+      permMode: pd.permMode ?? this.settings.defaultPermMode
     })
     this.emit('session', s)
     return s
@@ -430,6 +440,35 @@ export class Relay extends EventEmitter {
     const url = await postReview(data.ref, data.commit, meta.summary ?? '', chosen, data.diff)
     this.updateMsg(sessionId, messageId, m.content, { ...meta, posted: url, postedCount: chosen.length })
     return url
+  }
+
+  projectMeta(projectId: string): ProjectMeta {
+    return { icon: '', color: '', archived: false, defaults: {}, disabledConnectors: [], ...(this.db.kvGet<ProjectMeta>(`project:meta:${projectId}`) ?? {}) }
+  }
+
+  setProjectMeta(projectId: string, patch: Partial<ProjectMeta>): ProjectMeta {
+    const next = { ...this.projectMeta(projectId), ...patch, defaults: { ...this.projectMeta(projectId).defaults, ...(patch.defaults ?? {}) } }
+    this.db.kvSet(`project:meta:${projectId}`, next)
+    if (patch.defaults) {
+      for (const s of this.db.listSessions({ projectId }).filter((x) => !x.parentId)) {
+        const p: Record<string, unknown> = {}
+        if (patch.defaults.model) p.model = patch.defaults.model
+        if (patch.defaults.effort) p.effort = patch.defaults.effort
+        if (patch.defaults.mode) p.mode = patch.defaults.mode
+        if (patch.defaults.permMode) p.permMode = patch.defaults.permMode
+        if (Object.keys(p).length) this.updateSession(s.id, p as any)
+      }
+    }
+    this.emit('project-meta', { projectId, meta: next })
+    return next
+  }
+
+  private connectorOff(session: Session | null, tool: string): boolean {
+    if (!session?.projectId || !tool.startsWith('mcp__')) return false
+    const off = this.projectMeta(session.projectId).disabledConnectors
+    if (!off.length) return false
+    const server = tool.split('__')[1]?.toLowerCase().replace(/[^a-z0-9]/g, '') ?? ''
+    return off.some((id) => { const k = id.toLowerCase().replace(/^claude\.ai\s+/, '').replace(/[^a-z0-9]/g, ''); return !!k && server.includes(k) })
   }
 
   projectInstructions(projectId: string | null): string {
@@ -740,6 +779,67 @@ export class Relay extends EventEmitter {
     if (!(this.active.get(sessionId) ?? []).some((r) => !r.controller.signal.aborted)) this.setStatus(sessionId, 'idle')
   }
 
+  updateThread(planId: string, patch: { title?: string; pinned?: boolean; resolved?: boolean; remindAt?: number | null }): Plan {
+    const plan = this.db.getPlan(planId)
+    if (!plan) throw new Error('Thread not found')
+    if (patch.title !== undefined) plan.title = patch.title.trim().slice(0, 120) || plan.title
+    if (patch.pinned !== undefined) plan.pinned = patch.pinned
+    if (patch.resolved !== undefined) plan.resolvedAt = patch.resolved ? Date.now() : null
+    if (patch.remindAt !== undefined) {
+      plan.remindAt = patch.remindAt
+      this.scheduleReminder(plan)
+    }
+    this.savePlan(plan)
+    return plan
+  }
+
+  deleteThread(planId: string): void {
+    const plan = this.db.getPlan(planId)
+    if (!plan) return
+    if (plan.status === 'running') this.stop(plan.sessionId, planId)
+    if (this.autoTimers.has(planId)) this.cancelAutoApprove(planId)
+    const msgs = this.db.listMessages(plan.sessionId).filter((m) => (m.meta as any)?.planId === planId)
+    for (const m of msgs) this.db.prepare('DELETE FROM message WHERE id = ?').run(m.id)
+    this.db.deletePlan(planId)
+    this.reminders.get(planId) && clearTimeout(this.reminders.get(planId))
+    this.emit('plan-deleted', { id: planId, sessionId: plan.sessionId })
+  }
+
+  private reminders = new Map<string, ReturnType<typeof setTimeout>>()
+
+  private scheduleReminder(plan: Plan): void {
+    const old = this.reminders.get(plan.id)
+    if (old) clearTimeout(old)
+    this.reminders.delete(plan.id)
+    if (!plan.remindAt) return
+    const wait = Math.max(0, plan.remindAt - Date.now())
+    if (wait > 2 ** 31 - 1) return
+    this.reminders.set(plan.id, setTimeout(() => {
+      this.reminders.delete(plan.id)
+      const p = this.db.getPlan(plan.id)
+      if (!p || !p.remindAt) return
+      p.remindAt = null
+      this.savePlan(p)
+      this.emit('reminder', { planId: p.id, sessionId: p.sessionId, title: p.title })
+    }, wait))
+  }
+
+  restoreReminders(): void {
+    for (const p of this.db.recentPlans(500)) if (p.remindAt) this.scheduleReminder(p)
+  }
+
+  threadMarkdown(planId: string): string {
+    const plan = this.db.getPlan(planId)
+    if (!plan) throw new Error('Thread not found')
+    const lines = [`# ${plan.title}`, '', `Started ${new Date(plan.createdAt).toLocaleString()}`, '']
+    if (plan.request) lines.push('**You:**', '', plan.request, '')
+    for (const m of this.db.listMessages(plan.sessionId)) {
+      if ((m.meta as any)?.planId !== planId || !m.content) continue
+      lines.push(m.role === 'user' ? '**You:**' : `**${(m.meta as any)?.model ?? 'Assistant'}:**`, '', m.content, '')
+    }
+    return lines.join('\n')
+  }
+
   private savePlan(plan: Plan): void {
     this.db.savePlan(plan)
     this.emit('plan', plan)
@@ -924,7 +1024,7 @@ export class Relay extends EventEmitter {
     }
     if (isProject && mode === 'auto') {
       const d = autoDecide(request)
-      plan = d.plan || isWork(request)
+      plan = d.plan || isWork(request) || !!opts.newThread
       quickThread = plan && !d.plan
       reason = d.plan ? d.reason : plan ? 'task, runs as a thread' : 'question, answered here'
     } else if (mode === 'auto') {
@@ -1025,7 +1125,7 @@ export class Relay extends EventEmitter {
       row.resultSummary = (out || res.error || '').slice(0, 3000)
       plan.status = res.ok ? 'done' : 'failed'
       this.savePlan(plan)
-      this.addMessage({ sessionId: session.id, role: 'assistant', content: out || row.resultSummary, meta: { kind: 'final', planId, model: row.assignment.model, engine: row.assignment.engine, effort: row.assignment.effort, usage: res.usage } })
+      this.addMessage({ sessionId: session.id, role: 'assistant', content: out || row.resultSummary, meta: { kind: 'final', planId, model: row.assignment.model, engine: row.assignment.engine, effort: row.assignment.effort, usage: res.usage, steer: true } })
     } finally {
       this.untrackRun(session.id, run)
       if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
@@ -1523,6 +1623,10 @@ export class Relay extends EventEmitter {
     })
     const sideEffect = classifyTool(tool)
     const destructive = sideEffect === 'exec' && isDestructiveCommand(String(input?.command ?? ''))
+    if (this.connectorOff(this.db.getSession(ctx.sessionId), tool)) {
+      this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: 'connector off for this project' })
+      return { allow: false, decidedBy: 'connector off for this project' }
+    }
     if (ctx.permMode === 'full') {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: 'full mode' })
       return { allow: true, decidedBy: 'full mode' }

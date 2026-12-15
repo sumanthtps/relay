@@ -55,7 +55,7 @@ export const FONTS: Record<string, string> = {
 
 const SearchCtx = createContext('')
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+export function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   const q = useContext(SearchCtx).toLowerCase()
   if (q && !`${label} ${hint ?? ''}`.toLowerCase().includes(q)) return null
   return (
@@ -69,19 +69,19 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
   )
 }
 
-function H({ children }: { children: ReactNode }) {
+export function H({ children }: { children: ReactNode }) {
   const q = useContext(SearchCtx)
   if (q) return null
   return <div className="sh">{children}</div>
 }
 
-function Note({ children }: { children: ReactNode }) {
+export function Note({ children }: { children: ReactNode }) {
   const q = useContext(SearchCtx)
   if (q) return null
   return <div className="snote">{children}</div>
 }
 
-function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+export function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
     <label className="sw" aria-label={label}>
       <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} />
@@ -90,7 +90,7 @@ function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) =
   )
 }
 
-function Seg<T extends string>({ value, options, onChange }: { value: T; options: { v: T; l: string }[]; onChange: (v: T) => void }) {
+export function Seg<T extends string>({ value, options, onChange }: { value: T; options: { v: T; l: string }[]; onChange: (v: T) => void }) {
   return (
     <div className="seg">
       {options.map((o) => (

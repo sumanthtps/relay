@@ -1,3 +1,4 @@
+import { ProjectIcon } from './ProjectSettings'
 import { Resizer, usePanelWidth } from './resize'
 import { useState } from 'react'
 import { I } from './icons'
@@ -124,6 +125,7 @@ function PinnedSection() {
 }
 
 export function Sidebar() {
+  const metaAll = useStore((s) => s.projectMeta)
   const [sbw, setSbw] = usePanelWidth('sidebar', 256)
   const projects = useStore((s) => s.projects)
   const sessions = useStore((s) => s.sessions).filter((x) => !x.parentId)
@@ -171,9 +173,9 @@ export function Sidebar() {
       <div className="scroll" style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 2, marginTop: 6 }}>
         <PinnedSection />
         {projects.length > 0 && <div className="lbl" style={{ padding: '10px 10px 2px' }}>Projects</div>}
-        {projects.map((p) => {
+        {projects.filter((p) => !metaAll[p.id]?.archived).map((p) => {
           const projSessions = sessions.filter((s) => s.projectId === p.id)
-          const threads = projSessions.flatMap((s) => (allPlans[s.id] ?? []).map((pl) => ({ pl, sid: s.id }))).sort((x, y) => y.pl.createdAt - x.pl.createdAt)
+          const threads = projSessions.flatMap((s) => (allPlans[s.id] ?? []).filter((pl) => !pl.resolvedAt).map((pl) => ({ pl, sid: s.id }))).sort((x, y) => Number(!!y.pl.pinned) - Number(!!x.pl.pinned) || y.pl.createdAt - x.pl.createdAt)
           const isOpen = open[p.id] ?? currentProjectId === p.id
           const active = currentProjectId === p.id && page === 'chat'
           const running = threads.some((t) => t.pl.status === 'running')
@@ -183,7 +185,7 @@ export function Sidebar() {
                 <button type="button" className="ib" style={{ minWidth: 20, width: 20, height: 20, padding: 0 }} aria-label={isOpen ? 'Collapse' : 'Expand'} aria-expanded={isOpen} onClick={(e) => { e.stopPropagation(); setOpen({ ...open, [p.id]: !isOpen }) }}>
                   <I n="chevr" s={14} style={{ transform: isOpen ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }} />
                 </button>
-                <I n="folder" s={16} />
+                <ProjectIcon projectId={p.id} size={18} />
                 <span className="tx">{p.name}</span>
                 {running && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}
               </div>
