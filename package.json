@@ -44,6 +44,7 @@
     "remark-gfm": "^4.0.1",
     "simple-icons": "^16.41.0",
     "smol-toml": "^1.9.1",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^4.6.7"
   },
   "build": {

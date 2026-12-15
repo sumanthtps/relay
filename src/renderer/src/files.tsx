@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { File, FileCode, FileImage, FileText, FileJson, Folder, FileSpreadsheet, FileArchive, FileVideo, FileAudio, Presentation, Copy, ExternalLink, FolderOpen, X } from 'lucide-react'
 import { Markdown } from './md'
+import { SheetGrid } from './SheetGrid'
 import { api, getState, set, toast, useStore } from './store'
 
 const CODE = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|swift|kt|c|h|cpp|cs|php|sh|zsh|sql|css|scss|html|vue|svelte|yml|yaml|toml|ini|lua|r)$/i
@@ -88,23 +89,6 @@ function formatSize(n: number): string {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
 }
 
-function TableView({ rows }: { rows: string[][] }) {
-  const width = Math.max(0, ...rows.map((r) => r.length))
-  const [head, ...body] = rows
-  const shown = body.slice(0, 2000)
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div style={{ fontSize: 12, color: 'var(--tx3)', padding: '8px 14px', borderBottom: '1px solid var(--ln)' }}>{body.length.toLocaleString()} rows · {width} columns{shown.length < body.length ? ` · showing the first ${shown.length.toLocaleString()}` : ''}</div>
-      <div className="scroll" style={{ flexGrow: 1, minHeight: 0 }}>
-        <table className="ftable">
-          <thead><tr><th className="rn" aria-label="Row" />{Array.from({ length: width }, (_, i) => <th key={i} scope="col">{head?.[i] ?? ''}</th>)}</tr></thead>
-          <tbody>{shown.map((r, i) => <tr key={i}><td className="rn">{i + 1}</td>{Array.from({ length: width }, (_, j) => <td key={j} title={(r[j] ?? '').length > 40 ? r[j] : undefined}>{r[j] ?? ''}</td>)}</tr>)}</tbody>
-        </table>
-      </div>
-    </div>
-  )
-}
-
 function Fallback({ path, why }: { path: string; why: string }) {
   return (
     <div className="empty" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, paddingTop: '18vh' }}>
@@ -124,7 +108,7 @@ function Body({ data, path, name, view }: { data: FileData; path: string; name: 
   if (data.kind === 'pdf') return <iframe title={name} src={data.url} style={{ width: '100%', height: '100%', border: 0, display: 'block' }} />
   if (data.kind === 'office') return <iframe title={name} src={data.url} sandbox="allow-scripts" style={{ width: '100%', height: '100%', border: 0, display: 'block', background: '#fff' }} />
   if (data.kind === 'media') return <div className="fmedia">{data.media === 'video' ? <video src={data.url} controls preload="metadata" aria-label={name} /> : <><div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--tx2)' }}>{fileIcon(path, false, 28)}<span>{name}</span></div><audio src={data.url} controls preload="metadata" aria-label={name} /></>}</div>
-  if (data.kind === 'table') return view === 'source' ? <div style={{ padding: '14px 18px' }}><Markdown text={'```\n' + (data.text ?? '').replace(/```/g, '`\u200b``') + '\n```'} /></div> : <TableView rows={data.rows} />
+  if (data.kind === 'sheet') return view === 'source' && data.text != null ? <div style={{ padding: '14px 18px' }}><Markdown text={'```\n' + (data.text ?? '').replace(/```/g, '`\u200b``') + '\n```'} /></div> : <SheetGrid path={path} sheets={data.sheets} />
   if (data.kind === 'text') {
     const md = /\.(md|markdown|mdx)$/i.test(path)
     return (
@@ -162,8 +146,8 @@ export function FileViewer() {
   if (!path) return null
   const name = path.split('/').pop() ?? path
   const close = () => set({ viewer: null })
-  const canToggle = data && (data.kind === 'table' || (data.kind === 'text' && /\.(md|markdown|mdx)$/i.test(path)))
-  const slow = /\.(docx?|pptx?|xlsx?|key|numbers|pages|rtf|od[tsp])$/i.test(path)
+  const canToggle = data && ((data.kind === 'sheet' && data.text != null) || (data.kind === 'text' && /\.(md|markdown|mdx)$/i.test(path)))
+  const slow = /\.(docx?|pptx?|key|pages|rtf|od[tp])$/i.test(path)
   return (
     <div className="modal-bg" style={{ paddingTop: '5vh' }} onClick={close}>
       <div role="dialog" aria-modal="true" aria-label={`File ${name}`} className="card rise" style={{ width: 'min(1100px, 94vw)', height: '88vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: 'var(--sh)' }} onClick={(e) => e.stopPropagation()}>
@@ -173,13 +157,13 @@ export function FileViewer() {
             <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</div>
             <div className="mono" style={{ fontSize: 11.5, color: 'var(--tx3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={path}>{middleTruncate(path.replace(/^\/Users\/[^/]+/, '~').split('/').slice(0, -1).join('/'), 70)}{data && data.kind !== 'dir' ? ` · ${formatSize(data.size)}` : ''}</div>
           </div>
-          {canToggle && <div className="seg" role="radiogroup" aria-label="View">{(['preview', 'source'] as const).map((v) => <button key={v} type="button" role="radio" aria-checked={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{v === 'preview' ? (data.kind === 'table' ? 'Table' : 'Preview') : 'Source'}</button>)}</div>}
+          {canToggle && <div className="seg" role="radiogroup" aria-label="View">{(['preview', 'source'] as const).map((v) => <button key={v} type="button" role="radio" aria-checked={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{v === 'preview' ? (data.kind === 'sheet' ? 'Table' : 'Preview') : 'Source'}</button>)}</div>}
           <button type="button" className="ib" title="Copy path" aria-label="Copy path" onClick={() => { void navigator.clipboard.writeText(path); toast('Path copied') }}><Copy size={16} /></button>
           <button type="button" className="ib" title="Open in default app" aria-label="Open in default app" onClick={() => void api.call('openInApp', path)}><ExternalLink size={16} /></button>
           <button type="button" className="ib" title="Show in Finder" aria-label="Show in Finder" onClick={() => void api.call('reveal', path)}><FolderOpen size={16} /></button>
           <button type="button" className="ib" title="Close (Esc)" aria-label="Close" onClick={close}><X size={18} /></button>
         </div>
-        <div className={data && ['pdf', 'office', 'table', 'image', 'media'].includes(data.kind) ? '' : 'scroll'} style={{ flexGrow: 1, minHeight: 0, overflow: data && ['pdf', 'office', 'table'].includes(data.kind) ? 'hidden' : 'auto' }}>
+        <div className={data && ['pdf', 'office', 'sheet', 'image', 'media'].includes(data.kind) ? '' : 'scroll'} style={{ flexGrow: 1, minHeight: 0, overflow: data && ['pdf', 'office', 'sheet'].includes(data.kind) ? 'hidden' : 'auto' }}>
           {err && <Fallback path={path} why={err} />}
           {!data && !err && <div className="empty" style={{ paddingTop: '18vh' }}>{slow ? 'Rendering preview…' : 'Loading…'}</div>}
           {data && <Body data={data} path={path} name={name} view={view} />}

@@ -228,3 +228,43 @@ div.erow{cursor:default}div.erow:hover{background:none}
 .lt .fmedia:has(audio),.dk .fmedia:has(audio){background:var(--bg)}
 .fmedia video{max-width:100%;max-height:100%}
 .fmedia audio{width:min(520px,90%)}
+.sheet{display:flex;flex-direction:column;height:100%;min-height:0;font-size:12.5px}
+.sheet-bar{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--ln)}
+.sheet-ref{min-width:64px;max-width:130px;padding:4px 8px;border-radius:6px;background:var(--hv);color:var(--tx2);font-size:12px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sheet-fx{color:var(--tx3);font-style:italic;font-size:12px}
+.sheet-formula{flex:1;min-width:80px;height:28px;padding:0 8px;border:1px solid var(--ln);border-radius:6px;background:var(--bg);color:var(--tx);font-size:12.5px;outline:none}
+.sheet-search{display:flex;align-items:center;gap:4px;height:28px;padding:0 4px 0 8px;border:1px solid var(--ln);border-radius:6px;color:var(--tx3);background:var(--bg)}
+.sheet-search:focus-within{border-color:var(--ac)}
+.sheet-search input{width:120px;border:0;background:none;color:var(--tx);outline:none;font-size:12.5px}
+.sheet-count{font-size:11.5px;color:var(--tx3);font-variant-numeric:tabular-nums}
+.ib.sm{min-width:22px;height:22px;padding:0 3px}
+.sheet-bar .ib.on{background:var(--acb);color:var(--ac)}
+.sheet-check{display:flex;align-items:center;gap:5px;color:var(--tx2);font-size:12px;white-space:nowrap;cursor:pointer}
+.sheet-grid{flex:1;min-height:0;overflow:auto;position:relative;outline:none;background:var(--pn);font-variant-numeric:tabular-nums;user-select:none}
+.sheet-head{position:sticky;top:0;z-index:3}
+.sheet-corner{position:absolute;top:0;z-index:4;background:var(--sb);border-right:1px solid var(--ln2);border-bottom:1px solid var(--ln2);cursor:pointer}
+.sheet-letter,.sheet-cell,.sheet-rn,.sheet-filter{position:absolute;height:24px;box-sizing:border-box;line-height:23px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sheet-letter{top:0;text-align:center;background:var(--sb);color:var(--tx3);border-right:1px solid var(--ln);border-bottom:1px solid var(--ln2);font-size:11.5px;cursor:s-resize}
+.sheet-letter.hl,.sheet-rn.hl{background:linear-gradient(var(--acb),var(--acb)),var(--sb);color:var(--ac)}
+.sheet-sort{margin-left:4px;font-size:9px;color:var(--ac)}
+.sheet-resize{position:absolute;top:0;right:-3px;width:7px;height:100%;cursor:col-resize;z-index:2}
+.sheet-resize:hover{background:var(--ac);opacity:.5}
+.sheet-cell{padding:0 7px;color:var(--tx);border-right:1px solid var(--ln);border-bottom:1px solid var(--ln);cursor:cell}
+.sheet-cell.num{text-align:right}
+.sheet-cell.frozen{background:var(--sb);font-weight:600;border-bottom:1px solid var(--ln2)}
+.sheet-cell.sel{background:var(--acb)}
+.sheet-cell.match{background:rgba(240,194,122,.28)}
+.sheet-cell.focus{box-shadow:inset 0 0 0 2px var(--ac)}
+.sheet-filter{height:30px;padding:3px;background:var(--sb);border-right:1px solid var(--ln);border-bottom:1px solid var(--ln2)}
+.sheet-filter input{width:100%;height:23px;box-sizing:border-box;padding:0 6px;border:1px solid var(--ln);border-radius:5px;background:var(--bg);color:var(--tx);font-size:12px;outline:none}
+.sheet-filter input:focus{border-color:var(--ac)}
+.sheet-body{position:relative}
+.sheet-rns{position:sticky;left:0;z-index:2;float:left}
+.sheet-rn{left:0;padding-right:8px;text-align:right;background:var(--sb);color:var(--tx3);border-right:1px solid var(--ln2);border-bottom:1px solid var(--ln);font-size:11.5px;cursor:e-resize}
+.sheet-rn.frozen{z-index:4}
+.sheet-foot{display:flex;align-items:center;gap:10px;border-top:1px solid var(--ln);padding:0 10px 0 4px;min-height:34px}
+.sheet-tabs{display:flex;gap:2px;overflow-x:auto;flex:1;min-width:0}
+.sheet-tabs button{height:26px;padding:0 12px;border:0;border-radius:6px;background:none;color:var(--tx2);font-size:12.5px;white-space:nowrap;cursor:pointer}
+.sheet-tabs button:hover{background:var(--hv)}
+.sheet-tabs button.on{background:var(--acb);color:var(--ac);font-weight:600}
+.sheet-stat{color:var(--tx3);font-size:11.5px;white-space:nowrap}

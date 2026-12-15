@@ -24,6 +24,7 @@
     "src/preload/api.d.ts",
     "src/main/api.ts",
     "src/main/preview.ts",
+    "src/main/sheets.ts",
     "src/core/**/*"
   ]
 }

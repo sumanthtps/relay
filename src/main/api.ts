@@ -1,3 +1,4 @@
+import { clipboard } from 'electron'
 import { readdirSync, statSync, readFileSync, existsSync } from 'node:fs'
 import { join, extname } from 'node:path'
 import { execFile } from 'node:child_process'
@@ -12,7 +13,7 @@ import type { ApprovalDecision, Effort, EngineId, OrchestratorMode, Profile, Set
 import { hostname, platform, release, arch, homedir } from 'node:os'
 import type { RoutingRule } from '../core/router'
 import { fileUrl, isQuickLook, previewUrl, quickLook, VIDEO, AUDIO } from './preview'
-import { parseDelimited, sniffDelimiter } from '../core/delimited'
+import { sheetNames, readSheet } from './sheets'
 
 const run = promisify(execFile)
 
@@ -128,6 +129,9 @@ export function buildApi(relay: Relay, host: Host) {
       if (VIEW_IMAGES.has(ext)) return { kind: 'image' as const, ...base, url: fileUrl(p) }
       if (ext === '.pdf') return { kind: 'pdf' as const, ...base, url: fileUrl(p) }
       if (VIDEO[ext] || AUDIO[ext]) return { kind: 'media' as const, ...base, media: VIDEO[ext] ? ('video' as const) : ('audio' as const), url: fileUrl(p) }
+      if (/^\.(xlsx|xlsm|xls|xlsb|ods|numbers)$/.test(ext)) {
+        try { return { kind: 'sheet' as const, ...base, sheets: sheetNames(p), text: null as string | null, truncated: false } } catch { }
+      }
       if (isQuickLook(ext)) {
         const html = await quickLook(p)
         return html ? { kind: 'office' as const, ...base, url: previewUrl(html) } : { kind: 'binary' as const, ...base }
@@ -137,9 +141,11 @@ export function buildApi(relay: Relay, host: Host) {
       if (binary) return { kind: 'binary' as const, ...base }
       const text = buf.toString('utf8')
       const truncated = st.size > 2_000_000
-      if (ext === '.csv' || ext === '.tsv') return { kind: 'table' as const, ...base, rows: parseDelimited(text, ext === '.tsv' ? '\t' : sniffDelimiter(text)), text, truncated }
+      if (ext === '.csv' || ext === '.tsv') return { kind: 'sheet' as const, ...base, sheets: sheetNames(p), text, truncated }
       return { kind: 'text' as const, ...base, text, truncated }
     },
+    readSheet: (p: string, index: number) => readSheet(p, index),
+    copyText: (text: string) => clipboard.writeText(text),
     resolvePath: (sessionId: string | null, raw: string) => {
       const clean = raw.replace(/^[`'"]|[`'"]$/g, '').replace(/:(\d+)(:\d+)?$/, '')
       const s = sessionId ? relay.db.getSession(sessionId) : null
