@@ -170,24 +170,25 @@ export class CodeReviewer {
   }
 
   private async rulesFor(review: CodeReview, diff: string): Promise<{ path: string; text: string }[]> {
-    const files = agentsFilesFor(changedPaths(diff).map((p) => p.replace(/^[^/]+#\d+\//, '')))
-    const out: { path: string; text: string }[] = []
-    for (const f of files) {
-      let text: string | null = null
+    const files = agentsFilesFor(changedPaths(diff).map((p) => p.replace(/^[^/]+#\d+\//, ''))).slice(0, 8)
+    const gh = review.local ? null : ghPath()
+    if (!review.local && (!gh || !review.pr.commit)) return []
+    const read = async (f: string): Promise<string | null> => {
       if (review.local) {
-        try { text = (await import('node:fs')).readFileSync(`${review.local.cwd}/${f}`, 'utf8') } catch { text = null }
-      } else if (review.pr.commit) {
-        const gh = ghPath()
-        if (!gh) break
-        try {
-          const env = cleanEnv(); delete env.GITHUB_TOKEN; delete env.GH_TOKEN
-          const { stdout } = await promisify(execFile)(gh, ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${review.pr.owner}/${review.pr.repo}/contents/${f}?ref=${review.pr.commit}`], { env, timeout: 15000, maxBuffer: 2 * 1024 * 1024 })
-          text = stdout
-        } catch { text = null }
+        try { return (await import('node:fs')).readFileSync(`${review.local.cwd}/${f}`, 'utf8') } catch { return null }
       }
-      const rules = text ? reviewRules(text) : ''
-      if (rules) out.push({ path: f, text: rules.slice(0, 2000) })
+      try {
+        const env = cleanEnv(); delete env.GITHUB_TOKEN; delete env.GH_TOKEN
+        const { stdout } = await promisify(execFile)(gh!, ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${review.pr.owner}/${review.pr.repo}/contents/${f}?ref=${review.pr.commit}`], { env, timeout: 8000, maxBuffer: 2 * 1024 * 1024 })
+        return stdout
+      } catch { return null }
     }
+    const texts = await Promise.all(files.map(read))
+    const out: { path: string; text: string }[] = []
+    files.forEach((f, i) => {
+      const rules = texts[i] ? reviewRules(texts[i]!) : ''
+      if (rules) out.push({ path: f, text: rules.slice(0, 2000) })
+    })
     return out
   }
 

@@ -392,3 +392,7 @@
 .desktop-dia .dl-task .dl-task-title{display:block;text-align:left!important;justify-content:flex-start!important;width:auto;flex:1}
 .dl-mini .dl-shell{background:#1e1e21!important;backdrop-filter:none;box-shadow:0 12px 40px #0007,0 2px 8px #0005;border-color:#ffffff24}
 .dl-perm{border:1px solid color-mix(in srgb,var(--wn) 40%,var(--ln2));border-radius:12px;padding:10px 12px;background:color-mix(in srgb,var(--wn) 7%,transparent)}.dl-perm p{margin:0 0 8px;font-size:13px;color:var(--tx2)}
+.dl-win.screen{border-color:color-mix(in srgb,var(--ac) 30%,var(--ln))}.dl-win.screen .dl-win-name{font-weight:600}
+.desktop-dia .dia-video i{position:absolute;width:18px;height:24px;margin:0;border:0;border-radius:0;transform:none;background:none;pointer-events:none}
+.desktop-dia .dia-video i::before{content:'';position:absolute;left:0;top:0;width:18px;height:24px;background:#ff6238;clip-path:polygon(0 0,0 85%,26% 64%,42% 100%,56% 94%,40% 60%,78% 60%);filter:drop-shadow(0 1px 2px #000a)}
+.desktop-dia .dia-video i{box-shadow:none!important}

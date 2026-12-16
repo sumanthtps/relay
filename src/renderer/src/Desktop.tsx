@@ -24,6 +24,9 @@ import type { Api } from '../../preload/api'
 type Step = Awaited<ReturnType<Api['diaSuggest']>>
 function describe(step: NonNullable<Step>) {
   if (step.kind === 'click') return 'Click the marked spot'
+  if (step.kind === 'double_click') return 'Double-click the marked spot'
+  if (step.kind === 'right_click') return 'Right-click the marked spot'
+  if (step.kind === 'drag') return 'Drag from the marked spot'
   if (step.kind === 'move') return 'Move the pointer to the marked spot'
   if (step.kind === 'type') return 'Type “' + step.value + '”'
   if (step.kind === 'scroll') return 'Scroll ' + step.value
@@ -143,7 +146,8 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   }, [])
 
   const [requested, request] = useState(false)
-  const [windows, list] = useState<{ id: string; name: string; thumb?: string; icon?: string }[]>([])
+  const [windows, list] = useState<{ id: string; name: string; kind?: string; thumb?: string; icon?: string }[]>([])
+  const [axOk, setAxOk] = useState(true)
   const [id, choose] = useState(''),
     [live, share] = useState(false),
     [teach, mode] = useState(true),
@@ -308,7 +312,20 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
     const canvas = document.createElement('canvas')
     canvas.width = Math.min(v.videoWidth, 1440)
     canvas.height = Math.round((v.videoHeight * canvas.width) / v.videoWidth)
-    canvas.getContext('2d')!.drawImage(v, 0, 0, canvas.width, canvas.height)
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(v, 0, 0, canvas.width, canvas.height)
+    ctx.strokeStyle = 'rgba(255,0,140,0.28)'
+    ctx.fillStyle = 'rgba(255,0,140,0.85)'
+    ctx.lineWidth = 1
+    ctx.font = `${Math.max(10, Math.round(canvas.width / 110))}px system-ui`
+    for (let i = 1; i < 10; i++) {
+      const gx = Math.round((canvas.width * i) / 10) + 0.5
+      const gy = Math.round((canvas.height * i) / 10) + 0.5
+      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, canvas.height); ctx.stroke()
+      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(canvas.width, gy); ctx.stroke()
+      ctx.fillText((i / 10).toFixed(1), gx + 2, 12)
+      ctx.fillText((i / 10).toFixed(1), 2, gy - 2)
+    }
     const nextLog = [...history, 'You · ' + instruction].slice(-18)
     add(nextLog)
     edit('')
@@ -352,6 +369,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
     request(true)
     const status = (await safe(api.call('diaScreenAccess'))) || 'granted'
     setAccess(status)
+    setAxOk((await safe(api.call('diaAccessibility'))) ?? true)
     list((await safe(api.call('diaWindows'))) || [])
     choose('')
   }
@@ -461,14 +479,14 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
         </div>
         <div className="dl-sub">
           {!live ? (
-            <button title="Choose a window" aria-label="Choose a window"
+            <button title="Share a window or your screen" aria-label="Choose a window"
               onClick={() => {
                 voice(false)
                 void refresh()
               }}
             >
               <MonitorUp size={15} />
-              Window
+              Share
             </button>
           ) : (
             <>
@@ -499,7 +517,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
         {requested && !live && (
           <div className="dl-picker">
             <div className="dl-picker-head">
-              <span>{windows.length ? 'Choose a window to share' : access !== 'granted' ? 'Thunder needs Screen Recording permission to see your windows.' : 'No windows found. Open the app you want help with, then refresh.'}</span>
+              <span>{windows.length ? 'Share your whole screen or one window' : access !== 'granted' ? 'Thunder needs Screen Recording permission to see your windows.' : 'No windows found. Open the app you want help with, then refresh.'}</span>
               <button aria-label="Refresh windows" title="Refresh windows" onClick={refresh}>
                 <RefreshCw size={15} />
               </button>
@@ -513,13 +531,22 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
                 </div>
               </div>
             )}
+            {!teach && !axOk && windows.length > 0 && (
+              <div className="dl-perm">
+                <p>Control mode moves the mouse and types for you, so it needs Accessibility permission. Turn on Thunder under Privacy &amp; Security › Accessibility.</p>
+                <div className="dl-step-actions">
+                  <button className="dl-primary" onClick={() => void api.call('diaOpenAccessibilitySettings')}>Open Accessibility settings</button>
+                  <button onClick={() => void refresh()}>Check again</button>
+                </div>
+              </div>
+            )}
             <div className="dl-grid" role="radiogroup" aria-label="Window">
-              {windows.map((w) => (
+              {[...windows].sort((a, b) => Number(b.kind === 'screen') - Number(a.kind === 'screen')).map((w) => (
                 <button
                   key={w.id}
                   role="radio"
                   aria-checked={id === w.id}
-                  className={'dl-win' + (id === w.id ? ' on' : '')}
+                  className={'dl-win' + (id === w.id ? ' on' : '') + (w.kind === 'screen' ? ' screen' : '')}
                   title={w.name}
                   onClick={() => choose(w.id)}
                   onDoubleClick={() => {
@@ -529,14 +556,14 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
                 >
                   <span className="dl-thumb">{w.thumb ? <img src={w.thumb} alt="" /> : <MonitorUp size={22} />}</span>
                   <span className="dl-win-name">
-                    {w.icon && <img src={w.icon} alt="" />}
+                    {w.kind === 'screen' ? <MonitorUp size={14} /> : w.icon && <img src={w.icon} alt="" />}
                     {w.name}
                   </span>
                 </button>
               ))}
             </div>
             <div className="dl-picker-foot">
-              <small>Only this window is shared. Stop any time with Esc twice.</small>
+              <small>{windows.find((w) => w.id === id)?.kind === 'screen' ? 'Your whole screen is shared, including notifications.' : 'Only this window is shared.'} Stop any time with Esc twice.</small>
               <button className="dl-primary" title={voiceIntent ? 'Share window and microphone' : text.trim() ? 'Share and send question' : 'Share window'} disabled={!id} onClick={start}>
                 {voiceIntent ? 'Go live' : text.trim() ? 'Share & send' : 'Share'}
               </button>
