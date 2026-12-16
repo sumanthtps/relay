@@ -51,7 +51,7 @@ import {
   type RunData,
   type DiaRun
 } from '../../shared/dia'
-import { Desktop } from './Desktop'
+import { Desktop, DiaTaskList, useRunningTasks } from './Desktop'
 import './dia.css'
 
 type State = DiaState & { recording: string }
@@ -957,6 +957,7 @@ export function DiaPage({ daily }: { daily: boolean }) {
   const [tab, select] = useState('Today')
   const ai = tab === 'Digest'
   const [expanded, expand] = useState(() => localStorage.getItem('dia.sidebar') === 'open')
+  const runningTasks = useRunningTasks()
   const dialog = useRef<HTMLDialogElement>(null)
   const [selected, focus] = useState<string | null>(null)
   function history(id = '') {
@@ -1351,6 +1352,14 @@ export function DiaPage({ daily }: { daily: boolean }) {
           <History />
           {expanded && 'History'}
         </button>
+        {!daily && (
+          <button title="Tasks" aria-label="Tasks" className="dia-rail-tasks" onClick={() => { localStorage.setItem('dia.sidebar', 'open'); expand(true) }}>
+            <ListChecks />
+            {runningTasks > 0 && <span className="dia-rail-badge">{runningTasks}</span>}
+            {expanded && 'Tasks'}
+          </button>
+        )}
+        {!daily && expanded && <DiaTaskList compact />}
         {daily && (
           <button title="Dia Daily settings" aria-label="Dia Daily settings" onClick={settings}>
             <Settings2 />

@@ -409,3 +409,42 @@
 .dl-mini .dl-talk{width:30px!important;height:30px!important}
 .dl-mini .dl-sub{padding-top:4px;font-size:12px}
 .dl-mini .dl-share button,.dl-mini .dl-logbtn{font-size:11.5px;padding:3px 8px}
+.dl-orb-wrap{position:relative;display:inline-grid;place-items:center;flex:none}
+.dl-orb-wrap>*{grid-area:1/1}
+.dl-ring{width:100%;height:100%;border-radius:50%;border:2px solid #7fb4ff;opacity:0;pointer-events:none}
+.dl-orb-wrap.listening .dl-ring{animation:dl-ripple 1.8s ease-out infinite}
+.dl-orb-wrap.listening .dl-ring.r2{animation-delay:.9s}
+.dl-orb-wrap.thinking .dl-orb{animation:dl-think 1.1s ease-in-out infinite}
+.dl-orb-wrap.thinking .dl-orb:after{animation-duration:2.2s!important}
+.dl-orb-wrap.watching .dl-orb{box-shadow:0 0 0 2px #7fb4ff55,0 0 18px #419bff66}
+@keyframes dl-ripple{0%{transform:scale(.9);opacity:.7}100%{transform:scale(1.9);opacity:0}}
+@keyframes dl-think{0%,100%{transform:scale(1) rotate(0)}50%{transform:scale(.9) rotate(12deg)}}
+.dl-welcome .dl-orb-wrap{width:116px;height:116px;margin:0 auto}
+.dl-welcome.compact .dl-orb-wrap{width:44px;height:44px}
+.dl-mini .dl-orb-wrap{width:22px;height:22px}
+.dl-thinking{display:inline-flex;gap:3px;margin-right:6px;vertical-align:middle}
+.dl-thinking i{width:5px;height:5px;border-radius:50%;background:var(--ac);animation:dl-dot 1s ease-in-out infinite}
+.dl-thinking i:nth-child(2){animation-delay:.15s}.dl-thinking i:nth-child(3){animation-delay:.3s}
+@keyframes dl-dot{0%,100%{transform:translateY(0);opacity:.4}50%{transform:translateY(-4px);opacity:1}}
+.dl-shell{transition:box-shadow .3s ease,border-color .3s ease}
+.dl-picker,.dl-perm,.dl-convo,.dia-call{animation:dl-rise .3s ease-out both}
+.dl-welcome h1{animation:dl-rise .5s ease-out .05s both}.dl-welcome p{animation:dl-rise .5s ease-out .12s both}
+.dl-mini .dl-controls{gap:4px}
+.desktop-dia.dl-mini .dl-controls input:not([type='checkbox']){font-size:13px!important;height:28px!important}
+.dl-mini .dl-talk{width:28px!important;height:28px!important}
+.dl-mini .dl-controls button{min-width:26px}
+@media (prefers-reduced-motion:reduce){.dl-ring,.dl-orb-wrap .dl-orb,.dl-thinking i,.dl-picker,.dl-perm,.dl-convo,.dia-call,.dl-welcome h1,.dl-welcome p{animation:none!important}}
+.dl-wake{display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--tx3);padding:3px 10px;border-radius:99px;border:1px solid var(--ln2);animation:dl-rise .4s ease-out both}
+.dl-wake svg{color:var(--ac);animation:dl-breathe 2.4s ease-in-out infinite}
+.dl-options{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;padding:10px 2px 4px;border-top:1px solid var(--ln);margin-top:8px;animation:dl-rise .25s ease-out both}
+.dl-options label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--tx3)}
+.dl-options select{height:30px;border-radius:8px;border:1px solid var(--ln2);background:var(--pn);color:var(--tx);font-size:13px;padding:0 8px}
+.dl-options .dl-switch{flex-direction:row;align-items:center;justify-content:space-between;grid-column:1/-1;color:var(--tx2);font-size:13px}
+.dl-logbtn{display:inline-flex;align-items:center;justify-content:center;width:30px;height:28px;padding:0!important}
+@media (prefers-reduced-motion:reduce){.dl-wake,.dl-wake svg,.dl-options{animation:none!important}}
+.dl-tasks.compact{width:auto;margin:4px 0 0;gap:4px;animation:none}
+.dl-tasks.compact .dl-task{padding:6px 8px;border-radius:9px;gap:7px}
+.dl-tasks.compact .dl-task-title{font-size:12.5px}
+.dl-tasks-empty{font-size:12px;color:var(--tx3);margin:4px 8px}
+.dia-rail-tasks{position:relative}
+.dia-rail-badge{position:absolute;left:24px;top:4px;min-width:15px;height:15px;border-radius:99px;background:var(--ac);color:white;font-size:10px;line-height:15px;text-align:center;padding:0 3px;animation:dl-breathe 1.8s ease-in-out infinite}

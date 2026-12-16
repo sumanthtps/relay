@@ -103,6 +103,7 @@ let state: State = {
 
 const listeners = new Set<() => void>()
 
+export const quietSessions = new Set<string>()
 export function getState(): State {
   return state
 }
@@ -327,9 +328,11 @@ export function handleEvent(msg: { type: string; data: any }): void {
       set((s) => ({ login: { ...(s.login && s.login.engine === d.engine ? s.login : { engine: d.engine }), ...d } }))
       break
     case 'open-session':
+      if (quietSessions.has(d) && getState().page !== 'chat') break
       void openSession(d)
       break
     case 'open-thread':
+      if (quietSessions.has(d.sessionId) && getState().page !== 'chat') break
       void (async () => { if (getState().currentSessionId !== d.sessionId) await openSession(d.sessionId); set({ openPlanId: d.planId, pane: 'panel', browsing: false }) })()
       break
     case 'fullscreen':

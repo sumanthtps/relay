@@ -61,6 +61,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     allowAll = false,
     overlay: BrowserWindow | undefined
   let call: DiaCall | undefined
+  let handoff: { share: string; voice: boolean; at: number } | null = null
   let callId = ''
   function hangUp() {
     if (!call) return
@@ -233,10 +234,11 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       const m = store.all('meetings').find((x) => x.id === id)
       if (
         (id === 'voice' && (!session || pid !== '0')) ||
+        (id === 'wake' && pid !== '0') ||
         call ||
         child ||
         !/^\d+$/.test(pid) ||
-        (!m && id !== 'voice') ||
+        (!m && id !== 'voice' && id !== 'wake') ||
         (m && !store.settings.transcribe)
       )
         throw Error('Audio unavailable')
@@ -271,8 +273,9 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       dia.recording = id
       dia.changed()
       tray = new Tray(nativeImage.createEmpty())
-      tray.setTitle('🔴 Dia')
-      tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Stop listening', click: stopAudio }]))
+      tray.setTitle(id === 'wake' ? '◉ Dia' : '🔴 Dia')
+      tray.setToolTip(id === 'wake' ? 'Listening for "Hey Dia" on this Mac' : 'Dia is listening')
+      tray.setContextMenu(Menu.buildFromTemplate([{ label: id === 'wake' ? 'Stop listening for Hey Dia' : 'Stop listening', click: stopAudio }]))
       let error = '',
         received = false
       p.on('error', (e) => (error = e.message))
@@ -287,6 +290,13 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
           } catch {
             stopAudio()
             send('dia-error', 'Cannot write the transcript. Listening stopped.')
+          }
+        } else if (id === 'wake') {
+          const heard = line.replace(/^You: /, '')
+          if (/\b(hey|hi|hay|okay|ok)[\s,.!]*(dia|dear|deer|diya|dya|didi?a)\b/i.test(heard)) {
+            const rest = heard.replace(/^[\s\S]*?\b(hey|hi|hay|okay|ok)[\s,.!]*(dia|dear|deer|diya|dya|didi?a)\b[\s,.!]*/i, '')
+            stopAudio()
+            send('dia-wake', rest)
           }
         } else if (!p.stdin.writableEnded) send('dia-voice', line.replace(/^You: /, ''))
       })
@@ -312,13 +322,19 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       })
     },
     diaPanel: (height?:number) => { relay.emit('dia-panel',height) },
+    diaHandoff: (state?: { share: string; voice: boolean } | null) => {
+      if (state !== undefined) { handoff = state && typeof state.share === 'string' ? { share: state.share, voice: !!state.voice, at: Date.now() } : null; return null }
+      const h = handoff && Date.now() - handoff.at < 15000 ? handoff : null
+      handoff = null
+      return h
+    },
     diaScreenAccess: () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'),
     diaOpenScreenSettings: () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'),
     diaWindows: async () =>
       (await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 200 }, fetchWindowIcons: true }))
         .filter((w) => w.id.startsWith('screen:') || (w.name && w.name !== 'Thunder' && w.name !== 'Dia'))
         .map((w) => ({ id: w.id, kind: w.id.startsWith('screen:') ? 'screen' : 'window', name: w.id.startsWith('screen:') ? screenName(w.display_id) : w.name, thumb: w.thumbnail.isEmpty() ? '' : w.thumbnail.toDataURL(), icon: w.appIcon && !w.appIcon.isEmpty() ? w.appIcon.resize({ width: 32 }).toDataURL() : '' })),
-    diaAccessibility: () => (process.platform === 'darwin' ? systemPreferences.isTrustedAccessibilityClient(false) : true),
+    diaAccessibility: (prompt = false) => (process.platform === 'darwin' ? systemPreferences.isTrustedAccessibilityClient(!!prompt) : true),
     diaOpenAccessibilitySettings: () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'),
     diaShare: async (id: string, senderId?: number) => {
       const target = (await windows()).find((x) => x.id === id)

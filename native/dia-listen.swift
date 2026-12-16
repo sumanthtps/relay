@@ -134,6 +134,7 @@ struct Action: Decodable {
     let x, y: Double
     let x2, y2: Double?
     let value: String
+    let allowSecret: Bool?
 }
 let keyCodes: [String:CGKeyCode] = [
     "a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"c":8,"v":9,"b":11,"q":12,"w":13,"e":14,"r":15,"y":16,"t":17,
@@ -180,14 +181,16 @@ func snap(_ p: CGPoint, within frame: CGRect, pid: pid_t?) -> CGPoint {
         if let r = role as? String, clickable.contains(r) { break }
         var parent: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parent) == .success, let par = parent else { break }
+        guard CFGetTypeID(par) == AXUIElementGetTypeID() else { break }
         el = par as! AXUIElement
     }
     var posRef: CFTypeRef?, sizeRef: CFTypeRef?
     guard AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &posRef) == .success,
           AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sizeRef) == .success else { return p }
     var pos = CGPoint.zero, size = CGSize.zero
-    AXValueGetValue(posRef as! AXValue, .cgPoint, &pos)
-    AXValueGetValue(sizeRef as! AXValue, .cgSize, &size)
+    guard let pr = posRef, let sr = sizeRef, CFGetTypeID(pr) == AXValueGetTypeID(), CFGetTypeID(sr) == AXValueGetTypeID() else { return p }
+    AXValueGetValue(pr as! AXValue, .cgPoint, &pos)
+    AXValueGetValue(sr as! AXValue, .cgSize, &size)
     let box = CGRect(origin: pos, size: size)
     guard box.contains(p), size.width > 2, size.height > 2, size.width < frame.width * 0.5, size.height < frame.height * 0.3 else { return p }
     return CGPoint(x: box.midX, y: box.midY)
@@ -226,6 +229,17 @@ func control() throws {
         guard app.isActive else { throw Failure("Focus the selected window and try again.") }
     }
     let target: pid_t? = a.display == nil ? pid : nil
+    let me = getppid()
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    if ["key", "type"].contains(a.kind), a.display != nil, front == me {
+        throw Failure("Thunder is in front. Click the app you want first.")
+    }
+    if a.kind == "key" {
+        let v = a.value.lowercased().replacingOccurrences(of: " ", with: "")
+        let blocked = ["ctrl+cmd+q","cmd+ctrl+q","cmd+shift+q","cmd+option+esc","cmd+alt+esc","cmd+option+escape","cmd+alt+escape","ctrl+cmd+power"]
+        if blocked.contains(v) { throw Failure("Dia does not lock, log out or force quit.") }
+        if ["cmd+q","cmd+w","cmd+h","cmd+m"].contains(v), front == me { throw Failure("That shortcut would close Thunder.") }
+    }
     switch a.kind {
     case "move":
         mouse(.mouseMoved, point, pid: nil)
@@ -267,6 +281,14 @@ func control() throws {
             post(e, target)
         }
     case "type":
+        if a.allowSecret != true {
+            var focused: CFTypeRef?
+            if AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &focused) == .success, let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() {
+                var sub: CFTypeRef?
+                AXUIElementCopyAttributeValue(f as! AXUIElement, kAXSubroleAttribute as CFString, &sub)
+                if (sub as? String) == "AXSecureTextField" { throw Failure("SECURE_FIELD") }
+            }
+        }
         let initial = NSEvent.mouseLocation
         for ch in a.value {
             let cursor = NSEvent.mouseLocation
