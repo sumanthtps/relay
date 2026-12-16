@@ -80,12 +80,70 @@ export function UsagePage() {
   )
 }
 
+function NewProjectModal({ close }: { close: () => void }) {
+  const [name, setName] = useState('')
+  const [instructions, setInstructions] = useState('')
+  const [paths, setPaths] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const add = async () => {
+    const picked = (await safe(api.call('pickProjectContext'))) ?? []
+    setPaths((p) => [...new Set([...p, ...picked])])
+    if (!name.trim() && picked[0]) setName(picked[0].split('/').filter(Boolean).pop() ?? '')
+  }
+  const create = async () => {
+    if (!name.trim() || busy) return
+    setBusy(true)
+    const p = await safe(api.call('createProject', { name: name.trim(), instructions, paths }))
+    setBusy(false)
+    if (!p) return
+    set((st) => ({ projects: [p, ...st.projects.filter((x) => x.id !== p.id)] }))
+    close()
+    void openProjectChat(p.id)
+  }
+  return (
+    <Modal label="New project" close={close}>
+      <form className="modal np-modal" onSubmit={(e) => { e.preventDefault(); void create() }}>
+        <div className="np-head"><h2>New project</h2><button type="button" className="ib" aria-label="Close" onClick={close}><I n="x" /></button></div>
+        <label className="np-field">
+          <span>Name</span>
+          <input className="inp" autoFocus required maxLength={80} placeholder="e.g. Checkout redesign" value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label className="np-field">
+          <span>Instructions <em>optional</em></span>
+          <textarea className="inp" rows={4} placeholder="Goals, conventions or anything models should know in every chat of this project" value={instructions} onChange={(e) => setInstructions(e.target.value)} />
+        </label>
+        <div className="np-field">
+          <span>Context <em>folders and files</em></span>
+          <div className="np-ctx">
+            {paths.map((p, i) => (
+              <div key={p} className="np-item">
+                <I n={/\.[a-z0-9]{1,6}$/i.test(p) ? 'doc' : 'folder'} s={14} />
+                <span className="mono" title={p}>{p.replace(/^\/Users\/[^/]+/, '~')}</span>
+                {i === 0 && !/\.[a-z0-9]{1,6}$/i.test(p) && <small>working folder</small>}
+                <button type="button" className="ib sm" aria-label={'Remove ' + p} onClick={() => setPaths(paths.filter((x) => x !== p))}><I n="x" s={12} /></button>
+              </div>
+            ))}
+            <button type="button" className="btn gh sm" onClick={() => void add()}><I n="plus" />Add folders or files</button>
+          </div>
+          {!paths.length && <small className="np-hint">Without a folder, Thunder creates one in Documents › Thunder › Projects.</small>}
+        </div>
+        <div className="np-foot">
+          <button type="button" className="btn gh" onClick={close}>Cancel</button>
+          <button type="submit" className="btn pr" disabled={!name.trim() || busy}>{busy ? 'Creating…' : 'Create project'}</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
 export function ProjectsPage() {
   const projects = useStore((s) => s.projects)
   const sessions = useStore((s) => s.sessions)
+  const [creating, setCreating] = useState(false)
   return (
-    <Page title="Projects" action={<button type="button" className="btn" onClick={() => void openProject()}><I n="plus" />Open folder</button>}>
-      {projects.length === 0 && <div className="empty">Open a folder or repository to start. Chats in a project run with that folder as their working directory.</div>}
+    <Page title="Projects" action={<button type="button" className="btn pr" aria-label="New project" onClick={() => setCreating(true)}><I n="plus" />New</button>}>
+      {creating && <NewProjectModal close={() => setCreating(false)} />}
+      {projects.length === 0 && <div className="empty">No projects yet. Choose New to create one with its own instructions and context.</div>}
       {projects.map((p) => (
         <div key={p.id} className="row">
           <span className="bi" style={{ background: 'var(--acb)', color: 'var(--ac)' }}>{p.name.slice(0, 2).toUpperCase()}</span>

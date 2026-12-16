@@ -94,6 +94,31 @@ export function buildApi(relay: Relay, host: Host) {
       return path ? relay.db.addProject(path) : null
     },
     addProject: (path: string) => relay.db.addProject(path),
+    pickProjectContext: () => host.pickContext(),
+    createProject: (o: { name: string; instructions?: string; paths?: string[] }) => {
+      const name = String(o.name ?? '').trim().slice(0, 80)
+      if (!name) throw new Error('Give the project a name')
+      const paths = [...new Set((o.paths ?? []).filter((p) => typeof p === 'string' && p.startsWith('/') && existsSync(p)))]
+      const folder = paths.find((p) => { try { return statSync(p).isDirectory() } catch { return false } })
+      let root = folder
+      if (!root) {
+        root = join(homedir(), 'Documents', 'Thunder', 'Projects', name.replace(/[\\/:*?"<>|]+/g, '-'))
+        mkdirSync(root, { recursive: true })
+      }
+      const existing = relay.db.listProjects().find((p) => p.path === root)
+      const project = existing ?? relay.db.addProject(root, name)
+      if (existing && existing.name !== name) relay.db.updateProject(existing.id, { name })
+      if (o.instructions?.trim()) relay.setProjectInstructions(project.id, o.instructions.trim().slice(0, 20000))
+      const have = new Set(relay.db.listPinned(project.id).map((i) => i.path))
+      for (const p of paths) {
+        if (p === root || have.has(p)) continue
+        let kind = 'file'
+        try { kind = statSync(p).isDirectory() ? 'folder' : 'file' } catch { continue }
+        relay.db.pinItem(project.id, kind, p)
+      }
+      relay.emit('context-changed', project.id)
+      return { ...project, name }
+    },
     updateProject: (id: string, patch: { name?: string; pinned?: boolean }) => relay.db.updateProject(id, patch),
     removeProject: (id: string) => relay.db.removeProject(id),
     projectMeta: (id: string) => relay.projectMeta(id),
