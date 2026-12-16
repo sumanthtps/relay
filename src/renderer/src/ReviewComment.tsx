@@ -86,6 +86,10 @@ export function Comment({ r, c, selected, onSelect, files, inline }: { r: Review
           <span style={{ flex: 1 }} />
           {lines.length > 0 && <button type="button" className="ib sm" title="Copy affected code" aria-label="Copy affected code" onClick={() => { void api.call('copyText', affected); setCopied(true); setTimeout(() => setCopied(false), 1200) }}><I n={copied ? 'check' : 'copy'} /></button>}
           {!c.published && <button type="button" className="ib sm" title="Edit" aria-label="Edit comment" onClick={() => { setD({ title: c.title, detail: c.detail, suggestion: c.suggestion ?? '' }); setEdit(!edit) }}><I n="edit" s={13} /></button>}
+          {r.local?.sessionId && !c.resolved && <button type="button" className="btn sm" title="Send this finding to the chat so the agent fixes it" onClick={() => {
+            const where = `${c.file}${c.line ? ':' + c.line : ''}`
+            void safe(api.call('send', r.local!.sessionId!, `Fix this review finding in ${where}.\n\n${c.title}\n${c.detail}${c.suggestion ? '\n\nSuggested fix: ' + c.suggestion : ''}\n\nKeep the change small, then run the relevant tests.`)).then((ok) => { if (ok !== null) toast('Sent to the chat') })
+          }}><I n="bolt" s={12} />Fix in chat</button>}
           {r.local || !target ? null : c.published ? (
             <button type="button" className="btn gh sm" onClick={() => void api.call('openExternal', c.published!)}>On GitHub <I n="link" s={12} /></button>
           ) : (

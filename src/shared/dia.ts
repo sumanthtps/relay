@@ -43,6 +43,9 @@ export interface DiaSettings {
   videoSearch: boolean
   login: boolean
   notes: string
+  watch?: string
+  every?: number
+  tasks?: string[]
 }
 export const defaults: DiaSettings = {
   enabled: false,
@@ -69,7 +72,10 @@ export const defaults: DiaSettings = {
   count: 15,
   videoSearch: false,
   login: false,
-  notes: ''
+  notes: '',
+  watch: '',
+  every: 3,
+  tasks: []
 }
 export interface Entry {
   id: string

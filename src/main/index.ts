@@ -344,6 +344,13 @@ else app.whenReady().then(async () => {
     })
   }
   relay.on('dia-panel', toggleDiaPanel)
+  relay.on('notify', (n: { title: string; body: string }) => {
+    if (!Notification.isSupported()) return
+    const note = new Notification({ title: n.title, body: n.body })
+    note.on('click', () => { win?.show(); win?.focus(); send('open-review', null) })
+    note.show()
+  })
+  if (!process.env.RELAY_DATA_DIR) setInterval(() => void relay?.codeReviewer.autoTick(), 20 * 60 * 1000).unref()
   createWindow()
   await relay.init().catch((e) => send('fatal', String(e)))
   wireDia(relay, (job, id) => {

@@ -34,7 +34,10 @@ export function CodeReviewPage() {
   const [tab, setTab] = useState('All')
   const input = useRef<HTMLTextAreaElement>(null)
   const cur = reviews.find((r) => r.id === current)
-  const { urls, error } = reviewLinks(url)
+  const { urls, error, focus } = reviewLinks(url)
+  const [security, setSecurity] = useState(false)
+  const [pins, setPins] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('thunder:pinned-prs') ?? '[]') } catch { return [] } })
+  const togglePin = (u: string) => { const n = pins.includes(u) ? pins.filter((x) => x !== u) : [u, ...pins].slice(0, 50); setPins(n); localStorage.setItem('thunder:pinned-prs', JSON.stringify(n)) }
   const loadPrs = () => {
     setLoading(true)
     setPrErr('')
@@ -50,7 +53,8 @@ export function CodeReviewPage() {
   const start = async (links: string[]) => {
     if (busy || !links.length) return
     setBusy(true)
-    const r = await safe(links.length === 1 ? api.call('crStart', links[0]!) : api.call('crStartMany', links))
+    const mode = links === urls ? { focus: focus || undefined, security } : { security }
+    const r = await safe(links.length === 1 ? api.call('crStart', links[0]!, mode) : api.call('crStartMany', links, mode))
     setBusy(false)
     if (r) {
       setReviews((rows) => rows.some((x) => x.id === r.id) ? rows : [r, ...rows])
@@ -95,11 +99,14 @@ export function CodeReviewPage() {
             <div className="cr-inbox">
               <div className="cr-kicker"><I n="pr" s={19} />New review</div>
               <div className="cr-composer">
-                <textarea ref={input} autoFocus spellCheck={false} rows={Math.min(6, url.split('\n').length)} placeholder="Paste a GitHub pull request link" aria-label="Pull request link" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => {
+                <textarea ref={input} autoFocus spellCheck={false} rows={Math.min(6, url.split('\n').length)} placeholder="Paste a GitHub pull request link, then optionally what to focus on" aria-label="Pull request link" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void start(urls) }
                 }} />
                 <div className="cr-comp-row">
                   <button className="btn gh sm" onClick={() => setSetup(true)}><I n="threads" />{cfg ? `${cfg.reviewers.length} reviewer${cfg.reviewers.length === 1 ? '' : 's'}${cfg.reviewers.length > 1 ? ' · merged by ' + modelName(cfg.consolidator.model, catalog) : ''}` : 'Review settings'}</button>
+                  <button className={'btn gh sm cr-toggle' + (security ? ' on' : '')} aria-pressed={security} title="Security review: look only for exploitable problems" onClick={() => setSecurity(!security)}><I n="shield" />Security</button>
+                  {focus && urls.length > 0 && <span className="cr-focus" title="One-off focus for this review">Focus: {focus}</span>}
+                  <span style={{ flex: 1 }} />
                   <button className="btn cr-primary" aria-label="Start review" disabled={busy || !urls.length} onClick={() => void start(urls)}>Start review{urls.length > 1 && ` (${urls.length})`}<I n="send" /></button>
                 </div>
               </div>
@@ -114,7 +121,7 @@ export function CodeReviewPage() {
               {tab !== 'History' && prErr && <div className="cr-error" role="alert">{prErr} <button className="linkish" onClick={loadPrs}>Retry</button></div>}
               {([['Requested', 'Review requests', 'requested'], ['Mine', 'Your pull requests', 'mine']] as const).map(([filter, title, kind]) => {
                 if (tab !== 'All' && tab !== filter) return null
-                const list = requests.filter((p) => p.kind === kind)
+                const list = requests.filter((p) => p.kind === kind).sort((a, b) => Number(pins.includes(b.url)) - Number(pins.includes(a.url)))
                 return <section key={kind}>
                   <h3>{title}<span>{list.length}</span></h3>
                   {!list.length && !prErr && <div className="cr-none">{loading ? 'Loading pull requests…' : query ? 'No matching pull requests' : 'None open'}</div>}
@@ -124,6 +131,7 @@ export function CodeReviewPage() {
                       <strong>{p.title}</strong><span>{p.repo} #{p.number} · {p.author}</span>
                     </button>
                     <time>{age(p.updatedAt)}</time>
+                    <button className={'ib cr-pin' + (pins.includes(p.url) ? ' on' : '')} title={pins.includes(p.url) ? 'Unpin' : 'Pin to the top'} aria-pressed={pins.includes(p.url)} aria-label={`Pin ${p.title}`} onClick={() => togglePin(p.url)}><I n="pin" s={14} /></button>
                     <button className="ib" title="Add to new review" aria-label={`Add ${p.title} to new review`} disabled={urls.includes(p.url) || urls.length >= 6} onClick={() => pick(p)}><I n="plus" /></button>
                     <button className="btn sm" disabled={busy} onClick={() => void start([p.url])}>Review</button>
                   </div>)}

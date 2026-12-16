@@ -42,7 +42,7 @@ export const caps: Record<Job, number> = {
 const tasks: Record<Job, string> = {
   calendar: '',
   morning: 'Brief the day, meetings, risks and replies. Put today’s three most important commitments from the week and due work in goals.',
-  pending: 'Extract outstanding actions, failed jobs, unanswered requests and decisions. Include only tasks needing my attention.',
+  pending: 'Extract outstanding actions, failed jobs, unanswered requests and decisions. Include only tasks needing my attention. Mark urgent only what clearly needs me today, such as a conflict, a deadline or someone waiting. If tellMeAbout is given, mark items that match it as urgent and leave out items it excludes.',
   prep: 'Prepare an agenda, relevant background and questions for this meeting.',
   after:
     'Summarize decisions, owners, actions and open questions. Without a transcript distinguish invite information from actual outcomes.',
@@ -134,7 +134,9 @@ export class Dia {
       settings.lead < 0 ||
       settings.lead > 1440 ||
       settings.count < 1 ||
-      settings.count > 50
+      settings.count > 50 ||
+      (settings.every !== undefined && !(settings.every >= 1 && settings.every <= 24)) ||
+      (settings.watch ?? '').length > 2000
     )
       throw Error('Invalid Dia settings')
     this.relay.db.kvSet('dia:settings', settings)
@@ -399,7 +401,7 @@ export class Dia {
           ? { interests: Object.fromEntries(Object.entries(s.topics).filter(([k, w]) => w > 0 && !muted(k))), count: s.count }
           : m
             ? { transcript }
-            : { plans: state.plans.slice(0, 8), notes: s.notes }
+            : { plans: state.plans.slice(0, 8), notes: s.notes, tellMeAbout: s.watch || undefined }
         const prefix =
           'Today ' +
           new Date().toString() +

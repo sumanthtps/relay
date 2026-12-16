@@ -43,13 +43,20 @@ export function matchPath(paths: string[], name: string) {
 
 export function reviewLinks(input: string) {
   const urls = new Set<string>()
+  const words: string[] = []
   for (const token of input.trim().split(/[\s,]+/).filter(Boolean)) {
     const m = /^(?:https:\/\/)?github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/([1-9]\d*)(?:[/?#].*)?$/i.exec(token)
-    if (!m) return { urls: [], error: 'Use a GitHub pull request link for each change.' }
+    if (!m) {
+      if (/^(https?:\/\/|github\.com\/)/i.test(token)) return { urls: [], focus: '', error: 'Use a GitHub pull request link for each change.' }
+      words.push(token)
+      continue
+    }
     urls.add(`https://github.com/${m[1]}/${m[2]}/pull/${m[3]}`)
   }
+  const focus = words.join(' ').replace(/^(review\s+)?(for|on|about|focus(ing)? on)\s+/i, '').slice(0, 300)
+  if (!urls.size && words.length) return { urls: [], focus, error: 'Add a GitHub pull request link. Text after it sets what to focus on.' }
   const tags = [...urls].map((u) => u.toLowerCase().split('/').slice(-3).join('/'))
-  if (tags.length > 6) return { urls: [], error: 'Choose up to six pull requests.' }
-  if (new Set(tags).size !== tags.length) return { urls: [], error: 'Review matching repository names and PR numbers separately.' }
-  return { urls: [...urls], error: '' }
+  if (tags.length > 6) return { urls: [], focus, error: 'Choose up to six pull requests.' }
+  if (new Set(tags).size !== tags.length) return { urls: [], focus, error: 'Review matching repository names and PR numbers separately.' }
+  return { urls: [...urls], focus, error: '' }
 }

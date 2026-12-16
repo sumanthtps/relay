@@ -1,5 +1,6 @@
 import { navigateGroup } from './navigation'
 import { Fragment, memo, useMemo, useState } from 'react'
+import type React from 'react'
 import { I } from './icons'
 import hljs from 'highlight.js/lib/common'
 import { Comment } from './ReviewComment'
@@ -53,10 +54,11 @@ const Code = memo(function Code({ text, language }: { text: string; language: st
   return <span dangerouslySetInnerHTML={{ __html: hljs.highlight(text, { language, ignoreIllegals: true }).value }} />
 })
 
-export function FileDiffCard({ path, diff, review, comments, opts, open, toggle, added, removed, status, loadFile, selected, onSelect }: {
+export function FileDiffCard({ path, diff, review, comments, opts, open, toggle, added, removed, status, loadFile, selected, onSelect, viewed, onViewed, actions }: {
   path: string; diff: string; review: Review | null; comments: C[]; opts: DiffOptions; open: boolean; toggle: () => void
   added: number; removed: number; status?: string; loadFile?: () => Promise<string[] | null>
   selected?: Set<string>; onSelect?: (id: string, v: boolean) => void
+  viewed?: boolean; onViewed?: (v: boolean) => void; actions?: React.ReactNode
 }) {
   const ext = path.split('.').pop()?.toLowerCase() ?? ''
   const language = ext === 'tsx' ? 'typescript' : ext === 'jsx' ? 'javascript' : ext
@@ -126,7 +128,8 @@ export function FileDiffCard({ path, diff, review, comments, opts, open, toggle,
   const ctxRows = (lines: DLine[], key: string) => (opts.mode === 'unified' ? lines.map((l, i) => unifiedRow(l, `${key}:${i}`)) : lines.map((l, i) => splitRow({ left: l, right: l }, `${key}:${i}`)))
   const total = comments.length
   return (
-    <section className="dv-file rv-file" data-path={path}>
+    <section className={'dv-file rv-file' + (viewed ? ' viewed' : '')} data-path={path}>
+      <div className="dv-headrow">
       <button type="button" className="dv-head rv-fhead" aria-expanded={open} onClick={toggle}>
         <I n={open ? 'chev' : 'chevr'} s={13} />
         <span className="dv-path mono" title={path}>{path}</span>
@@ -136,6 +139,9 @@ export function FileDiffCard({ path, diff, review, comments, opts, open, toggle,
         <span className="rv-add">+{added}</span><span className="rv-del">-{removed}</span>
         <span className="dv-bar" aria-hidden="true">{Array.from({ length: 5 }, (_, i) => { const t = added + removed || 1; const g = Math.round((added / t) * 5); return <i key={i} className={i < g ? 'a' : 'd'} /> })}</span>
       </button>
+      {actions}
+      {onViewed && <label className="dv-viewed" title="Mark as viewed"><input type="checkbox" checked={!!viewed} onChange={(e) => onViewed(e.target.checked)} />Viewed</label>}
+      </div>
       {open && (
         <div className={`dv-body${opts.wrap ? ' wrap' : ''}`}>
           <table className={`cr-diff dv-table ${opts.mode}`}>

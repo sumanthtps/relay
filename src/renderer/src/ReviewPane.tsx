@@ -88,8 +88,25 @@ export function ReviewPane({ session }: { session: Session }) {
     void api.call('crLatestLocal', session.id).then((r) => { if (current) setReview(r) }).catch(() => {})
     return () => { current = false }
   }, [session.id, crTick])
+  const [scope, setScope] = useState<'all' | 'unstaged' | 'staged' | 'branch' | 'commit'>('all')
+  const [security, setSecurity] = useState(false)
+  const viewKey = `thunder:viewed:${session.id}`
+  const [viewed, setViewed] = useState<Record<string, number>>(() => { try { return JSON.parse(localStorage.getItem(viewKey) ?? '{}') } catch { return {} } })
+  const sig = (f: { path: string; added: number; removed: number }) => f.added * 100003 + f.removed
+  const markViewed = (f: { path: string; added: number; removed: number }, v: boolean) => {
+    const next = { ...viewed }
+    if (v) next[f.path] = sig(f); else delete next[f.path]
+    setViewed(next)
+    localStorage.setItem(viewKey, JSON.stringify(next))
+    if (v) setOpen((s) => { const n = new Set(s); n.delete(f.path); return n })
+  }
+  const stage = async (path: string, on: boolean) => { if (await safe(api.call('gitStage', session.id, path, on)) !== null) load() }
+  const revert = async (path: string) => {
+    if (!confirm(`Discard all changes to ${path}? This cannot be undone.`)) return
+    if (await safe(api.call('gitRevert', session.id, path)) !== null) load()
+  }
   const startReview = async () => {
-    const r = await safe(api.call('crStartLocal', session.id))
+    const r = await safe(api.call('crStartLocal', session.id, { scope, security }))
     if (r) { setReview(r); setOpen(new Set(git?.files.map((f) => f.path) ?? [])) }
   }
   if (err) return <div className="empty" style={{ padding: 16 }}>{err}</div>
@@ -107,7 +124,15 @@ export function ReviewPane({ session }: { session: Session }) {
         <span className="rv-add">+{git.added.toLocaleString()}</span><span className="rv-del">-{git.removed.toLocaleString()}</span>
         <span style={{ flex: 1 }} />
         <button type="button" className="ib sm" title="Refresh" aria-label="Refresh changes" onClick={load}><I n="refresh" s={13} /></button>
-        <button type="button" className={`btn sm ${running ? '' : 'gh'}`} disabled={running || !git.files.length} title="Review these changes with your reviewers" onClick={() => void startReview()}>{running ? <><span className="pc-ic spin" />Reviewing</> : <><I n="pr" s={12} />Review</>}</button>
+        <select className="rv-scope" aria-label="What to review" value={scope} disabled={running} onChange={(e) => setScope(e.target.value as typeof scope)}>
+          <option value="all">All changes</option>
+          <option value="unstaged">Unstaged</option>
+          <option value="staged">Staged</option>
+          <option value="branch">Branch vs base</option>
+          <option value="commit">Last commit</option>
+        </select>
+        <button type="button" className={'ib sm' + (security ? ' on' : '')} aria-pressed={security} title={security ? 'Security review on' : 'Security review off'} aria-label="Security review" onClick={() => setSecurity(!security)}><I n="shield" s={14} /></button>
+        <button type="button" className={`btn sm ${running ? '' : 'gh'}`} disabled={running || (!git.files.length && scope !== 'branch' && scope !== 'commit')} title="Review with your reviewers" onClick={() => void startReview()}>{running ? <><span className="pc-ic spin" />Reviewing</> : <><I n="pr" s={12} />Review</>}</button>
         <button className="ib sm" title="Review settings" aria-label="Review settings" onClick={() => setSetup(true)}><I n="sliders" /></button>
         <CommitMenu session={session} git={git} reload={load} />
         <button type="button" className="btn gh sm" disabled={!git.remote} title={git.remote ? 'Open or create a draft pull request' : 'No GitHub remote'} onClick={() => { if (confirm('Open the pull request for this branch, creating a draft one if needed?')) void safe(api.call('gitOpenPr', session.id)) }}>Open PR</button>
@@ -129,7 +154,12 @@ export function ReviewPane({ session }: { session: Session }) {
       <div className="rv-files scroll">
         {git.files.length === 0 && <div className="empty" style={{ padding: 16 }}>No changes in the working tree.</div>}
         {!visible.length && !!git.files.length && <div className="rv-none">No matching files</div>}
-        {visible.map((f) => <FileDiffCard key={f.path} {...f} opts={opts} comments={comments.filter((x) => x.path === f.path).map((x) => x.c)} review={review?.status === 'done' ? review : null} open={open.has(f.path)} toggle={() => setOpen((s) => { const n = new Set(s); if (n.has(f.path)) n.delete(f.path); else n.add(f.path); return n })} />)}
+        {visible.map((f) => <FileDiffCard key={f.path} {...f} opts={opts}
+          viewed={viewed[f.path] === sig(f)} onViewed={(v) => markViewed(f, v)}
+          actions={<span className="rv-factions">
+            <button type="button" className={'ib sm' + (f.staged === 'all' ? ' on' : '')} title={f.staged === 'all' ? 'Unstage file' : 'Stage file'} aria-label={(f.staged === 'all' ? 'Unstage ' : 'Stage ') + f.path} onClick={() => void stage(f.path, f.staged !== 'all')}><I n={f.staged === 'all' ? 'check' : 'plus'} s={13} /></button>
+            <button type="button" className="ib sm" title="Discard changes" aria-label={'Discard changes to ' + f.path} onClick={() => void revert(f.path)}><I n="trash" s={13} /></button>
+          </span>} comments={comments.filter((x) => x.path === f.path).map((x) => x.c)} review={review?.status === 'done' ? review : null} open={open.has(f.path)} toggle={() => setOpen((s) => { const n = new Set(s); if (n.has(f.path)) n.delete(f.path); else n.add(f.path); return n })} />)}
         {git.truncated && <div className="rv-none">Showing the first 200 changed files.</div>}
       </div>
     </div>

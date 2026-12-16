@@ -5,7 +5,7 @@ import { reviewHistory } from './reviewHistory'
 import { cleanEnv } from './env'
 import { findModel } from './catalog'
 import { FINDINGS_SCHEMA, fetchPr, ghPath, parseFindings, parsePrUrl, trimDiff, type Finding, type PrInfo } from './review'
-import { combinedDiff, gitState } from './gitreview'
+import { agentsFilesFor, changedPaths, gitState, reviewRules, scopedDiff } from './gitreview'
 import { CONSOLIDATED_SCHEMA, consolidatePrompt, defaultConfig, filterDiff, listPrs, publishComment, publishReview, replyToComment, reviewMarkdown, reviewContext, reviewerPrompt, type CodeReview, type ReviewComment, type ReviewConfig, type ReviewTarget, type ReviewerRun, prTag, tagDiff, type RelatedPr } from './codereview'
 import type { Relay } from './relay'
 
@@ -46,6 +46,30 @@ export class CodeReviewer {
     return listPrs()
   }
 
+  private autoBusy = false
+  async autoTick(): Promise<number> {
+    const cfg = this.config()
+    if (!cfg.autoReview || this.autoBusy || this.running.size) return 0
+    this.autoBusy = true
+    try {
+      const since = this.relay.db.kvGet<number>('cr:auto:since') ?? Date.now()
+      if (!this.relay.db.kvGet<number>('cr:auto:since')) this.relay.db.kvSet('cr:auto:since', since)
+      const seen = new Set(this.relay.db.kvGet<string[]>('cr:auto:seen') ?? [])
+      const fresh = (await listPrs()).filter((p) => p.kind === 'requested' && Date.parse(p.updatedAt) >= since - 60000 && !seen.has(p.url + '@' + p.updatedAt) && !this.list().some((r) => r.pr.url === p.url && r.createdAt >= Date.parse(p.updatedAt)))
+      for (const p of fresh.slice(0, 2)) {
+        seen.add(p.url + '@' + p.updatedAt)
+        await this.start(p.url)
+        this.relay.emit('notify', { title: 'Code review started', body: `${p.repo}#${p.number} · ${p.title}` })
+      }
+      this.relay.db.kvSet('cr:auto:seen', [...seen].slice(-200))
+      return fresh.length
+    } catch {
+      return 0
+    } finally {
+      this.autoBusy = false
+    }
+  }
+
   estimate(diffChars: number): { model: string; tokens: number }[] {
     const cfg = this.config()
     const base = Math.round(diffChars / 3.6) + 3000
@@ -72,7 +96,7 @@ export class CodeReviewer {
     return { context, report: history?.report, text: [context.text, history?.text].filter(Boolean).join('\n\n') }
   }
 
-  async start(url: string, related?: RelatedPr[]): Promise<CodeReview> {
+  async start(url: string, related?: RelatedPr[], mode?: CodeReview['mode']): Promise<CodeReview> {
     const ref = parsePrUrl(url)
     if (!ref) throw new Error('Paste a GitHub pull request link')
     const cfg = this.config()
@@ -91,20 +115,21 @@ export class CodeReviewer {
       error: null,
       createdAt: Date.now(),
       reviewUrl: null,
-      related: related?.length ? related : undefined
+      related: related?.length ? related : undefined,
+      mode: mode && (mode.focus || mode.security) ? mode : undefined
     }
     this.save(review)
     void this.execute(review, cfg, label)
     return review
   }
 
-  async startMany(urls: string[]): Promise<CodeReview> {
+  async startMany(urls: string[], mode?: CodeReview['mode']): Promise<CodeReview> {
     const refs = [...new Map(urls.map(parsePrUrl).filter((x): x is NonNullable<typeof x> => !!x).map((r) => [`${r.owner}/${r.repo}#${r.number}`, r])).values()]
     if (!refs.length) throw new Error('Paste a GitHub pull request link')
-    if (refs.length === 1) return this.start(refs[0]!.url)
+    if (refs.length === 1) return this.start(refs[0]!.url, undefined, mode)
     if (refs.length > 6) throw new Error('Review at most 6 related pull requests at once')
     if (new Set(refs.map((p) => prTag(p).toLowerCase())).size !== refs.length) throw new Error('Review matching repository names and PR numbers separately')
-    const review = await this.start(refs[0]!.url, refs.slice(1).map((r) => ({ ...r, title: r.url, author: '', additions: 0, deletions: 0, changedFiles: 0, head: '', base: '', commit: '' })))
+    const review = await this.start(refs[0]!.url, refs.slice(1).map((r) => ({ ...r, title: r.url, author: '', additions: 0, deletions: 0, changedFiles: 0, head: '', base: '', commit: '' })), mode)
     return review
   }
 
@@ -120,23 +145,50 @@ export class CodeReviewer {
     return { pr: r.pr, path: file, diff: this.diff(r.id) }
   }
 
-  async startLocal(cwd: string, sessionId: string | null): Promise<CodeReview> {
+  async startLocal(cwd: string, sessionId: string | null, mode: CodeReview['mode'] = {}): Promise<CodeReview> {
     const st = await gitState(cwd)
     if (!st.repo) throw new Error('This folder is not a git repository')
-    if (!st.files.length) throw new Error('There are no changes to review')
+    const scope = (['all', 'unstaged', 'staged', 'branch', 'commit'] as const).find((x) => x === mode.scope) ?? 'all'
+    if (scope === 'all' && !st.files.length) throw new Error('There are no changes to review')
+    const scoped = await scopedDiff(st.root!, scope, st)
+    if (!scoped.diff.trim()) throw new Error(`Nothing to review in ${scoped.label.toLowerCase()}`)
+    const counts = { add: scoped.diff.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).length, del: scoped.diff.split('\n').filter((l) => l.startsWith('-') && !l.startsWith('---')).length, files: changedPaths(scoped.diff).length }
     const cfg = this.config()
     const id = randomUUID()
     const label = (m: string) => findModel(this.relay.catalog(), m)?.label ?? m
     const review: CodeReview = {
       id,
-      pr: { owner: '', repo: st.root!.split('/').pop()!, number: 0, url: '', title: `Changes on ${st.branch ?? 'HEAD'}`, author: 'you', additions: st.added, deletions: st.removed, changedFiles: st.files.length, head: st.branch ?? 'HEAD', base: st.upstream ?? '', commit: '' },
+      pr: { owner: '', repo: st.root!.split('/').pop()!, number: 0, url: '', title: `${scoped.label} on ${st.branch ?? 'HEAD'}`, author: 'you', additions: counts.add, deletions: counts.del, changedFiles: counts.files, head: st.branch ?? 'HEAD', base: st.upstream ?? '', commit: '' },
       status: 'running', stage: 'Reading your changes',
       reviewers: cfg.reviewers.map((r) => ({ model: r.model, effort: r.effort, status: 'running', found: 0, usage: null, error: null, seconds: 0 })),
-      consolidator: null, summary: '', comments: [], error: null, createdAt: Date.now(), reviewUrl: null, local: { cwd: st.root!, sessionId, github: st.remote && /^[\w.-]+\/[\w.-]+$/.test(st.remote) ? st.remote : undefined }
+      consolidator: null, summary: '', comments: [], error: null, createdAt: Date.now(), reviewUrl: null, local: { cwd: st.root!, sessionId, github: st.remote && /^[\w.-]+\/[\w.-]+$/.test(st.remote) ? st.remote : undefined },
+      mode: { ...mode, scope }
     }
     this.save(review)
-    void this.execute(review, cfg, label, { info: { title: review.pr.title, body: '', author: 'you', baseRefName: review.pr.base, headRefName: review.pr.head, additions: st.added, deletions: st.removed, changedFiles: st.files.length, url: '', headRefOid: '' }, diff: combinedDiff(st) })
+    void this.execute(review, cfg, label, { info: { title: review.pr.title, body: '', author: 'you', baseRefName: review.pr.base, headRefName: review.pr.head, additions: counts.add, deletions: counts.del, changedFiles: counts.files, url: '', headRefOid: '' }, diff: scoped.diff })
     return review
+  }
+
+  private async rulesFor(review: CodeReview, diff: string): Promise<{ path: string; text: string }[]> {
+    const files = agentsFilesFor(changedPaths(diff).map((p) => p.replace(/^[^/]+#\d+\//, '')))
+    const out: { path: string; text: string }[] = []
+    for (const f of files) {
+      let text: string | null = null
+      if (review.local) {
+        try { text = (await import('node:fs')).readFileSync(`${review.local.cwd}/${f}`, 'utf8') } catch { text = null }
+      } else if (review.pr.commit) {
+        const gh = ghPath()
+        if (!gh) break
+        try {
+          const env = cleanEnv(); delete env.GITHUB_TOKEN; delete env.GH_TOKEN
+          const { stdout } = await promisify(execFile)(gh, ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${review.pr.owner}/${review.pr.repo}/contents/${f}?ref=${review.pr.commit}`], { env, timeout: 15000, maxBuffer: 2 * 1024 * 1024 })
+          text = stdout
+        } catch { text = null }
+      }
+      const rules = text ? reviewRules(text) : ''
+      if (rules) out.push({ path: f, text: rules.slice(0, 2000) })
+    }
+    return out
   }
 
   latestFor(cwd: string): CodeReview | null {
@@ -189,7 +241,9 @@ export class CodeReviewer {
       ctrl.signal.throwIfAborted()
       review.stage = `${cfg.reviewers.length} reviewer${cfg.reviewers.length === 1 ? '' : 's'} working`
       this.save(review)
-      const prompt = reviewerPrompt(info, d, truncated, cfg, context, guidance.text, multi)
+      const rules = await this.rulesFor(review, diff).catch(() => [] as { path: string; text: string }[])
+      if (rules.length) review.mode = { ...(review.mode ?? {}), rules: rules.map((r) => r.path) }
+      const prompt = reviewerPrompt(info, d, truncated, cfg, context, guidance.text, multi, review.mode, rules.map((r) => `From ${r.path}:\n${r.text}`).join('\n\n'))
       const results = await Promise.all(cfg.reviewers.map(async (rv, i) => {
         const model = findModel(this.relay.catalog(), rv.model) ?? (/^(gpt|o\d|codex)/i.test(rv.model) ? { engine: 'codex' as const, id: rv.model } : /^(haiku|sonnet|opus)/i.test(rv.model) ? { engine: 'claude' as const, id: rv.model } : null)
         const runRow: ReviewerRun = review.reviewers[i]!

@@ -12,7 +12,7 @@ import { mergeArtifacts, type ClaudeImport, type scanArtifacts } from '../core/a
 import type { Relay } from '../core/relay'
 import { readConnectors, addConnector, removeConnector, PRIORITY_CONNECTORS } from '../core/connectors'
 import { KNOWN, codexLogin } from '../core/connstatus'
-import { gitCommit, gitPush, gitState, gitSwitch, openPr } from '../core/gitreview'
+import { gitCommit, gitStage, gitRevert, gitPush, gitState, gitSwitch, openPr } from '../core/gitreview'
 import type { ReviewConfig } from '../core/codereview'
 import { INSTALL_COMMANDS } from '../core/env'
 import { ghLogin, ghStatus } from '../core/review'
@@ -176,8 +176,8 @@ export function buildApi(relay: Relay, host: Host) {
     crList: () => reviewer.list(),
     crGet: (id: string) => reviewer.get(id),
     crPrs: () => reviewer.prs(),
-    crStart: (url: string) => reviewer.start(url),
-    crStartMany: (urls: string[]) => reviewer.startMany(urls),
+    crStart: (url: string, mode?: { focus?: string; security?: boolean }) => reviewer.start(url, undefined, mode),
+    crStartMany: (urls: string[], mode?: { focus?: string; security?: boolean }) => reviewer.startMany(urls, mode),
     crStop: (id: string) => reviewer.stop(id),
     crDelete: (id: string) => reviewer.delete(id),
     crPublishOne: (id: string, commentId: string) => reviewer.publishOne(id, commentId),
@@ -187,10 +187,12 @@ export function buildApi(relay: Relay, host: Host) {
     crEstimate: (diffChars: number) => reviewer.estimate(diffChars),
     crDiff: (id: string) => reviewer.diff(id),
     crFile: (id: string, path: string) => reviewer.fileAt(id, path),
-    crStartLocal: (sessionId: string) => reviewer.startLocal(relay.chatFolder(sessionId), sessionId),
+    crStartLocal: (sessionId: string, mode?: { focus?: string; security?: boolean; scope?: string }) => reviewer.startLocal(relay.chatFolder(sessionId), sessionId, mode),
     crLatestLocal: async (sessionId: string) => { const st = await gitState(relay.chatFolder(sessionId)); return st.root ? reviewer.latestFor(st.root) : null },
     gitState: (sessionId: string) => gitState(relay.chatFolder(sessionId)),
     gitCommit: (sessionId: string, message: string) => gitCommit(relay.chatFolder(sessionId), message),
+    gitStage: (sessionId: string, path: string, on: boolean) => gitStage(relay.chatFolder(sessionId), path, on),
+    gitRevert: (sessionId: string, path: string) => gitRevert(relay.chatFolder(sessionId), path),
     gitPush: (sessionId: string) => gitPush(relay.chatFolder(sessionId)),
     gitSwitch: (sessionId: string, branch: string, create = false) => gitSwitch(relay.chatFolder(sessionId), branch, create),
     gitOpenPr: async (sessionId: string) => { const url = await openPr(relay.chatFolder(sessionId)); if (/^https:\/\//.test(url)) host.openExternal(url); return url },

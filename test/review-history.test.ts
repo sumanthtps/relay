@@ -105,7 +105,8 @@ describe('diff and review links', () => {
   it('normalizes PR links and rejects partial or ambiguous selections', () => {
     const link = 'https://github.com/org/site/pull/13'
     expect(reviewLinks(link + '/files\n' + link).urls).toEqual([link])
-    expect(reviewLinks(link + ' unrecognized').urls).toEqual([])
+    expect(reviewLinks(link + ' focus on the migration')).toMatchObject({ urls: [link], focus: 'the migration' })
+    expect(reviewLinks('https://example.com/x ' + link).urls).toEqual([])
     expect(reviewLinks(link + ' https://github.com/alt/site/pull/13').error).toBeTruthy()
   })
 })

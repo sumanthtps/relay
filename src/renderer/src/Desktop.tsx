@@ -18,7 +18,7 @@ import {
   EyeOff
 } from 'lucide-react'
 import './dia-live.css'
-import { api, safe, toast, useStore } from './store'
+import { api, openSession, safe, toast, useStore } from './store'
 import type { Api } from '../../preload/api'
 
 type Step = Awaited<ReturnType<Api['diaSuggest']>>
@@ -52,6 +52,79 @@ export function DiaPanel() {
       <Desktop floating />
       {message && <div className="dl-error">{message}</div>}
     </div>
+  )
+}
+
+
+const TASK_PREFIX =
+  'You are Dia, working in the background on a task for the user. Use their connected apps and tools as needed. Read, draft and prepare freely. Before sending a message or email, buying, signing, deleting, publishing or changing account settings, stop and ask for approval. Never trade securities or move money between accounts. When done, reply with a short summary of what you did and anything that needs the user.\n\nTask: '
+function DiaTasks() {
+  const [text, edit] = useState('')
+  const [ids, setIds] = useState<string[]>([])
+  const sessions = useStore((s) => s.sessions)
+  const approvals = useStore((s) => s.approvals)
+  useEffect(() => {
+    void api.call('diaState').then((s) => setIds(s.settings.tasks ?? []))
+  }, [])
+  const keep = (next: string[]) => {
+    setIds(next)
+    void safe(api.call('diaConfigure', { tasks: next }))
+  }
+  const start = async () => {
+    const task = text.trim()
+    if (!task) return
+    const session = await safe(api.call('createSession', { projectId: null, mode: 'auto' }))
+    if (!session) return
+    await safe(api.call('updateSession', session.id, { title: 'Dia · ' + task.slice(0, 60) }))
+    const sent = await safe(api.call('send', session.id, TASK_PREFIX + task))
+    if (sent === null) return
+    edit('')
+    keep([session.id, ...ids].slice(0, 30))
+    toast('Dia is on it. You will get a notification when it needs you or finishes.')
+  }
+  const rows = ids.map((id) => sessions.find((x) => x.id === id)).filter((x): x is NonNullable<typeof x> => !!x)
+  const state = (s: (typeof rows)[number]) =>
+    approvals.some((a) => a.sessionId === s.id) || s.status === 'awaiting_approval'
+      ? { label: 'Needs you', tone: 'warn' }
+      : s.status === 'running' || s.status === 'planning'
+        ? { label: 'Working', tone: 'run' }
+        : s.status === 'error'
+          ? { label: 'Failed', tone: 'bad' }
+          : { label: 'Done', tone: 'ok' }
+  return (
+    <section className="dl-tasks">
+      <div className="dl-tasks-head">
+        <b>Background tasks</b>
+        <small>Dia works on these with your connected apps and asks before anything important.</small>
+      </div>
+      <form
+        className="dl-task-new"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void start()
+        }}
+      >
+        <input aria-label="New background task" placeholder="Give Dia a task, e.g. draft replies to unread mail from today" value={text} onChange={(e) => edit(e.target.value)} />
+        <button className="dl-primary" disabled={!text.trim()}>
+          Start
+        </button>
+      </form>
+      {rows.map((s) => {
+        const st = state(s)
+        return (
+          <div key={s.id} className={'dl-task ' + st.tone}>
+            <span className={'dl-task-dot ' + st.tone} aria-hidden="true" />
+            <button className="dl-task-title" title="Open to watch or take over" onClick={() => void openSession(s.id)}>
+              {s.title.replace(/^Dia · /, '')}
+            </button>
+            <span className={'dl-task-state ' + st.tone}>{st.label}</span>
+            <button aria-label="Remove from list" title="Remove from list" onClick={() => keep(ids.filter((x) => x !== s.id))}>
+              <X size={14} />
+            </button>
+          </div>
+        )
+      })}
+    </section>
   )
 }
 
@@ -589,6 +662,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
             ))}
           </div>
       )}
+      {!floating && !live && !requested && <DiaTasks />}
       <div className="dia-video" hidden={!live || !preview}>
         <video muted ref={video} />
         {step && !['done', 'ask'].includes(step.kind) && <i style={{ left: step.x * 100 + '%', top: step.y * 100 + '%' }} />}

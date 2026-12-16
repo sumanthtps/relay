@@ -161,6 +161,9 @@ function Setup({ cfg, setCfg }: Props) {
           </div>
         ))}
       </Sec>
+      <Sec title="Automatic review" action={<label className="sw"><input type="checkbox" aria-label="Review new review requests automatically" checked={!!cfg.autoReview} onChange={(e) => setCfg({ autoReview: e.target.checked })} /><span className="tr"><span className="kn" /></span></label>}>
+        <span className="crs-hint">Review new pull requests that ask for your review, checked every 20 minutes. Nothing is posted until you publish.</span>
+      </Sec>
       <Sec title="Ignored files" action={<span className="crs-hint">{cfg.ignore.length} patterns</span>}>
         <Chips mono items={cfg.ignore.filter(Boolean)} placeholder="Add a path or glob" onRemove={(v) => setCfg({ ignore: cfg.ignore.filter((x) => x !== v) })} onAdd={(v) => setCfg({ ignore: [...cfg.ignore, v] })} />
       </Sec>

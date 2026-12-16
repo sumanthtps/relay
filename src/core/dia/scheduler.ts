@@ -31,7 +31,7 @@ export function schedule(s: DiaSettings, now: Date, meetings: Meeting[]): Fire[]
   if (s.enabled) {
     for (const [job, n] of [
       ['calendar', 30],
-      ['pending', 60]
+      ['pending', Math.max(1, Math.min(24, s.every ?? 3)) * 60]
     ] as const) {
       if (job === 'calendar' && !s.sources.includes('google-calendar')) continue
       const time = Math.floor(+now / (minute * n)) * minute * n

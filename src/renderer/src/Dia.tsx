@@ -380,14 +380,14 @@ export function DiaSettingsPage() {
               </option>
             ))}
           </select>
-        ) : Array.isArray(v) || key === 'notes' ? (
+        ) : Array.isArray(v) || key === 'notes' || key === 'watch' ? (
           <textarea
             key={String(v)}
             defaultValue={Array.isArray(v) ? v.join('\n') : String(v)}
             rows={3}
             onBlur={(e) =>
               update(
-                key === 'notes'
+                key === 'notes' || key === 'watch'
                   ? e.target.value
                   : e.target.value
                       .split(/[\n,]/)
@@ -435,6 +435,9 @@ export function DiaSettingsPage() {
         <h3>Notifications and usage</h3>
         {field('mode', 'Proactivity', '', ['Quiet', 'Normal', 'Eager'])}
         <p>Normal adds urgent work. Eager adds all new work and the digest.</p>
+        {field('watch', 'Tell me about')}
+        <p>For example: anything from my manager, invoices over $500, PRs waiting on me more than a day. Leave out what you don't want to hear about.</p>
+        {field('every', 'Check connected apps every (hours)', 'number')}
         {field('quietStart', 'Quiet from', 'time')}
         {field('quietEnd', 'Until', 'time')}
         {field('model', 'Writing model', '', ['gpt-6-luna', 'haiku'])}

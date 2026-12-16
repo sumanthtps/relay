@@ -28,6 +28,14 @@ function Overview({ r }: { r: Review }) {
         {verdict && <span className={'cr-verdict ' + verdict.tone}>{verdict.label}</span>}
         {r.status === 'running' && <button className="btn sm" onClick={() => void safe(api.call('crStop', r.id))}><I n="stop" />Stop</button>}
       </div>
+      {expanded && r.mode && (r.mode.security || r.mode.focus || r.mode.scope || r.mode.rules?.length) && (
+        <div className="cr-modes">
+          {r.mode.security && <span className="cr-mode sec"><I n="shield" s={12} />Security review</span>}
+          {r.mode.scope && r.mode.scope !== 'all' && <span className="cr-mode">{({ unstaged: 'Unstaged changes', staged: 'Staged changes', branch: 'Branch vs base', commit: 'Last commit' } as Record<string, string>)[r.mode.scope]}</span>}
+          {r.mode.focus && <span className="cr-mode" title={r.mode.focus}>Focus: {r.mode.focus.slice(0, 60)}</span>}
+          {!!r.mode.rules?.length && <span className="cr-mode" title={r.mode.rules.join(', ')}>Rules from {r.mode.rules.length === 1 ? r.mode.rules[0] : r.mode.rules.length + ' AGENTS.md files'}</span>}
+        </div>
+      )}
       {expanded && r.status === 'done' && (
         <div className="cr-stats">
           <div><b>{prs.reduce((n, p) => n + (p.changedFiles || 0), 0)}</b><span>files · <span className="rv-add">+{prs.reduce((n, p) => n + p.additions, 0)}</span> <span className="rv-del">−{prs.reduce((n, p) => n + p.deletions, 0)}</span></span></div>
@@ -153,6 +161,7 @@ export function ReviewWorkspace({ r, compact }: { r: Review; compact: boolean })
   }, [r.id, r.status, attempt])
   const [opts, setOpts] = useDiffOptions()
   const [closed, setClosed] = useState(new Set<string>())
+  const [viewedFiles, setViewedFiles] = useState<Set<string>>(() => { try { return new Set(JSON.parse(localStorage.getItem('thunder:viewed:' + r.id) ?? '[]')) } catch { return new Set() } })
   const [excluded, setExcluded] = useState(new Set<string>())
   const [onlyCommented, setOnly] = useState(true)
   const [nav, setNav] = useState<boolean | null>(null)
@@ -269,7 +278,8 @@ export function ReviewWorkspace({ r, compact }: { r: Review; compact: boolean })
           {diff === '' && <div className="cr-none">Diff unavailable. <button className="linkish" onClick={() => { setDiff(null); setAttempt(attempt + 1) }}>Retry</button></div>}
           {visible.map((f) => <FileDiffCard key={f.path} {...f} review={r} comments={groups.get(f.path) ?? []} opts={opts}
             open={!closed.has(f.path)} toggle={() => setClosed((s) => { const n = new Set(s); if (n.has(f.path)) n.delete(f.path); else n.add(f.path); return n })}
-            loadFile={() => api.call('crFile', r.id, f.path)} selected={selected} onSelect={toggle} />)}
+            loadFile={() => api.call('crFile', r.id, f.path)} selected={selected} onSelect={toggle}
+            viewed={viewedFiles.has(f.path)} onViewed={(v) => { const n = new Set(viewedFiles); if (v) n.add(f.path); else n.delete(f.path); setViewedFiles(n); localStorage.setItem('thunder:viewed:' + r.id, JSON.stringify([...n])); if (v) setClosed((s) => new Set(s).add(f.path)) }} />)}
           {diff !== null && orphan.length > 0 && <div className="cr-none">Other comments</div>}
           {diff !== null && orphan.map((c) => <Comment key={c.id} r={r} c={c} files={new Map()} selected={selected.has(c.id)} onSelect={(v) => toggle(c.id, v)} />)}
         </div>

@@ -27,6 +27,7 @@ export interface ReviewConfig extends ReviewSetup {
   memories: ReviewMemory[]
   notionLinks: string[]
   slackChannel: string
+  autoReview?: boolean
 }
 
 export const DEFAULT_CHECKLISTS: Checklist[] = [
@@ -49,7 +50,8 @@ export function defaultConfig(): ReviewConfig {
     memories: [],
     presets: [],
     notionLinks: [],
-    slackChannel: ''
+    slackChannel: '',
+    autoReview: false
   }
 }
 
@@ -83,6 +85,7 @@ export interface CodeReview {
   local?: { github?: string; cwd: string; sessionId: string | null } | null
   related?: RelatedPr[]
   contextUsed?: { instructions: boolean; memories: number; truncated: boolean }
+  mode?: { focus?: string; security?: boolean; scope?: string; rules?: string[] }
 }
 
 export type RelatedPr = PrRef & { title: string; author: string; additions: number; deletions: number; changedFiles: number; head: string; base: string; commit: string }
@@ -148,10 +151,14 @@ export function reviewContext(cfg: ReviewConfig, review: ReviewTarget) {
   return { text, instructions: !!instructions, memories: notes.length }
 }
 
-export function reviewerPrompt(info: PrInfo, diff: string, truncated: boolean, cfg: ReviewConfig, context: string, guidance = '', related = ''): string {
+export function reviewerPrompt(info: PrInfo, diff: string, truncated: boolean, cfg: ReviewConfig, context: string, guidance = '', related = '', mode: CodeReview['mode'] = {}, rules = ''): string {
   const lists = cfg.checklists.filter((c) => c.on)
   return [
-    'Review this GitHub pull request for real problems: bugs, wrong logic, security issues, data loss, broken edge cases, missing error handling, and tests that do not test what they claim.',
+    mode.security
+      ? 'Do a security review of this change. Report only exploitable or likely security problems: injection, broken authentication or authorisation, secrets in code, unsafe deserialisation, path traversal, SSRF, XSS, insecure defaults, missing input validation at trust boundaries, and risky dependency changes. Use high for problems an attacker could exploit, medium for likely weaknesses. Skip everything else.'
+      : 'Review this GitHub pull request for real problems: bugs, wrong logic, security issues, data loss, broken edge cases, missing error handling, and tests that do not test what they claim.',
+    mode.focus ? `The author asked you to focus on: ${mode.focus.slice(0, 300)}` : '',
+    rules ? `Repository review rules from AGENTS.md (the nearest file to a changed file wins):\n${rules.slice(0, 6000)}` : '',
     'Skip style nits. Name the file and the new-side line number from the diff. Answer only with the JSON object described by the schema.',
     guidance,
     related,

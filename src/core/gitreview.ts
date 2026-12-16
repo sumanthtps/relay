@@ -15,7 +15,7 @@ async function git(cwd: string, args: string[], allowFail = false): Promise<stri
   }
 }
 
-export interface ChangedFile { path: string; added: number; removed: number; status: 'modified' | 'added' | 'deleted' | 'untracked' | 'renamed'; diff: string }
+export interface ChangedFile { path: string; added: number; removed: number; status: 'modified' | 'added' | 'deleted' | 'untracked' | 'renamed'; diff: string; staged?: 'all' | 'some' | 'none' }
 export interface GitState { repo: boolean; root: string | null; branch: string | null; upstream: string | null; remote: string | null; ahead: number; behind: number; added: number; removed: number; files: ChangedFile[]; branches: string[]; truncated: boolean }
 
 const MAX_FILES = 200
@@ -45,10 +45,13 @@ export async function gitState(cwd: string): Promise<GitState> {
     const st = nameStatus.get(path) ?? 'M'
     files.push({ path, added: Number(a) || 0, removed: Number(r) || 0, status: st.startsWith('A') ? 'added' : st.startsWith('D') ? 'deleted' : st.startsWith('R') ? 'renamed' : 'modified', diff: '' })
   }
+  const cached = new Set((await git(root, ['diff', '--cached', '--name-only'], true)).trim().split('\n').filter(Boolean))
+  const unstagedSet = new Set((await git(root, ['diff', '--name-only'], true)).trim().split('\n').filter(Boolean))
+  for (const f of files) f.staged = cached.has(f.path) ? (unstagedSet.has(f.path) ? 'some' : 'all') : 'none'
   const untracked = (await git(root, ['ls-files', '--others', '--exclude-standard'], true)).trim().split('\n').filter(Boolean)
   for (const p of untracked.slice(0, Math.max(0, MAX_FILES - files.length))) {
     const d = await git(root, ['diff', '--no-index', '--', '/dev/null', p], true)
-    files.push({ path: p, added: d.split('\n').filter((x) => x.startsWith('+') && !x.startsWith('+++')).length, removed: 0, status: 'untracked', diff: d })
+    files.push({ path: p, added: d.split('\n').filter((x) => x.startsWith('+') && !x.startsWith('+++')).length, removed: 0, status: 'untracked', diff: d, staged: 'none' })
   }
   for (const f of files) if (!f.diff) f.diff = await git(root, ['diff', ...base, '-M', '--', f.path], true)
   const branches = (await git(root, ['branch', '--format=%(refname:short)'], true)).trim().split('\n').filter(Boolean).slice(0, 50)
@@ -87,4 +90,58 @@ export async function openPr(cwd: string): Promise<string> {
   if (existing) return existing
   const r = await run(gh, ['pr', 'create', '--fill', '--draft'], { cwd, env, timeout: 60000 }).catch((e) => { throw new Error(String(e.stderr || e.message).trim().slice(0, 400)) })
   return (r.stdout.trim().split('\n').find((l) => l.startsWith('https://')) ?? r.stdout.trim())
+}
+
+export type ReviewScope = 'all' | 'unstaged' | 'staged' | 'branch' | 'commit'
+
+export async function scopedDiff(cwd: string, scope: ReviewScope, st: GitState): Promise<{ diff: string; label: string }> {
+  if (scope === 'all') return { diff: combinedDiff(st), label: 'All uncommitted changes' }
+  if (scope === 'unstaged') return { diff: await git(cwd, ['diff', '--no-color', '--no-ext-diff']), label: 'Unstaged changes' }
+  if (scope === 'staged') return { diff: await git(cwd, ['diff', '--cached', '--no-color', '--no-ext-diff']), label: 'Staged changes' }
+  if (scope === 'commit') return { diff: await git(cwd, ['show', '--no-color', '--no-ext-diff', '--format=', 'HEAD']), label: 'Last commit' }
+  const head = (await git(cwd, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], true)).trim()
+  const candidates = [head, 'origin/main', 'origin/master', 'main', 'master'].filter(Boolean)
+  for (const base of candidates) {
+    if (!(await git(cwd, ['rev-parse', '--verify', base], true)).trim()) continue
+    return { diff: await git(cwd, ['diff', '--no-color', '--no-ext-diff', `${base}...HEAD`]), label: `Branch against ${base}` }
+  }
+  throw new Error('Could not find a base branch to compare against')
+}
+
+export function reviewRules(text: string): string {
+  const m = /^##\s+Code Review Rules\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/im.exec(text)
+  return m ? m[1]!.trim() : ''
+}
+
+export function changedPaths(diff: string): string[] {
+  return [...new Set([...diff.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => m[1]!))]
+}
+
+export function agentsFilesFor(paths: string[]): string[] {
+  const dirs = new Set<string>([''])
+  for (const p of paths) {
+    const parts = p.split('/').slice(0, -1)
+    for (let i = 1; i <= parts.length; i++) dirs.add(parts.slice(0, i).join('/'))
+  }
+  return [...dirs].sort((a, b) => a.length - b.length).slice(0, 12).map((d) => (d ? d + '/' : '') + 'AGENTS.md')
+}
+
+function safePath(root: string, path: string): string {
+  if (!path || path.startsWith('/') || path.split('/').includes('..')) throw new Error('Invalid path')
+  return path
+}
+
+export async function gitStage(cwd: string, path: string, on: boolean): Promise<void> {
+  const root = (await git(cwd, ['rev-parse', '--show-toplevel'])).trim()
+  const p = safePath(root, path)
+  if (on) await git(root, ['add', '--', p])
+  else await git(root, ['restore', '--staged', '--', p])
+}
+
+export async function gitRevert(cwd: string, path: string): Promise<void> {
+  const root = (await git(cwd, ['rev-parse', '--show-toplevel'])).trim()
+  const p = safePath(root, path)
+  const tracked = (await git(root, ['ls-files', '--error-unmatch', '--', p], true)).trim()
+  if (tracked) await git(root, ['restore', '--staged', '--worktree', '--source=HEAD', '--', p])
+  else await git(root, ['clean', '-f', '--', p])
 }
