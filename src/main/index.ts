@@ -35,9 +35,9 @@ function toggleDiaPanel(height?: number) {
   }
   if (diaPanel) { diaPanel.close(); return }
   const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
-  const width = Math.min(548, area.width)
+  const width = Math.min(460, area.width)
   const panel = diaPanel = new BrowserWindow({
-    width, height: 102, x: Math.round(area.x + (area.width-width)/2), y: area.y+6,
+    width, height: 84, x: Math.round(area.x + (area.width-width)/2), y: area.y+6,
     frame: false, transparent: true, show: false, alwaysOnTop: true, fullscreenable: false,
     resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, hasShadow: false,
     webPreferences: {preload:join(import.meta.dirname,'../preload/index.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}

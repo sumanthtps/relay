@@ -396,3 +396,16 @@
 .desktop-dia .dia-video i{position:absolute;width:18px;height:24px;margin:0;border:0;border-radius:0;transform:none;background:none;pointer-events:none}
 .desktop-dia .dia-video i::before{content:'';position:absolute;left:0;top:0;width:18px;height:24px;background:#ff6238;clip-path:polygon(0 0,0 85%,26% 64%,42% 100%,56% 94%,40% 60%,78% 60%);filter:drop-shadow(0 1px 2px #000a)}
 .desktop-dia .dia-video i{box-shadow:none!important}
+.dl-share{display:inline-flex;align-items:center;gap:2px;padding:2px;border:1px solid var(--ln2);border-radius:99px;color:var(--tx2)}
+.dl-share>svg{margin:0 4px 0 6px}
+.dl-share button{border:0;background:none;color:var(--tx2);font-size:12.5px;padding:4px 10px;border-radius:99px;cursor:pointer}
+.dl-share button.on{background:var(--hv);color:var(--tx)}
+.dl-logbtn{font-size:12.5px;color:var(--tx2);border:1px solid var(--ln2);background:none;border-radius:99px;padding:4px 10px;cursor:pointer}
+.dl-logbtn.on{color:var(--tx);background:var(--hv)}
+.dl-mini .dl-shell{padding:6px 10px!important;border-radius:18px!important}
+.dl-mini .dl-controls{gap:6px;min-height:34px}
+.desktop-dia.dl-mini .dl-controls input:not([type='checkbox']){font-size:13.5px!important;height:30px!important;padding:0 4px}
+.dl-mini .dl-orb{width:22px!important;height:22px!important}
+.dl-mini .dl-talk{width:30px!important;height:30px!important}
+.dl-mini .dl-sub{padding-top:4px;font-size:12px}
+.dl-mini .dl-share button,.dl-mini .dl-logbtn{font-size:11.5px;padding:3px 8px}

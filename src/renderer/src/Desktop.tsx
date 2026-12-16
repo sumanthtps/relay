@@ -15,7 +15,8 @@ import {
   SlidersHorizontal,
   GripVertical,
   Eye,
-  EyeOff
+  EyeOff,
+  PictureInPicture2
 } from 'lucide-react'
 import './dia-live.css'
 import { api, openSession, safe, toast, useStore } from './store'
@@ -148,9 +149,11 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   const [requested, request] = useState(false)
   const [windows, list] = useState<{ id: string; name: string; kind?: string; thumb?: string; icon?: string }[]>([])
   const [axOk, setAxOk] = useState(true)
+  const [shareMode, setShareMode] = useState<'screen' | 'window'>(() => (localStorage.getItem('dia:share') === 'window' ? 'window' : 'screen'))
+  const [showLog, setShowLog] = useState(false)
   const [id, choose] = useState(''),
     [live, share] = useState(false),
-    [teach, mode] = useState(true),
+    [teach] = useState(false),
     [model, speed] = useState<'haiku' | 'sonnet' | 'gpt-6-luna'>('gpt-6-luna')
   const [step, show] = useState<Step>(),
     [busy, wait] = useState(false),
@@ -206,7 +209,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
       delegate: async (text) => {
         const next = await latest.current(text)
         if (!next) return
-        return next.explanation + (['point', 'ask', 'done'].includes(next.kind) ? '' : ' This action needs your approval in Dia.')
+        return next.explanation
       },
       metrics: (frames, seconds) => metrics({ frames, seconds })
     }))
@@ -269,8 +272,32 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   })
   const startRef = useRef<(() => Promise<void>) | null>(null)
   startRef.current = start
-  async function start() {
-    if (!id) return
+  async function quickShare(withVoice: boolean) {
+    const status = (await safe(api.call('diaScreenAccess'))) || 'granted'
+    setAccess(status)
+    setAxOk((await safe(api.call('diaAccessibility'))) ?? true)
+    const all = (await safe(api.call('diaWindows'))) || []
+    list(all)
+    const screenSource = all.find((w) => w.kind === 'screen')
+    if (!screenSource) {
+      request(true)
+      voice(withVoice)
+      return
+    }
+    voice(withVoice)
+    choose(screenSource.id)
+    await start(screenSource.id, withVoice)
+  }
+  function begin(withVoice: boolean) {
+    if (shareMode === 'screen') void quickShare(withVoice)
+    else {
+      voice(withVoice)
+      void refresh()
+    }
+  }
+  async function start(sourceId = id, withVoice = voiceIntent) {
+    if (!sourceId) return
+    const id = sourceId
     try {
       await api.call('diaShare', id)
       const media = await navigator.mediaDevices.getUserMedia({
@@ -289,7 +316,8 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
       video.current.srcObject = media
       await video.current.play()
       share(true)
-      if (voiceIntent) {
+      request(false)
+      if (withVoice) {
         voice(false)
         startCall()
       } else {
@@ -343,9 +371,38 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
     wait(false)
     if (next) {
       show(next)
-      add([...nextLog, 'Dia · ' + next.explanation])
+      const logged = [...nextLog, 'Dia · ' + next.explanation]
+      add(logged)
+      if (!teach && !['done', 'ask', 'point'].includes(next.kind) && token === generation.current) {
+        if (++autoSteps.current > 40) {
+          toast('Dia paused after 40 steps. Tell it to continue if you want more.')
+          autoSteps.current = 0
+          return next
+        }
+        await run(next, logged, token)
+      } else autoSteps.current = 0
       return next
     }
+  }
+  const autoSteps = useRef(0)
+  async function run(next: NonNullable<Step>, history: string[], token: number) {
+    wait(true)
+    let done: boolean | null = null
+    try {
+      done = await api.call('diaApply')
+    } catch (e) {
+      if (token === generation.current) {
+        wait(false)
+        toast((e as Error).message)
+      }
+      return
+    }
+    if (token !== generation.current) return
+    wait(false)
+    if (!done) return
+    show(undefined)
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    if (token === generation.current) await ask('Check the result and continue with the task.', [...history, 'Performed ' + describe(next)])
   }
   async function apply() {
     if (lastFrame.current !== fingerprint()) {
@@ -380,10 +437,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
       endCall()
       box.current?.focus()
     } else if (live) startCall()
-    else {
-      voice(true)
-      if (!requested) void refresh()
-    }
+    else begin(true)
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
@@ -406,7 +460,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
         <div className={'dl-welcome' + (requested ? ' compact' : '')}>
           {orb}
           <h1>How can I help?</h1>
-          <p>Share a window to get guidance or approve actions as you go.</p>
+          <p>Tell Dia what to do. It shares your screen and does it for you.</p>
         </div>
       )}
       <div className="dl-shell">
@@ -420,10 +474,8 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
           <form
             onSubmit={(e) => {
               e.preventDefault()
-              if (!live) {
-                voice(false)
-                void refresh()
-              } else void ask(text)
+              if (!live) begin(false)
+              else void ask(text)
             }}
           >
             <input
@@ -440,6 +492,21 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
               </button>
             )}
           </form>
+          {floating && !live && (
+            <button
+              title={shareMode === 'screen' ? 'Sharing: entire screen. Click to pick a window' : 'Sharing: a window. Click to share the entire screen'}
+              aria-label={shareMode === 'screen' ? 'Share entire screen' : 'Share a window'}
+              onClick={() => {
+                const m = shareMode === 'screen' ? 'window' : 'screen'
+                setShareMode(m)
+                localStorage.setItem('dia:share', m)
+                if (m === 'window') void refresh()
+                else request(false)
+              }}
+            >
+              {shareMode === 'screen' ? <MonitorUp size={16} /> : <PictureInPicture2 size={16} />}
+            </button>
+          )}
           <button title="Options" aria-label="Options" aria-pressed={options} onClick={() => settings(!options)}>
             <SlidersHorizontal size={16} />
           </button>
@@ -477,43 +544,42 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
             </button>
           )}
         </div>
-        <div className="dl-sub">
+        {(!floating || live || requested || log.length > 0 || captions.length > 0) && <div className="dl-sub">
           {!live ? (
-            <button title="Share a window or your screen" aria-label="Choose a window"
-              onClick={() => {
-                voice(false)
-                void refresh()
-              }}
-            >
+            <div className="dl-share" role="radiogroup" aria-label="What to share">
               <MonitorUp size={15} />
-              Share
-            </button>
+              {(['screen', 'window'] as const).map((m) => (
+                <button
+                  key={m}
+                  role="radio"
+                  aria-checked={shareMode === m}
+                  className={shareMode === m ? 'on' : ''}
+                  aria-label={m === 'window' ? 'Choose a window' : 'Entire screen'}
+                  onClick={() => {
+                    setShareMode(m)
+                    localStorage.setItem('dia:share', m)
+                    if (m === 'window') {
+                      voice(false)
+                      void refresh()
+                    } else request(false)
+                  }}
+                >
+                  {m === 'screen' ? 'Entire screen' : 'A window'}
+                </button>
+              ))}
+            </div>
           ) : (
-            <>
-              <button title={windowName} onClick={() => view(!preview)}>
-                {preview ? <EyeOff size={15} /> : <Eye size={15} />}
-                <span>{windowName}</span>
-              </button>
-            </>
+            <button title={windowName} onClick={() => view(!preview)}>
+              {preview ? <EyeOff size={15} /> : <Eye size={15} />}
+              <span>{windowName}</span>
+            </button>
           )}
-          <div className="dl-modes">
-            {['Teach', 'Control'].map((x, i) => (
-              <button
-                key={x}
-                disabled={busy || active}
-                aria-pressed={teach === (i === 0)}
-                onClick={() => {
-                  mode(i === 0)
-                  show(undefined)
-                  follow(false)
-                }}
-              >
-                {i ? <MousePointer2 size={14} /> : <GraduationCap size={15} />}
-                {x}
-              </button>
-            ))}
-          </div>
-        </div>
+          {(log.length > 0 || captions.length > 0) && (
+            <button className={'dl-logbtn' + (showLog ? ' on' : '')} aria-pressed={showLog} onClick={() => setShowLog(!showLog)}>
+              Transcript
+            </button>
+          )}
+        </div>}
         {requested && !live && (
           <div className="dl-picker">
             <div className="dl-picker-head">
@@ -564,7 +630,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
             </div>
             <div className="dl-picker-foot">
               <small>{windows.find((w) => w.id === id)?.kind === 'screen' ? 'Your whole screen is shared, including notifications.' : 'Only this window is shared.'} Stop any time with Esc twice.</small>
-              <button className="dl-primary" title={voiceIntent ? 'Share window and microphone' : text.trim() ? 'Share and send question' : 'Share window'} disabled={!id} onClick={start}>
+              <button className="dl-primary" title={voiceIntent ? 'Share window and microphone' : text.trim() ? 'Share and send question' : 'Share window'} disabled={!id} onClick={() => void start()}>
                 {voiceIntent ? 'Go live' : text.trim() ? 'Share & send' : 'Share'}
               </button>
             </div>
@@ -597,7 +663,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
             <small>
               {teach
                 ? 'Dia marks controls and explains the next step.'
-                : 'Every proposed action needs your approval and macOS Accessibility access.'}{' '}
+                : 'Dia clicks, types and presses keys for you, and only asks before typing into a password field. Needs macOS Accessibility access.'}{' '}
               Press ⌘D to switch voice and typing.
             </small>
           </div>
@@ -623,7 +689,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
                 {timer} · {stats.frames} frames encoded
               </small>
             </div>
-            {captions.slice(floating ? -2 : -4).map((t) => (
+            {showLog && captions.slice(floating ? -2 : -4).map((t) => (
               <div className="dia-caption" key={t.id}>
                 <b>{t.role === 'user' ? 'You' : 'Dia'}</b> {t.transcript}
               </div>
@@ -648,11 +714,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
                   Done, next step
                 </button>
               )}
-              {!['done', 'ask', 'point'].includes(step.kind) && (
-                <button className="dl-primary" onClick={apply}>
-                  Approve and run
-                </button>
-              )}
+              {!['done', 'ask', 'point'].includes(step.kind) && busy && <span className="dl-running">Doing it…</span>}
               {step.kind !== 'done' && (
                 <button onClick={() => void ask('That did not work or is not what I meant. Suggest another way.')}>Try another way</button>
               )}
@@ -666,8 +728,8 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
             Stop dictation
           </button>
         )}
-        {log.length > 0 && (
-          <details className="dl-convo" open={!floating}>
+        {showLog && log.length > 0 && (
+          <details className="dl-convo" open>
             <summary>Conversation · {log.length}</summary>
             {log.slice(-12).map((line, i) => {
               const me = line.startsWith('You · ')
@@ -692,8 +754,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
                 key={idea}
                 onClick={() => {
                   edit(idea)
-                  voice(false)
-                  void refresh()
+                  begin(false)
                 }}
               >
                 {idea}

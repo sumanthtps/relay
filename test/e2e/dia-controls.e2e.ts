@@ -21,11 +21,12 @@ const ok = (m: string) => console.log('ok', m)
 try {
   await w.getByRole('button', { name: 'Dia', exact: true }).first().click()
   await w.getByText('How can I help?').waitFor()
-  for (const mode of ['Control', 'Teach']) {
+  for (const mode of [] as string[]) {
     await w.getByRole('button', { name: mode, exact: true }).first().click()
     assert.equal(await w.getByRole('button', { name: mode, exact: true }).first().getAttribute('aria-pressed'), 'true')
   }
-  ok('Teach and Control switch')
+  assert.equal(await w.getByRole('radio', { name: 'Entire screen' }).first().getAttribute('aria-checked'), 'true')
+  ok('Entire screen is the default share')
   await w.getByRole('button', { name: 'Options' }).first().click()
   await w.getByLabel('Vision model').selectOption('haiku')
   assert.equal(await w.getByLabel('Vision model').inputValue(), 'haiku')
@@ -49,7 +50,8 @@ try {
   const bg = await bar.locator('.dl-shell').evaluate((el) => getComputedStyle(el).backgroundColor)
   assert.match(bg, /rgb\(30, 30, 33\)/, 'floating bar has a solid background: ' + bg)
   ok('floating bar opens with a solid background')
-  await bar.getByRole('button', { name: 'Choose a window' }).click()
+  await bar.screenshot({ path: join(shots, 'floating-compact.png') })
+  await bar.getByRole('button', { name: 'Share entire screen' }).click()
   await bar.locator('.dl-picker').waitFor()
   await bar.waitForFunction(() => innerHeight > 200, null, { timeout: 5000 })
   ok('floating bar grows to show the window picker')
