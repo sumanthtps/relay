@@ -92,7 +92,7 @@ export class CodexAppServer extends EventEmitter {
     })
     proc.stdin.on('error', (err) => conn.close(err))
     await conn.request('initialize', {
-      clientInfo: { name: 'relay', title: 'Relay', version: this.opts.clientVersion ?? '0.1.0' },
+      clientInfo: { name: 'relay', title: 'Thunder', version: this.opts.clientVersion ?? '0.1.0' },
       capabilities: { experimentalApi: true, requestAttestation: false }
     })
     conn.notify('initialized')

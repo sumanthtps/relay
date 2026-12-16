@@ -13,13 +13,10 @@ const MAP: Record<string, LucideIcon> = {
   pr: GitPullRequest, sidebar: PanelLeft, monitor: Monitor, bell: Bell, code: Code2, laptop: Laptop, note: StickyNote, hand: Hand, accept: FilePen, map: Map, rocket: Rocket, user: User, brain: Brain, keyboard: Keyboard, palette: Palette, cpu: Cpu, logs: ScrollText, expand: Maximize2, shrink: Minimize2, sliders: Settings2, upload: Upload, folderplus: FolderPlus, sort: ArrowUpDown, smile: Smile, reply: Reply, down: ArrowDown
 }
 
+const logo = new URL('./thunder.svg', import.meta.url).href
+
 export function I({ n, s = 15, w = 2, style, color }: { n: string; s?: number; w?: number; style?: React.CSSProperties; color?: string }) {
-  if (n === 'logo')
-    return (
-      <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={color ?? 'currentColor'} strokeWidth={w} strokeLinecap="round" aria-hidden="true" style={style}>
-        <circle cx="5" cy="12" r="2.4" /><circle cx="19" cy="5.5" r="2.4" /><circle cx="19" cy="18.5" r="2.4" /><path d="M7.4 12h4.2l5.2-5.2M11.6 12l5.2 5.2" />
-      </svg>
-    )
+  if (n === 'logo') return <img className="thunder-logo" src={logo} alt="" width={s} height={s} draggable={false} style={{ flexShrink: 0, ...style }} />
   const C = MAP[n] ?? Puzzle
   const size = Math.max(14, s)
   return <C size={size} strokeWidth={size >= 18 ? Math.min(w, 1.9) : w} color={color} style={style} aria-hidden="true" />

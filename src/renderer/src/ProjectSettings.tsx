@@ -1,3 +1,4 @@
+import { Modal } from './Modal'
 import { useEffect, useState } from 'react'
 import { ConnectorIcon, I } from './icons'
 import { Dropdown } from './Dropdown'
@@ -54,12 +55,6 @@ export function ProjectSettings() {
     if (session) void api.call('outputFolder', session.id).then(setOut)
     setName(project?.name ?? '')
   }, [projectId])
-  useEffect(() => {
-    if (!projectId) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && set({ projectSettings: null })
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [projectId])
   if (!projectId || !project || !meta) return null
   const save = async (patch: Partial<Meta>) => {
     const m = await safe(api.call('setProjectMeta', projectId, patch))
@@ -69,8 +64,8 @@ export function ProjectSettings() {
   const d = meta.defaults
   const on = conns.filter((c) => c.claude.state === 'connected' || c.codex.state === 'connected')
   return (
-    <div className="modal-bg" style={{ padding: 24, alignItems: 'stretch' }} onClick={close}>
-      <div className="settings-dlg rise" role="dialog" aria-modal="true" aria-label={`${project.name} settings`} style={{ maxWidth: 900, height: 'min(640px, 100%)' }} onClick={(e) => e.stopPropagation()}>
+    <Modal label={`${project.name} settings`} close={close}>
+      <div className="settings-dlg rise" style={{ maxWidth: 900, height: 'min(640px, 100%)' }} onClick={(e) => e.stopPropagation()}>
         <div className="settings-title"><span style={{ display: 'flex', alignItems: 'center', gap: 10 }}><ProjectIcon projectId={projectId} size={24} />{project.name} settings</span><button type="button" className="ib" aria-label="Close" onClick={close}><I n="x" s={16} /></button></div>
         <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
           <nav className="settings-nav" aria-label="Project settings sections">
@@ -117,16 +112,16 @@ export function ProjectSettings() {
               <H>Memory</H>
               <div className="srow-d" style={{ marginBottom: 4 }}>Claude Code reads CLAUDE.md and Codex reads AGENTS.md from the project folder.</div>
               {(['CLAUDE.md', 'AGENTS.md'] as const).map((f) => <Row key={f} label={f} hint={f === 'CLAUDE.md' ? 'Claude Code' : 'Codex'}><button type="button" className="btn sm" onClick={async () => { const p = await safe(api.call('ensureMemoryFile', projectId, f)); if (p) { close(); openFile(p) } }}>Open</button></Row>)}
-              <Row label="Your Relay memory" hint="Facts Relay keeps about you across projects"><button type="button" className="btn sm" onClick={() => set({ projectSettings: null, settingsOpen: true, settingsTab: 'personal' })}>Manage</button></Row>
+              <Row label="Your Thunder memory" hint="Facts Thunder keeps about you across projects"><button type="button" className="btn sm" onClick={() => set({ projectSettings: null, settingsOpen: true, settingsTab: 'personal' })}>Manage</button></Row>
             </>}
             {tab === 'danger' && <>
               <H>Archive and delete</H>
               <Row label={meta.archived ? 'Unarchive project' : 'Archive project'} hint="Archived projects leave the sidebar. Find them in Projects."><button type="button" className="btn sm" onClick={() => void save({ archived: !meta.archived }).then(() => { if (!meta.archived) close() })}>{meta.archived ? 'Unarchive' : 'Archive'}</button></Row>
-              <Row label="Remove project" hint="Removes it from Relay. Its chats stay as plain chats, and no files are deleted."><button type="button" className="btn dn sm" onClick={() => { if (confirm(`Remove ${project.name} from Relay? No files are deleted.`)) void safe(api.call('removeProject', projectId)).then(() => { close(); set((s) => ({ projects: s.projects.filter((p) => p.id !== projectId), currentProjectId: s.currentProjectId === projectId ? null : s.currentProjectId })); getState() }) }}>Remove</button></Row>
+              <Row label="Remove project" hint="Removes it from Thunder. Its chats stay as plain chats, and no files are deleted."><button type="button" className="btn dn sm" onClick={() => { if (confirm(`Remove ${project.name} from Thunder? No files are deleted.`)) void safe(api.call('removeProject', projectId)).then(() => { close(); set((s) => ({ projects: s.projects.filter((p) => p.id !== projectId), currentProjectId: s.currentProjectId === projectId ? null : s.currentProjectId })); getState() }) }}>Remove</button></Row>
             </>}
           </div>
         </div>
       </div>
-    </div>
+    </Modal>
   )
 }

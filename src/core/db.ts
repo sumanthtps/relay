@@ -54,11 +54,11 @@ export class RelayDb {
       plan.autoApprove = false
       if (plan.status !== 'draft') {
         plan.status = 'failed'
-        for (const step of plan.rows) if (step.status === 'running') { step.status = 'failed'; step.resultSummary = 'Interrupted when Relay closed. Check the folder for partial changes before retrying.' }
+        for (const step of plan.rows) if (step.status === 'running') { step.status = 'failed'; step.resultSummary = 'Interrupted when Thunder closed. Check the folder for partial changes before retrying.' }
       }
       this.savePlan(plan)
     }
-    this.db.exec(`UPDATE message SET content = CASE WHEN content = '' THEN 'Interrupted when Relay closed.' ELSE content END,
+    this.db.exec(`UPDATE message SET content = CASE WHEN content = '' THEN 'Interrupted when Thunder closed.' ELSE content END,
       meta = json_set(meta, '$.streaming', json('false'), '$.cancelled', json('true'))
       WHERE role = 'assistant' AND json_extract(meta, '$.streaming') = 1;
       UPDATE session SET status = 'idle' WHERE status != 'idle';

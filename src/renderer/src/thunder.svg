@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Thunder</title>
+  <defs>
+    <linearGradient id="sky" x1=".25" y1="0" x2=".7" y2="1">
+      <stop stop-color="#36394a"/>
+      <stop offset=".5" stop-color="#1b1c27"/>
+      <stop offset="1" stop-color="#0c0d13"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#64687e"/>
+      <stop offset=".5" stop-color="#383945"/>
+      <stop offset="1" stop-color="#22232b"/>
+    </linearGradient>
+    <linearGradient id="flash" x1=".65" y1="0" x2=".35" y2="1">
+      <stop stop-color="#fff59b"/>
+      <stop offset=".45" stop-color="#ffda28"/>
+      <stop offset="1" stop-color="#ff9500"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#ff9200"/>
+      <stop offset="1" stop-color="#ffbf00"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" stroke="url(#rim)" stroke-width="6"
+    d="M390 103H634C736 103 779 111 824 136Q865 159 888 200C913 245 921 288 921 390V634
+       C921 736 913 779 888 824Q865 865 824 888C779 913 736 921 634 921H390
+       C288 921 245 913 200 888Q159 865 136 824C111 779 103 736 103 634V390
+       C103 288 111 245 136 200Q159 159 200 136C245 111 288 103 390 103Z"/>
+  <path fill="url(#flash)"
+    d="M641 208C659 190 686 207 676 231L574 464L713 445C753 439 770 481 745 507
+       L383 816C365 834 338 817 348 793L450 560L311 579C271 585 254 543 279 517Z"/>
+  <path fill="url(#fold)" d="M311 579L574 464L450 560Z"/>
+</svg>

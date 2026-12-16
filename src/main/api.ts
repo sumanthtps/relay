@@ -1,3 +1,4 @@
+import { diaApi } from './dia'
 import { createExtension, type ExtensionDraft } from '../core/authoring'
 import { app, shell, nativeImage, clipboard as clip } from 'electron'
 import { lstat } from 'node:fs/promises'
@@ -11,7 +12,6 @@ import { mergeArtifacts, type ClaudeImport, type scanArtifacts } from '../core/a
 import type { Relay } from '../core/relay'
 import { readConnectors, addConnector, removeConnector, PRIORITY_CONNECTORS } from '../core/connectors'
 import { KNOWN, codexLogin } from '../core/connstatus'
-import { CodeReviewer } from '../core/codereview-runner'
 import { gitCommit, gitPush, gitState, gitSwitch, openPr } from '../core/gitreview'
 import type { ReviewConfig } from '../core/codereview'
 import { INSTALL_COMMANDS } from '../core/env'
@@ -44,7 +44,8 @@ const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg'
 const VIEW_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp', '.ico'])
 
 export function buildApi(relay: Relay, host: Host) {
-  const reviewer = new CodeReviewer(relay)
+  const dia = diaApi(relay, host.emit)
+  const reviewer = relay.codeReviewer
   type Scan = Awaited<ReturnType<typeof scanArtifacts>>
   const claudeImports = () => relay.db.kvGet<ClaudeImport[]>('artifacts:claude') ?? []
   let scanner: Worker | undefined
@@ -73,6 +74,7 @@ export function buildApi(relay: Relay, host: Host) {
     return running
   }
   return {
+    ...dia,
     browser: host.browser,
     state: () => ({
       settings: relay.getSettings(),
@@ -175,6 +177,7 @@ export function buildApi(relay: Relay, host: Host) {
     crGet: (id: string) => reviewer.get(id),
     crPrs: () => reviewer.prs(),
     crStart: (url: string) => reviewer.start(url),
+    crStartMany: (urls: string[]) => reviewer.startMany(urls),
     crStop: (id: string) => reviewer.stop(id),
     crDelete: (id: string) => reviewer.delete(id),
     crPublishOne: (id: string, commentId: string) => reviewer.publishOne(id, commentId),
@@ -183,6 +186,7 @@ export function buildApi(relay: Relay, host: Host) {
     crShareSlack: (id: string, channel: string) => reviewer.shareSlack(id, channel),
     crEstimate: (diffChars: number) => reviewer.estimate(diffChars),
     crDiff: (id: string) => reviewer.diff(id),
+    crFile: (id: string, path: string) => reviewer.fileAt(id, path),
     crStartLocal: (sessionId: string) => reviewer.startLocal(relay.chatFolder(sessionId), sessionId),
     crLatestLocal: async (sessionId: string) => { const st = await gitState(relay.chatFolder(sessionId)); return st.root ? reviewer.latestFor(st.root) : null },
     gitState: (sessionId: string) => gitState(relay.chatFolder(sessionId)),
@@ -206,7 +210,7 @@ export function buildApi(relay: Relay, host: Host) {
     react: (sessionId: string, messageId: string, emoji: string) => relay.react(sessionId, messageId, emoji),
     updateThread: (planId: string, patch: { title?: string; pinned?: boolean; resolved?: boolean; remindAt?: number | null }) => relay.updateThread(planId, patch),
     deleteThread: (planId: string) => relay.deleteThread(planId),
-    threadLink: (planId: string) => `relay://thread/${planId}`,
+    threadLink: (planId: string) => `thunder://thread/${planId}`,
     exportThread: async (planId: string) => {
       const plan = relay.db.getPlan(planId)
       if (!plan) throw new Error('Thread not found')
@@ -538,7 +542,7 @@ export function buildApi(relay: Relay, host: Host) {
     importMemory: (text: string) => relay.importMemory(text),
     importMemoryFromTools: () => relay.importMemoryFromTools(),
     exportMemory: async () => {
-      const target = await host.saveFile('relay-memory.zip')
+      const target = await host.saveFile('thunder-memory.zip')
       if (!target) return null
       await relay.exportMemory(target)
       host.reveal(target)

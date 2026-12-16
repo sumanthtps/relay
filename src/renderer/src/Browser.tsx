@@ -14,7 +14,7 @@ export function openBrowser(url?: string) {
 export function BrowserPane() {
   const [bww, setBww] = usePanelWidth('browser', Math.round(window.innerWidth * 0.42))
   const info = useStore((s) => s.browser)
-  const hidden = useStore((s) => !!(s.settingsOpen || s.palette || s.viewer))
+  const hidden = useStore((s) => !!(s.settingsOpen || s.palette || s.projectSettings || s.viewer))
   const session = useStore((s) => s.currentSessionId)
   const [draft, setDraft] = useState<string | null>(null)
   const frame = useRef<HTMLDivElement>(null)

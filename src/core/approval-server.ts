@@ -77,7 +77,7 @@ export class ApprovalServer {
     mcp.registerTool(
       'approve',
       {
-        description: 'Relay permission prompt handler. Called by Claude Code for every permission prompt.',
+        description: 'Thunder permission prompt handler. Called by Claude Code for every permission prompt.',
         inputSchema: {
           tool_name: z.string(),
           input: z.record(z.string(), z.unknown()).optional(),
@@ -90,7 +90,7 @@ export class ApprovalServer {
           toolName: args.tool_name,
           input: (args.input ?? {}) as Record<string, unknown>,
           toolUseId: args.tool_use_id ?? null
-        }).catch((e: Error): ApprovalAnswer => ({ behavior: 'deny', message: `Relay could not decide: ${e.message}` }))
+        }).catch((e: Error): ApprovalAnswer => ({ behavior: 'deny', message: `Thunder could not decide: ${e.message}` }))
         return { content: [{ type: 'text' as const, text: JSON.stringify(answer) }] }
       }
     )

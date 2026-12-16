@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { I } from './icons'
 import { usePopover } from './popover'
-import { Comment, parseDiff } from './CodeReview'
+import { DiffToolbar, FileDiffCard, useDiffOptions } from './DiffView'
+import { ReviewSettings, useReviewConfig } from './ReviewSettings'
+import { matchPath } from '../../shared/reviewDiff'
 import { engineColor } from './Composer'
 import { api, safe, toast, useStore } from './store'
 import type { Session } from '../../shared/types'
@@ -60,43 +62,11 @@ function CommitMenu({ session, git, reload }: { session: Session; git: Git; relo
   )
 }
 
-function FileDiff({ f, review, open, toggle }: { f: Git['files'][number]; review: Review | null; open: boolean; toggle: () => void }) {
-  const files = useMemo(() => parseDiff(f.diff), [f.diff])
-  const hunks = files.get(f.path) ?? [...files.values()][0] ?? []
-  const comments = (review?.comments ?? []).filter((c) => c.file === f.path || f.path.endsWith(c.file) || c.file.endsWith(f.path))
-  const placed = new Set<string>()
-  return (
-    <section className="rv-file">
-      <button type="button" className="rv-fhead" aria-expanded={open} onClick={toggle}>
-        <span className="rv-path mono" title={f.path}>{f.path}</span>
-        {f.status !== 'modified' && <span className={`rv-st ${f.status}`}>{f.status === 'untracked' ? 'new' : f.status}</span>}
-        {comments.length > 0 && <span className="rv-cc" title={`${comments.length} review comment${comments.length > 1 ? 's' : ''}`}><I n="quote" s={11} />{comments.length}</span>}
-        <span style={{ flex: 1 }} />
-        <span className="rv-add">+{f.added}</span><span className="rv-del">-{f.removed}</span>
-        <I n={open ? 'chev' : 'chevr'} s={13} />
-      </button>
-      {open && (
-        <table className="cr-diff rv-table"><tbody>
-          {hunks.map((h, hi) => [
-            hi > 0 ? <tr key={`gap${hi}`} className="gap"><td colSpan={4}>⋯</td></tr> : null,
-            ...h.flatMap((l, li) => {
-              const here = l.n ? comments.filter((c) => c.line === l.n && !placed.has(c.id)) : []
-              here.forEach((c) => placed.add(c.id))
-              return [
-                <tr key={`${hi}:${li}`} className={l.t === '+' ? 'add' : l.t === '-' ? 'del' : ''}><td className="ln">{l.o ?? ''}</td><td className="ln">{l.n ?? ''}</td><td className="sg">{l.t === ' ' ? '' : l.t}</td><td className="cd">{l.text}</td></tr>,
-                ...here.map((c) => <tr key={c.id} className="rv-crow"><td colSpan={4}><Comment r={review!} c={c} inline selected={false} onSelect={() => {}} files={files} /></td></tr>)
-              ]
-            })
-          ])}
-          {comments.filter((c) => !placed.has(c.id)).map((c) => <tr key={c.id} className="rv-crow"><td colSpan={4}><Comment r={review!} c={c} inline selected={false} onSelect={() => {}} files={files} /></td></tr>)}
-          {!hunks.length && <tr><td colSpan={4} className="rv-none">Binary or empty change</td></tr>}
-        </tbody></table>
-      )}
-    </section>
-  )
-}
-
 export function ReviewPane({ session }: { session: Session }) {
+  const { cfg, setCfg } = useReviewConfig()
+  const [setup, setSetup] = useState(false)
+  const [opts, setOpts] = useDiffOptions()
+  const [query, setQuery] = useState('')
   const [git, setGit] = useState<Git | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [review, setReview] = useState<Review | null>(null)
@@ -113,7 +83,11 @@ export function ReviewPane({ session }: { session: Session }) {
     }).catch((e) => setErr((e as Error).message))
   }
   useEffect(load, [session.id, status])
-  useEffect(() => { void api.call('crLatestLocal', session.id).then(setReview).catch(() => {}) }, [session.id, crTick])
+  useEffect(() => {
+    let current = true
+    void api.call('crLatestLocal', session.id).then((r) => { if (current) setReview(r) }).catch(() => {})
+    return () => { current = false }
+  }, [session.id, crTick])
   const startReview = async () => {
     const r = await safe(api.call('crStartLocal', session.id))
     if (r) { setReview(r); setOpen(new Set(git?.files.map((f) => f.path) ?? [])) }
@@ -121,15 +95,20 @@ export function ReviewPane({ session }: { session: Session }) {
   if (err) return <div className="empty" style={{ padding: 16 }}>{err}</div>
   if (!git) return <div className="empty" style={{ padding: 16 }}>Reading changes…</div>
   if (!git.repo) return <div className="empty" style={{ padding: 16 }}>This folder isn't a git repository.</div>
+  const paths = git.files.map((f) => f.path)
+  const visible = git.files.filter((f) => f.path.toLowerCase().includes(query.toLowerCase().trim()))
+  const comments = review?.status === 'done' ? review.comments.map((c) => ({ c, path: matchPath(paths, c.file) })) : []
   const running = review?.status === 'running'
   return (
     <div className="rv">
+      {setup && cfg && <><button className="cr-shade" aria-label="Dismiss settings" onClick={() => setSetup(false)} /><ReviewSettings cfg={cfg} setCfg={setCfg} scopes={git.root ? [git.root] : []} close={() => setSetup(false)} /></>}
       <div className="rv-top">
         <BranchMenu session={session} git={git} reload={load} />
         <span className="rv-add">+{git.added.toLocaleString()}</span><span className="rv-del">-{git.removed.toLocaleString()}</span>
         <span style={{ flex: 1 }} />
         <button type="button" className="ib sm" title="Refresh" aria-label="Refresh changes" onClick={load}><I n="refresh" s={13} /></button>
         <button type="button" className={`btn sm ${running ? '' : 'gh'}`} disabled={running || !git.files.length} title="Review these changes with your reviewers" onClick={() => void startReview()}>{running ? <><span className="pc-ic spin" />Reviewing</> : <><I n="pr" s={12} />Review</>}</button>
+        <button className="ib sm" title="Review settings" aria-label="Review settings" onClick={() => setSetup(true)}><I n="sliders" /></button>
         <CommitMenu session={session} git={git} reload={load} />
         <button type="button" className="btn gh sm" disabled={!git.remote} title={git.remote ? 'Open or create a draft pull request' : 'No GitHub remote'} onClick={() => { if (confirm('Open the pull request for this branch, creating a draft one if needed?')) void safe(api.call('gitOpenPr', session.id)) }}>Open PR</button>
       </div>
@@ -137,13 +116,20 @@ export function ReviewPane({ session }: { session: Session }) {
       {review && (
         <div className="rv-review">
           {review.reviewers.map((x, i) => <span key={i} className={`cr-run ${x.status}`}>{x.status === 'running' ? <span className="pc-ic spin" /> : x.status === 'done' ? <I n="check" s={11} /> : <I n="x" s={11} />}<span className="dot" style={{ background: engineColor(catalog.find((m) => m.id === x.model)?.engine ?? 'claude'), width: 6, height: 6 }} />{catalog.find((m) => m.id === x.model)?.label ?? x.model}{x.status === 'done' ? ` · ${x.found}` : ''}</span>)}
+          {running && <><span className="rv-rsum">{review.stage}</span><button className="btn gh sm" onClick={() => void safe(api.call('crStop', review.id))}>Stop</button></>}
+          {review.history && <span className="rv-rsum">{review.history.lookups.reduce((sum, item) => sum + item.checked.length, 0)} related PRs · {review.history.sources.length} comments used{review.history.lookups.some((item) => item.partial) && ' · Partial history'}</span>}
           {review.status === 'done' && <span className="rv-rsum">{review.comments.filter((c) => !c.resolved).length} open · {review.comments.filter((c) => c.resolved).length} resolved</span>}
           {review.status === 'failed' && <span className="rv-rsum" style={{ color: 'var(--bd)' }}>{review.error}</span>}
         </div>
       )}
+      {!!git.files.length && <div className="rv-controls">
+        <DiffToolbar opts={opts} setOpts={setOpts} />
+        <label className="cr-search"><I n="search" /><input type="search" aria-label="Filter changed files" placeholder={`Filter ${git.files.length} changed files`} value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+      </div>}
       <div className="rv-files scroll">
         {git.files.length === 0 && <div className="empty" style={{ padding: 16 }}>No changes in the working tree.</div>}
-        {git.files.map((f) => <FileDiff key={f.path} f={f} review={review?.status === 'done' ? review : null} open={open.has(f.path)} toggle={() => setOpen((s) => { const n = new Set(s); if (n.has(f.path)) n.delete(f.path); else n.add(f.path); return n })} />)}
+        {!visible.length && !!git.files.length && <div className="rv-none">No matching files</div>}
+        {visible.map((f) => <FileDiffCard key={f.path} {...f} opts={opts} comments={comments.filter((x) => x.path === f.path).map((x) => x.c)} review={review?.status === 'done' ? review : null} open={open.has(f.path)} toggle={() => setOpen((s) => { const n = new Set(s); if (n.has(f.path)) n.delete(f.path); else n.add(f.path); return n })} />)}
         {git.truncated && <div className="rv-none">Showing the first 200 changed files.</div>}
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { navigateGroup } from './navigation'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownAZ, ArrowUpZA, ChevronDown, ChevronUp, Filter, Search, X } from 'lucide-react'
 import { api, toast } from './store'
@@ -164,15 +165,15 @@ export function SheetGrid({ path, sheets }: { path: string; sheets: string[] }) 
     toast(`Copied ${(rMax - rMin + 1) * (cMax - cMin + 1)} cells`)
   }
   const onKey = (e: React.KeyboardEvent) => {
-    if ((e.target as HTMLElement).tagName === 'INPUT') return
+    if (e.target !== e.currentTarget) return
     const meta = e.metaKey || e.ctrlKey
     const page = Math.max(1, Math.floor((scroll.h - headH) / RH) - 1)
-    const keys: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageUp: [-page, 0], PageDown: [page, 0], Enter: [e.shiftKey ? -1 : 1, 0], Tab: [0, e.shiftKey ? -1 : 1] }
+    const keys: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], PageUp: [-page, 0], PageDown: [page, 0], Enter: [e.shiftKey ? -1 : 1, 0] }
     const k = keys[e.key]
     if (k) {
       e.preventDefault()
       const far = meta ? 1e9 : 1
-      move(k[0] * (meta ? far : 1), k[1] * (meta ? far : 1), e.shiftKey && e.key !== 'Enter' && e.key !== 'Tab')
+      move(k[0] * (meta ? far : 1), k[1] * (meta ? far : 1), e.shiftKey && e.key !== 'Enter')
     } else if (meta && e.key === 'c') { e.preventDefault(); copy() }
     else if (meta && e.key === 'a') { e.preventDefault(); setSel({ r0: 0, c0: 0, r1: view.length - 1, c1: data.cols - 1 }) }
     else if (meta && e.key === 'f') { e.preventDefault(); searchBox.current?.focus() }
@@ -234,6 +235,8 @@ export function SheetGrid({ path, sheets }: { path: string; sheets: string[] }) 
         role="grid"
         aria-label={`Sheet ${data.name}`}
         aria-rowcount={view.length}
+        aria-multiselectable="true"
+        aria-activedescendant={sel.r1 >= rowStart && sel.r1 < rowEnd && cols.includes(sel.c1) ? `sheet-cell-${sel.r1}-${sel.c1}` : undefined}
         aria-colcount={data.cols}
         onScroll={measure}
         onKeyDown={onKey}
@@ -265,18 +268,18 @@ export function SheetGrid({ path, sheets }: { path: string; sheets: string[] }) 
           </div>
           {Array.from({ length: rowEnd - rowStart }, (_, i) => rowStart + i).map((v) => {
             const r = view[v]!
-            return cols.map((c) => {
+            return <div key={v} role="row" aria-rowindex={v + 1}>{cols.map((c) => {
               const inSel = v >= rMin && v <= rMax && c >= cMin && c <= cMax
               const cls = `sheet-cell${isNum(r, c) ? ' num' : ''}${inSel ? ' sel' : ''}${v === sel.r1 && c === sel.c1 ? ' focus' : ''}${matchSet.has(`${v},${c}`) ? ' match' : ''}`
-              return <div key={`${v}:${c}`} role="gridcell" className={cls} style={{ left: RN + xs[c]!, top: v * RH, width: widths[c] }} onMouseDown={(e) => down(v, c, e)} onMouseEnter={() => enter(v, c)} onDoubleClick={() => autoFit(c)}>{data.text[r]![c]}</div>
-            })
+              return <div key={`${v}:${c}`} id={`sheet-cell-${v}-${c}`} role="gridcell" aria-colindex={c + 1} aria-selected={inSel} aria-label={`${colName(c)}${r+1}: ${data.text[r]![c]}`} className={cls} style={{ left: RN + xs[c]!, top: v * RH, width: widths[c] }} onMouseDown={(e) => down(v, c, e)} onMouseEnter={() => enter(v, c)} onDoubleClick={() => autoFit(c)}>{data.text[r]![c]}</div>
+            })}</div>
           })}
           {view.length === 0 && <div className="empty" style={{ position: 'absolute', left: RN + 16, top: 16 }}>No rows match.</div>}
         </div>
       </div>
       <div className="sheet-foot">
-        <div className="sheet-tabs" role="tablist" aria-label="Sheets">
-          {sheets.map((n, i) => <button key={n + i} type="button" role="tab" aria-selected={i === tab} className={i === tab ? 'on' : ''} onClick={() => setTab(i)}>{n}</button>)}
+        <div className="sheet-tabs" role="tablist" onKeyDown={navigateGroup} aria-label="Sheets">
+          {sheets.map((n, i) => <button key={n + i} type="button" role="tab" aria-selected={i === tab} tabIndex={i === tab ? 0 : -1} className={i === tab ? 'on' : ''} onClick={() => setTab(i)}>{n}</button>)}
         </div>
         <span className="sheet-stat">{view.length.toLocaleString()}{filtered ? ` of ${(data.rows - (headRow >= 0 ? 1 : 0)).toLocaleString()}` : ''} rows · {data.cols} columns{data.truncated ? ' · showing the first part of a very large sheet' : ''}</span>
       </div>

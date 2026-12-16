@@ -11,6 +11,9 @@ if (args[0] === '--version') { console.log('2.1.345 (Claude Code)'); process.exi
 if (args[0] === 'auth' && args[1] === 'status') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: 'test@example.com', subscriptionType: 'max' })); process.exit(0) }
 if (args[0] === 'auth') process.exit(0)
 if (args[0] === 'mcp') {
+  if (process.env.FAKE_DIA && args[1] === 'list') {
+    for (const name of ['Google Calendar', 'Gmail', 'Slack', 'Linear', 'Notion']) console.log('claude.ai '+name+': https://example.org (HTTP) - ✔ Connected')
+  }
   if (args[1] === 'list' && process.cwd().endsWith('/has-slack')) console.log('slack: https://mcp.slack.com/mcp (HTTP) - ✔ Connected')
   process.exit(0)
 }
@@ -64,6 +67,16 @@ rl.on('line', async (line) => {
   const text = Array.isArray(content) ? content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : String(content)
   out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: ['Read', 'Bash'], mcp_servers: [{ name: 'relay', status: 'connected' }], permissionMode: 'default' })
   const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0 }
+  if (process.env.FAKE_DIA && (text.startsWith('Read only ') || text.startsWith('Today ') || text.startsWith('Help with the selected window'))) {
+    const source = text.split(' ')[2].replace('.', '')
+    const event = source === 'google-calendar'
+    const start = Date.now() + 600000
+    const rows = [{id:'demo',title:event?'Engineering sync':'Review launch checklist',url:'https://example.org/'+source,detail:'Review open milestones and agree on owners.',...(event ? {start:new Date(start),end:new Date(start+1800000)} : {})}]
+    const report = {text:'## Engineering sync\nReview open milestones and agree on owners.',goals:['Review the launch checklist','Confirm owners','Share the release notes'],actions:[{title:'Review the launch checklist',index:0,urgent:true}],picks:[{index:0,reason:'A new approach to retrieval.'}]}
+    const output = text.startsWith('Read only ') ? rows : text.startsWith('Today ') ? report : {kind:'ask',explanation:'Choose a destination.'}
+    out({ type:'result',subtype:'success',is_error:false,result:JSON.stringify(output),session_id:sessionId,usage,num_turns:1 })
+    return
+  }
   if (text.includes('LIMIT') && !text.includes('Continue this conversation')) {
     out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 3600, rateLimitType: 'five_hour' } })
     out({ type: 'result', subtype: 'success', is_error: true, result: `Claude AI usage limit reached|${Math.floor(Date.now() / 1000) + 3600}`, session_id: sessionId, usage, num_turns: 1 })

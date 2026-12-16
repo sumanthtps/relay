@@ -19,7 +19,7 @@ const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 const check = (ok: boolean, m: string) => (ok ? console.log('ok', m) : fail(m))
 await win.getByRole('button', { name: /^New/ }).first().click()
 await win.getByRole('radio', { name: 'Direct' }).click()
-const box = win.getByPlaceholder('Ask Relay a question or start a task…')
+const box = win.getByPlaceholder('Ask Thunder a question or start a task…')
 await box.fill('ACTIVITY_TEST check the dashboard')
 await box.press('Enter')
 await win.getByText('The dashboard builds successfully.').waitFor({ timeout: 30000 })

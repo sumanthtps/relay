@@ -18,7 +18,7 @@ export function applyBlock(existing: string, text: string): string {
   const re = new RegExp(`\\n?${BLOCK_START}[\\s\\S]*?${BLOCK_END}\\n?`, 'g')
   const stripped = existing.replace(re, '\n').replace(/\n{3,}/g, '\n\n').trimEnd()
   if (!text.trim()) return stripped ? stripped + '\n' : ''
-  const block = `${BLOCK_START}\n## Instructions from Relay\n\n${text.trim()}\n${BLOCK_END}`
+  const block = `${BLOCK_START}\n## Instructions from Thunder\n\n${text.trim()}\n${BLOCK_END}`
   return (stripped ? `${stripped}\n\n` : '') + block + '\n'
 }
 
@@ -65,16 +65,16 @@ export function newMemory(text: string, source: MemoryItem['source'], sessionId:
 }
 
 export async function exportZip(items: MemoryItem[], target: string): Promise<string> {
-  const dir = mkdtempSync(join(tmpdir(), 'relay-memory-'))
-  const root = join(dir, 'relay-memory')
+  const dir = mkdtempSync(join(tmpdir(), 'thunder-memory-'))
+  const root = join(dir, 'thunder-memory')
   mkdirSync(root)
   const bySource = new Map<string, MemoryItem[]>()
   for (const m of items) bySource.set(m.source, [...(bySource.get(m.source) ?? []), m])
-  writeFileSync(join(root, 'README.md'), `# Relay memory\n\nExported ${new Date().toISOString()}. ${items.length} items.\n`)
+  writeFileSync(join(root, 'README.md'), `# Thunder memory\n\nExported ${new Date().toISOString()}. ${items.length} items.\n`)
   for (const [src, list] of bySource) writeFileSync(join(root, `${src}.md`), `# Memory from ${src}\n\n${list.map((m) => `- ${m.text}`).join('\n')}\n`)
   try {
     rmSync(target, { force: true })
-    await run('/usr/bin/zip', ['-r', '-q', target, 'relay-memory'], { cwd: dir })
+    await run('/usr/bin/zip', ['-r', '-q', target, 'thunder-memory'], { cwd: dir })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

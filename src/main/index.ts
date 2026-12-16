@@ -1,6 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, nativeTheme, Menu, Notification } from 'electron'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
+import { wireDia } from './dia'
 import { createBrowser } from './browser'
 import { Relay } from '../core/relay'
 import { buildApi, type RelayApi } from './api'
@@ -10,9 +12,11 @@ let browser: ReturnType<typeof createBrowser> | undefined
 let win: BrowserWindow | null = null
 let relay: Relay | null = null
 
-// Isolate Chromium storage as well as SQLite in previews and tests.
+// Keep the existing Chromium profile and database together on upgrades.
+const legacyProfile = join(app.getPath('appData'), 'relay')
 if (process.env.RELAY_USER_DATA) app.setPath('userData', process.env.RELAY_USER_DATA)
 else if (process.env.RELAY_DATA_DIR) app.setPath('userData', join(process.env.RELAY_DATA_DIR, 'profile'))
+else if (existsSync(join(legacyProfile, 'data', 'relay.db'))) app.setPath('userData', legacyProfile)
 const dataDir = process.env.RELAY_DATA_DIR || join(app.getPath('userData'), 'data')
 
 function send(type: string, data: unknown): void {
@@ -45,7 +49,7 @@ function openThreadWindow(planId: string): void {
 }
 
 function openThreadLink(url: string): void {
-  const m = /^relay:\/\/thread\/([\w-]+)/.exec(url)
+  const m = /^(?:thunder|relay):\/\/thread\/([\w-]+)/.exec(url)
   if (!m || !relay) return
   const plan = relay.db.getPlan(m[1]!)
   if (!plan) return
@@ -102,19 +106,19 @@ function buildMenu(): void {
   const m = (id: string) => () => send('menu', id)
   const template: Electron.MenuItemConstructorOptions[] = [
     {
-      label: 'Relay',
+      label: 'Thunder',
       submenu: [
-        { role: 'about', label: 'About Relay' },
+        { role: 'about', label: 'About Thunder' },
         { type: 'separator' },
         { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: m('settings') },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
-        { role: 'hide', label: 'Hide Relay' },
+        { role: 'hide', label: 'Hide Thunder' },
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { role: 'quit', label: 'Quit Relay' }
+        { role: 'quit', label: 'Quit Thunder' }
       ]
     },
     {
@@ -170,7 +174,7 @@ function buildMenu(): void {
       role: 'help',
       submenu: [
         { label: 'Keyboard Shortcuts', click: m('shortcuts') },
-        { label: 'Relay on GitHub', click: () => void shell.openExternal('https://github.com/sumanthtps/relay') }
+        { label: 'Thunder on GitHub', click: () => void shell.openExternal('https://github.com/sumanthtps/relay') }
       ]
     }
   ]
@@ -194,8 +198,8 @@ function newMainWindow(): void {
   else void w.loadFile(join(import.meta.dirname, '../renderer/index.html'), { hash: 'window' })
 }
 
-app.setName('Relay')
-app.setAboutPanelOptions({ applicationName: 'Relay', applicationVersion: app.getVersion(), copyright: 'Claude Code and Codex in one app' })
+app.setName('Thunder')
+app.setAboutPanelOptions({ applicationName: 'Thunder', applicationVersion: app.getVersion(), copyright: 'Claude Code and Codex in one app' })
 registerScheme()
 
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -234,7 +238,7 @@ else app.whenReady().then(async () => {
     if (p.status === 'failed') notify('Task finished with problems', p.title, p.sessionId)
   })
   relay.on('approval', (r: any) => {
-    if (relay!.getSettings().notifyApproval) notify('Relay needs your approval', r.summary, r.sessionId)
+    if (relay!.getSettings().notifyApproval) notify('Thunder needs your approval', r.summary, r.sessionId)
   })
   relay.on('reminder', (r: any) => {
     if (Notification.isSupported()) {
@@ -256,9 +260,9 @@ else app.whenReady().then(async () => {
     }
     setTimeout(() => void relay?.extensions(home).catch(() => {}), 6000)
   }
-  if (app.isPackaged) app.setAsDefaultProtocolClient('relay')
+  // macOS registers both current and legacy thread links from the app bundle.
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['code-review', 'extensions', 'project-meta', 'plan-deleted', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  for (const ev of ['dia', 'code-review', 'extensions', 'project-meta', 'plan-deleted', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   const api: RelayApi = buildApi(relay, {
@@ -305,6 +309,14 @@ else app.whenReady().then(async () => {
   }
   createWindow()
   await relay.init().catch((e) => send('fatal', String(e)))
+  wireDia(relay, (job, id) => {
+    if (!win || win.isDestroyed()) createWindow()
+    const open = () => win?.webContents.send('relay:event', { type: 'open-dia', data: { job, id } })
+    win?.show()
+    win?.focus()
+    if (win?.webContents.isLoading()) win.webContents.once('did-finish-load', open)
+    else open()
+  })
   send('ready', true)
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

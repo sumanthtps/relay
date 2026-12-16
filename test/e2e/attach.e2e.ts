@@ -23,7 +23,7 @@ const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 const check = (ok: boolean, m: string) => (ok ? console.log('ok', m) : fail(m))
 await win.getByRole('button', { name: /^New/ }).first().click()
 await win.getByRole('radio', { name: 'Direct' }).click()
-const box = win.getByPlaceholder('Ask Relay a question or start a task…')
+const box = win.getByPlaceholder('Ask Thunder a question or start a task…')
 await box.click()
 execFileSync('osascript', ['-l', 'JavaScript', '-e', `ObjC.import('AppKit'); const pb = $.NSPasteboard.generalPasteboard; pb.clearContents; pb.writeObjects($([$.NSImage.alloc.initWithContentsOfFile(${JSON.stringify(join(files, 'chart.png'))})]));`])
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.paste())

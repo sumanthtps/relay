@@ -77,7 +77,7 @@ export const PLAN_JSON_SCHEMA = {
 
 export function plannerInstructions(connectors: string[]): string {
   return [
-    'You are the planner inside Relay, an app that runs Claude Code and Codex on the user\'s own plans.',
+    'You are the planner inside Thunder, an app that runs Claude Code and Codex on the user\'s own plans.',
     'Split the user\'s task into the fewest subtasks that can each be done by one worker on its own.',
     'Do not do the work yourself and do not call tools. Answer only with the JSON object described by the schema.',
     'Kinds: connector_read, connector_write (Slack, Linear, Notion, GitHub, Google, Chrome), search_code, summarize, extract, edit_small (one file, under 50 lines), edit_multi, refactor, debug_hard, test_write, docs, review, answer.',

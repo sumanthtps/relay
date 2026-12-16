@@ -65,7 +65,7 @@ function Editor({ mode }: { mode: 'skill' | 'command' | 'record' }) {
     <div className="skill-form">
       <div className="memory-head"><strong>{title}</strong><button className="ib" aria-label="Close editor" onClick={close}><I n="x" /></button></div>
       {stage === 'intro' ? <>
-        <div>Record the messages you send and tool names used in {session ? `“${session.title}”` : 'a new Relay chat'}. Other chats, tool arguments and screen activity are excluded.</div>
+        <div>Record the messages you send and tool names used in {session ? `“${session.title}”` : 'a new Thunder chat'}. Other chats, tool arguments and screen activity are excluded.</div>
         <div className="memory-meta">Chat history works as usual. Review the steps and remove private details before saving a skill or command.</div>
         <button className="btn pr" style={{ alignSelf: 'end' }} onClick={() => void start()}>Start recording</button>
       </> : <>

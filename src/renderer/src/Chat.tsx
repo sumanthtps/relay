@@ -257,7 +257,7 @@ function ReviewCard({ m, session }: { m: ChatMessage; session: Session }) {
   const [posting, setPosting] = useState(false)
   useEffect(() => setSel(findings.map((_, i) => i)), [findings.length])
   const sev: Record<string, string> = { high: 'var(--bd)', medium: 'var(--wn)', low: 'var(--tx3)' }
-  const stageText: Record<string, string> = { fetching: 'Reading the pull request', first: 'First pass on a light model', verify: `Verifying on ${meta.verifyModel ?? 'a heavy model'}` }
+  const stageText: Record<string, string> = { fetching: 'Reading the pull request', history: `Checking related PRs · ${meta.count}/25 found`, first: 'First pass on a light model', verify: `Verifying on ${meta.verifyModel ?? 'a heavy model'}` }
   return (
     <div className="card rise" style={{ overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderBottom: '1px solid var(--ln)' }}>
@@ -275,6 +275,7 @@ function ReviewCard({ m, session }: { m: ChatMessage; session: Session }) {
       {meta.stage === 'done' && (
         <div style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
           <Markdown text={meta.summary || ''} />
+          {meta.history && <div className="crs-hint">{meta.history.lookups[0]?.checked.length} related PRs checked · {meta.history.sources.length} comments used{meta.history.lookups[0]?.partial && ' · Partial history'}</div>}
           {meta.truncated && <div style={{ fontSize: 12, color: 'var(--wn)' }}>The diff was large, so part of it was left out of the review.</div>}
           {findings.length === 0 && <div style={{ color: 'var(--ok)', fontSize: 13 }}>No problems found.</div>}
           {findings.map((f, i) => (
@@ -314,7 +315,7 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
   const isFinal = meta.kind === 'final'
   const lane = useStore((s) => s.lanes[laneKey(session.id, isFinal ? `final:${meta.planId}` : null)])
   if (folderFailure(m)) return <div className="folder-failure" title={m.content}>
-    <I n="folder" s={15} />{meta.engine === 'claude' ? 'Claude' : 'Relay'} couldn’t open the working folder.
+    <I n="folder" s={15} />{meta.engine === 'claude' ? 'Claude' : 'Thunder'} couldn’t open the working folder.
   </div>
   if (m.role === 'user' && meta.planId && session.projectId) return null
   if (meta.steer && session.projectId) return null
@@ -451,9 +452,33 @@ function SelectionPopover({ session, container }: { session: Session; container:
   )
 }
 
+const PROJECT_STARTERS = [
+  { label: 'Explore this project', icon: 'map', draft: 'Give me a tour of this project. Explain its structure and the best place to start.' },
+  { label: 'Find the test commands', icon: 'terminal', draft: 'Find the test commands for this project and explain when to use each one.' }
+]
+const CHAT_STARTERS = [
+  { label: 'Plan a task', icon: 'map', draft: 'Help me break this task into a plan: ' },
+  { label: 'Explain code', icon: 'code', draft: 'Explain what this code does and point out any edge cases: ' }
+]
+
+function ChatStarters({ sessionId, project }: { sessionId: string; project: boolean }) {
+  const draft = useStore((s) => s.drafts[sessionId] ?? '')
+  return (
+    <div className="chat-starters">
+      {(project ? PROJECT_STARTERS : CHAT_STARTERS).map((starter) => (
+        <button key={starter.label} type="button" className="btn" disabled={draft.length > 0} onClick={() => {
+          set((s) => ({ drafts: { ...s.drafts, [sessionId]: starter.draft } }))
+          document.getElementById('composer')?.focus()
+        }}><I n={starter.icon} s={15} />{starter.label}</button>
+      ))}
+    </div>
+  )
+}
+
 export function ChatView({ session, compact }: { session: Session; compact?: boolean }) {
   const sidebarHidden = useStore((s) => s.sidebarHidden)
-  const messages = useStore((s) => s.messages[session.id]) ?? []
+  const loadedMessages = useStore((s) => s.messages[session.id])
+  const messages = loadedMessages ?? []
   const plans = useStore((s) => s.plans[session.id]) ?? []
   const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id)
   const project = useStore((s) => s.projects.find((p) => p.id === session.projectId))
@@ -465,14 +490,15 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
   const browsing = useStore((s) => s.browsing)
   const [showAll, setShowAll] = useState(false)
   const stick = useRef(true)
+  const showStart = !compact && loadedMessages?.length === 0 && session.status === 'idle' && approvals.length === 0
   const lastLen = (mainLane?.text.length ?? 0) + messages.length + approvals.length + (mainLane?.events.length ?? 0)
   const lastUserId = [...messages].reverse().find((m) => m.role === 'user')?.id
   useEffect(() => {
     if (!messages.length && !compact) void loadSessionData(session.id)
   }, [session.id])
   useEffect(() => {
-    if (stick.current) end.current?.scrollIntoView({ block: 'end' })
-  }, [lastLen, session.id])
+    if (!showStart && stick.current) end.current?.scrollIntoView({ block: 'end' })
+  }, [lastLen, session.id, showStart])
   useEffect(() => {
     if (lastUserId && settings?.scrollOnSend !== false) {
       stick.current = true
@@ -510,33 +536,37 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
           <div style={{ flexGrow: 1 }} />
           <button className="ib nodrag" title="Shared memory" aria-label="Shared memory" onClick={() => openMemory(session.id)}><I n="brain" s={17} /></button>
           {project && <button type="button" className="ib nodrag" title="Project settings" aria-label="Project settings" onClick={() => set({ projectSettings: project.id })}><I n="gear" s={16} /></button>}
-          <button className={`ib nodrag ${browsing ? 'on' : ''}`} title="Open Chromium browser" aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
-          <button type="button" className={`ib nodrag ${pane && !browsing ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, pane: getState().browsing ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
+          <button className={`ib nodrag ${browsing ? 'on' : ''}`} title="Open Chromium browser" aria-pressed={browsing} aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
+          <button type="button" className={`ib nodrag ${pane && !browsing ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-expanded={!!pane && !browsing} aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, pane: getState().browsing ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
         </header>
       )}
-      <div ref={scroller} onScroll={onScroll} className="scroll" style={{ position: 'relative', flexGrow: 1, minHeight: 0, padding: compact ? '8px 14px 14px' : '8px 24px 24px', display: 'flex', justifyContent: 'center' }}>
-        <SelectionPopover session={session} container={scroller} />
-        <div style={{ width: '100%', maxWidth: 'var(--tw)', display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {messages.length === 0 && !compact && (
-            <div style={{ marginTop: '18vh', textAlign: 'center', color: 'var(--tx3)' }}>
-              <I n="logo" s={34} color="var(--ac)" />
-              <div style={{ fontSize: 20, color: 'var(--tx)', fontWeight: 600, marginTop: 10 }}>{project ? `What should we do in ${project.name}?` : 'What should we work on?'}</div>
-              <div style={{ fontSize: 13, marginTop: 4 }}>{project ? 'Tasks start as threads that run in parallel, each its own Claude Code or Codex session. Questions are answered here.' : 'A single conversation. Auto plans multi-step work and answers short asks directly. Paste a GitHub PR link to review it.'}</div>
-            </div>
-          )}
-          {messages.length === 0 && compact && <div className="empty">Ask about the quoted text without adding to the main chat.</div>}
-          {virtual && <button type="button" className="btn gh" style={{ alignSelf: 'center' }} onClick={() => setShowAll(true)}>Show {messages.length - 60} earlier messages</button>}
-          {shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`}><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} /></div>)}
-          {approvals.filter((a) => !a.subtaskId).map((a) => <ApprovalCard key={a.id} a={a} />)}
-          {approvals.some((a) => a.subtaskId) && (
-            <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel', openPlanId: approvals.find((a) => a.subtaskId)?.subtaskId?.split('/')[0] ?? null })}><I n="shield" />A step needs your input</button>
-          )}
-          {busy && !plans.some((p) => p.status === 'running') && !messages.some((x) => (x.meta as any)?.streaming) && <Typing since={session.updatedAt} />}
-          <div ref={end} />
-          {away && <button type="button" className="jump-bottom" aria-label="Jump to latest" title="Jump to latest" onClick={() => { stick.current = true; end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }) }}><I n="down" s={16} /></button>}
+      <div className={`chat-body ${showStart ? 'chat-start scroll' : ''}`}>
+        <div ref={scroller} onScroll={onScroll} className="scroll transcript" tabIndex={showStart ? undefined : 0} role="region" aria-label={compact ? "Side chat messages" : "Chat messages"} style={{ position: 'relative', minHeight: 0, padding: compact ? '8px 14px 14px' : '8px 24px 24px', display: 'flex', justifyContent: 'center' }}>
+          <div className="sr-only" role="status">{approvals.length ? 'Approval requested' : busy ? 'Working' : messages.length ? 'Conversation updated' : ''}</div>
+          <SelectionPopover session={session} container={scroller} />
+          <div style={{ width: '100%', maxWidth: 'var(--tw)', display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {showStart && (
+              <div className="chat-welcome">
+                <I n="logo" s={60} />
+                <h1>{project ? `What should we do in ${project.name}?` : 'What should we work on?'}</h1>
+                <p>{project ? 'Ask about this project or start a task in its own thread.' : 'Ask a question, start a task, or paste a pull request link to review it.'}</p>
+              </div>
+            )}
+            {messages.length === 0 && compact && <div className="empty">Ask about the quoted text without adding to the main chat.</div>}
+            {virtual && <button type="button" className="btn gh" style={{ alignSelf: 'center' }} onClick={() => setShowAll(true)}>Show {messages.length - 60} earlier messages</button>}
+            {shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`}><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} /></div>)}
+            {approvals.filter((a) => !a.subtaskId).map((a) => <ApprovalCard key={a.id} a={a} />)}
+            {approvals.some((a) => a.subtaskId) && (
+              <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel', openPlanId: approvals.find((a) => a.subtaskId)?.subtaskId?.split('/')[0] ?? null })}><I n="shield" />A step needs your input</button>
+            )}
+            {busy && !plans.some((p) => p.status === 'running') && !messages.some((x) => (x.meta as any)?.streaming) && <Typing since={session.updatedAt} />}
+            <div ref={end} />
+            {away && <button type="button" className="jump-bottom" aria-label="Jump to latest" title="Jump to latest" onClick={() => { stick.current = true; end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }) }}><I n="down" s={16} /></button>}
+          </div>
         </div>
+        <Composer key={session.id} session={session} compact={compact} />
+        {showStart && <ChatStarters sessionId={session.id} project={!!project} />}
       </div>
-      <Composer key={session.id} session={session} compact={compact} />
     </div>
   )
 }
@@ -555,7 +585,7 @@ export function Home() {
       <header className="drag" style={{ height: 48, flexShrink: 0 }} />
       <div className="scroll" style={{ flexGrow: 1, display: 'flex', justifyContent: 'center', padding: 24 }}>
         <div style={{ width: '100%', maxWidth: 'var(--tw)', marginTop: '10vh' }}>
-          <div style={{ fontSize: 22, fontWeight: 650 }}>{project ? project.name : 'Relay'}</div>
+          <div style={{ fontSize: 22, fontWeight: 650 }}>{project ? project.name : 'Thunder'}</div>
           <div style={{ color: 'var(--tx3)', fontSize: 13, marginBottom: 18 }} className="mono">{project ? project.path.replace(/^\/Users\/[^/]+/, '~') : 'Chats without a project run in your home folder.'}</div>
           <button type="button" className="btn pr" onClick={() => void newChat(project?.id ?? null)}><I n="plus" />New chat</button>
           <div style={{ marginTop: 26 }}>
@@ -571,7 +601,7 @@ export function Home() {
             <div style={{ marginTop: 28 }}>
               <div className="lbl" style={{ marginBottom: 4 }}>Earlier in Claude Code and Codex</div>
               {external.slice(0, 15).map((e) => (
-                <button key={e.nativeId} type="button" className="row" title="Continue this session in Relay" style={{ width: '100%', border: 0, borderBottom: '1px solid var(--ln)', background: 'none', cursor: 'pointer', textAlign: 'left' }} onClick={async () => { const s = await safe(api.call('importSession', { engine: e.engine, nativeId: e.nativeId, title: e.title }, project?.id ?? null)); if (s) await openSession(s.id) }}>
+                <button key={e.nativeId} type="button" className="row" title="Continue this session in Thunder" style={{ width: '100%', border: 0, borderBottom: '1px solid var(--ln)', background: 'none', cursor: 'pointer', textAlign: 'left' }} onClick={async () => { const s = await safe(api.call('importSession', { engine: e.engine, nativeId: e.nativeId, title: e.title }, project?.id ?? null)); if (s) await openSession(s.id) }}>
                   <span className="dot" style={{ background: engineColor(e.engine) }} />
                   <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{e.title}</span>
                   <span style={{ color: 'var(--tx3)', fontSize: 12 }}>{e.engine === 'claude' ? 'Claude Code' : 'Codex'} · {new Date(e.updatedAt).toLocaleDateString()}</span>
@@ -619,11 +649,11 @@ function ProjectMenu({ projectId, path }: { projectId: string; path: string }) {
 }
 
 function StepStatus({ status }: { status: string }) {
-  if (status === 'done') return <span className="pc-ic done" aria-label="Done"><I n="check" s={11} w={3} /></span>
-  if (status === 'running') return <span className="pc-ic spin" aria-label="Running" />
-  if (status === 'failed' || status === 'blocked') return <span className="pc-ic fail" aria-label={status === 'blocked' ? 'Blocked' : 'Failed'}><I n="x" s={11} w={3} /></span>
-  if (status === 'skipped') return <span className="pc-ic skip" aria-label="Skipped" />
-  return <span className="pc-ic wait" aria-label="Queued" />
+  if (status === 'done') return <span role="img" className="pc-ic done" aria-label="Done"><I n="check" s={11} w={3} /></span>
+  if (status === 'running') return <span role="img" className="pc-ic spin" aria-label="Running" />
+  if (status === 'failed' || status === 'blocked') return <span role="img" className="pc-ic fail" aria-label={status === 'blocked' ? 'Blocked' : 'Failed'}><I n="x" s={11} w={3} /></span>
+  if (status === 'skipped') return <span role="img" className="pc-ic skip" aria-label="Skipped" />
+  return <span role="img" className="pc-ic wait" aria-label="Queued" />
 }
 
 function ProgressCard({ plan }: { plan: Plan }) {
@@ -690,7 +720,7 @@ function Reactions({ m, session, align }: { m: ChatMessage; session: Session; al
   if (!list.length) return null
   return (
     <div className="reactions" style={{ justifyContent: align === 'end' ? 'flex-end' : 'flex-start' }}>
-      {list.map(([e, who]) => <button key={e} type="button" className={`rx ${who.includes('you') ? 'mine' : ''}`} title={who.map((w) => (w === 'ai' ? 'Relay' : 'You')).join(', ')} onClick={() => void api.call('react', session.id, m.id, e)}>{e} <span>{who.length}</span></button>)}
+      {list.map(([e, who]) => <button key={e} type="button" className={`rx ${who.includes('you') ? 'mine' : ''}`} title={who.map((w) => (w === 'ai' ? 'Thunder' : 'You')).join(', ')} onClick={() => void api.call('react', session.id, m.id, e)}>{e} <span>{who.length}</span></button>)}
       <ReactButton m={m} session={session} />
     </div>
   )
@@ -700,5 +730,5 @@ function Typing({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
   const sec = Math.max(0, Math.round((now - since) / 1000))
-  return <div className="typing" role="status"><span className="dots"><i /><i /><i /></span>Working {sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`}</div>
+  return <div className="typing" role="status" aria-live="off"><span className="dots"><i /><i /><i /></span>Working {sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`}</div>
 }

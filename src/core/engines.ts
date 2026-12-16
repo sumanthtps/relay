@@ -110,7 +110,7 @@ export class EngineManager extends EventEmitter {
       st.signedIn = subscription
       st.account = auth.email ?? null
       st.plan = auth.subscriptionType ? cap(auth.subscriptionType) : auth.loggedIn ? 'Claude plan' : null
-      if (auth.loggedIn && !subscription) st.error = 'Signed in with an API key. Relay only uses your Claude plan: sign in with Claude.'
+      if (auth.loggedIn && !subscription) st.error = 'Signed in with an API key. Thunder only uses your Claude plan: sign in with Claude.'
     } catch (e) {
       st.signedIn = false
       st.error = `Could not read sign-in state: ${(e as Error).message.slice(0, 200)}`
@@ -140,7 +140,7 @@ export class EngineManager extends EventEmitter {
       st.signedIn = a?.type === 'chatgpt'
       st.account = a?.type === 'chatgpt' ? a.email : null
       st.plan = a?.type === 'chatgpt' ? `ChatGPT ${cap(String(a.planType))}` : null
-      if (a && a.type !== 'chatgpt') st.error = 'Codex is signed in with an API key. Relay only uses your ChatGPT plan.'
+      if (a && a.type !== 'chatgpt') st.error = 'Codex is signed in with an API key. Thunder only uses your ChatGPT plan.'
       if (st.signedIn) {
         try {
           const models = await server.listModels()

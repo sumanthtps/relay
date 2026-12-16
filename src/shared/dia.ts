@@ -1,0 +1,145 @@
+export const levels = ['quarter', 'month', 'week', 'day'] as const
+export type Level = (typeof levels)[number]
+export const jobs = {
+  morning: 'Morning brief',
+  pending: 'Pending work',
+  daily: 'Daily summary',
+  weekly: 'Weekly summary',
+  quarter: 'Quarter plan',
+  month: 'Month plan',
+  week: 'Week plan',
+  day: 'Day plan',
+  calendar: 'Refresh calendar',
+  prep: 'Meeting prep',
+  after: 'Meeting recap',
+  digest: 'Tech digest'
+}
+export type Job = keyof typeof jobs
+export const sources = ['google-calendar', 'gmail', 'slack', 'notion', 'linear', 'github'] as const
+export type Source = (typeof sources)[number]
+export interface DiaSettings {
+  enabled: boolean
+  ai: boolean
+  morning: string
+  weekends: boolean
+  summary: string
+  weekly: number
+  digest: string
+  lead: number
+  plans: boolean
+  transcribe: boolean
+  quietStart: string
+  quietEnd: string
+  mode: 'Quiet' | 'Normal' | 'Eager'
+  model: 'haiku' | 'gpt-6-luna'
+  allowance: number
+  sources: Source[]
+  topics: Record<string, number>
+  muted: string[]
+  feeds: string[]
+  channels: string[]
+  categories: string[]
+  count: number
+  videoSearch: boolean
+  login: boolean
+  notes: string
+}
+export const defaults: DiaSettings = {
+  enabled: false,
+  ai: false,
+  morning: '08:30',
+  weekends: false,
+  summary: '18:00',
+  weekly: 5,
+  digest: '09:00',
+  lead: 15,
+  plans: true,
+  transcribe: false,
+  quietStart: '21:00',
+  quietEnd: '08:00',
+  mode: 'Normal',
+  model: 'gpt-6-luna',
+  allowance: 300000,
+  sources: [],
+  topics: { 'LLM agents': 1, RAG: 1, evaluation: 1, MLOps: 1, 'computer vision': 1, Rust: 1, Electron: 1 },
+  muted: [],
+  feeds: ['https://techcrunch.com/feed/', 'https://www.theverge.com/rss/index.xml'],
+  channels: [],
+  categories: ['cs.AI', 'cs.CL', 'cs.LG', 'cs.CV'],
+  count: 15,
+  videoSearch: false,
+  login: false,
+  notes: ''
+}
+export interface Entry {
+  id: string
+  title: string
+  source: string
+  url: string
+  detail: string
+  at: number
+  due?: number
+  urgent?: boolean
+}
+export interface DiaItem extends Entry {
+  status: 'open' | 'done' | 'snoozed'
+  until?: number
+  first: number
+}
+export interface Meeting extends Entry {
+  start: number
+  end: number
+  notes: string
+  consent?: number
+  transcript?: string
+  recap?: string
+  prep?: string
+}
+export interface DigestItem extends Entry {
+  topics: string[]
+  score: number
+  vote: number
+  why: string
+  saved?: boolean
+}
+export interface DiaPlan {
+  id: string
+  level: Level
+  period: string
+  goals: string
+  accepted: boolean
+  parent?: string
+  at: number
+}
+export interface DiaRun {
+  id: string
+  job: Job
+  at: number
+  ended?: number
+  status: 'running' | 'done' | 'failed'
+  tokens: number
+  text: string
+  late: boolean
+  meeting?: string
+  links: Entry[]
+}
+export interface DiaState {
+  settings: DiaSettings
+  runs: DiaRun[]
+  items: DiaItem[]
+  plans: DiaPlan[]
+  meetings: Meeting[]
+  digest: DigestItem[]
+  today: number
+  week: number
+}
+export function dateKey(d: Date) {
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-')
+}
+export function period(level: Level, date: Date) {
+  const d = new Date(date)
+  if (level === 'quarter') return d.getFullYear() + ' Q' + (1 + Math.floor(d.getMonth() / 3))
+  if (level === 'month') return dateKey(d).slice(0, 7)
+  if (level === 'week') d.setDate(d.getDate() - ((d.getDay() + 6) % 7))
+  return dateKey(d)
+}

@@ -1,0 +1,141 @@
+/// <reference lib="dom" />
+import { _electron as electron } from 'playwright'
+import axe from 'axe-core'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { RelayDb } from '../../src/core/db'
+
+const home = mkdtempSync(join(tmpdir(), 'thunder-a11y-'))
+const db = new RelayDb(join(home, 'relay.db'))
+db.saveSettings({ theme: 'dark', claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
+db.addProject(home, 'sample-project')
+db.close()
+const app = await electron.launch({ args: ['.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile'), FAKE_DIA: '1' } })
+const w = await app.firstWindow()
+w.setDefaultTimeout(5500)
+const shots = process.env.SHOTS ?? home
+mkdirSync(shots, { recursive: true })
+const errors: string[] = []
+w.on('pageerror', e => errors.push(e.message))
+const click = (name: string) => w.getByRole('button', { name, exact: true }).first().click()
+async function scan(name: string) {
+  await w.waitForTimeout(260)
+  const results = await w.evaluate(async () => {
+    const report = await (window as unknown as Window & { axe: typeof axe }).axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa'] } })
+    return report.violations.map(v => [v.id, v.nodes.map(n => [n.target.join(' '), n.failureSummary, n.html.slice(0,140)])] as const)
+  })
+  await w.screenshot({ path: join(shots, name + '.png'), animations:'disabled' })
+  console.log(name, results.map(([id, nodes]) => id + ':' + nodes.length).join(' '))
+  for (const [id, nodes] of results) errors.push(name + ' ' + id + ' ' + JSON.stringify(nodes))
+}
+console.log('Shots',shots)
+try {
+  await w.setViewportSize({width:1280,height:800})
+  await w.getByText('Welcome to Thunder').waitFor()
+  await w.evaluate(axe.source)
+  await scan('welcome')
+  await click('Start')
+  await w.locator('#composer').waitFor()
+  await scan('chat')
+  const composer = w.locator('#composer')
+  await composer.focus()
+  await w.keyboard.press('Shift+Tab')
+  assert(!await composer.evaluate(e => e === document.activeElement), 'Shift+Tab should leave the composer')
+  await w.getByRole('radio', { checked: true }).first().press('ArrowRight')
+  await w.getByRole('radio', { name: 'Plan', checked: true }).waitFor()
+  await w.getByRole('radio', { name: 'Direct' }).click()
+  await composer.fill('TABLE')
+  await composer.press('Enter')
+  await w.locator('table').first().waitFor()
+  await scan('reply')
+  await w.getByTitle(/Chat model|Planner and chat model/).first().click()
+  await scan('models')
+  await w.keyboard.press('ArrowDown')
+  assert(await w.locator('[role=menuitemradio]:focus').count())
+  await w.keyboard.press('Escape')
+  await click('Search')
+  await scan('search')
+  await w.keyboard.press('Tab')
+  assert(await w.locator('dialog :focus').count())
+  await w.keyboard.press('Escape')
+  await click('Settings')
+  const settings = w.getByRole('dialog',{name:'Settings',exact:true})
+  for (const item of await settings.locator('nav button').allTextContents()) {
+    await settings.getByRole('button',{name:item,exact:true}).first().click()
+    await scan('settings-'+item)
+    if (item === 'Orchestrator') {
+      await settings.getByRole('button',{name:/Default model/}).first().click()
+      await scan('model-options')
+      await w.keyboard.press('Escape')
+    }
+    if (item === 'Your Thunder') {
+      await settings.getByRole('button', {name:'Open',exact:true}).click()
+      await scan('memory')
+      await w.keyboard.press('Escape')
+      await settings.getByRole('button', {name:'Open',exact:true}).waitFor()
+      assert.equal(await w.locator('dialog[open]').count(), 1)
+    }
+    if (item === 'Appearance') {
+      const font = settings.getByRole('button',{name:/Interface font/})
+      await font.press('Enter')
+      await w.keyboard.press('End')
+      await scan('fonts')
+      assert(await w.locator('[role=option]:focus').count())
+      await w.keyboard.press('Escape')
+      assert(await font.evaluate(e => e === document.activeElement))
+    }
+  }
+  await w.keyboard.press('Escape')
+  assert(await w.getByRole('button',{name:'Settings',exact:true}).first().evaluate(e => e === document.activeElement))
+  await w.getByText('sample-project',{exact:true}).first().click()
+  await scan('project')
+  await w.getByRole('tab',{name:'Context'}).click()
+  await scan('context')
+  await w.getByRole('tab',{name:'Context'}).press('End')
+  await w.getByRole('tab',{name:'Logs',selected:true}).waitFor()
+  await scan('logs')
+  await w.getByRole('tab',{name:'Review'}).click()
+  await scan('review-pane')
+  await click('Project settings')
+  await scan('project-settings')
+  await w.keyboard.press('Escape')
+  await w.setViewportSize({width:960,height:620})
+  for (const page of ['Projects','Code review','Dia','Dia AI','Taxila']) {
+    await click(page)
+    await scan(page)
+  }
+  for (const name of await w.getByRole('tab').allTextContents()) {
+    await w.getByRole('tab',{name,exact:true}).first().click()
+    await scan(name)
+  }
+  await click('Toggle dark and light mode')
+  await w.locator('.lt').waitFor()
+  await w.getByTitle('New chat ⌘N').click()
+  await scan('light-chat')
+  await click('Shared memory')
+  await scan('shared-memory')
+  await click('Close memory')
+  await click('Settings')
+  await scan('light-settings')
+  await settings.getByRole('button',{name:'Appearance',exact:true}).click()
+  await settings.getByRole('button',{name:/Zoom:/}).click()
+  await w.getByRole('option',{name:'150%'}).click()
+  await scan('zoom-settings')
+  await w.keyboard.press('Escape')
+  await scan('zoom-chat')
+  await click('Toggle sidebar')
+  await scan('zoom-no-sidebar')
+  await click('Toggle sidebar')
+  for (const page of ['Projects','Code review','Dia','Dia AI','Taxila']) {
+    await click(page)
+    await scan('zoom-'+page)
+  }
+} finally {
+  await app.close()
+  if (errors.length) {
+    console.error(errors.join('\n'))
+    process.exitCode = 1
+  }
+}

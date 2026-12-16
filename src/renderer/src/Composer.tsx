@@ -1,3 +1,4 @@
+import { navigateGroup } from './navigation'
 import { useEffect, useRef, useState } from 'react'
 import { folderFailure, isFolderError } from '../../shared/folder'
 import { I } from './icons'
@@ -114,12 +115,12 @@ export function PermPicker({ session, iconOnly }: { session: Session; iconOnly?:
   const danger = cur.id === 'full'
   return (
     <span ref={pref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
-      <button type="button" className="ib" style={{ fontSize: 13, color: danger ? 'var(--wn)' : 'var(--tx3)' }} aria-haspopup="menu" aria-expanded={open} title={`${cur.label}: ${cur.hint} (⇧⇥ to switch)`} aria-label={`Permissions: ${cur.label}`} onClick={() => setOpen(!open)}>
+      <button type="button" className="ib" style={{ fontSize: 13, color: danger ? 'var(--wn)' : 'var(--tx3)' }} aria-haspopup="menu" aria-expanded={open} title={`${cur.label}: ${cur.hint} (⌘⇧P to switch)`} aria-label={`Permissions: ${cur.label}`} onClick={() => setOpen(!open)}>
         <I n={cur.icon} s={16} />
       </button>
       {open && (
         <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 160 }}>
-          <div className="ph">Permissions · ⇧⇥</div>
+          <div className="ph">Permissions · ⌘⇧P</div>
           {PERM_MODES.map((m) => (
             <button key={m.id} type="button" role="menuitemradio" aria-checked={m.id === cur.id} className={m.id === cur.id ? 'ck' : ''} title={m.hint} onClick={() => { void safe(api.call('updateSession', session.id, { permMode: m.id })); setOpen(false) }}>
               <I n={m.icon} s={16} style={{ color: m.id === 'full' ? 'var(--wn)' : undefined }} />
@@ -190,7 +191,7 @@ function FolderRecovery({ session, onReady }: { session: Session; onReady: () =>
       ? 'Select this project folder again to restore access.'
       : 'Select the folder again to grant access, or use a separate workspace for this chat. Your files stay where they are.'}</p>
     <div>
-      {!session.projectId && <button type="button" className="btn pr" disabled={pending} onClick={() => void change(true)}>Use Relay workspace</button>}
+      {!session.projectId && <button type="button" className="btn pr" disabled={pending} onClick={() => void change(true)}>Use Thunder workspace</button>}
       <button type="button" className="btn" disabled={pending} onClick={() => void change(false)}>{session.projectId ? 'Select project folder' : 'Choose folder…'}</button>
     </div>
   </section>
@@ -329,7 +330,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
 
   return (
     <div style={{ padding: compact ? '0 12px 12px' : '0 24px 18px', display: 'flex', justifyContent: 'center' }}>
-      <div ref={wrap} style={{ width: '100%', maxWidth: 'var(--tw)' }}>
+      <div ref={wrap} style={{ width: '100%', maxWidth: 'var(--tw)', minWidth: 0 }}>
         {(blocked || failed) && <FolderRecovery session={session} onReady={folderReady} />}
         {!compact && <LimitBanner session={session} isProject={isProject} />}
         <div className="scroll" style={{ maxHeight: '16vh' }}>{quotes?.map((quote, i) => (
@@ -346,7 +347,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
           </div>
         )}
         <div
-          className="card"
+          className="card composer-card"
           style={{ position: 'relative', borderRadius: 18, padding: '10px 10px 8px 14px', boxShadow: 'var(--sh)', outline: dropping ? '2px dashed var(--ac)' : 'none' }}
           onDragOver={(e) => { e.preventDefault(); setDropping(true) }}
           onDragLeave={() => setDropping(false)}
@@ -375,7 +376,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             ref={ta}
             rows={1}
             value={text}
-            placeholder={compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Relay a question or start a task…'}
+            placeholder={compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Thunder a question or start a task…'}
             onChange={(e) => { setText(e.target.value); setSlashIdx(0) }}
             onPaste={(e) => void onPaste(e)}
             onKeyDown={(e) => {
@@ -385,7 +386,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
                 if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); pickSlash(slashIdx); return }
                 if (e.key === 'Escape') { e.preventDefault(); setText(text + ' '); return }
               }
-              if (e.key === 'Tab' && e.shiftKey) {
+              if (e.key.toLowerCase() === 'p' && e.shiftKey && e.metaKey && !e.repeat) {
                 e.preventDefault()
                 const i = PERM_MODES.findIndex((m) => m.id === session.permMode)
                 const next = PERM_MODES[(i + 1) % PERM_MODES.length]
@@ -402,7 +403,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
           />
           <div className="ctl-row">
             <span ref={plusRef as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
-              <button type="button" className="ib" title="Add" aria-label="Add images" aria-expanded={plus} onClick={() => setPlus(!plus)}><I n="plus" s={16} /></button>
+              <button type="button" className="ib" title="Add" aria-label="Add images" aria-haspopup="menu" aria-expanded={plus} onClick={() => setPlus(!plus)}><I n="plus" s={16} /></button>
               {plus && (
                 <div className="pop rise" role="menu" style={{ bottom: 36, left: 0 }}>
                   <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickImages')); if (picked?.length) attach(picked) }}><I n="image" />Images</button>
@@ -411,9 +412,9 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
                 </div>
               )}
             </span>
-            {!compact && <div className="seg" role="radiogroup" aria-label="Orchestrator">
+            {!compact && <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Orchestrator">
               {(['off', 'auto', 'on'] as OrchestratorMode[]).map((m) => (
-                <button key={m} type="button" role="radio" aria-checked={session.mode === m} className={session.mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'off' ? 'Direct: one model answers, no plan' : m === 'auto' ? 'Auto: plans only when splitting the work saves usage' : 'Plan: always split into steps and route each to the lightest model'}>
+                <button key={m} type="button" role="radio" aria-checked={session.mode === m} tabIndex={session.mode === m ? 0 : -1} className={session.mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'off' ? 'Direct: one model answers, no plan' : m === 'auto' ? 'Auto: plans only when splitting the work saves usage' : 'Plan: always split into steps and route each to the lightest model'}>
                   {m === 'off' ? 'Direct' : m === 'auto' ? 'Auto' : 'Plan'}
                 </button>
               ))}

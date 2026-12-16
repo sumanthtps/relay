@@ -1,5 +1,5 @@
 {
-  "name": "relay",
+  "name": "thunder",
   "version": "0.4.1",
   "private": true,
   "description": "Claude Code and Codex in one window, on the plans you already pay for.",
@@ -7,24 +7,26 @@
   "main": "./out/main/index.js",
   "type": "module",
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "dev": "sh scripts/dia-native.sh && electron-vite dev",
+    "build": "sh scripts/dia-native.sh && electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:live": "vitest run --config vitest.live.config.ts",
-    "package": "electron-vite build && electron-builder --mac --dir",
+    "package": "sh scripts/dia-native.sh && electron-vite build && electron-builder --mac --dir",
     "test:build-flow": "electron-vite build && tsx test/e2e/build.e2e.ts",
     "test:workflows": "electron-vite build && tsx test/e2e/workflows.e2e.ts",
     "test:ui": "electron-vite build && tsx test/e2e/ui.e2e.ts",
     "spike:codex": "tsx scripts/spike-codex.ts",
-    "dist": "electron-vite build && electron-builder --mac dmg --publish never"
+    "dist": "sh scripts/dia-native.sh && electron-vite build && electron-builder --mac dmg --publish never",
+    "test:a11y": "electron-vite build && tsx test/e2e/accessibility.e2e.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "axe-core": "^4.14.1",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
@@ -36,7 +38,9 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@xmldom/xmldom": "^0.8.15",
     "highlight.js": "^11.12.0",
+    "ipaddr.js": "^1.9.1",
     "lucide-react": "^1.91.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -50,7 +54,16 @@
   },
   "build": {
     "appId": "dev.relay.app",
-    "productName": "Relay",
+    "productName": "Thunder",
+    "protocols": [
+      {
+        "name": "Thunder thread",
+        "schemes": [
+          "thunder",
+          "relay"
+        ]
+      }
+    ],
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -67,12 +80,22 @@
       ],
       "identity": "-",
       "hardenedRuntime": false,
-      "icon": "build/icon.icns"
+      "icon": "build/icon.icns",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Dia uses your microphone for voice commands and meeting transcripts when you start listening.",
+        "NSAudioCaptureUsageDescription": "Dia transcribes audio from the meeting app you select."
+      },
+      "extraResources": [
+        {
+          "from": "out/native/dia-listen",
+          "to": "dia-listen"
+        }
+      ]
     },
     "asar": true,
     "dmg": {
-      "title": "Relay ${version}",
-      "artifactName": "Relay-${version}-${arch}.${ext}"
+      "title": "Thunder ${version}",
+      "artifactName": "Thunder-${version}-${arch}.${ext}"
     }
   },
   "author": "Sumanth"

@@ -23,7 +23,7 @@ function EngineBar({ e, color, name }: { e: EngineStatus | undefined; color: str
         ? `${name}: signed out`
         : `${name} · ${e.plan ?? ''} · ${w ? `${w.label} window${w.exact ? '' : ', estimated'}` : 'no limit reading yet'}${e.state === 'exhausted' && e.resetsAt ? ` · resets ${new Date(e.resetsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}`
   return (
-    <button type="button" className="nodrag" title={tip} onClick={() => set({ settingsOpen: true })} style={{ display: 'flex', flexDirection: 'column', gap: 4, border: 0, background: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}>
+    <button type="button" className="nodrag" title={tip} onClick={() => set({ settingsOpen: true, settingsTab: 'accounts' })} style={{ display: 'flex', flexDirection: 'column', gap: 4, border: 0, background: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--tx3)', width: '100%' }}>
         <span>{name}</span>
         <span style={{ color: e?.state === 'exhausted' ? 'var(--bd)' : e?.state === 'near_limit' ? 'var(--wn)' : undefined }}>
@@ -43,7 +43,7 @@ function ProjectGlyph({ p }: { p: Project }) {
 }
 
 function SessionRow({ s, depth = 0 }: { s: Session; depth?: number }) {
-  const current = useStore((st) => st.page === 'chat' ? st.currentSessionId : null)
+  const current = useStore((st) => st.page === 'chat' && st.currentSessionId === s.id)
   const [menu, setMenu] = useState(false)
   const mref = usePopover(menu, setMenu)
   const [renaming, setRenaming] = useState(false)
@@ -60,10 +60,11 @@ function SessionRow({ s, depth = 0 }: { s: Session; depth?: number }) {
   const busy = s.status !== 'idle'
   return (
     <div ref={mref as React.RefObject<HTMLDivElement>} style={{ position: 'relative' }}>
-      <div className={`si ${current === s.id ? 'on' : ''}`} role="button" tabIndex={0} style={{ paddingLeft: 10 + depth * 14 }} title={s.title} onClick={() => void openSession(s.id)} onKeyDown={(e) => e.key === 'Enter' && void openSession(s.id)} onContextMenu={(e) => { e.preventDefault(); setMenu(true) }}>
+      <div className={`si ${current ? 'on' : ''}`} style={{ paddingLeft: 10 + depth * 14 }} onContextMenu={(e) => { e.preventDefault(); setMenu(true) }}>
+        <button type="button" className="row-main" title={s.title} aria-current={current ? 'page' : undefined} onClick={() => void openSession(s.id)}>
         {busy ? <span className="dot pulse" style={{ background: 'var(--ac)' }} aria-label="Working" role="img" /> : null}
-        <span className="tx">{s.title}</span>
-        <button type="button" className="ib more" style={{ width: 22, height: 22, minWidth: 22, padding: 0 }} aria-label="Chat actions" onClick={(e) => { e.stopPropagation(); setMenu(!menu) }}>
+        <span className="tx">{s.title}</span></button>
+        <button type="button" className="ib more" style={{ width: 24, height: 24, minWidth: 24, padding: 0 }} aria-label="Chat actions" aria-expanded={menu} onClick={(e) => { e.stopPropagation(); setMenu(!menu) }}>
           <I n="dots" s={13} />
         </button>
       </div>
@@ -72,7 +73,7 @@ function SessionRow({ s, depth = 0 }: { s: Session; depth?: number }) {
           <button type="button" onClick={() => { void safe(api.call('updateSession', s.id, { pinned: !s.pinned })); setMenu(false) }}><I n="pin" />{s.pinned ? 'Unpin' : 'Pin'}</button>
           <button type="button" onClick={() => { setMenu(false); setRenaming(true) }}><I n="edit" />Rename</button>
           <button type="button" onClick={() => { void safe(api.call('updateSession', s.id, { archived: true })).then(() => set((st) => ({ sessions: st.sessions.filter((x) => x.id !== s.id), currentSessionId: st.currentSessionId === s.id ? null : st.currentSessionId }))); setMenu(false) }}><I n="archive" />Archive</button>
-          <button type="button" style={{ color: 'var(--bd)' }} onClick={() => { if (confirm(`Delete “${s.title}” from Relay? The Claude Code or Codex session files stay.`)) void safe(api.call('deleteSession', s.id)).then(() => set((st) => ({ sessions: st.sessions.filter((x) => x.id !== s.id), currentSessionId: st.currentSessionId === s.id ? null : st.currentSessionId }))); setMenu(false) }}><I n="trash" />Delete</button>
+          <button type="button" style={{ color: 'var(--bd)' }} onClick={() => { if (confirm(`Delete “${s.title}” from Thunder? The Claude Code or Codex session files stay.`)) void safe(api.call('deleteSession', s.id)).then(() => set((st) => ({ sessions: st.sessions.filter((x) => x.id !== s.id), currentSessionId: st.currentSessionId === s.id ? null : st.currentSessionId }))); setMenu(false) }}><I n="trash" />Delete</button>
         </div>
       )}
     </div>
@@ -141,25 +142,29 @@ export function Sidebar() {
   const claude = engines.find((e) => e.engine === 'claude')
   const codex = engines.find((e) => e.engine === 'codex')
   const pinnedProjects = projects.filter((p) => p.pinned)
-  const theme = settings?.theme ?? 'dark'
+  const theme = settings?.theme === 'system' ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : settings?.theme ?? 'dark'
   const plans = [claude?.signedIn && claude.plan, codex?.signedIn && codex.plan].filter(Boolean).map((p) => String(p).replace(/^ChatGPT /, '')).join(' + ')
   const loose = sessions.filter((s) => !s.projectId && !s.pinned)
   const name = profile?.name || claude?.account?.split('@')[0] || 'You'
   const nav = (id: string, icon: string, label: string, onClick: () => void, on: boolean, extra?: React.ReactNode) => (
-    <button key={id} type="button" className={`si ${on ? 'on' : ''}`} onClick={onClick}>
+    <button key={id} type="button" aria-current={on ? "page" : undefined} className={`si ${on ? 'on' : ''}`} onClick={onClick}>
       <I n={icon} /><span className="tx">{label}</span>{extra}
     </button>
   )
 
   return (
-    <aside style={{ width: sbw, position: 'relative', flexShrink: 0, background: 'var(--sb)', display: 'flex', flexDirection: 'column', padding: '10px 8px', gap: 2 }}>
-      <div className="drag" style={{ height: 36, flexShrink: 0 }} />
+    <aside aria-label="Navigation and chats" style={{ width: sbw, position: 'relative', flexShrink: 0, background: 'var(--sb)', display: 'flex', flexDirection: 'column', padding: '10px 8px', gap: 2 }}>
+      <div className="drag" style={{ height: 36, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', padding: '0 6px 10px 0' }}>
+        {sbw >= 212 && <I n="logo" s={26} />}
+      </div>
       <button type="button" className="si" style={{ background: 'var(--rs)' }} title="New chat ⌘N" onClick={() => void newChat(null)}>
-        <I n="plus" /><span className="tx">New</span><span className="kbd">⌘N</span>
+        <I n="plus" /><span className="tx">New</span><span className="kbd" aria-hidden="true">⌘N</span>
       </button>
-      {nav('search', 'search', 'Search', () => set({ palette: true }), false, <span className="kbd">⌘K</span>)}
+      {nav('search', 'search', 'Search', () => set({ palette: true }), false, <span className="kbd" aria-hidden="true">⌘K</span>)}
       {nav('projects', 'folder', 'Projects', () => set({ page: 'projects' }), page === 'projects')}
       {nav('taxila', 'library', 'Taxila', () => set({ page: 'recents' }), isTaxilaTab(page))}
+      {nav('dia', 'sun', 'Dia', () => set({ page: 'dia' }), page === 'dia')}
+      {nav('dia-ai', 'brain', 'Dia AI', () => set({ page: 'dia-ai' }), page === 'dia-ai')}
       {nav('review', 'pr', 'Code review', () => set({ page: 'review' }), page === 'review')}
       <button type="button" className="si" aria-expanded={more} onClick={() => setMore(!more)}><I n="dots" /><span className="tx">More</span><I n="chev" s={11} style={{ transform: more ? 'none' : 'rotate(-90deg)' }} /></button>
       {more && (
@@ -179,13 +184,14 @@ export function Sidebar() {
           const running = threads.some((t) => t.pl.status === 'running')
           return (
             <div key={p.id} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-              <div className={`si ${active && !openPlanId ? 'on' : ''}`} role="button" tabIndex={0} title={p.path} onClick={() => void openProjectChat(p.id)} onKeyDown={(e) => e.key === 'Enter' && void openProjectChat(p.id)} onContextMenu={(e) => { e.preventDefault(); togglePinProject(p) }}>
-                <button type="button" className="ib" style={{ minWidth: 20, width: 20, height: 20, padding: 0 }} aria-label={isOpen ? 'Collapse' : 'Expand'} aria-expanded={isOpen} onClick={(e) => { e.stopPropagation(); setOpen({ ...open, [p.id]: !isOpen }) }}>
+              <div className={`si ${active && !openPlanId ? 'on' : ''}`} onContextMenu={(e) => { e.preventDefault(); togglePinProject(p) }}>
+                <button type="button" className="ib" style={{ minWidth: 24, width: 24, height: 24, padding: 0 }} aria-label={isOpen ? 'Collapse' : 'Expand'} aria-expanded={isOpen} onClick={(e) => { e.stopPropagation(); setOpen({ ...open, [p.id]: !isOpen }) }}>
                   <I n="chevr" s={14} style={{ transform: isOpen ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }} />
                 </button>
-                <ProjectIcon projectId={p.id} size={18} />
+                <button type="button" className="row-main" title={p.path} aria-current={active && !openPlanId ? 'page' : undefined} onClick={() => void openProjectChat(p.id)}>
+                  <ProjectIcon projectId={p.id} size={18} />
                 <span className="tx">{p.name}</span>
-                {running && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}
+                {running && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}</button>
               </div>
               {isOpen && threads.slice(0, 12).map(({ pl, sid }) => (
                 <button key={pl.id} type="button" className={`si ${openPlanId === pl.id ? 'on' : ''}`} style={{ paddingLeft: 40, minHeight: 28, fontSize: 13 }} title={pl.title} onClick={() => void openThread(sid, pl.id)}>

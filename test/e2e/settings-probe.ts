@@ -39,7 +39,7 @@ for (const [label, key] of [['Search and reference chats', 'memorySearch'], ['Ge
 }
 await r('memory open add edit delete', async () => {
   await dlg.getByRole('button', { name: 'Open', exact: true }).click()
-  const m = win.getByRole('dialog', { name: "Relay's memory" })
+  const m = win.getByRole('dialog', { name: "Thunder's memory" })
   await m.getByPlaceholder('Add something to remember').fill('Prefers TypeScript')
   await m.getByRole('button', { name: 'Add', exact: true }).click()
   await m.getByText('Prefers TypeScript').waitFor({ timeout: 3000 })

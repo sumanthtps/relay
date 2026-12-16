@@ -1,3 +1,4 @@
+import { navigateGroup } from './navigation'
 import { useEffect, useRef, useState } from 'react'
 import { I } from './icons'
 import { api, useStore } from './store'
@@ -97,8 +98,8 @@ export function LogsPanel({ session }: { session: Session }) {
   return (
     <div className="logs">
       <div className="logs-bar">
-        <div className="seg" role="radiogroup" aria-label="Show">
-          {(['all', 'errors', 'approvals'] as const).map((f) => <button key={f} type="button" role="radio" aria-checked={filter === f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'errors' ? 'Problems' : 'Approvals'}</button>)}
+        <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Show">
+          {(['all', 'errors', 'approvals'] as const).map((f) => <button key={f} type="button" role="radio" aria-checked={filter === f} tabIndex={filter === f ? 0 : -1} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'errors' ? 'Problems' : 'Approvals'}</button>)}
         </div>
         <span className="logs-sum">{groups.length} task{groups.length === 1 ? '' : 's'}</span>
       </div>

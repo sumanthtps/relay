@@ -1,10 +1,10 @@
-# Relay 0.3 harness
+# Thunder 0.3 harness
 
 ## Try a reviewed build
 
 Choose **Plan** and describe the outcome and how to check it. If the countdown starts, choose **Cancel** to review the draft. Open a step, choose **Edit spec**, then **Save spec**. For an implementation step, **Test first** adds an Oracle worker. **Add evaluator** adds a separate review of the results. Each extra worker consumes provider usage and counts toward the 12-step limit.
 
-Turn on **Review between waves** to approve one group at a time. To make this the default for multi-wave plans, open **Settings → Permissions**. Otherwise Relay starts ready steps as soon as their dependencies finish, subject to provider capacity and workspace locks.
+Turn on **Review between waves** to approve one group at a time. To make this the default for multi-wave plans, open **Settings → Permissions**. Otherwise Thunder starts ready steps as soon as their dependencies finish, subject to provider capacity and workspace locks.
 
 For example, two independent reads can run in wave 1. The Oracle in wave 2 writes a regression test and runs `npm test`. Wave 3 implements the change and reruns `npm test`. Wave 4 evaluates the evidence. At each checkpoint, inspect the results, add optional guidance, and choose **Run wave** or **Stop**.
 
@@ -19,7 +19,7 @@ On failure, use **Review retry**. For a bad specification, select the completed 
 1. Read structured JSON containing Markdown fences inside the answer.
 2. Reject empty or oversized goals and malformed step IDs before execution.
 3. Normalize repeated inputs, tools and dependency edges.
-4. Reject a direct answer that also asks Relay to perform tool work.
+4. Reject a direct answer that also asks Thunder to perform tool work.
 5. Prompt the planner to represent a single tool action as a one-step plan.
 6. Report the actual dependency cycle so the planner can repair it.
 7. Route reviews using the writer on the relevant branch, including through intermediate reads.
@@ -89,9 +89,9 @@ On failure, use **Review retry**. For a bad specification, select the completed 
 
 ## Evidence limits
 
-The harness records up to 16 command outcomes and 24 file paths per step. Test-first mode recognizes common standalone test runners such as `npm test`, `npx vitest run`, `pytest`, `go test` and `cargo test`. Use the same command for both runs. Compound shell commands, unsupported wrappers and missing results may block the handoff. Relay never executes a captured command itself.
+The harness records up to 16 command outcomes and 24 file paths per step. Test-first mode recognizes common standalone test runners such as `npm test`, `npx vitest run`, `pytest`, `go test` and `cargo test`. Use the same command for both runs. Compound shell commands, unsupported wrappers and missing results may block the handoff. Thunder never executes a captured command itself.
 
-An exit status alone cannot prove why a test failed or whether a test was weakened. Review the tests and diff when that matters. The evaluator receives worker summaries, selected commands and paths, not a full repository diff. Its verdict is a model judgment. Relay leaves spec changes, merges, deployments and cleanup under user control. Stopping or retrying does not roll back files or external effects.
+An exit status alone cannot prove why a test failed or whether a test was weakened. Review the tests and diff when that matters. The evaluator receives worker summaries, selected commands and paths, not a full repository diff. Its verdict is a model judgment. Thunder leaves spec changes, merges, deployments and cleanup under user control. Stopping or retrying does not roll back files or external effects.
 
 ## Local verification
 

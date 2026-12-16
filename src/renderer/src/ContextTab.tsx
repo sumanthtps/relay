@@ -127,13 +127,15 @@ export function ContextTab({ session }: { session: Session }) {
     <button type="button" className={`cx-sort ${sort.by === by ? 'on' : ''}`} onClick={() => setSort({ by, desc: sort.by === by ? !sort.desc : by !== 'name' })}>{label}{sort.by === by && <span>{sort.desc ? '↓' : '↑'}</span>}</button>
   )
   const row = (i: Item) => (
-    <div key={i.id} className={`cx-row${i.exists ? '' : ' gone'}`} role="button" tabIndex={0} title={i.path} onClick={() => (i.kind === 'drive' ? api.call('openExternal', i.path) : openFile(i.path))} onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === 'Enter') e.currentTarget.click() }}>
+    <div key={i.id} className={`cx-row${i.exists ? '' : ' gone'}`} >
+      <button type="button" className="row-main" title={i.path} onClick={() => (i.kind === 'drive' ? api.call('openExternal', i.path) : openFile(i.path))}>
       <Thumb item={i} />
       <span className="cx-main">
         <span className="cx-name">{i.name}{i.isDir && !i.stored && <span className="cx-where">This computer</span>}</span>
         <span className="cx-sub">{i.kind === 'drive' ? 'Google Drive' : i.isDir ? (i.stored ? 'Folder' : 'Linked folder') : `${(i.name.split('.').pop() ?? '').toUpperCase()} · ${size(i.size)}${i.stored ? '' : ' · linked'}`}{!i.exists && ' · missing'}</span>
       </span>
       <span className="cx-time">{i.isDir && !i.stored ? '' : ago(i.mtime)}</span>
+      </button>
       <RowMenu item={i} projectId={projectId} reload={reload} />
     </div>
   )
@@ -157,10 +159,10 @@ export function ContextTab({ session }: { session: Session }) {
       </div>
       <div className="cx-cols">{head('name', 'Name')}<span style={{ flex: 1 }} />{head('edited', 'Edited')}</div>
       {project && !q && (
-        <div className="cx-row" role="button" tabIndex={0} title={project.path} onClick={() => void api.call('revealPath', project.path)}>
+        <button className="cx-row" type="button" title={project.path} onClick={() => void api.call('revealPath', project.path)}>
           <span className="cx-thumb icon"><I n="link" s={18} /></span>
           <span className="cx-main"><span className="cx-name">{project.path.split('/').pop()}<span className="cx-where">This computer</span></span><span className="cx-sub">Working folder</span></span>
-        </div>
+        </button>
       )}
       {items.filter((i) => !i.pinned).map(row)}
       {data && items.length === 0 && q && <div className="cx-none">No files match.</div>}

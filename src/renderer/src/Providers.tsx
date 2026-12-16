@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { I } from './icons'
+import { ConnectorIcon, I } from './icons'
 import { api, safe, set, toast, useStore } from './store'
 import type { EngineId, EngineStatus } from '../../shared/types'
 
-export function ProviderCard({ e, compact }: { e: EngineStatus | undefined; compact?: boolean }) {
+export function ProviderCard({ e, setup = false }: { e: EngineStatus | undefined; setup?: boolean }) {
   const login = useStore((s) => s.login)
   const [codexLogin, setCodexLogin] = useState<{ loginId: string; url: string; code: string | null } | null>(null)
   const [code, setCode] = useState('')
@@ -41,18 +41,18 @@ export function ProviderCard({ e, compact }: { e: EngineStatus | undefined; comp
             : 'Ready'
 
   return (
-    <div className="card" style={{ padding: compact ? '12px 14px' : '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="provider-card card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span className="bi" style={{ background: color, color: '#1B1B1A' }}>{e.engine === 'claude' ? 'CC' : 'CX'}</span>
+        {e.engine === 'claude' ? <ConnectorIcon name="claude-docs" size={32} /> : <span className="surface-icon provider-icon"><I n="terminal" s={18} /></span>}
         <div style={{ flexGrow: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 600 }}>{name}</div>
+          <div className="provider-name">{name}</div>
           <div style={{ fontSize: 12, color: 'var(--tx3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {e.signedIn ? [e.account, e.plan].filter(Boolean).join(' · ') : e.cliPath ? `${e.cliVersion ?? ''} · ${e.cliSource === 'claude-desktop' ? 'from the Claude app' : e.cliPath.replace(/^\/Users\/[^/]+/, '~')}` : 'Not found on this Mac'}
           </div>
         </div>
         <span style={{ fontSize: 12, color: e.state === 'available' ? 'var(--ok)' : e.state === 'near_limit' ? 'var(--wn)' : e.state === 'exhausted' ? 'var(--bd)' : 'var(--tx3)' }}>{state}</span>
       </div>
-      {e.signedIn && e.windows.length > 0 && (
+      {!setup && e.signedIn && e.windows.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {e.windows.map((w) => (
             <div key={w.label} title={w.exact ? `Reported by ${name}` : 'Estimated from your runs'}>
@@ -65,8 +65,8 @@ export function ProviderCard({ e, compact }: { e: EngineStatus | undefined; comp
           ))}
         </div>
       )}
-      {e.signedIn && e.engine === 'claude' && e.windows.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Limits show after the first Claude Code reply, read from what Claude Code reports.</div>}
-      {e.signedIn && e.credits && (
+      {!setup && e.signedIn && e.engine === 'claude' && e.windows.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Limits show after the first Claude Code reply, read from what Claude Code reports.</div>}
+      {!setup && e.signedIn && e.credits && (
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--tx3)' }} title={e.credits.exact ? `Reported by ${name}` : 'Estimated'}>
           <span>{e.credits.label}</span>
           <span style={{ color: 'var(--tx2)' }}>{e.credits.detail}</span>
@@ -76,15 +76,15 @@ export function ProviderCard({ e, compact }: { e: EngineStatus | undefined; comp
       {!e.cliPath && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div style={{ fontSize: 12.5, color: 'var(--tx2)' }}>Install the official {name} command-line tool, then check again.</div>
-          {install && <code className="mono" style={{ background: 'var(--code)', padding: '6px 8px', borderRadius: 8, userSelect: 'all' }}>{install}</code>}
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button type="button" className="btn gh" onClick={async () => { const c = await safe(api.call('installCommand', e.engine as EngineId)); if (c) { setInstall(c); void navigator.clipboard.writeText(c); toast('Install command copied. Paste it in Terminal.') } }}>Copy install command</button>
-            <button type="button" className="btn" onClick={() => void safe(api.call('refreshEngines'))}><I n="refresh" />Check again</button>
+          {install && <code className="mono" style={{ background: 'var(--code)', padding: '6px 8px', borderRadius: 8, userSelect: 'all', overflowWrap: 'anywhere' }}>{install}</code>}
+          <div className="provider-actions">
+            <button type="button" className="btn" onClick={async () => { const c = await safe(api.call('installCommand', e.engine as EngineId)); if (c) { setInstall(c); void navigator.clipboard.writeText(c); toast('Install command copied. Paste it in Terminal.') } }}>Copy install command</button>
+            {!setup && <button type="button" className="btn gh" onClick={() => void safe(api.call('refreshEngines'))}><I n="refresh" />Check again</button>}
           </div>
         </div>
       )}
       {e.cliPath && !e.signedIn && !codexLogin && !(myLogin && !myLogin.done) && (
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <div className="provider-actions">
           <button type="button" className="btn pr" disabled={busy} onClick={() => void signIn(false)}>Sign in with {e.engine === 'claude' ? 'Claude' : 'ChatGPT'}</button>
           {e.engine === 'codex' && <button type="button" className="btn gh" disabled={busy} onClick={() => void signIn(true)}>Use a device code</button>}
         </div>
@@ -93,8 +93,8 @@ export function ProviderCard({ e, compact }: { e: EngineStatus | undefined; comp
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12.5, color: 'var(--tx2)' }}>
           <div>Finish signing in on Anthropic's page in your browser.{myLogin.url ? '' : ' Opening…'}</div>
           {myLogin.url && <button type="button" className="btn gh" style={{ alignSelf: 'flex-start' }} onClick={() => void api.call('openExternal', myLogin.url!)}>Open sign-in page again</button>}
-          <div style={{ display: 'flex', gap: 6 }}>
-            <input className="inp" placeholder="If the page shows a code, paste it here" value={code} onChange={(ev) => setCode(ev.target.value)} />
+          <div className="provider-actions">
+            <input className="inp" aria-label="Claude sign-in code" placeholder="If the page shows a code, paste it here" value={code} onChange={(ev) => setCode(ev.target.value)} />
             <button type="button" className="btn" disabled={!code.trim()} onClick={() => { void api.call('claudeLoginCode', code); setCode('') }}>Submit</button>
             <button type="button" className="btn gh" onClick={() => { void api.call('cancelClaudeLogin'); set({ login: null }) }}>Cancel</button>
           </div>
@@ -115,7 +115,7 @@ export function ProviderCard({ e, compact }: { e: EngineStatus | undefined; comp
           <button type="button" className="btn gh" style={{ alignSelf: 'flex-start' }} onClick={() => { void api.call('cancelCodexLogin', codexLogin.loginId); setCodexLogin(null) }}>Cancel</button>
         </div>
       )}
-      {e.signedIn && !compact && (
+      {e.signedIn && !setup && (
         <div style={{ display: 'flex', gap: 6 }}>
           <button type="button" className="btn gh" onClick={() => void safe(api.call('refreshEngines'))}><I n="refresh" />Refresh</button>
           <button type="button" className="btn gh" onClick={() => { if (confirm(`Sign out of ${name}? This signs ${name} out everywhere on this Mac.`)) void safe(api.call('logout', e.engine as EngineId)) }}>Sign out</button>

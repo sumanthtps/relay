@@ -13,7 +13,7 @@ function safeUrl(url: string): string {
 
 function linkTitle(href?: string): string | undefined {
   if (!href) return undefined
-  if (/^https?:/i.test(href)) return `${href}\nClick to open in Relay's browser · ⌘-click for your default browser`
+  if (/^https?:/i.test(href)) return `${href}\nClick to open in Thunder's browser · ⌘-click for your default browser`
   return href.replace(/^file:\/\//, '')
 }
 

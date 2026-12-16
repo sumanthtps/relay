@@ -42,7 +42,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-describe('Relay backend with fake CLIs', () => {
+describe('Thunder backend with fake CLIs', () => {
   it('detects both engines as signed in and loads the Codex catalog', () => {
     const st = relay.engines.getStatus()
     expect(st.map((s) => [s.engine, s.signedIn, s.state])).toEqual([['claude', true, 'available'], ['codex', true, 'available']])
@@ -368,6 +368,13 @@ describe('coordinator and chat regressions', () => {
 })
 
 describe('working folder access', () => {
+  it('reuses workspaces created before the Thunder rename', () => {
+    const s = relay.createSession({ projectId: null, mode: 'off' })
+    const legacy = join(dir, 'workspaces', s.id, 'Relay workspace')
+    mkdirSync(legacy, { recursive: true })
+    expect(relay.useRelayFolder(s.id)).toBe(legacy)
+  })
+
   it('checks directory access before accepting a message or persisting a folder choice', async () => {
     const s = relay.createSession({ projectId: null, mode: 'off' })
     const path = join(dir, 'selected')
@@ -395,7 +402,7 @@ describe('working folder access', () => {
     expect(relay.db.getSession(s.id)?.status).toBe('idle')
     expect(relay.db.getSession(s.id)?.nativeSessionId).toBeNull()
     const workspace = relay.useRelayFolder(side.id)
-    expect(workspace.startsWith(dir)).toBe(true)
+    expect(workspace).toBe(join(dir, 'workspaces', s.id, 'Thunder workspace'))
     expect(relay.chatFolder(side.id)).toBe(workspace)
     expect(relay.chatFolder(s.id)).toBe(workspace)
     await relay.send(s.id, 'hi')

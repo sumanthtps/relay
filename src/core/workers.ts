@@ -300,7 +300,10 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   try {
     if (req.signal?.aborted) return stopped
     const input: any[] = [{ type: 'text', text: req.prompt, text_elements: [] }]
-    for (const img of req.images ?? []) if (img.path) input.push({ type: 'localImage', path: img.path })
+    for (const img of req.images ?? []) {
+      if (img.path) input.push({ type: 'localImage', path: img.path })
+      else if (img.base64) input.push({ type: 'image', url: 'data:' + img.mediaType + ';base64,' + img.base64 })
+    }
     const starting = s.startTurn({ threadId, input, model: req.model, effort: codexEffort(req.effort), outputSchema: (req.jsonSchema as any) ?? null })
     const started = await Promise.race([starting, unconfirmed])
     if (!started) {

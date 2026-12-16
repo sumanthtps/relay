@@ -46,7 +46,7 @@ function Notes({ sessionId, text }: { sessionId: string; text?: string }) {
   }
   return <dialog ref={dialog} className="instructions-dialog shared-memory" aria-label="Memory" onClose={close} onKeyDown={(e) => e.stopPropagation()}>
     <div className="memory-head"><strong>Memory</strong><button className="ib" aria-label="Close memory" onClick={close}><I n="x" s={18} /></button></div>
-    <div className="memory-meta">Shared with Claude Code and Codex in Relay for {folder ? 'this folder' : 'this chat and its side chats'}.</div>
+    <div className="memory-meta">Shared with Claude Code and Codex in Thunder for {folder ? 'this folder' : 'this chat and its side chats'}.</div>
     {error && <div role="alert" style={{ color: 'var(--bd)' }}>{error}</div>}
     <div className="memory-layout">
       <div className="memory-index">

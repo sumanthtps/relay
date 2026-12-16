@@ -1,3 +1,4 @@
+import { navigateGroup } from './navigation'
 import { openMemory } from './SharedMemory'
 import { LogsPanel } from './Logs'
 import { ReviewPane } from './ReviewPane'
@@ -189,7 +190,7 @@ function EarlierSessions({ projectId }: { projectId: string | null }) {
   return (
     <Sec title="Earlier in Claude Code and Codex" count={list.length} defaultOpen={false}>
       {list.slice(0, 20).map((e) => (
-        <button key={e.nativeId} type="button" className="si" title="Continue in Relay" onClick={async () => { const s = await safe(api.call('importSession', { engine: e.engine, nativeId: e.nativeId, title: e.title }, projectId)); if (s) await openSession(s.id) }}>
+        <button key={e.nativeId} type="button" className="si" title="Continue in Thunder" onClick={async () => { const s = await safe(api.call('importSession', { engine: e.engine, nativeId: e.nativeId, title: e.title }, projectId)); if (s) await openSession(s.id) }}>
           <span className="dot" style={{ background: engineColor(e.engine) }} />
           <span className="tx">{e.title}</span>
           <span style={{ fontSize: 11.5, color: 'var(--tx3)' }}>{new Date(e.updatedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>
@@ -358,7 +359,7 @@ function Instructions({ session }: { session: Session }) {
         <button className="ib" aria-label="Close instructions" onClick={() => dialog.current?.close()}><I n="x" /></button>
       </div>
       <p style={{ color: 'var(--tx2)', margin: '4px 0 14px' }}>{project ? `Applies to every chat and thread in ${name}.` : 'Applies to this chat and its side chats.'}</p>
-      <textarea aria-label="Instructions" className="inp" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="How should Relay work on your requests?" />
+      <textarea aria-label="Instructions" className="inp" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="How should Thunder work on your requests?" />
       {error && <div role="alert">{error}</div>}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
         <button className="btn gh" onClick={() => dialog.current?.close()}>Cancel</button>
@@ -482,18 +483,18 @@ export function Pane({ session }: { session: Session }) {
     : [{ id: 'overview', label: 'Overview', icon: 'ctx', badge: needCount }, { id: 'review', label: 'Review', icon: 'pr' }, { id: 'logs', label: 'Logs', icon: 'logs' }]
   return (
     <aside className="rise pane" style={{ width: wide ? Math.min(window.innerWidth * 0.62, 1100) : pnw, maxWidth: '92vw', flexShrink: 0, borderLeft: '1px solid var(--ln)', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
-      <div className="drag" style={{ height: 48, display: 'flex', alignItems: 'center', gap: 2, padding: '0 8px', flexShrink: 0 }} role="tablist" aria-label="Pane">
+      <div className="drag" style={{ height: 48, display: 'flex', alignItems: 'center', gap: 2, padding: '0 8px', flexShrink: 0 }}>
+        <div className="pane-tabs nodrag" role="tablist" onKeyDown={navigateGroup} aria-label="Pane">
         {tabs.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={cur === t.id} className={`tabi nodrag ${cur === t.id ? 'on' : ''}`} onClick={() => { setTab(t.id); set({ openPlanId: null }) }}>
-            <I n={t.icon} s={16} />{t.label}{t.count ? <span className="tab-count" style={t.badge ? { background: 'var(--wn)' } : undefined}>{t.count}</span> : t.badge ? <span className="dot" style={{ background: 'var(--wn)' }} /> : null}
+          <button key={t.id} type="button" role="tab" title={t.label} aria-label={t.label} aria-selected={cur === t.id} tabIndex={cur === t.id ? 0 : -1} className={`tabi nodrag ${cur === t.id ? 'on' : ''}`} onClick={() => { setTab(t.id); set({ openPlanId: null }) }}>
+            <I n={t.icon} s={16} /><span>{t.label}</span>{t.count ? <span className="tab-count" style={t.badge ? { background: 'var(--wn)' } : undefined}>{t.count}</span> : t.badge ? <span className="dot" style={{ background: 'var(--wn)' }} /> : null}
           </button>
         ))}
         {side && (
-          <span style={{ display: 'inline-flex', alignItems: 'center' }} className="nodrag">
-            <button type="button" role="tab" aria-selected={cur === 'side'} className={`tabi ${cur === 'side' ? 'on' : ''}`} onClick={() => setTab('side')}><I n="quote" s={16} />Side chat{side.status !== 'idle' && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}</button>
-            <button type="button" className="ib" style={{ minWidth: 28, height: 28 }} title="Close side chat" aria-label="Close side chat" onClick={() => { set((s) => ({ sideChat: { ...s.sideChat, [session.id]: null } })); setTab(isProject ? 'threads' : 'overview') }}><I n="x" s={14} /></button>
-          </span>
+          <button type="button" title="Side chat" aria-label="Side chat" role="tab" aria-selected={cur === 'side'} tabIndex={cur === 'side' ? 0 : -1} className={`tabi ${cur === 'side' ? 'on' : ''}`} onClick={() => setTab('side')}><I n="quote" s={16} /><span>Side chat</span>{side.status !== 'idle' && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}</button>
         )}
+        </div>
+        {side && <button type="button" className="ib nodrag" style={{ minWidth: 28, height: 28 }} title="Close side chat" aria-label="Close side chat" onClick={() => { set((s) => ({ sideChat: { ...s.sideChat, [session.id]: null } })); setTab(isProject ? 'threads' : 'overview') }}><I n="x" s={14} /></button>}
         {isProject && <button type="button" className="ib nodrag" style={{ minWidth: 28, height: 28 }} title="New thread" aria-label="New thread" onClick={() => { setTab('threads'); set((st) => ({ openPlanId: null, newThreadTick: (st.newThreadTick ?? 0) + 1 })) }}><I n="plus" s={16} /></button>}
         <div style={{ flexGrow: 1 }} />
         <button type="button" className="ib nodrag" style={{ minWidth: 28, height: 28 }} title={wide ? 'Collapse' : 'Expand'} aria-label={wide ? 'Collapse pane' : 'Expand pane'} aria-pressed={wide} onClick={() => setWide(!wide)}><I n={wide ? 'shrink' : 'expand'} s={15} /></button>

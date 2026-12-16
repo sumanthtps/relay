@@ -4,12 +4,14 @@ import { useEffect, useState } from 'react'
 import { BrowserPane } from './Browser'
 import { Sidebar } from './Sidebar'
 import { ProjectSettings } from './ProjectSettings'
+import { DiaPage } from './Dia'
 import { CodeReviewPage } from './CodeReview'
 import { orderedThreads, ThreadView } from './Thread'
 import { ChatView } from './Chat'
 import { Pane } from './Pane'
 import { TaxilaPage } from './Taxila'
-import { ExtensionsPage, Onboarding, Palette, ProjectsPage, UsagePage } from './Pages'
+import { PluginsPage } from './Plugins'
+import { Onboarding, Palette, ProjectsPage, UsagePage } from './Pages'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
 import { FileViewer } from './files'
@@ -50,7 +52,7 @@ function TitleNav() {
   const hidden = useStore((s) => s.sidebarHidden)
   return (
     <div className="titlenav nodrag">
-      <button type="button" className="ib" title="Toggle sidebar ⌘B" aria-label="Toggle sidebar" onClick={() => set({ sidebarHidden: !hidden })}><I n="sidebar" s={17} /></button>
+      <button type="button" className="ib" title="Toggle sidebar ⌘B" aria-label="Toggle sidebar" aria-expanded={!hidden} onClick={() => set({ sidebarHidden: !hidden })}><I n="sidebar" s={17} /></button>
       <button type="button" className="ib" title="Back ⌘[" aria-label="Back" disabled={!canBack} onClick={goBack}><I n="back" s={18} /></button>
       <button type="button" className="ib" title="Forward ⌘]" aria-label="Forward" disabled={!canForward} onClick={goForward}><I n="chevr" s={18} /></button>
     </div>
@@ -64,7 +66,10 @@ function ThreadWindow({ planId }: { planId: string }) {
   const plan = useStore((s) => (sessionId ? (s.plans[sessionId] ?? []).find((p) => p.id === planId) : undefined))
   const session = useStore((s) => s.sessions.find((x) => x.id === sessionId))
   const sysDark = useSystem('(prefers-color-scheme: dark)')
-  const { cls, style } = appearance(settings, sysDark, false, false)
+  const sysReduce = useSystem('(prefers-reduced-motion: reduce)')
+  const sysContrast = useSystem('(prefers-contrast: more)')
+  const { cls, style } = appearance(settings, sysDark, sysReduce, sysContrast)
+  useEffect(() => { document.body.style.zoom = String((settings?.zoom ?? 100) / 100) }, [settings?.zoom])
   useEffect(() => {
     const off = window.relay.on(handleEvent)
     void loadState().then(async () => {
@@ -107,7 +112,7 @@ function MainApp() {
     void loadState()
     const onKey = (e: KeyboardEvent) => {
       const st = getState()
-      if (document.querySelector('dialog[open]') || st.settingsOpen || st.palette || st.projectSettings) return
+      if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open], .pop') || st.settingsOpen || st.palette || st.projectSettings) return
       if (e.metaKey && st.openPlanId && st.currentSessionId) {
         const plans = st.plans[st.currentSessionId] ?? []
         const plan = plans.find((p) => p.id === st.openPlanId)
@@ -160,7 +165,7 @@ function MainApp() {
         set({ palette: true })
         return
       }
-      if (!st.settings?.singleKey || e.metaKey || e.ctrlKey || e.altKey || st.palette || st.settingsOpen) return
+      if ((e.target as HTMLElement)?.closest('button, [role="grid"]') || !st.settings?.singleKey || e.metaKey || e.ctrlKey || e.altKey || st.palette || st.settingsOpen) return
       const t = e.target as HTMLElement
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable || t.tagName === 'SELECT')) return
       if (e.key === '/') {
@@ -175,16 +180,16 @@ function MainApp() {
     }
     window.addEventListener('keydown', onKey)
     let wide = window.innerWidth >= 1180
-    const onResize = () => {
-      const now = window.innerWidth >= 1180
+    const layout = new ResizeObserver(([entry]) => {
+      const now = entry.contentRect.width >= 1180
       if (wide && !now) set({ pane: null })
       wide = now
-    }
-    window.addEventListener('resize', onResize)
+    })
+    layout.observe(document.body)
     return () => {
       off()
       window.removeEventListener('keydown', onKey)
-      window.removeEventListener('resize', onResize)
+      layout.disconnect()
     }
   }, [])
 
@@ -206,7 +211,7 @@ function MainApp() {
     </div>
   )
 
-  if (!ready || !settings) return <div className={`app ${cls}`} style={{ ...style, alignItems: 'center', justifyContent: 'center', color: 'var(--tx3)' }}>Starting Relay…</div>
+  if (!ready || !settings) return <div className={`app ${cls}`} style={{ ...style, alignItems: 'center', justifyContent: 'center', color: 'var(--tx3)' }}>Starting Thunder…</div>
 
   if (!settings.onboarded)
     return (
@@ -219,20 +224,25 @@ function MainApp() {
   return (
     <div className={`app ${cls}`} style={style}>
       {!sidebarHidden && <Sidebar />}
-      <main style={{ flexGrow: 1, minWidth: 0, display: 'flex', borderLeft: '1px solid var(--ln)' }}>
+      <main className={sidebarHidden ? 'without-sidebar' : ''} style={{ flexGrow: 1, minWidth: 0, display: 'flex', borderLeft: '1px solid var(--ln)' }}>
         <div style={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          {page === 'extensions' && <ExtensionsPage />}
+          {page === 'extensions' && <PluginsPage />}
           {page === 'usage' && <UsagePage />}
           {page === 'projects' && <ProjectsPage />}
+          {(page === 'dia' || page === 'dia-ai') && <DiaPage key={page} ai={page === 'dia-ai'} />}
           {page === 'review' && <CodeReviewPage />}
           {isTaxilaTab(page) && <TaxilaPage tab={page} />}
           {page === 'chat' && (session ? <ChatView key={session.id} session={session} /> : (
-            <div className="drag" style={{ flexGrow: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: 'var(--tx3)' }}>
-              <I n="logo" s={34} color="var(--ac)" />
-              <div style={{ fontSize: 18, color: 'var(--tx)', fontWeight: 600 }}>Start a chat or open a project</div>
-              <div className="nodrag" style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="btn pr" onClick={() => void newChat(null)}><I n="plus" />New chat</button>
-                <button type="button" className="btn" onClick={() => void openProject()}><I n="folder" />Open project</button>
+            <div className="chat-home">
+              <div className="welcome-titlebar drag" />
+              <div className="chat-home-content chat-welcome">
+                <I n="logo" s={60} />
+                <h1>What should we work on?</h1>
+                <p>Start a conversation or choose a folder to work in.</p>
+                <div className="chat-home-actions">
+                  <button type="button" className="btn pr" onClick={() => void newChat(null)}><I n="plus" />New chat</button>
+                  <button type="button" className="btn" onClick={() => void openProject()}><I n="folder" />Open project</button>
+                </div>
               </div>
             </div>
           ))}

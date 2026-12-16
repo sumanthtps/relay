@@ -208,8 +208,9 @@ export function changedLines(diff: string): Map<string, Set<number>> {
   let file: string | null = null
   let line = 0
   for (const l of diff.split('\n')) {
-    if (l.startsWith('+++ ')) {
-      file = l.slice(4).replace(/^b\//, '')
+    if (l.startsWith('diff --git ')) { file = null; continue }
+    if (!file && l.startsWith('+++ ')) {
+      file = l.slice(4).replace(/^b\//, '').trimEnd()
       if (file === '/dev/null') file = null
       if (file && !out.has(file)) out.set(file, new Set())
       continue
@@ -220,7 +221,7 @@ export function changedLines(diff: string): Map<string, Set<number>> {
       continue
     }
     if (!file) continue
-    if (l.startsWith('+') && !l.startsWith('+++')) {
+    if (l.startsWith('+')) {
       out.get(file)!.add(line)
       line++
     } else if (l.startsWith(' ')) {
@@ -232,7 +233,7 @@ export function changedLines(diff: string): Map<string, Set<number>> {
 }
 
 export function reviewBody(summary: string, findings: Finding[], skipped: Finding[]): string {
-  const parts = [`**Review by Relay**\n\n${summary}`]
+  const parts = [`**Review by Thunder**\n\n${summary}`]
   if (skipped.length) parts.push(`Other findings:\n${skipped.map((f) => `- **${f.severity}** ${f.file}${f.line ? `:${f.line}` : ''}: ${f.title}. ${f.detail}`).join('\n')}`)
   if (!findings.length && !skipped.length) parts.push('No problems found.')
   return parts.join('\n\n')

@@ -109,7 +109,7 @@ export function buildRows(claude: ClaudeServer[], codex: CodexServer[]): Connect
     const tip = claudeState === 'connected'
       ? `Connected through ${via}.${cxState === 'connected' ? ' Also in Codex.' : ' Tasks that use it run on Claude Code.'}`
       : k.account
-        ? 'Connect it once in your Claude account settings. Claude Code picks it up, and Relay routes tasks that need it to Claude Code.'
+        ? 'Connect it once in your Claude account settings. Claude Code picks it up, and Thunder routes tasks that need it to Claude Code.'
         : k.local?.command
           ? `Adds ${k.local.command.join(' ')} to Claude Code and Codex.`
           : `Adds ${k.local?.url ?? ''} to Claude Code and Codex. Sign in when first used.`

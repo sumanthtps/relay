@@ -3,7 +3,7 @@ import type { ApprovalRequest, ChatMessage, EngineStatus, ModelInfo, Plan, Proje
 
 export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
 export type TaxilaTab = keyof typeof taxilaTabs
-export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | 'review' | TaxilaTab
+export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | 'review' | 'dia' | 'dia-ai' | TaxilaTab
 export const isTaxilaTab = (page: Page): page is TaxilaTab => Object.hasOwn(taxilaTabs, page)
 
 export interface LaneState {
@@ -27,6 +27,7 @@ export interface State {
   currentProjectId: string | null
   currentSessionId: string | null
   page: Page
+  diaTarget?: {job: string; id: string}
   pane: 'panel' | null
   contextVersion: number
   quote: Record<string, string[]>
@@ -331,6 +332,12 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'open-thread':
       void (async () => { if (getState().currentSessionId !== d.sessionId) await openSession(d.sessionId); set({ openPlanId: d.planId, pane: 'panel', browsing: false }) })()
       break
+    case 'open-dia':
+      set({ page: d.job === 'digest' ? 'dia-ai' : 'dia', diaTarget: d, settingsOpen: false })
+      break
+    case 'dia-error':
+      toast(String(d))
+      break
     case 'code-review':
       set((s) => ({ crTick: (s.crTick ?? 0) + 1 }))
       break
@@ -359,7 +366,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
       toast(d.message)
       break
     case 'fatal':
-      toast(`Relay could not start: ${d}`)
+      toast(`Thunder could not start: ${d}`)
       break
     case 'ready':
       void loadState()
