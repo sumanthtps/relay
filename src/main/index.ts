@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, nativeTheme, Menu, Notification } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, nativeTheme, Menu, Notification, screen } from 'electron'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
@@ -21,6 +21,36 @@ const dataDir = process.env.RELAY_DATA_DIR || join(app.getPath('userData'), 'dat
 
 function send(type: string, data: unknown): void {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('relay:event', { type, data })
+}
+
+let diaPanel: BrowserWindow | undefined
+function toggleDiaPanel(height?: number) {
+  if (height !== undefined) {
+    if (diaPanel && Number.isFinite(height)) {
+      const { workArea } = screen.getDisplayMatching(diaPanel.getBounds())
+      const next = Math.min(workArea.height, Math.max(70, Math.ceil(height)))
+      if (next !== diaPanel.getBounds().height) diaPanel.setBounds({ height: next })
+    }
+    return
+  }
+  if (diaPanel) { diaPanel.close(); return }
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+  const width = Math.min(548, area.width)
+  const panel = diaPanel = new BrowserWindow({
+    width, height: 102, x: Math.round(area.x + (area.width-width)/2), y: area.y+6,
+    frame: false, transparent: true, show: false, alwaysOnTop: true, fullscreenable: false,
+    resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, hasShadow: false,
+    webPreferences: {preload:join(import.meta.dirname,'../preload/index.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}
+  })
+  panel.setVisibleOnAllWorkspaces(true,{visibleOnFullScreen:true})
+  const id = panel.webContents.id
+  trusted.add(id)
+  panel.once('closed',()=>{trusted.delete(id);diaPanel=undefined})
+  panel.webContents.setWindowOpenHandler(()=>({action:'deny'}))
+  panel.webContents.on('will-navigate',e=>e.preventDefault())
+  panel.once('ready-to-show',()=>{panel.show();panel.focus()})
+  if(!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void panel.loadURL(process.env.ELECTRON_RENDERER_URL+'#dia-live')
+  else void panel.loadFile(join(import.meta.dirname,'../renderer/index.html'),{hash:'dia-live'})
 }
 
 function openThreadWindow(planId: string): void {
@@ -86,6 +116,11 @@ function createWindow(): void {
     }
   })
   trusted.add(win.webContents.id)
+  const mainWindow = win
+  const syncTitleBar = () => mainWindow.webContents.send('relay:event', { type: 'fullscreen', data: mainWindow.isFullScreen() })
+  mainWindow.on('enter-full-screen', syncTitleBar)
+  mainWindow.on('leave-full-screen', syncTitleBar)
+  mainWindow.webContents.on('did-finish-load', syncTitleBar)
   browser = createBrowser(win, send)
   win.once('ready-to-show', () => win?.show())
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -301,15 +336,18 @@ else app.whenReady().then(async () => {
     ipcMain.handle(`relay:${name}`, async (_e, ...args: unknown[]) => {
       if (!trusted.has(_e.sender.id) || _e.senderFrame !== _e.sender.mainFrame) return { ok: false, error: 'Unknown sender' }
       try {
+        if (name === 'diaShare') args = [args[0], _e.sender.id]
         return { ok: true, value: await (fn as (...a: unknown[]) => unknown)(...args) }
       } catch (e) {
         return { ok: false, error: (e as Error).message }
       }
     })
   }
+  relay.on('dia-panel', toggleDiaPanel)
   createWindow()
   await relay.init().catch((e) => send('fatal', String(e)))
   wireDia(relay, (job, id) => {
+    if (job === 'desktop') return toggleDiaPanel()
     if (!win || win.isDestroyed()) createWindow()
     const open = () => win?.webContents.send('relay:event', { type: 'open-dia', data: { job, id } })
     win?.show()

@@ -1,0 +1,334 @@
+.app.dia-floating {
+  height: auto;
+  display: block;
+  background: transparent;
+  padding: 10px 12px 16px;
+  font-size: 14px;
+  line-height: 1.45;
+  color-scheme: dark;
+}
+.desktop-dia {
+  --glass: color-mix(in srgb, var(--pn) 96%, transparent);
+  --soft: color-mix(in srgb, var(--tx) 7%, transparent);
+  --blue: var(--ac);
+  overflow-wrap: anywhere;
+}
+.dl-page {
+  max-width: 690px;
+  margin: 30px auto 0;
+}
+.dl-welcome {
+  text-align: center;
+  margin: clamp(32px, 11vh, 120px) auto 32px;
+}
+.dl-welcome h1 {
+  font-size: 29px;
+  letter-spacing: -1px;
+  margin: 22px auto 6px;
+}
+.dl-welcome p {
+  font-size: 14px;
+  margin: 6px 0 12px;
+}
+.desktop-dia button {
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: none;
+  color: var(--tx2);
+  border-radius: 24px;
+  min-height: 30px;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 4px 9px;
+}
+.desktop-dia button:hover,
+.desktop-dia button[aria-pressed='true'] {
+  background: var(--soft);
+  color: var(--tx);
+}
+.desktop-dia button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.dl-welcome kbd,
+.dia header kbd {
+  font: 12px system-ui;
+  color: var(--tx3);
+}
+.dl-orb {
+  display: inline-block;
+  flex: none;
+  width: 80px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 86% 52% at 28% 18%, white 12%, #e7faff 41%, transparent 85%),
+    radial-gradient(ellipse 92% 52% at 20% 65%, #a4efff 10%, transparent 77%),
+    radial-gradient(ellipse at 73% 76%, #2546c3 0%, #179cf9 35%, #98e2ff 78%);
+  box-shadow:
+    inset 0 -3px 10px #1049db42,
+    inset 0 2px 4px #fff9,
+    0 8px 36px #469afa29;
+  vertical-align: middle;
+}
+.dl-mini .dl-orb {
+  width: 26px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dl-orb.pulsing {
+    animation: dia-pulse 2s ease-in-out infinite alternate;
+  }
+  @keyframes dia-pulse {
+    to {
+      transform: scale(0.84) rotate(65deg);
+      filter: saturate(1.5);
+    }
+  }
+}
+.dl-shell {
+  background: var(--glass);
+  border: 1px solid var(--ln2);
+  border-radius: 26px;
+  box-shadow:
+    0 8px 30px #0001,
+    0 2px 6px #0001;
+  padding: 10px 13px;
+  backdrop-filter: blur(28px);
+}
+.dl-mini .dl-shell {
+  background: #202022f7;
+  border-color: #ffffff28;
+  box-shadow: 0 4px 12px #0004;
+  max-height: 570px;
+  overflow: auto;
+  padding: 8px 10px;
+}
+.dl-controls,
+.dl-controls form,
+.dl-sub,
+.dl-modes,
+.dl-choose,
+.dl-options label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.dl-controls form {
+  flex: 1;
+  min-width: 0;
+}
+.desktop-dia .dl-controls input:not([type='checkbox']) {
+  background: none;
+  border: 0;
+  outline: 0;
+  min-width: 0;
+  width: 100%;
+  padding: 8px;
+  font-size: 15px;
+  color: var(--tx);
+}
+.dl-controls input::placeholder {
+  color: var(--tx3);
+}
+.dl-grip {
+  display: flex;
+  align-items: center;
+  cursor: grab;
+  color: var(--tx3);
+  height: 34px;
+}
+.dl-controls button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  flex: none;
+}
+.dl-controls .dl-talk,
+.dl-controls .dl-send,
+.desktop-dia .dl-primary {
+  background: var(--tx);
+  color: var(--bg);
+}
+.dl-controls .dl-talk:hover,
+.dl-controls .dl-send:hover,
+.desktop-dia .dl-primary:hover {
+  background: var(--tx);
+  color: var(--bg);
+  opacity: 0.85;
+}
+.dl-controls .dl-stop {
+  width: auto;
+  padding: 0 11px;
+  background: #e745451a;
+  color: var(--bd);
+}
+.dl-sub {
+  justify-content: space-between;
+  margin-top: 7px;
+}
+.dl-sub button {
+  font-size: 12px;
+  min-width: 0;
+}
+.dl-sub button span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.dl-modes {
+  flex: none;
+  gap: 1px;
+}
+.dl-choose,
+.dl-options,
+.desktop-dia .dia-text,
+.desktop-dia details {
+  margin: 9px 4px 3px;
+  border-top: 1px solid var(--ln);
+  padding: 10px 0 2px;
+  font-size: 13px;
+}
+.dl-choose select {
+  min-width: 0;
+  flex: 1;
+}
+.dl-choose button {
+  flex: none;
+}
+.dl-options {
+  display: grid;
+  gap: 8px;
+}
+.dl-options label {
+  justify-content: space-between;
+}
+.dl-options label:has(input) {
+  justify-content: flex-start;
+}
+.dl-options select,
+.dl-choose select {
+  background: var(--bg);
+  color: var(--tx);
+  padding: 6px 8px;
+  border: 1px solid var(--ln2);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.dl-options small,
+.dl-note,
+.desktop-dia details,
+.desktop-dia small {
+  color: var(--tx2);
+  font-size: 12px;
+}
+.dl-note,
+.dl-error {
+  margin: 8px 9px 4px;
+  font-size: 12px;
+}
+.dl-error {
+  background: var(--pn);
+  color: var(--bd);
+  padding: 8px;
+  border-radius: 10px;
+}
+.desktop-dia summary {
+  cursor: pointer;
+}
+.desktop-dia details[open] {
+  max-height: 155px;
+  overflow: auto;
+}
+.desktop-dia .dia-call {
+  margin: 8px 0 3px;
+  max-height: 190px;
+  overflow: auto;
+}
+.desktop-dia .dia-video {
+  margin-top: 16px;
+}
+.desktop-dia .dia-video[hidden] {
+  display: none;
+}
+.dl-mini .dia-video video {
+  max-height: 220px;
+}
+.dl-mini .dia-caption b {
+  color: var(--ac);
+}
+/* The floating window follows content height, so shell size containment must be off. */
+.app.dia-floating {
+  container-type: normal;
+}
+.app .desktop-dia .dl-controls form input:focus-visible {
+  outline: none !important;
+}
+.dl-shell:focus-within {
+  border-color: color-mix(in srgb, var(--ac) 42%, var(--ln2));
+}
+.dia.assistant {
+  background: radial-gradient(ellipse 52% 50% at 50% 38%, #559dff0e, transparent);
+}
+.dl-mini .dl-orb {
+  -webkit-app-region: drag;
+}
+.dl-welcome {
+  margin: clamp(46px, 15vh, 180px) auto 36px;
+}
+.dl-welcome .dl-orb {
+  width: 116px;
+  position: relative;
+  overflow: hidden;
+  box-shadow:
+    inset 0 -3px 12px #004acc55,
+    0 16px 68px #419bff40;
+}
+.dl-welcome .dl-orb:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 25% 54%, #fff 2%, #fff8 22%, transparent 48%),
+    radial-gradient(ellipse at 71% 42%, #e5fdff 4%, transparent 39%), radial-gradient(ellipse at 42% 90%, #6289ff, transparent 47%);
+  filter: blur(3px);
+}
+.dia .dl-welcome h1 {
+  font: 550 34px/1.22 system-ui;
+  letter-spacing: -1.6px;
+  margin: 30px 0 10px;
+}
+.dia .dl-welcome p {
+  font-size: 15px;
+}
+.dl-page .dl-shell {
+  padding: 16px 18px;
+  border-radius: 28px;
+  box-shadow:
+    0 12px 48px #0000000c,
+    0 2px 8px #00000009;
+}
+.dl-page .dl-sub {
+  margin-top: 18px;
+}
+.dl-page .dl-controls input:not([type='checkbox']) {
+  font-size: 17px;
+}
+.dl-page .dl-talk {
+  width: 40px;
+  height: 40px;
+}
+.dl-page .dl-sub button {
+  font-size: 13px;
+  padding: 6px 11px;
+}
+.dl-page .dl-sub > button {
+  border: 1px solid var(--ln2);
+}
+.dl-page .dl-modes {
+  border: 1px solid var(--ln);
+  border-radius: 30px;
+  padding: 3px;
+}

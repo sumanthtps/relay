@@ -159,6 +159,7 @@ div.erow{cursor:default}div.erow:hover{background:none}
 .limitbar.bad{background:rgba(244,155,155,.13);color:var(--bd)}
 
 .titlenav{position:fixed;top:8px;left:78px;z-index:60;display:flex;gap:2px;-webkit-app-region:no-drag}
+[data-fullscreen] .titlenav{left:10px}
 .titlenav .ib{min-width:28px;height:28px;padding:0 4px;color:var(--tx3)}
 .titlenav .ib:hover:not(:disabled){color:var(--tx)}
 
@@ -543,6 +544,7 @@ button.cx-row{width:100%;gap:10px}
 .app>aside{max-width:40%}
 .app>main>.pane,.app>main>.file-pane,.app>main>.web-pane{max-width:max(320px,calc(100% - 355px))!important}
 .without-sidebar :is(.page-title,.dia>header){padding-left:184px!important}
+[data-fullscreen] .without-sidebar :is(.page-title,.dia>header){padding-left:112px!important}
 .transcript{container:transcript / size;flex-basis:0}
 .chat-welcome{color:var(--tx3);text-align:center;margin-top:clamp(0px,calc(33cqh - 52px),180px)}
 @container transcript (height < 205px){
@@ -550,11 +552,11 @@ button.cx-row{width:100%;gap:10px}
   .chat-welcome .thunder-logo{width:38px;height:38px}
   .chat-welcome>div:last-child{display:none}
 }
-@container workspace (width < 510px){
+@container (width < 290px){
   .pane-tabs .tabi{padding-inline:7px}
   .pane-tabs .tabi:not([aria-selected=true])>span:first-of-type{display:none}
 }
-@container workspace (width < 355px){
+@container (width < 205px){
   .pane-tabs .tabi{padding-inline:6px}
   .pane-tabs .tabi>span:first-of-type{display:none}
 }

@@ -172,7 +172,7 @@ export class Dia {
     const n = held.at(-1)!
     this.relay.emit(
       'dia-notice',
-      held.length === 1 ? n : { ...n, title: 'Dia · ' + held.length + ' updates', body: held.map((h) => h.title).join(' · ') }
+      held.length === 1 ? n : { ...n, title: 'Dia Daily · ' + held.length + ' updates', body: held.map((h) => h.title).join(' · ') }
     )
     db.kvDelete('dia:held')
     db.kvSet('dia:sent', +now)
@@ -326,7 +326,7 @@ export class Dia {
           : local(this.relay)
       const invite = rows[0]
       if (job === 'calendar') {
-        if (!connected.includes('google-calendar')) throw Error('Enable Google Calendar in Dia settings.')
+        if (!connected.includes('google-calendar')) throw Error('Enable Google Calendar in Dia Daily settings.')
         rows = await read('google-calendar')
         signal.throwIfAborted()
         if (missed.length) throw Error('Calendar unavailable. Check your Claude connector.')

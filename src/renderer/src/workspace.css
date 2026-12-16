@@ -122,7 +122,7 @@
 .chat-body > .transcript { flex: 1; }
 .chat-start { justify-content: safe center; padding: 18px 0 24px; }
 .chat-start > .transcript { flex: none; overflow: visible; }
-.chat-welcome { text-align: center; }
+.chat-welcome { color: var(--tx); text-align: center; }
 .chat-welcome img { margin: 0 auto 4px; }
 .chat-welcome h1 { font-size: clamp(25px, 3.2vw, 40px); }
 .chat-welcome p { font-size: 14px; }
@@ -139,6 +139,11 @@
   border: 1px solid var(--ln2);
   background: var(--pn);
   color: var(--tx2);
+}
+@container shell (height < 440px) {
+  .chat-start { padding-block: 8px 12px; }
+  .chat-welcome img { width: 44px; height: 44px; }
+  .chat-welcome h1 { font-size: 25px; }
 }
 
 .plugins-content {
@@ -175,7 +180,7 @@
 .mcp-form { display: grid; gap: 12px; padding: 14px; }
 .mcp-fields {
   display: grid;
-  grid-template-columns: minmax(130px, 2fr) minmax(165px, 3fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
   gap: 10px;
 }
 .mcp-fields label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; }

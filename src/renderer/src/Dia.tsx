@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from 'react'
+import { useState, useRef, useEffect, type ReactNode } from 'react'
 import {
   Circle,
   Plus,
@@ -7,6 +7,9 @@ import {
   Newspaper,
   Monitor,
   History,
+  PanelRightClose,
+  PanelRightOpen,
+  X,
   ListChecks,
   Target,
   Sun,
@@ -69,7 +72,7 @@ function useDia() {
 function save(patch: Partial<DiaSettings>) {
   return safe(api.call('diaConfigure', patch))
 }
-const settings = (ai = false) => set({ settingsOpen: true, settingsTab: ai ? 'dia-ai' : 'dia' })
+const settings = () => set({ settingsOpen: true, settingsTab: 'dia-ai' })
 const time = (t: number) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 function link(url: string) {
   if (url.startsWith('relay:')) void openSession(url.slice(6))
@@ -109,7 +112,8 @@ function nextAt(hhmm: string, days?: (d: Date) => boolean) {
   for (let i = 0; i < 8 && (+d <= Date.now() || (days && !days(d))); i++) d.setDate(d.getDate() + 1)
   return d
 }
-const when = (d: Date) => (dateKey(d) === dateKey(new Date()) ? 'today' : d.toLocaleDateString(undefined, { weekday: 'long' })) + ' at ' + clock(+d)
+const when = (d: Date) =>
+  (dateKey(d) === dateKey(new Date()) ? 'today' : d.toLocaleDateString(undefined, { weekday: 'long' })) + ' at ' + clock(+d)
 function RefList({ rows, icon }: { rows?: Ref[]; icon?: ReactNode }) {
   if (!rows?.length) return null
   return (
@@ -127,7 +131,14 @@ function RefList({ rows, icon }: { rows?: Ref[]; icon?: ReactNode }) {
             )}
             {(r.why || r.source || r.owner || r.due) && (
               <small>
-                {[r.why, r.owner && 'Owner: ' + r.owner, r.due && 'Due ' + time(r.due), r.source && r.url ? names[r.source] || r.source : ''].filter(Boolean).join(' · ')}
+                {[
+                  r.why,
+                  r.owner && 'Owner: ' + r.owner,
+                  r.due && 'Due ' + time(r.due),
+                  r.source && r.url ? names[r.source] || r.source : ''
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
               </small>
             )}
           </div>
@@ -149,7 +160,14 @@ function Points({ title, rows }: { title: string; rows?: string[] }) {
     </div>
   )
 }
-const names: Record<string, string> = { 'google-calendar': 'Calendar', gmail: 'Gmail', notion: 'Notion', github: 'GitHub', slack: 'Slack', linear: 'Linear' }
+const names: Record<string, string> = {
+  'google-calendar': 'Calendar',
+  gmail: 'Gmail',
+  notion: 'Notion',
+  github: 'GitHub',
+  slack: 'Slack',
+  linear: 'Linear'
+}
 function Skipped({ list }: { list?: string[] }) {
   if (!list?.length) return null
   const off = list.filter((x) => x.endsWith('(off)')).map((x) => x.replace(' (off)', ''))
@@ -247,7 +265,7 @@ export function DiaUsage() {
   const state = useDia()
   return state ? (
     <div className="dia-line">
-      <b>Dia and Dia AI</b>
+      <b>Dia and Dia Daily</b>
       <span>
         {state.week.toLocaleString()} tokens this week · {state.today.toLocaleString()} today
       </span>
@@ -341,7 +359,7 @@ function Connections({ s }: { s: DiaSettings }) {
     </section>
   )
 }
-export function DiaSettingsPage({ ai = false }: { ai?: boolean }) {
+export function DiaSettingsPage() {
   const state = useDia()
   const [confirm, ask] = useState(false)
   if (!state) return null
@@ -391,101 +409,91 @@ export function DiaSettingsPage({ ai = false }: { ai?: boolean }) {
   }
   return (
     <div className="dia settings-dia">
-      <h2>{ai ? 'Dia AI' : 'Dia'}</h2>
-      {ai ? (
-        <>
-          <section>
-            {field('ai', 'Daily digest')}
-            {field('digest', 'Delivery time', 'time')}
-            {field('count', 'Stories per day', 'number')}
-            {field('videoSearch', 'Search YouTube with Claude for each active topic')}
-          </section>
-          <Interests s={s} />
-          <section>
-            <h3>Feeds and filters</h3>
-            <p>One entry per line. Slack, Notion and Linear use your Dia source choices.</p>
-            {field('categories', 'arXiv categories')}
-            {field('feeds', 'HTTPS news feeds')}
-            {field('channels', 'YouTube channel IDs')}
-            {field('muted', 'Muted words and sources')}
-          </section>
-        </>
-      ) : (
-        <>
-          <section>
-            {field('enabled', 'Run Dia in the background')}
-            {field('login', 'Open Thunder at login')}
-            {field('morning', 'Morning brief', 'time')}
-            {field('weekends', 'Include weekends')}
-            {field('summary', 'Evening summary', 'time')}
-            {field('weekly', 'Weekly summary replaces daily', '', [
-              'Sunday',
-              'Monday',
-              'Tuesday',
-              'Wednesday',
-              'Thursday',
-              'Friday',
-              'Saturday'
-            ])}
-            {field('lead', 'Prep lead in minutes', 'number')}
-            {field('plans', 'Draft plans automatically')}
-            {field('notes', 'Planning notes')}
-            {field('transcribe', 'Offer meeting transcription on macOS 26+')}
-          </section>
-          <Connections s={s} />
-          <section>
-            <h3>Notifications and usage</h3>
-            {field('mode', 'Proactivity', '', ['Quiet', 'Normal', 'Eager'])}
-            <p>Normal adds urgent work. Eager adds all new work and the digest.</p>
-            {field('quietStart', 'Quiet from', 'time')}
-            {field('quietEnd', 'Until', 'time')}
-            {field('model', 'Writing model', '', ['gpt-6-luna', 'haiku'])}
-            {field('allowance', 'Daily token allowance', 'number')}
-            <p>Manual runs bypass the daily allowance. A provider call in progress may exceed the budget.</p>
-          </section>
-        </>
-      )}
+      <h2>Dia Daily</h2>
+      <section>
+        {field('enabled', 'Run Dia Daily in the background')}
+        {field('login', 'Open Thunder at login')}
+        {field('morning', 'Morning brief', 'time')}
+        {field('weekends', 'Include weekends')}
+        {field('summary', 'Evening summary', 'time')}
+        {field('weekly', 'Weekly summary replaces daily', '', [
+          'Sunday',
+          'Monday',
+          'Tuesday',
+          'Wednesday',
+          'Thursday',
+          'Friday',
+          'Saturday'
+        ])}
+        {field('lead', 'Prep lead in minutes', 'number')}
+        {field('plans', 'Draft plans automatically')}
+        {field('notes', 'Planning notes')}
+        {field('transcribe', 'Offer meeting transcription on macOS 26+')}
+      </section>
+      <Connections s={s} />
+      <section>
+        <h3>Notifications and usage</h3>
+        {field('mode', 'Proactivity', '', ['Quiet', 'Normal', 'Eager'])}
+        <p>Normal adds urgent work. Eager adds all new work and the digest.</p>
+        {field('quietStart', 'Quiet from', 'time')}
+        {field('quietEnd', 'Until', 'time')}
+        {field('model', 'Writing model', '', ['gpt-6-luna', 'haiku'])}
+        {field('allowance', 'Daily token allowance', 'number')}
+        <p>Manual runs bypass the daily allowance. A provider call in progress may exceed the budget.</p>
+      </section>
+      <h3>Digest</h3>
+      <section>
+        {field('ai', 'Daily digest')}
+        {field('digest', 'Delivery time', 'time')}
+        {field('count', 'Stories per day', 'number')}
+        {field('videoSearch', 'Search YouTube with Claude for each active topic')}
+      </section>
+      <Interests s={s} />
+      <section>
+        <h3>Feeds and filters</h3>
+        <p>One entry per line. Slack, Notion and Linear use your Dia Daily source choices.</p>
+        {field('categories', 'arXiv categories')}
+        {field('feeds', 'HTTPS news feeds')}
+        {field('channels', 'YouTube channel IDs')}
+        {field('muted', 'Muted words and sources')}
+      </section>
       <section>
         <h3>Run now</h3>
         <div className="dia-flex">
-          {(Object.keys(jobs) as Job[])
-            .filter((j) => ai === (j === 'digest'))
-            .map((j) =>
-              ['prep', 'after'].includes(j) ? (
-                <button className="btn" key={j} onClick={() => set({ settingsOpen: false, page: 'dia', diaTarget: { job: j, id: '' } })}>
-                  {jobs[j]}
-                </button>
-              ) : (
-                <Run key={j} job={j} />
-              )
-            )}
+          {(Object.keys(jobs) as Job[]).map((j) =>
+            ['prep', 'after'].includes(j) ? (
+              <button className="btn" key={j} onClick={() => set({ settingsOpen: false, page: 'dia-ai', diaTarget: { job: j, id: '' } })}>
+                {jobs[j]}
+              </button>
+            ) : (
+              <Run key={j} job={j} />
+            )
+          )}
         </div>
       </section>
-      {!ai && (
-        <section>
-          {confirm ? (
-            <div className="dia-flex">
-              Remove both pages’ data, settings and transcripts?
-              <button
-                className="btn dn"
-                onClick={() => {
-                  void safe(api.call('diaClear'))
-                  ask(false)
-                }}
-              >
-                Delete all Dia data
-              </button>
-              <button className="btn" onClick={() => ask(false)}>
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button className="btn dn" onClick={() => ask(true)}>
-              Clear Dia data
+      <section>
+        {confirm ? (
+          <div className="dia-flex">
+            Remove all Dia Daily data, settings and transcripts?
+            <button
+              className="btn dn"
+              onClick={() => {
+                void safe(api.call('diaClear'))
+                ask(false)
+              }}
+            >
+              Delete all Dia data
             </button>
-          )}
-        </section>
-      )}
+            <button className="btn" onClick={() => ask(false)}>
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button className="btn dn" onClick={() => ask(true)}>
+            Clear Dia data
+          </button>
+        )}
+      </section>
     </div>
   )
 }
@@ -555,10 +563,20 @@ function Tasks({ state }: { state: State }) {
                 </div>
                 {status === 'open' && (
                   <>
-                    <button className="ib" title="Snooze one hour" aria-label="Snooze one hour" onClick={() => safe(api.call('diaTask', i.id, 'snoozed', Date.now() + 3600000))}>
+                    <button
+                      className="ib"
+                      title="Snooze one hour"
+                      aria-label="Snooze one hour"
+                      onClick={() => safe(api.call('diaTask', i.id, 'snoozed', Date.now() + 3600000))}
+                    >
                       <Clock3 size={15} /> 1h
                     </button>
-                    <button className="ib" title="Snooze until tomorrow morning" aria-label="Snooze until tomorrow" onClick={() => safe(api.call('diaTask', i.id, 'snoozed', +nextAt(state.settings.morning)))}>
+                    <button
+                      className="ib"
+                      title="Snooze until tomorrow morning"
+                      aria-label="Snooze until tomorrow"
+                      onClick={() => safe(api.call('diaTask', i.id, 'snoozed', +nextAt(state.settings.morning)))}
+                    >
                       <Sunrise size={15} />
                     </button>
                   </>
@@ -667,7 +685,13 @@ function MeetingCard({ m, state }: { m: Meeting; state: State }) {
             <h4>Prep</h4>
             <Run job="prep" id={m.id} title={m.prep ? 'Redo prep' : 'Prepare'} />
           </div>
-          {m.prepData ? <Structured d={m.prepData} /> : m.prep ? <Report text={m.prep} /> : <p className="dia-muted">Agenda, background and questions, ready {state.settings.lead} min before.</p>}
+          {m.prepData ? (
+            <Structured d={m.prepData} />
+          ) : m.prep ? (
+            <Report text={m.prep} />
+          ) : (
+            <p className="dia-muted">Agenda, background and questions, ready {state.settings.lead} min before.</p>
+          )}
         </div>
         <div className="dia-stage">
           <div className="dia-line">
@@ -711,7 +735,10 @@ function MeetingCard({ m, state }: { m: Meeting; state: State }) {
             </div>
           )}
           {m.transcript && (
-            <button className="dia-link" onClick={async () => show(text ? '' : (await safe(api.call('diaTranscript', m.id))) || 'No speech yet')}>
+            <button
+              className="dia-link"
+              onClick={async () => show(text ? '' : (await safe(api.call('diaTranscript', m.id))) || 'No speech yet')}
+            >
               {text ? 'Hide transcript' : 'Read transcript'}
             </button>
           )}
@@ -734,7 +761,9 @@ function MeetingCard({ m, state }: { m: Meeting; state: State }) {
           ) : m.recap ? (
             <Report text={m.recap} />
           ) : (
-            <p className="dia-muted">Decisions, action items with owners and open questions, 5 min after it ends. Action items join your pending work.</p>
+            <p className="dia-muted">
+              Decisions, action items with owners and open questions, 5 min after it ends. Action items join your pending work.
+            </p>
           )}
         </div>
       </div>
@@ -786,7 +815,7 @@ function Digest({ state }: { state: State }) {
           ].map(([name, detail], i) => {
             const Icon = [Newspaper, BookOpen, Monitor][i]
             return (
-              <button key={name} onClick={() => settings(true)}>
+              <button key={name} onClick={() => settings()}>
                 <Icon size={20} />
                 <strong>{name}</strong>
                 <small>{detail}</small>
@@ -905,46 +934,48 @@ function Typed({ text }: { text: string }) {
   }, [text])
   const done = n >= text.length
   return (
-    <span className="dia-quote" aria-label={text}>
+    <span className="dia-quote">
+      <span className="sr-only">{text}</span>
       <span aria-hidden="true">{text.slice(0, n)}</span>
       <span className={'dia-caret' + (done ? ' done' : '')} aria-hidden="true" />
     </span>
   )
 }
+const isNight = () => new Date().getHours() >= 18 || new Date().getHours() < 5
 function greeting() {
   const h = new Date().getHours()
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'
 }
-export function DiaPage({ ai }: { ai: boolean }) {
+export function DiaPage({ daily }: { daily: boolean }) {
   const state = useDia(),
     target = useStore((s) => s.diaTarget)
   const quoteSlot = useSlot()
-  const [tab, select] = useState(ai ? 'Digest' : 'Today')
-  const [selected, focus] = useState('')
+  const dark = isNight()
+  const [tab, select] = useState('Today')
+  const ai = tab === 'Digest'
+  const [expanded, expand] = useState(() => localStorage.getItem('dia.sidebar') === 'open')
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [selected, focus] = useState<string | null>(null)
+  function history(id = '') {
+    focus(id)
+    dialog.current?.showModal()
+    if (!id) dialog.current?.scrollTo(0, 0)
+  }
   useEffect(() => {
     if (!target || !state) return
-    select(
-      target.job === 'desktop'
-        ? 'Desktop'
-        : target.job === 'digest'
-          ? 'Digest'
-          : state?.runs.some((r) => r.id === target.id)
-            ? 'History'
-            : ['prep', 'after'].includes(target.job)
-              ? 'Meetings'
-              : 'History'
-    )
-    focus(target.id)
+    if (target.job === 'digest') select('Digest')
+    else if (state.runs.some((r) => r.id === target.id)) history(target.id)
+    else if (['prep', 'after'].includes(target.job)) select('Meetings')
     set({ diaTarget: undefined })
   }, [target, state])
   useEffect(() => {
-    if (selected) document.getElementById('dia-' + selected)?.scrollIntoView({ block: 'center' })
-  }, [state, selected])
+    if (selected) document.getElementById('history-' + selected)?.scrollIntoView({ block: 'center' })
+  }, [selected])
   if (!state) return null
   const s = state.settings,
     active = state.runs.find((r) => r.status === 'running'),
-    runs = state.runs.filter((r) => (r.job === 'digest') === ai)
-  const tabs = ai ? ['Digest', 'History'] : ['Today', 'Work', 'Meetings', 'Plans', 'Desktop', 'History']
+    runs = state.runs
+  const tabs = ['Today', 'Work', 'Meetings', 'Plans', 'Digest']
   const today = state.plans.find((p) => p.level === 'day' && p.period === period('day', new Date()))
   const weekPlan = state.plans.find((p) => p.level === 'week' && p.period === period('week', new Date()))
   const lastDaily = runs.find((r) => r.job === 'daily' && r.status === 'done')
@@ -952,13 +983,13 @@ export function DiaPage({ ai }: { ai: boolean }) {
   const brief = runs.find((r) => r.job === 'morning' && dateKey(new Date(r.at)) === dateKey(new Date()))
   const upcoming = state.meetings.filter((m) => m.end > Date.now()).sort((a, b) => a.start - b.start)
   const open = state.items.filter((i) => i.status === 'open').length
-  const isFront = tab === tabs[0]
-  const icons = ai ? [Newspaper, History] : [Sun, ListChecks, CalendarDays, Target, Monitor, History]
+  const isFront = tab === 'Today' || ai
+  const icons = [Sun, ListChecks, CalendarDays, Target, Newspaper]
   const auto = ai ? s.ai : s.enabled
-  const current = runs[0]
-  function report(r: State['runs'][number]): ReactNode {
+  const current = runs.find((r) => (r.job === 'digest') === ai)
+  function report(r: State['runs'][number], archived = false): ReactNode {
     return (
-      <section className="dia-report" key={r.id} id={'dia-' + r.id}>
+      <section className="dia-report" key={r.id} id={(archived ? 'history-' : 'dia-') + r.id}>
         <div className="dia-line">
           <h3>
             <Sunrise size={18} />
@@ -970,7 +1001,7 @@ export function DiaPage({ ai }: { ai: boolean }) {
           </small>
         </div>
         {r.status !== 'done' && <b className="dia-hot">{r.status}</b>}
-        <Body r={r} hideTop={r.job === 'morning' && tab === 'Today'} />
+        <Body r={r} hideTop={!archived && r.job === 'morning' && tab === 'Today'} />
         <Skipped list={r.skipped} />
         {!!r.links.length && (
           <details>
@@ -988,292 +1019,374 @@ export function DiaPage({ ai }: { ai: boolean }) {
     )
   }
   return (
-    <div className={'dia scroll ' + (ai ? 'edition' : 'daily')}>
-      <header className="drag">
-        <b>{ai ? 'Dia AI' : 'Dia'}</b>
-        <button className="ib nodrag" aria-label="Dia settings" onClick={() => settings(ai)}>
-          <Settings2 size={16} /> Settings
-        </button>
-      </header>
-      <div className="dia-body">
-        <div className="dia-tabs">
-          {tabs.map((x, i) => {
-            const Icon = icons[i]
-            return (
-              <button
-                key={x}
-                className={tab === x ? 'on' : ''}
-                onClick={() => {
-                  select(x)
-                  focus('')
-                }}
-              >
-                <Icon size={15} />
-                {x}
-                {x === 'Work' && open > 0 && <small>{open}</small>}
-              </button>
-            )
-          })}
-        </div>
-        {isFront ? (
-          <div className="dia-hero dia-hero-slim">
-            <DiaSky night={ai} />
-            <div>
-              <span>{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span>
-              <h1>{ai ? 'Your reading list' : greeting()}</h1>
-              {ai && (
-                <small>
-                  {state.digest.length ? state.digest.length + ' stories saved for you' : 'News, papers and videos on your topics'}
-                  {s.ai ? ' · next digest ' + when(nextAt(s.digest)) : ''}
-                </small>
-              )}
-              {!ai && (
-                <small>
-                  {upcoming[0]
-                    ? (upcoming[0].start <= Date.now() ? 'Now: ' : 'Next: ') + upcoming[0].title + ' · ' + (upcoming[0].start <= Date.now() ? 'until ' + clock(upcoming[0].end) : until(upcoming[0].start))
-                    : open
-                      ? open + ' open item' + (open === 1 ? '' : 's')
-                      : 'No meetings ahead today'}
-                </small>
-              )}
-            </div>
-            <div className="dia-flex">
-              {active ? (
-                <button className="dia-icon" title={'Stop ' + jobs[active.job]} aria-label={'Stop ' + jobs[active.job]} onClick={() => api.call('diaStop')}>
-                  <Square size={14} />
-                </button>
-              ) : (
-                <button
-                  className="dia-icon on"
-                  title={ai ? 'Run digest' : brief ? 'Refresh brief' : 'Run morning brief'}
-                  aria-label={ai ? 'Run digest' : brief ? 'Refresh brief' : 'Run morning brief'}
-                  onClick={async () => {
-                    const r = await safe(api.call('diaRun', ai ? 'digest' : 'morning'))
-                    if (r) toast(r.status === 'failed' ? r.text : jobs[ai ? 'digest' : 'morning'] + ' ready')
-                  }}
-                >
-                  <Play size={15} />
-                </button>
-              )}
-              <button
-                className="dia-icon"
-                title={auto ? (ai ? 'Digest daily at ' + s.digest : (s.weekends ? 'Daily' : 'Weekdays') + ' at ' + s.morning) : 'Set schedule'}
-                aria-label="Set schedule"
-                onClick={() => settings(ai)}
-              >
-                <Clock3 size={15} />
-              </button>
-              <Typed text={motto(ai, quoteSlot)} />
-            </div>
-          </div>
-        ) : (
-          <div className="dia-line">
-            <h1>{tab}</h1>
-            {active && (
-              <button className="btn dn" onClick={() => api.call('diaStop')}>
-                Stop {jobs[active.job]}
-              </button>
-            )}
-          </div>
-        )}
-        {current?.status === 'failed' && tab !== 'History' && (
-          <button className="dia-banner dia-line" onClick={() => select('History')}>
-            {jobs[current.job]} · {current.text.slice(0, 150)}
-            <ChevronRight size={15} />
-          </button>
-        )}
-        {state.recording && (
-          <div className="dia-line dia-hot">
-            <Radio size={15} /> Listening · {state.recording === 'voice' ? 'Voice' : 'Meeting'}
-            <button className="btn dn" onClick={() => api.call('diaStopAudio')}>
-              Stop listening
+    <div className="dia-workspace">
+      <div className={'dia scroll ' + (daily ? (ai ? 'edition' : 'daily') : 'assistant')}>
+        <header className="drag">
+          <b>{daily ? 'Dia Daily' : 'Dia'}</b>
+          {!daily && (
+            <button className="ib nodrag" onClick={() => api.call('diaPanel')}>
+              <Monitor size={15} /> Floating bar <kbd>⌘⇧J</kbd>
             </button>
-          </div>
-        )}
-        {tab === 'Today' && (
-          <div className="dia-columns">
-            <div>
-              {brief ? (
-                report(brief)
-              ) : (
-                <section className="dia-welcome">
-                  <h3>
-                    <Sunrise size={18} /> Morning brief
-                  </h3>
-                  <p>Get a short list of priorities, upcoming meetings and replies that need your attention.</p>
-                  <button className="dia-link" onClick={() => settings()}>
-                    Choose sources <ArrowRight size={14} />
-                  </button>
-                </section>
-              )}
-              <Tasks state={state} />
-            </div>
-            <div>
-              <section className="dia-priorities">
-                <div className="dia-line">
-                  <h3>
-                    <Target size={17} /> Today’s priorities
-                  </h3>
-                  <button className="ib" aria-label="Edit priorities" onClick={() => select('Plans')}>
-                    <ChevronRight size={16} />
-                  </button>
-                </div>
-                {brief?.data?.top?.length ? (
-                  brief.data.top.map((t, i) => (
-                    <div className="dia-goal" key={i}>
-                      <span>{i + 1}</span>
-                      <div>
-                        {t.url ? (
-                          <button className="dia-link" onClick={() => link(t.url!)}>
-                            {t.title}
-                          </button>
-                        ) : (
-                          t.title
-                        )}
-                        {t.why && <small>{t.why}</small>}
-                        {t.goal && (
-                          <small className="dia-goal-tag">
-                            <Target size={12} /> {t.goal}
-                          </small>
-                        )}
-                      </div>
-                    </div>
-                  ))
-                ) : today ? (
-                  today.goals
-                    .split('\n')
-                    .filter(Boolean)
-                    .map((goal, i) => (
-                      <div className="dia-goal" key={i}>
-                        <span>{i + 1}</span>
-                        <div>
-                          {goal}
-                          {weekPlan && i === 0 && (
-                            <small className="dia-goal-tag">
-                              <Target size={12} /> Week: {weekPlan.goals.split('\n')[0]}
-                            </small>
-                          )}
-                        </div>
-                      </div>
-                    ))
-                ) : (
-                  <>
-                    <p>Pick your top three or let the morning brief suggest them.</p>
-                    <button className="dia-link" onClick={() => select('Plans')}>
-                      Plan the day <ArrowRight size={14} />
-                    </button>
-                  </>
-                )}
-              </section>
-              <section>
-                <div className="dia-line">
-                  <h3>
-                    <CalendarDays size={17} /> Up next
-                  </h3>
-                  <button className="ib" aria-label="All meetings" onClick={() => select('Meetings')}>
-                    <ChevronRight size={16} />
-                  </button>
-                </div>
-                {upcoming.length ? (
-                  upcoming.slice(0, 3).map((m) => (
+          )}
+        </header>
+        <div className="dia-body">
+          {!daily ? (
+            <Desktop />
+          ) : (
+            <>
+              <div className="dia-tabs">
+                {tabs.map((x, i) => {
+                  const Icon = icons[i]
+                  return (
                     <button
-                      key={m.id}
-                      className="dia-event"
+                      key={x}
+                      className={tab === x ? 'on' : ''}
                       onClick={() => {
-                        focus(m.id)
-                        select('Meetings')
+                        select(x)
+                        focus(null)
                       }}
                     >
+                      <Icon size={15} />
+                      {x}
+                      {x === 'Work' && open > 0 && <small>{open}</small>}
+                    </button>
+                  )
+                })}
+              </div>
+              {isFront ? (
+                <div className={'dia-hero dia-hero-slim' + (ai || dark ? ' night' : '')}>
+                  <DiaSky night={ai || dark} />
+                  <div>
+                    <span>{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span>
+                    <h1>{ai ? 'Your reading list' : greeting()}</h1>
+                    {ai && (
                       <small>
-                        {time(m.start)} · {Math.round((m.end - m.start) / 60000)} min
+                        {state.digest.length ? state.digest.length + ' stories saved for you' : 'News, papers and videos on your topics'}
+                        {s.ai ? ' · next digest ' + when(nextAt(s.digest)) : ''}
                       </small>
-                      {m.title}
+                    )}
+                    {!ai && (
+                      <small>
+                        {upcoming[0]
+                          ? (upcoming[0].start <= Date.now() ? 'Now: ' : 'Next: ') +
+                            upcoming[0].title +
+                            ' · ' +
+                            (upcoming[0].start <= Date.now() ? 'until ' + clock(upcoming[0].end) : until(upcoming[0].start))
+                          : open
+                            ? open + ' open item' + (open === 1 ? '' : 's')
+                            : 'No meetings ahead today'}
+                      </small>
+                    )}
+                  </div>
+                  <div className="dia-flex">
+                    {active ? (
+                      <button
+                        className="dia-icon"
+                        title={'Stop ' + jobs[active.job]}
+                        aria-label={'Stop ' + jobs[active.job]}
+                        onClick={() => api.call('diaStop')}
+                      >
+                        <Square size={14} />
+                      </button>
+                    ) : (
+                      <button
+                        className="dia-icon on"
+                        title={ai ? 'Run digest' : brief ? 'Refresh brief' : 'Run morning brief'}
+                        aria-label={ai ? 'Run digest' : brief ? 'Refresh brief' : 'Run morning brief'}
+                        onClick={async () => {
+                          const r = await safe(api.call('diaRun', ai ? 'digest' : 'morning'))
+                          if (r) toast(r.status === 'failed' ? r.text : jobs[ai ? 'digest' : 'morning'] + ' ready')
+                        }}
+                      >
+                        <Play size={15} />
+                      </button>
+                    )}
+                    <button
+                      className="dia-icon"
+                      title={
+                        auto
+                          ? ai
+                            ? 'Digest daily at ' + s.digest
+                            : (s.weekends ? 'Daily' : 'Weekdays') + ' at ' + s.morning
+                          : 'Set schedule'
+                      }
+                      aria-label="Set schedule"
+                      onClick={() => settings()}
+                    >
+                      <Clock3 size={15} />
                     </button>
-                  ))
-                ) : s.sources.includes('google-calendar') ? (
-                  <>
-                    <p>No upcoming meetings found.</p>
+                    <Typed text={motto(ai, quoteSlot)} />
+                  </div>
+                </div>
+              ) : (
+                <div className="dia-line">
+                  <h1>{tab}</h1>
+                  {active && (
+                    <button className="btn dn" onClick={() => api.call('diaStop')}>
+                      Stop {jobs[active.job]}
+                    </button>
+                  )}
+                </div>
+              )}
+              {current?.status === 'failed' && (
+                <button className="dia-banner dia-line" onClick={() => history(current.id)}>
+                  {jobs[current.job]} · {current.text.slice(0, 150)}
+                  <ChevronRight size={15} />
+                </button>
+              )}
+              {state.recording && (
+                <div className="dia-line dia-hot">
+                  <Radio size={15} /> Listening · {state.recording === 'voice' ? 'Voice' : 'Meeting'}
+                  <button className="btn dn" onClick={() => api.call('diaStopAudio')}>
+                    Stop listening
+                  </button>
+                </div>
+              )}
+              {tab === 'Today' && (
+                <div className="dia-columns">
+                  <div>
+                    {brief ? (
+                      report(brief)
+                    ) : (
+                      <section className="dia-welcome">
+                        <h3>
+                          <Sunrise size={18} /> Morning brief
+                        </h3>
+                        <p>Get a short list of priorities, upcoming meetings and replies that need your attention.</p>
+                        <button className="dia-link" onClick={() => settings()}>
+                          Choose sources <ArrowRight size={14} />
+                        </button>
+                      </section>
+                    )}
+                    <Tasks state={state} />
+                  </div>
+                  <div>
+                    <section className="dia-priorities">
+                      <div className="dia-line">
+                        <h3>
+                          <Target size={17} /> Today’s priorities
+                        </h3>
+                        <button className="ib" aria-label="Edit priorities" onClick={() => select('Plans')}>
+                          <ChevronRight size={16} />
+                        </button>
+                      </div>
+                      {brief?.data?.top?.length ? (
+                        brief.data.top.map((t, i) => (
+                          <div className="dia-goal" key={i}>
+                            <span>{i + 1}</span>
+                            <div>
+                              {t.url ? (
+                                <button className="dia-link" onClick={() => link(t.url!)}>
+                                  {t.title}
+                                </button>
+                              ) : (
+                                t.title
+                              )}
+                              {t.why && <small>{t.why}</small>}
+                              {t.goal && (
+                                <small className="dia-goal-tag">
+                                  <Target size={12} /> {t.goal}
+                                </small>
+                              )}
+                            </div>
+                          </div>
+                        ))
+                      ) : today ? (
+                        today.goals
+                          .split('\n')
+                          .filter(Boolean)
+                          .map((goal, i) => (
+                            <div className="dia-goal" key={i}>
+                              <span>{i + 1}</span>
+                              <div>
+                                {goal}
+                                {weekPlan && i === 0 && (
+                                  <small className="dia-goal-tag">
+                                    <Target size={12} /> Week: {weekPlan.goals.split('\n')[0]}
+                                  </small>
+                                )}
+                              </div>
+                            </div>
+                          ))
+                      ) : (
+                        <>
+                          <p>Pick your top three or let the morning brief suggest them.</p>
+                          <button className="dia-link" onClick={() => select('Plans')}>
+                            Plan the day <ArrowRight size={14} />
+                          </button>
+                        </>
+                      )}
+                    </section>
+                    <section>
+                      <div className="dia-line">
+                        <h3>
+                          <CalendarDays size={17} /> Up next
+                        </h3>
+                        <button className="ib" aria-label="All meetings" onClick={() => select('Meetings')}>
+                          <ChevronRight size={16} />
+                        </button>
+                      </div>
+                      {upcoming.length ? (
+                        upcoming.slice(0, 3).map((m) => (
+                          <button
+                            key={m.id}
+                            className="dia-event"
+                            onClick={() => {
+                              focus(m.id)
+                              select('Meetings')
+                            }}
+                          >
+                            <small>
+                              {time(m.start)} · {Math.round((m.end - m.start) / 60000)} min
+                            </small>
+                            {m.title}
+                          </button>
+                        ))
+                      ) : s.sources.includes('google-calendar') ? (
+                        <>
+                          <p>No upcoming meetings found.</p>
+                          <Run job="calendar" />
+                        </>
+                      ) : (
+                        <>
+                          <p>See your next meeting and prepare before it starts.</p>
+                          <button onClick={() => settings()} className="dia-link">
+                            Connect Calendar <ArrowRight size={14} />
+                          </button>
+                        </>
+                      )}
+                    </section>
+                    <section className="dia-summaries">
+                      <h3>
+                        <BookOpen size={17} /> Summaries
+                      </h3>
+                      {(
+                        [
+                          ['daily', lastDaily, nextAt(s.summary, (d) => d.getDay() !== s.weekly)],
+                          ['weekly', lastWeekly, nextAt(s.summary, (d) => d.getDay() === s.weekly)]
+                        ] as const
+                      ).map(([job, last, next]) => (
+                        <details key={job} className="dia-summary">
+                          <summary>
+                            <b>{jobs[job]}</b>
+                            <small>
+                              {last ? time(last.at) : 'Not run yet'} · next {s.enabled ? when(next) : 'when scheduled'}
+                            </small>
+                          </summary>
+                          {last ? <Body r={last} /> : <p className="dia-muted">Nothing yet.</p>}
+                          <Run job={job} title={'Run ' + jobs[job].toLowerCase() + ' now'} />
+                        </details>
+                      ))}
+                    </section>
+                  </div>
+                </div>
+              )}
+              {tab === 'Work' && <Tasks state={state} />}
+              {tab === 'Meetings' && (
+                <>
+                  <div className="dia-line">
+                    <h3>
+                      <CalendarDays size={17} /> Calendar
+                    </h3>
                     <Run job="calendar" />
-                  </>
-                ) : (
-                  <>
-                    <p>See your next meeting and prepare before it starts.</p>
-                    <button onClick={() => settings()} className="dia-link">
-                      Connect Calendar <ArrowRight size={14} />
+                  </div>
+                  {!s.sources.includes('google-calendar') && (
+                    <button className="btn" onClick={() => settings()}>
+                      Set up Google Calendar
                     </button>
-                  </>
-                )}
-              </section>
-              <section className="dia-summaries">
-                <h3>
-                  <BookOpen size={17} /> Summaries
-                </h3>
-                {([
-                  ['daily', lastDaily, nextAt(s.summary, (d) => d.getDay() !== s.weekly)],
-                  ['weekly', lastWeekly, nextAt(s.summary, (d) => d.getDay() === s.weekly)]
-                ] as const).map(([job, last, next]) => (
-                  <details key={job} className="dia-summary">
-                    <summary>
-                      <b>{jobs[job]}</b>
-                      <small>{last ? time(last.at) : 'Not run yet'} · next {s.enabled ? when(next) : 'when scheduled'}</small>
-                    </summary>
-                    {last ? <Body r={last} /> : <p className="dia-muted">Nothing yet.</p>}
-                    <Run job={job} title={'Run ' + jobs[job].toLowerCase() + ' now'} />
-                  </details>
-                ))}
-              </section>
-            </div>
+                  )}
+                  {!state.meetings.length && <p>No meetings with other attendees yet.</p>}
+                  {[...state.meetings]
+                    .sort((a, b) => {
+                      const now = Date.now()
+                      return a.end < now && b.end < now ? b.end - a.end : a.end < now ? 1 : b.end < now ? -1 : a.start - b.start
+                    })
+                    .map((m) => (
+                      <MeetingCard key={m.id} m={m} state={state} />
+                    ))}
+                </>
+              )}
+              {tab === 'Plans' && (
+                <>
+                  <div className="dia-plan-grid">
+                    {levels.map((level) => {
+                      const plan = state.plans.find((p) => p.level === level && p.period === period(level, new Date()))
+                      return <PlanEditor key={level} level={level} plan={plan} state={state} />
+                    })}
+                  </div>
+                  {state.plans
+                    .filter((p) => p.period !== period(p.level, new Date()))
+                    .map((p) => (
+                      <details key={p.id}>
+                        <summary>
+                          {jobs[p.level]} · {p.period}
+                        </summary>
+                        <PlanEditor plan={p} state={state} level={p.level} />
+                      </details>
+                    ))}
+                </>
+              )}
+              {tab === 'Digest' && <Digest state={state} />}
+            </>
+          )}
+        </div>
+      </div>
+      <aside className={'dia-rail ' + (expanded ? 'expanded' : '')} aria-label="Dia tools">
+        <button
+          aria-expanded={expanded}
+          aria-label={expanded ? 'Collapse sidebar' : 'Expand sidebar'}
+          title={expanded ? 'Collapse sidebar' : 'Expand sidebar'}
+          onClick={() => {
+            localStorage.setItem('dia.sidebar', expanded ? 'closed' : 'open')
+            expand(!expanded)
+          }}
+        >
+          {expanded ? <PanelRightClose /> : <PanelRightOpen />}
+          {expanded && 'Collapse'}
+        </button>
+        <button title="History" aria-label="History" aria-haspopup="dialog" onClick={() => history()}>
+          <History />
+          {expanded && 'History'}
+        </button>
+        {daily && (
+          <button title="Dia Daily settings" aria-label="Dia Daily settings" onClick={settings}>
+            <Settings2 />
+            {expanded && 'Settings'}
+          </button>
+        )}
+        {expanded && runs.length > 0 && (
+          <div className="dia-recent">
+            <small>Recent reports</small>
+            {runs.slice(0, 5).map((r) => (
+              <button key={r.id} onClick={() => history(r.id)}>
+                {jobs[r.job]}
+                <small>{time(r.at)}</small>
+              </button>
+            ))}
           </div>
         )}
-        {tab === 'Work' && <Tasks state={state} />}
-        {tab === 'Meetings' && (
-          <>
-            <div className="dia-line">
-              <h3>
-                <CalendarDays size={17} /> Calendar
-              </h3>
-              <Run job="calendar" />
-            </div>
-            {!s.sources.includes('google-calendar') && (
-              <button className="btn" onClick={() => settings()}>
-                Set up Google Calendar
-              </button>
-            )}
-            {!state.meetings.length && <p>No meetings with other attendees yet.</p>}
-            {[...state.meetings]
-              .sort((a, b) => {
-                const now = Date.now()
-                return a.end < now && b.end < now ? b.end - a.end : a.end < now ? 1 : b.end < now ? -1 : a.start - b.start
-              })
-              .map((m) => (
-                <MeetingCard key={m.id} m={m} state={state} />
-              ))}
-          </>
-        )}
-        {tab === 'Plans' && (
-          <>
-            <div className="dia-plan-grid">
-              {levels.map((level) => {
-                const plan = state.plans.find((p) => p.level === level && p.period === period(level, new Date()))
-                return <PlanEditor key={level} level={level} plan={plan} state={state} />
-              })}
-            </div>
-            {state.plans
-              .filter((p) => p.period !== period(p.level, new Date()))
-              .map((p) => (
-                <details key={p.id}>
-                  <summary>
-                    {jobs[p.level]} · {p.period}
-                  </summary>
-                  <PlanEditor plan={p} state={state} level={p.level} />
-                </details>
-              ))}
-          </>
-        )}
-        {tab === 'Desktop' && <Desktop />}
-        {tab === 'Digest' && <Digest state={state} />}
-        {tab === 'History' && (runs.length ? runs.map(report) : <p>Completed reports will appear here.</p>)}
-      </div>
+      </aside>
+      <dialog
+        className="dia dia-archive"
+        aria-label="History"
+        ref={dialog}
+        onClose={() => focus(null)}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) dialog.current?.close()
+        }}
+      >
+        <div>
+          <div className="dia-archive-title">
+            <h2>History</h2>
+            <button className="ib" aria-label="Close history" onClick={() => dialog.current?.close()}>
+              <X size={18} />
+            </button>
+          </div>
+          {selected !== null && (
+            <div className="dia-body">{runs.length ? runs.map((r) => report(r, true)) : <p>Completed reports will appear here.</p>}</div>
+          )}
+        </div>
+      </dialog>
     </div>
   )
 }

@@ -23,7 +23,7 @@ export function modelOptions(catalog: import('../../shared/types').ModelInfo[]):
   return catalog.map((m) => ({ value: m.id, label: m.label, group: m.engine === 'claude' ? 'Claude Code' : 'Codex', right: <span style={{ fontSize: 11.5, color: 'var(--tx3)' }}>{m.tier}</span>, icon: <span className="dot" style={{ background: m.engine === 'claude' ? 'var(--cl)' : 'var(--cx)' }} /> }))
 }
 
-type Tab = 'dia' | 'dia-ai' | 'account' | 'accounts' | 'usage' | 'appearance' | 'personal' | 'permissions' | 'orchestrator' | 'notifications' | 'connectors' | 'code' | 'shortcuts'
+type Tab = 'dia-ai' | 'account' | 'accounts' | 'usage' | 'appearance' | 'personal' | 'permissions' | 'orchestrator' | 'notifications' | 'connectors' | 'code' | 'shortcuts'
 
 const NAV: { label: string; items: { id: Tab; label: string; icon: string; summary: string; keys: string }[] }[] = [
   { label: 'Accounts and usage', items: [
@@ -40,8 +40,7 @@ const NAV: { label: string; items: { id: Tab; label: string; icon: string; summa
   ] },
   { label: 'Tools', items: [
     { id: 'connectors', label: 'Plugins', icon: 'plug', summary: 'Connectors, skills, commands, and MCP servers', keys: 'github slack linear notion gmail drive calendar chrome installed library subagents' },
-    { id: 'dia', label: 'Dia', icon: 'sun', summary: 'Meetings, briefs, and daily plans', keys: 'transcript schedule' },
-    { id: 'dia-ai', label: 'Dia AI', icon: 'brain', summary: 'Digest, interests, and feeds', keys: 'news papers youtube' },
+    { id: 'dia-ai', label: 'Dia Daily', icon: 'sun', summary: 'Briefs, meetings, plans and digest', keys: 'news papers youtube transcript schedule feeds' },
     { id: 'code', label: 'Code', icon: 'code', summary: 'Code themes, fonts, and CLI paths', keys: 'font size claude program codex program binary monospace' },
     { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard', summary: 'Keyboard commands', keys: 'hotkeys keybindings enter escape' }
   ] }
@@ -482,8 +481,7 @@ export function SettingsModal() {
     switch (t) {
       case 'account': return <Account />
       case 'accounts': return <Accounts />
-      case 'dia': return <DiaSettingsPage />
-      case 'dia-ai': return <DiaSettingsPage ai />
+      case 'dia-ai': return <DiaSettingsPage />
       case 'usage': return <UsageSettings />
       case 'appearance': return <Appearance s={s} save={save} />
       case 'personal': return <Personal s={s} save={save} />

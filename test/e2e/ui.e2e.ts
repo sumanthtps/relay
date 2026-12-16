@@ -46,6 +46,10 @@ await win.getByPlaceholder('Ask Thunder a question or start a task…').waitFor(
 await win.screenshot({ path: join(shots, '02-empty-chat.png') })
 
 const box = win.getByPlaceholder('Ask Thunder a question or start a task…')
+await win.getByRole('button', { name: 'Plan a task' }).click()
+if (await box.inputValue() !== 'Help me break this task into a plan: ') fail('Starter did not draft text in the composer')
+if (await win.getByRole('button', { name: 'Explain code' }).isEnabled()) fail('Starter could replace an existing draft')
+await box.clear()
 await win.getByRole('radio', { name: 'Direct' }).click()
 await box.fill('hello there')
 await box.press('Enter')

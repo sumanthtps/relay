@@ -229,7 +229,7 @@ function MainApp() {
           {page === 'extensions' && <PluginsPage />}
           {page === 'usage' && <UsagePage />}
           {page === 'projects' && <ProjectsPage />}
-          {(page === 'dia' || page === 'dia-ai') && <DiaPage key={page} ai={page === 'dia-ai'} />}
+          {(page === 'dia' || page === 'dia-ai') && <DiaPage key={page} daily={page === 'dia-ai'} />}
           {page === 'review' && <CodeReviewPage />}
           {isTaxilaTab(page) && <TaxilaPage tab={page} />}
           {page === 'chat' && (session ? <ChatView key={session.id} session={session} /> : (

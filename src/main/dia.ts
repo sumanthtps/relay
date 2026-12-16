@@ -53,6 +53,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
   let analysis: AbortController | undefined,
     session: AbortController | undefined,
     proposal: z.infer<typeof action> | undefined,
+    owner = 0,
     windowId = 0,
     overlay: BrowserWindow | undefined
   let call: DiaCall | undefined
@@ -82,6 +83,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     session?.abort()
     analysis?.abort()
     session = undefined
+    owner = 0
     proposal = undefined
     overlay?.destroy()
     overlay = undefined
@@ -99,24 +101,26 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
   }
   app.on('before-quit', cleanup)
   app.on('browser-window-created', (_event, w) => {
-    if (w.isFocusable())
-      w.on('closed', () => {
-        if (session) pause()
-      })
+    const id = w.webContents.id
+    const release = () => { if (owner === id) pause() }
+    w.once('closed', release)
+    w.webContents.on('render-process-gone', release)
+    w.webContents.on('did-start-navigation', (details) => {
+      if (details.isMainFrame && !details.isSameDocument) release()
+    })
   })
   relay.on('dia-clear', () => {
     cleanup()
     if (store.settings.login) app.setLoginItemSettings({ openAtLogin: false })
   })
   powerMonitor.on('suspend', pause)
-  app.on('render-process-gone', () => { if (call) pause() })
   powerMonitor.on('lock-screen', () => {
     pause()
     stopAudio()
   })
   const windows = async () =>
     (await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } }))
-      .filter((w) => w.name && w.name !== 'Thunder')
+      .filter((w) => w.name && w.name !== 'Thunder' && w.name !== 'Dia')
       .map((w) => ({ id: w.id, name: w.name }))
   return {
     diaState: () => ({ ...store.state(), recording: dia.recording }),
@@ -262,11 +266,13 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
         }
       })
     },
+    diaPanel: (height?:number) => { relay.emit('dia-panel',height) },
     diaWindows: windows,
-    diaShare: async (id: string) => {
+    diaShare: async (id: string, senderId?: number) => {
       const target = (await windows()).find((x) => x.id === id)
       if (!target) throw Error('Window no longer available')
       pause()
+      owner = senderId ?? 0
       sharedName = target.name
       windowId = Number(id.split(':')[1])
       session = new AbortController()
@@ -292,7 +298,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       callId = id
       try {
         tray = new Tray(nativeImage.createEmpty())
-        tray.setTitle('🔴 Dia Live')
+        tray.setTitle('🔴 Dia')
         tray.setContextMenu(Menu.buildFromTemplate([{label:'Stop sharing and end call',click:pause}]))
         return await active.answer(cwd, offer)
       } catch (err) {

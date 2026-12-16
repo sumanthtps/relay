@@ -25,13 +25,19 @@ function phrase(name:string,text:string) {
 const second=phrase('second','The number has changed. Please check the window again and say the new number.')
 const end=phrase('stop','Stop sharing.')
 const app=await electron.launch({...(process.env.APP?{executablePath:process.env.APP,args:[]}:{args:['.']}),env:{...process.env,RELAY_DATA_DIR:home,RELAY_USER_DATA:join(home,'profile')}})
-const w=await app.firstWindow()
+let w=await app.firstWindow()
 w.setDefaultTimeout(12000)
 const btn=(name:string)=>w.getByRole('button',{name,exact:true}).first()
 const title='Dia test '+Date.now()
 try{
  await btn('Dia').click()
- await btn('Desktop').click()
+ if(process.env.DIA_FLOATING==='1'){
+   const opening=app.waitForEvent('window')
+   await w.getByRole('button',{name:/Floating bar/}).click()
+   w=await opening
+   w.setDefaultTimeout(12000)
+   await btn('Choose a window').waitFor()
+ }
  const permission=await app.evaluate(async({BrowserWindow,systemPreferences},title)=>{
   const target=new BrowserWindow({width:840,height:550,show:true,webPreferences:{sandbox:true,nodeIntegration:false}})
   await target.loadURL('data:text/html,'+encodeURIComponent('<title>'+title+'</title><body style="background:white;text-align:center;font:bold 210px system-ui"><div style="margin-top:90px">524</div><progress></progress>'))
@@ -82,8 +88,11 @@ try{
  assert(target)
  await w.evaluate(id=>{(window as any).testLive.allowed=id},target)
  await w.getByLabel('Window',{exact:true}).selectOption(target)
- await btn('Share window').click()
- await btn('Start live').click()
+ await btn('Share').click()
+ await btn('Stop sharing').waitFor()
+ await w.waitForFunction(()=>!!document.querySelector('video')?.videoWidth)
+ if(process.env.DIA_FLOATING==='1') await w.keyboard.press('Meta+d')
+ else await btn('Start live').click()
  await btn('Mute mic').waitFor({timeout:40000})
  await w.waitForFunction(()=>/ [1-9]\d+ frames/.test(document.querySelector('.dia-call')?.textContent||''))
  await btn('Mute mic').click()
@@ -109,7 +118,7 @@ try{
  console.log('Updated captions:',await w.locator('.dia-call').innerText())
  await w.screenshot({path:join(home,'changed.png')})
  await w.evaluate(encoded=>(window as any).testLive.speak(encoded),end)
- await btn('Share window').waitFor({timeout:20000})
+ await btn('Share').waitFor({timeout:20000})
  assert(await w.evaluate(()=>{const t=(window as any).testLive;return t.peers.length===1&&t.mic.getAudioTracks()[0].readyState==='ended'&&t.peers[0].connectionState==='closed'}))
 
  assert(await w.evaluate(()=>(window as any).testLive.streams[0].getTracks().every((t:any)=>t.readyState==='ended')))

@@ -31,6 +31,12 @@ await win.getByRole('button', { name: /^Deny/ }).first().click({ timeout: 30000 
 await win.getByText(/approval=deny/).waitFor({ timeout: 30000 })
 await win.getByRole('tab', { name: 'Logs' }).click()
 await win.locator('.log-group').nth(1).waitFor({ timeout: 10000 })
+for(const width of [300,380,546,720]){
+  const pane=win.locator('.pane')
+  await pane.evaluate((el,w)=>el.style.width=w+'px',width)
+  check(await pane.locator('.pane-tabs').evaluate(el=>el.scrollWidth<=el.clientWidth+1), 'Chat tabs fit at '+width)
+  if(width===546)await pane.screenshot({path:join(shots,'chat-tabs.png')})
+}
 const titles = await win.locator('.log-gtitle').allTextContents()
 check(titles[0]?.startsWith('USE_BASH') === true && titles[1]?.startsWith('ACTIVITY_TEST') === true, `one group per task, newest first (${titles.join(' | ')})`)
 const rows = await win.locator('.log-group').first().locator('.log-row').allInnerTexts()

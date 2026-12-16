@@ -332,8 +332,11 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'open-thread':
       void (async () => { if (getState().currentSessionId !== d.sessionId) await openSession(d.sessionId); set({ openPlanId: d.planId, pane: 'panel', browsing: false }) })()
       break
+    case 'fullscreen':
+      document.documentElement.toggleAttribute('data-fullscreen', !!d)
+      break
     case 'open-dia':
-      set({ page: d.job === 'digest' ? 'dia-ai' : 'dia', diaTarget: d, settingsOpen: false })
+      set({ page: d.job === 'desktop' ? 'dia' : 'dia-ai', diaTarget: d, settingsOpen: false })
       break
     case 'dia-error':
       toast(String(d))

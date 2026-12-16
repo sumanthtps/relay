@@ -113,7 +113,7 @@ export function Onboarding() {
   const start = async () => {
     setPending('start')
     try {
-      if (!getState().currentSessionId) await newChat(null)
+      if (!getState().currentSessionId) await safe(newChat(null))
       await safe(api.call('saveSettings', { onboarded: true }))
     } finally {
       setPending(null)
@@ -132,8 +132,8 @@ export function Onboarding() {
           <section className="welcome-accounts" aria-labelledby="welcome-accounts-title">
             <div className="welcome-section-heading">
               <div>
-                <h2 id="welcome-accounts-title">Connect a provider</h2>
-                <p>Sign in to either provider to get started.</p>
+                <h2 id="welcome-accounts-title">{anyReady ? 'Providers' : 'Connect a provider'}</h2>
+                {!anyReady && <p>Sign in to either provider to get started.</p>}
               </div>
               <button type="button" className="btn gh" disabled={!!pending} onClick={async () => {
                 setPending('check')
@@ -153,7 +153,7 @@ export function Onboarding() {
             </div>
             <button type="button" className="btn" disabled={!!pending} onClick={async () => {
               setPending('folder')
-              try { await openProject() } finally { setPending(null) }
+              try { await safe(openProject()) } finally { setPending(null) }
             }}>{project ? 'Change folder' : 'Choose folder'}</button>
           </div>
           <footer className="welcome-footer">

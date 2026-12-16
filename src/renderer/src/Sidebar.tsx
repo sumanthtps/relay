@@ -163,8 +163,8 @@ export function Sidebar() {
       {nav('search', 'search', 'Search', () => set({ palette: true }), false, <span className="kbd" aria-hidden="true">⌘K</span>)}
       {nav('projects', 'folder', 'Projects', () => set({ page: 'projects' }), page === 'projects')}
       {nav('taxila', 'library', 'Taxila', () => set({ page: 'recents' }), isTaxilaTab(page))}
-      {nav('dia', 'sun', 'Dia', () => set({ page: 'dia' }), page === 'dia')}
-      {nav('dia-ai', 'brain', 'Dia AI', () => set({ page: 'dia-ai' }), page === 'dia-ai')}
+      {nav('dia', 'brain', 'Dia', () => set({ page: 'dia' }), page === 'dia')}
+      {nav('dia-ai', 'sun', 'Dia Daily', () => set({ page: 'dia-ai' }), page === 'dia-ai')}
       {nav('review', 'pr', 'Code review', () => set({ page: 'review' }), page === 'review')}
       <button type="button" className="si" aria-expanded={more} onClick={() => setMore(!more)}><I n="dots" /><span className="tx">More</span><I n="chev" s={11} style={{ transform: more ? 'none' : 'rotate(-90deg)' }} /></button>
       {more && (
