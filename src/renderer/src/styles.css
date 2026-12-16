@@ -578,3 +578,4 @@ button.cx-row{width:100%;gap:10px}
   .sw .kn{background:ButtonText}
 }
 .app :is(.composer-card,.cr-composer) :is(textarea,input,[contenteditable]):focus-visible{outline:none!important}
+.chat-start>.transcript{container-type:normal;flex-basis:auto}.chat-start .chat-welcome{margin-top:0}

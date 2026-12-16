@@ -73,7 +73,15 @@ rl.on('line', async (line) => {
     const start = Date.now() + 600000
     const rows = [{id:'demo',title:event?'Engineering sync':'Review launch checklist',url:'https://example.org/'+source,detail:'Review open milestones and agree on owners.',...(event ? {start:new Date(start),end:new Date(start+1800000)} : {})}]
     const report = {text:'## Engineering sync\nReview open milestones and agree on owners.',goals:['Review the launch checklist','Confirm owners','Share the release notes'],actions:[{title:'Review the launch checklist',index:0,urgent:true}],picks:[{index:0,reason:'A new approach to retrieval.'}]}
-    const output = text.startsWith('Read only ') ? rows : text.startsWith('Today ') ? report : {kind:'ask',explanation:'Choose a destination.'}
+    const job = /Brief the day/.test(text) ? 'morning' : /Prepare an agenda/.test(text) ? 'prep' : /Summarize decisions/.test(text) ? 'after' : /Summarize today/.test(text) ? 'daily' : /Score progress/.test(text) ? 'weekly' : ''
+    const data = {
+      morning: {glance:'One meeting at 10:00 and a launch review due today; the afternoon is free for the checklist.',top:[{title:'Review the launch checklist',why:'Due today and blocks the release',goal:'Ship 2.0 this week',index:0},{title:'Confirm owners',why:'Needed before the sync',goal:'Ship 2.0 this week',index:null},{title:'Share the release notes',why:'Promised to support on Monday',goal:null,index:null}],urgent:[{title:'Reply about the launch date',why:'Asked twice in Slack',index:0}]},
+      prep: {agenda:['Open milestones','Owners for each','Risks before launch'],context:[{title:'Review launch checklist',why:'Still open',index:0}],questions:['Who owns the migration?']},
+      after: {decisions:['Launch moves to Thursday'],actions:[{title:'Update the release notes',owner:'Sumanth',due:null}],questions:['Do we need a beta?']},
+      daily: {done:['Reviewed the launch checklist'],slipped:['Release notes'],next:['Share the release notes']},
+      weekly: {done:['Checklist reviewed'],slipped:['Beta plan'],next:['Decide on the beta']}
+    }[job]
+    const output = text.startsWith('Read only ') ? rows : text.startsWith('Today ') ? (data ? {...report, data} : report) : {kind:'ask',explanation:'Choose a destination.'}
     out({ type:'result',subtype:'success',is_error:false,result:JSON.stringify(output),session_id:sessionId,usage,num_turns:1 })
     return
   }

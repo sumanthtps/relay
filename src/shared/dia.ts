@@ -86,6 +86,20 @@ export interface DiaItem extends Entry {
   until?: number
   first: number
 }
+export interface Ref { title: string; why?: string; url?: string; source?: string; goal?: string; owner?: string; due?: number }
+export interface RunData {
+  glance?: string
+  top?: Ref[]
+  urgent?: Ref[]
+  agenda?: string[]
+  context?: Ref[]
+  questions?: string[]
+  decisions?: string[]
+  actions?: Ref[]
+  done?: string[]
+  slipped?: string[]
+  next?: string[]
+}
 export interface Meeting extends Entry {
   start: number
   end: number
@@ -94,6 +108,8 @@ export interface Meeting extends Entry {
   transcript?: string
   recap?: string
   prep?: string
+  prepData?: RunData
+  recapData?: RunData
 }
 export interface DigestItem extends Entry {
   topics: string[]
@@ -122,6 +138,8 @@ export interface DiaRun {
   late: boolean
   meeting?: string
   links: Entry[]
+  data?: RunData
+  skipped?: string[]
 }
 export interface DiaState {
   settings: DiaSettings

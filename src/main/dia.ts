@@ -145,10 +145,11 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       dia.changed()
       return true
     },
-    diaTask: (id: string, status: 'open' | 'done' | 'snoozed') => {
+    diaTask: (id: string, status: 'open' | 'done' | 'snoozed', until?: number) => {
       const item = store.all('items').find((x) => x.id === id)
+      const later = typeof until === 'number' && Number.isFinite(until) && until > Date.now() && until < Date.now() + 30 * 86400000 ? until : Date.now() + 3600000
       if (item) {
-        store.put('items', { ...item, status, at: Date.now(), until: status === 'snoozed' ? Date.now() + 3600000 : undefined })
+        store.put('items', { ...item, status, at: Date.now(), until: status === 'snoozed' ? later : undefined })
         dia.changed()
         dia.wake()
       }
