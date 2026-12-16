@@ -347,8 +347,11 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
       if (token === generation.current) void ask('Check the result and continue.', [...log, 'Performed ' + step?.kind + ' ' + step?.value])
     }
   }
+  const [access, setAccess] = useState('granted')
   async function refresh() {
     request(true)
+    const status = (await safe(api.call('diaScreenAccess'))) || 'granted'
+    setAccess(status)
     list((await safe(api.call('diaWindows'))) || [])
     choose('')
   }
@@ -496,11 +499,20 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
         {requested && !live && (
           <div className="dl-picker">
             <div className="dl-picker-head">
-              <span>{windows.length ? 'Choose a window to share' : 'No windows found. Open the app you want help with, then refresh.'}</span>
+              <span>{windows.length ? 'Choose a window to share' : access !== 'granted' ? 'Thunder needs Screen Recording permission to see your windows.' : 'No windows found. Open the app you want help with, then refresh.'}</span>
               <button aria-label="Refresh windows" title="Refresh windows" onClick={refresh}>
                 <RefreshCw size={15} />
               </button>
             </div>
+            {!windows.length && access !== 'granted' && (
+              <div className="dl-perm">
+                <p>Turn on Thunder under Privacy &amp; Security › Screen Recording, then quit and reopen Thunder. macOS only applies the change after a restart.</p>
+                <div className="dl-step-actions">
+                  <button className="dl-primary" onClick={() => void api.call('diaOpenScreenSettings')}>Open Screen Recording settings</button>
+                  <button onClick={() => void refresh()}>Check again</button>
+                </div>
+              </div>
+            )}
             <div className="dl-grid" role="radiogroup" aria-label="Window">
               {windows.map((w) => (
                 <button

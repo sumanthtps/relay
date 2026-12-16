@@ -1,4 +1,4 @@
-import { app, desktopCapturer, globalShortcut, Tray, Menu, nativeImage, BrowserWindow, dialog, powerMonitor, Notification } from 'electron'
+import { app, desktopCapturer, systemPreferences, shell, globalShortcut, Tray, Menu, nativeImage, BrowserWindow, dialog, powerMonitor, Notification } from 'electron'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -267,6 +267,8 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       })
     },
     diaPanel: (height?:number) => { relay.emit('dia-panel',height) },
+    diaScreenAccess: () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'),
+    diaOpenScreenSettings: () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'),
     diaWindows: async () =>
       (await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 320, height: 200 }, fetchWindowIcons: true }))
         .filter((w) => w.name && w.name !== 'Thunder' && w.name !== 'Dia')

@@ -1,0 +1,75 @@
+import { _electron as electron } from 'playwright'
+import { mkdtempSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import assert from 'node:assert/strict'
+import { RelayDb } from '../../src/core/db'
+
+const shots = process.env.SHOTS ?? join(tmpdir(), 'dia-controls')
+mkdirSync(shots, { recursive: true })
+const dataDir = mkdtempSync(join(tmpdir(), 'relay-diac-'))
+const db = new RelayDb(join(dataDir, 'relay.db'))
+db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true } as any)
+db.close()
+const env = { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud'), HOME: dataDir }
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['.'], env })
+const w = await app.firstWindow()
+await w.setViewportSize({ width: 1440, height: 900 })
+const errors: string[] = []
+w.on('pageerror', (e) => errors.push(e.message))
+const ok = (m: string) => console.log('ok', m)
+try {
+  await w.getByRole('button', { name: 'Dia', exact: true }).first().click()
+  await w.getByText('How can I help?').waitFor()
+  for (const mode of ['Control', 'Teach']) {
+    await w.getByRole('button', { name: mode, exact: true }).first().click()
+    assert.equal(await w.getByRole('button', { name: mode, exact: true }).first().getAttribute('aria-pressed'), 'true')
+  }
+  ok('Teach and Control switch')
+  await w.getByRole('button', { name: 'Options' }).first().click()
+  await w.getByLabel('Vision model').selectOption('haiku')
+  assert.equal(await w.getByLabel('Vision model').inputValue(), 'haiku')
+  await w.getByRole('button', { name: 'Options' }).first().click()
+  ok('Options open and the vision model changes')
+  await w.getByRole('button', { name: 'Walk me through this screen' }).click()
+  assert.equal(await w.getByRole('textbox', { name: 'Ask Dia' }).inputValue(), 'Walk me through this screen')
+  await w.locator('.dl-picker').waitFor()
+  const access = await w.evaluate(() => (window as any).relay.call('diaScreenAccess'))
+  const count = await w.locator('.dl-win').count()
+  console.log('screen access', access, '· windows', count)
+  if (access !== 'granted') {
+    await w.getByRole('button', { name: 'Open Screen Recording settings' }).waitFor()
+    ok('missing permission explained with a settings button')
+  } else assert.ok(count > 0, 'windows listed when permission is granted')
+  await w.screenshot({ path: join(shots, 'picker.png') })
+  await w.evaluate(() => (window as any).relay.call('diaPanel'))
+  const bar = await app.waitForEvent('window', { timeout: 15000 })
+  await bar.waitForLoadState()
+  await bar.getByRole('textbox', { name: 'Ask Dia' }).waitFor()
+  const bg = await bar.locator('.dl-shell').evaluate((el) => getComputedStyle(el).backgroundColor)
+  assert.match(bg, /rgb\(30, 30, 33\)/, 'floating bar has a solid background: ' + bg)
+  ok('floating bar opens with a solid background')
+  await bar.getByRole('button', { name: 'Choose a window' }).click()
+  await bar.locator('.dl-picker').waitFor()
+  await bar.waitForFunction(() => innerHeight > 200, null, { timeout: 5000 })
+  ok('floating bar grows to show the window picker')
+  await bar.screenshot({ path: join(shots, 'floating.png') })
+  const closed = bar.waitForEvent('close', { timeout: 10000 })
+  await bar.getByRole('button', { name: 'Close Dia' }).click()
+  await closed
+  ok('floating bar closes')
+  await w.getByRole('button', { name: 'Dia Daily', exact: true }).first().click()
+  await w.getByRole('button', { name: 'Dia', exact: true }).first().click()
+  await w.getByLabel('New background task').fill('Say hello')
+  await w.getByRole('button', { name: 'Start', exact: true }).click()
+  await w.locator('.dl-task-state.ok').first().waitFor({ timeout: 60000 })
+  ok('background task runs to Done')
+  assert.deepEqual(errors, [])
+  console.log('dia controls passed', shots)
+} catch (e) {
+  await w.screenshot({ path: join(shots, 'failure.png') }).catch(() => {})
+  console.error('FAIL', (e as Error).message.split('\n')[0], errors)
+  process.exitCode = 1
+} finally {
+  await app.close()
+}

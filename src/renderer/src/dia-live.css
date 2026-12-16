@@ -390,3 +390,5 @@
 .dl-task>button:last-child{background:none;border:0;color:var(--tx3);cursor:pointer;display:inline-flex}
 @media (prefers-reduced-motion:reduce){.dl-task.run::after,.dl-task-dot.run,.dl-tasks{animation:none!important}}
 .desktop-dia .dl-task .dl-task-title{display:block;text-align:left!important;justify-content:flex-start!important;width:auto;flex:1}
+.dl-mini .dl-shell{background:#1e1e21!important;backdrop-filter:none;box-shadow:0 12px 40px #0007,0 2px 8px #0005;border-color:#ffffff24}
+.dl-perm{border:1px solid color-mix(in srgb,var(--wn) 40%,var(--ln2));border-radius:12px;padding:10px 12px;background:color-mix(in srgb,var(--wn) 7%,transparent)}.dl-perm p{margin:0 0 8px;font-size:13px;color:var(--tx2)}
