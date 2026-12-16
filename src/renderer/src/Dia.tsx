@@ -873,10 +873,18 @@ const readings = [
   'The best way to understand a paper is to try it.',
   'Stay curious, stay sceptical.'
 ]
-function motto(ai: boolean) {
+const slot = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / (4 * 3600000))
+function motto(ai: boolean, at = slot()) {
   const list = ai ? readings : mottos
-  const d = new Date()
-  return list[(d.getFullYear() * 400 + d.getMonth() * 31 + d.getDate()) % list.length]
+  return list[at % list.length]
+}
+function useSlot() {
+  const [at, setAt] = useState(slot)
+  useEffect(() => {
+    const t = setInterval(() => setAt(slot()), 60000)
+    return () => clearInterval(t)
+  }, [])
+  return at
 }
 function Typed({ text }: { text: string }) {
   const [n, setN] = useState(0)
@@ -910,6 +918,7 @@ function greeting() {
 export function DiaPage({ ai }: { ai: boolean }) {
   const state = useDia(),
     target = useStore((s) => s.diaTarget)
+  const quoteSlot = useSlot()
   const [tab, select] = useState(ai ? 'Digest' : 'Today')
   const [selected, focus] = useState('')
   useEffect(() => {
@@ -1054,7 +1063,7 @@ export function DiaPage({ ai }: { ai: boolean }) {
               >
                 <Clock3 size={15} />
               </button>
-              <Typed text={motto(ai)} />
+              <Typed text={motto(ai, quoteSlot)} />
             </div>
           </div>
         ) : (
