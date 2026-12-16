@@ -22,6 +22,14 @@ import { api, safe, toast, useStore } from './store'
 import type { Api } from '../../preload/api'
 
 type Step = Awaited<ReturnType<Api['diaSuggest']>>
+function describe(step: NonNullable<Step>) {
+  if (step.kind === 'click') return 'Click the marked spot'
+  if (step.kind === 'move') return 'Move the pointer to the marked spot'
+  if (step.kind === 'type') return 'Type “' + step.value + '”'
+  if (step.kind === 'scroll') return 'Scroll ' + step.value
+  if (step.kind === 'key') return 'Press ' + step.value
+  return step.kind + ' ' + step.value
+}
 export function DiaPanel() {
   const node = useRef<HTMLDivElement>(null)
   const message = useStore((s) => s.toast)
@@ -62,7 +70,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   }, [])
 
   const [requested, request] = useState(false)
-  const [windows, list] = useState<{ id: string; name: string }[]>([])
+  const [windows, list] = useState<{ id: string; name: string; thumb?: string; icon?: string }[]>([])
   const [id, choose] = useState(''),
     [live, share] = useState(false),
     [teach, mode] = useState(true),
@@ -182,6 +190,8 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
     }, 5000)
     return () => clearInterval(timer)
   })
+  const startRef = useRef<(() => Promise<void>) | null>(null)
+  startRef.current = start
   async function start() {
     if (!id) return
     try {
@@ -299,7 +309,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   return (
     <div className={'desktop-dia ' + (floating ? 'dl-mini' : 'dl-page')}>
       {!floating && !live && (
-        <div className="dl-welcome">
+        <div className={'dl-welcome' + (requested ? ' compact' : '')}>
           {orb}
           <h1>How can I help?</h1>
           <p>Share a window to get guidance or approve actions as you go.</p>
@@ -411,21 +421,41 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
           </div>
         </div>
         {requested && !live && (
-          <div className="dl-choose">
-            <select aria-label="Window" value={id} onChange={(e) => choose(e.target.value)}>
-              <option value="">Select a window…</option>
+          <div className="dl-picker">
+            <div className="dl-picker-head">
+              <span>{windows.length ? 'Choose a window to share' : 'No windows found. Open the app you want help with, then refresh.'}</span>
+              <button aria-label="Refresh windows" title="Refresh windows" onClick={refresh}>
+                <RefreshCw size={15} />
+              </button>
+            </div>
+            <div className="dl-grid" role="radiogroup" aria-label="Window">
               {windows.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
+                <button
+                  key={w.id}
+                  role="radio"
+                  aria-checked={id === w.id}
+                  className={'dl-win' + (id === w.id ? ' on' : '')}
+                  title={w.name}
+                  onClick={() => choose(w.id)}
+                  onDoubleClick={() => {
+                    choose(w.id)
+                    setTimeout(() => void startRef.current?.(), 0)
+                  }}
+                >
+                  <span className="dl-thumb">{w.thumb ? <img src={w.thumb} alt="" /> : <MonitorUp size={22} />}</span>
+                  <span className="dl-win-name">
+                    {w.icon && <img src={w.icon} alt="" />}
+                    {w.name}
+                  </span>
+                </button>
               ))}
-            </select>
-            <button aria-label="Refresh windows" onClick={refresh}>
-              <RefreshCw size={15} />
-            </button>
-            <button className="dl-primary" title={voiceIntent ? 'Share window and microphone' : text.trim() ? 'Share and send question' : 'Share window'} disabled={!id} onClick={start}>
-              {voiceIntent ? 'Go live' : text.trim() ? 'Share & send' : 'Share'}
-            </button>
+            </div>
+            <div className="dl-picker-foot">
+              <small>Only this window is shared. Stop any time with Esc twice.</small>
+              <button className="dl-primary" title={voiceIntent ? 'Share window and microphone' : text.trim() ? 'Share and send question' : 'Share window'} disabled={!id} onClick={start}>
+                {voiceIntent ? 'Go live' : text.trim() ? 'Share & send' : 'Share'}
+              </button>
+            </div>
           </div>
         )}
         {options && (
@@ -462,7 +492,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
         )}
         {!active && (live || voiceIntent || options || (requested && !!text.trim())) && (
           <div className="dl-note">
-            Live streams mic audio and window video to Codex. Screen questions send a frame to {model}. Provider usage applies.
+            Live streams mic audio and window video to Codex. Screen questions send a frame to {({ sonnet: 'Sonnet 5.5', haiku: 'Haiku', 'gpt-6-luna': 'GPT-6 Luna' } as const)[model]}. Provider usage applies.
           </div>
         )}
         {error && (
@@ -494,18 +524,28 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
           </div>
         )}
         {step && (
-          <div className="dia-text">
-            {step.explanation}
-            {!['done', 'ask', 'point'].includes(step.kind) && (
-              <div className="dl-choose">
-                <code>
-                  {step.kind} {step.value}
-                </code>
-                <button className="dl-primary" onClick={apply}>
-                  Review
+          <div className="dl-step">
+            <div className="dl-step-head">
+              <b>{step.kind === 'done' ? 'All done' : step.kind === 'ask' ? 'Dia has a question' : teach ? 'Next step' : 'Proposed action'}</b>
+              {!['done', 'ask', 'point'].includes(step.kind) && <code>{describe(step)}</code>}
+            </div>
+            <p>{step.explanation}</p>
+            <div className="dl-step-actions">
+              {step.kind === 'point' && (
+                <button className="dl-primary" onClick={() => void ask('I did that. What is next?')}>
+                  Done, next step
                 </button>
-              </div>
-            )}
+              )}
+              {!['done', 'ask', 'point'].includes(step.kind) && (
+                <button className="dl-primary" onClick={apply}>
+                  Approve and run
+                </button>
+              )}
+              {step.kind !== 'done' && (
+                <button onClick={() => void ask('That did not work or is not what I meant. Suggest another way.')}>Try another way</button>
+              )}
+              {step.kind === 'done' && <button onClick={stop}>Stop sharing</button>}
+            </div>
           </div>
         )}
         {dictating && !options && (
@@ -515,14 +555,40 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
           </button>
         )}
         {log.length > 0 && (
-          <details>
-            <summary>Conversation</summary>
-            {log.map((s, i) => (
-              <p key={i}>{s}</p>
-            ))}
+          <details className="dl-convo" open={!floating}>
+            <summary>Conversation · {log.length}</summary>
+            {log.slice(-12).map((line, i) => {
+              const me = line.startsWith('You · ')
+              return (
+                <div key={i} className={'dl-msg ' + (me ? 'me' : 'dia')}>
+                  {line.replace(/^(You|Dia) · /, '')}
+                </div>
+              )
+            })}
           </details>
         )}
       </div>
+      {!floating && !live && !requested && (
+          <div className="dl-ideas">
+            {[
+              'Walk me through this screen',
+              'Help me fill in this form',
+              'Explain what this error means',
+              'Find the setting I need'
+            ].map((idea) => (
+              <button
+                key={idea}
+                onClick={() => {
+                  edit(idea)
+                  voice(false)
+                  void refresh()
+                }}
+              >
+                {idea}
+              </button>
+            ))}
+          </div>
+      )}
       <div className="dia-video" hidden={!live || !preview}>
         <video muted ref={video} />
         {step && !['done', 'ask'].includes(step.kind) && <i style={{ left: step.x * 100 + '%', top: step.y * 100 + '%' }} />}

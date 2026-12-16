@@ -267,7 +267,10 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       })
     },
     diaPanel: (height?:number) => { relay.emit('dia-panel',height) },
-    diaWindows: windows,
+    diaWindows: async () =>
+      (await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 320, height: 200 }, fetchWindowIcons: true }))
+        .filter((w) => w.name && w.name !== 'Thunder' && w.name !== 'Dia')
+        .map((w) => ({ id: w.id, name: w.name, thumb: w.thumbnail.isEmpty() ? '' : w.thumbnail.toDataURL(), icon: w.appIcon && !w.appIcon.isEmpty() ? w.appIcon.resize({ width: 32 }).toDataURL() : '' })),
     diaShare: async (id: string, senderId?: number) => {
       const target = (await windows()).find((x) => x.id === id)
       if (!target) throw Error('Window no longer available')

@@ -17,23 +17,35 @@ function Overview({ r }: { r: Review }) {
   const runs = [...r.reviewers, ...(r.consolidator ? [r.consolidator] : [])]
   const prs = [r.pr, ...(r.related ?? [])]
   const [expanded, setExpanded] = useState(true)
+  const open = r.comments.filter((c) => !c.resolved && !c.published)
+  const verdict = r.status === 'running' ? { label: 'Reviewing', tone: 'run' } : r.status === 'failed' ? { label: 'Review failed', tone: 'bad' } : open.some((c) => c.severity === 'high') ? { label: 'Blocking issues', tone: 'bad' } : open.some((c) => c.severity === 'medium') ? { label: 'Needs changes', tone: 'warn' } : { label: open.length ? 'Minor notes' : 'Looks good', tone: 'ok' }
+  const label = (m: string) => catalog.find((x) => x.id === m)?.label ?? m
   return (
     <section className="cr-overview">
       <div className="cr-pr-title">
         <button className="ib sm" aria-label="Toggle review overview" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><I n={expanded ? 'chev' : 'chevr'} /></button>
         {r.pr.title}
+        {verdict && <span className={'cr-verdict ' + verdict.tone}>{verdict.label}</span>}
         {r.status === 'running' && <button className="btn sm" onClick={() => void safe(api.call('crStop', r.id))}><I n="stop" />Stop</button>}
       </div>
+      {expanded && r.status === 'done' && (
+        <div className="cr-stats">
+          <div><b>{prs.reduce((n, p) => n + (p.changedFiles || 0), 0)}</b><span>files · <span className="rv-add">+{prs.reduce((n, p) => n + p.additions, 0)}</span> <span className="rv-del">−{prs.reduce((n, p) => n + p.deletions, 0)}</span></span></div>
+          <div><b>{open.length}</b><span>{(['high', 'medium', 'low'] as const).map((sv) => { const n = open.filter((c) => c.severity === sv).length; return n ? <span key={sv} className={'cr-sev-dot ' + sv}>{n} {sv}</span> : null })}{!open.length && 'open findings'}</span></div>
+          <div><b>{r.reviewers.filter((x) => x.status === 'done').length}/{r.reviewers.length}</b><span>reviewers finished</span></div>
+          {prs.length > 1 && <div><b>{prs.length}</b><span>related PRs</span></div>}
+        </div>
+      )}
       {expanded && <>
         {prs.map((p) => <div key={p.url} className="cr-pr-meta">
           {r.local ? <span>{p.repo} · Local changes</span> : <button className="linkish" title={p.title} onClick={() => void api.call('openExternal', p.url)}>{targetName(p)}<I n="link" /></button>}
           {p !== r.pr && <span>{p.title}</span>}
           {p.author && <span>{p.author}</span>}
           {p.head && <span className="mono">{p.head}{p.base && ` → ${p.base}`}</span>}
-          {!!p.changedFiles && <span>{p.changedFiles} file{p.changedFiles === 1 ? '' : 's'} <span className="rv-add">+{p.additions}</span><span className="rv-del">−{p.deletions}</span></span>}
+          {!!p.changedFiles && (prs.length > 1 || r.status !== 'done') && <span>{p.changedFiles} file{p.changedFiles === 1 ? '' : 's'} <span className="rv-add">+{p.additions}</span><span className="rv-del">−{p.deletions}</span></span>}
         </div>)}
         {r.summary && <div className="cr-summary"><Markdown text={r.summary} /></div>}
-        <div className="cr-runs">
+        <div className="cr-runs"><span className="cr-runs-label">Reviewed by</span>
           {runs.map((x, i) => {
             const model = catalog.find((m) => m.id === x.model)
             const u = x.usage
@@ -57,7 +69,7 @@ function Overview({ r }: { r: Review }) {
           </div>
         </details>}
         {r.contextUsed && (r.contextUsed.instructions || r.contextUsed.memories > 0) && <div className="crs-hint">{r.contextUsed.instructions ? 'Custom instructions · ' : ''}{r.contextUsed.memories} saved notes used</div>}
-        {runs.map((x, i) => x.error && <div key={i} className="cr-error">{x.model} · {x.error}</div>)}
+        {runs.map((x, i) => x.error && <div key={i} className="cr-error"><b>{label(x.model)}</b> could not review: {x.error.replace(/\s*\(?https?:\S+/g, '').slice(0, 160)}</div>)}
       </>}
       {r.status === 'running' && <div className="cr-stage" role="status"><span className="pc-ic spin" />{r.stage}<span>{r.reviewers.filter((x) => x.status !== 'running').length}/{r.reviewers.length} finished</span></div>}
       {r.status === 'failed' && <div className="cr-error" role="alert">{r.error}</div>}
@@ -232,7 +244,7 @@ export function ReviewWorkspace({ r, compact }: { r: Review; compact: boolean })
           </select>
         </>}
         <div className="scroll">
-          {view === 'findings' ? findings.map((c) => <button className="cr-jump" key={c.id} aria-current={active === c.id} onClick={() => jump(paths.get(c.id)!, c.id)}>
+          {view === 'findings' ? findings.map((c) => <button className={`cr-jump sev-${c.severity}${c.resolved || c.published ? ' quiet' : ''}`} key={c.id} aria-current={active === c.id} onClick={() => jump(paths.get(c.id)!, c.id)}>
             <span className={`cr-priority ${c.severity}`}>{priority(c)}</span>
             <span>{c.title}<small title={location(c)}>{c.resolved ? 'Resolved · ' : c.published ? 'Posted · ' : ''}{location(c)}</small></span>
           </button>) : fileList.map((f) => <button key={f.path} className="cr-jump" aria-current={active === f.path} onClick={() => jump(f.path)}>

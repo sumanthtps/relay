@@ -332,3 +332,29 @@
   border-radius: 30px;
   padding: 3px;
 }
+.dl-ideas{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:18px}
+.dl-ideas button{border:1px solid var(--ln2);background:var(--pn);color:var(--tx2);border-radius:99px;padding:7px 14px;font-size:13px;cursor:pointer}
+.dl-ideas button:hover{color:var(--tx);border-color:var(--tx3)}
+.dl-picker{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.dl-picker-head,.dl-picker-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--tx2);font-size:13px}
+.dl-picker-foot small{color:var(--tx3)}
+.dl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;max-height:340px;overflow:auto;padding:2px}
+.dl-win{display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:12px;border:1px solid var(--ln);background:var(--pn);cursor:pointer;text-align:left;color:var(--tx)}
+.dl-win:hover{border-color:var(--ln2)}
+.dl-win.on{border-color:var(--ac);box-shadow:0 0 0 2px var(--acb)}
+.dl-thumb{aspect-ratio:16/10;border-radius:8px;background:var(--hv);display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--tx3)}
+.dl-thumb img{width:100%;height:100%;object-fit:cover}
+.dl-win-name{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dl-win-name img{width:16px;height:16px;flex:none}
+.dl-step{border:1px solid var(--ln2);border-radius:14px;padding:12px 14px;margin-top:10px;background:var(--pn)}
+.dl-step-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dl-step-head code{font-size:12px;background:var(--hv);padding:2px 7px;border-radius:6px}
+.dl-step p{margin:6px 0 10px;line-height:1.5}
+.dl-step-actions{display:flex;gap:8px;flex-wrap:wrap}
+.dl-step-actions button{border:1px solid var(--ln2);background:none;color:var(--tx);border-radius:99px;padding:6px 13px;font-size:13px;cursor:pointer}
+.dl-convo{margin-top:10px}
+.dl-convo summary{cursor:pointer;color:var(--tx3);font-size:12.5px}
+.dl-msg{max-width:85%;margin:6px 0;padding:7px 11px;border-radius:14px;font-size:13px;line-height:1.45}
+.dl-msg.me{margin-left:auto;background:var(--acb);color:var(--tx)}
+.dl-msg.dia{background:var(--hv)}
+.dl-welcome.compact .dl-orb{width:44px;height:44px}.dl-welcome.compact h1{font-size:26px}.dl-welcome.compact p{display:none}
