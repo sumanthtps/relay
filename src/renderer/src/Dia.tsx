@@ -25,7 +25,9 @@ import {
   RefreshCw,
   Mic,
   AlertCircle,
-  Plug
+  Plug,
+  Play,
+  Square
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import { DiaSky } from './DiaSky'
@@ -852,6 +854,55 @@ function Digest({ state }: { state: State }) {
     </>
   )
 }
+const mottos = [
+  'Small steps, done today, beat big plans for tomorrow.',
+  'Do the hard thing first; the rest of the day gets lighter.',
+  'Clear the one thing that unblocks everyone else.',
+  'Finish before you start something new.',
+  'Progress over perfect. Ship it, then make it better.',
+  'Protect your focus; it is where the real work happens.',
+  'One clear priority is worth ten open tabs.',
+  'Write it down, then let it go.',
+  'Momentum is built in the first hour.',
+  'Say no to the good so you can say yes to the great.'
+]
+const readings = [
+  'Read one idea deeply rather than ten in passing.',
+  'Curiosity compounds. Ten minutes a day adds up.',
+  'Learn something today you can use tomorrow.',
+  'The best way to understand a paper is to try it.',
+  'Stay curious, stay sceptical.'
+]
+function motto(ai: boolean) {
+  const list = ai ? readings : mottos
+  const d = new Date()
+  return list[(d.getFullYear() * 400 + d.getMonth() * 31 + d.getDate()) % list.length]
+}
+function Typed({ text }: { text: string }) {
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setN(text.length)
+      return
+    }
+    setN(0)
+    let i = 0
+    const start = setTimeout(function step() {
+      i++
+      setN(i)
+      if (i < text.length) timer = setTimeout(step, 38 + Math.random() * 40)
+    }, 400)
+    let timer = start
+    return () => clearTimeout(timer)
+  }, [text])
+  const done = n >= text.length
+  return (
+    <span className="dia-quote" aria-label={text}>
+      <span aria-hidden="true">{text.slice(0, n)}</span>
+      <span className={'dia-caret' + (done ? ' done' : '')} aria-hidden="true" />
+    </span>
+  )
+}
 function greeting() {
   const h = new Date().getHours()
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'
@@ -979,16 +1030,31 @@ export function DiaPage({ ai }: { ai: boolean }) {
             </div>
             <div className="dia-flex">
               {active ? (
-                <button className="btn dn" onClick={() => api.call('diaStop')}>
-                  Stop {jobs[active.job]}
+                <button className="dia-icon" title={'Stop ' + jobs[active.job]} aria-label={'Stop ' + jobs[active.job]} onClick={() => api.call('diaStop')}>
+                  <Square size={14} />
                 </button>
               ) : (
-                <Run job={ai ? 'digest' : 'morning'} title={ai ? 'Run digest' : brief ? 'Refresh brief' : 'Run morning brief'} />
+                <button
+                  className="dia-icon on"
+                  title={ai ? 'Run digest' : brief ? 'Refresh brief' : 'Run morning brief'}
+                  aria-label={ai ? 'Run digest' : brief ? 'Refresh brief' : 'Run morning brief'}
+                  onClick={async () => {
+                    const r = await safe(api.call('diaRun', ai ? 'digest' : 'morning'))
+                    if (r) toast(r.status === 'failed' ? r.text : jobs[ai ? 'digest' : 'morning'] + ' ready')
+                  }}
+                >
+                  <Play size={15} />
+                </button>
               )}
-              <button className="dia-schedule" onClick={() => settings(ai)}>
-                <Clock3 size={14} />
-                {auto ? (ai ? 'Daily at ' + s.digest : (s.weekends ? 'Daily' : 'Weekdays') + ' at ' + s.morning) : 'Set schedule'}
+              <button
+                className="dia-icon"
+                title={auto ? (ai ? 'Digest daily at ' + s.digest : (s.weekends ? 'Daily' : 'Weekdays') + ' at ' + s.morning) : 'Set schedule'}
+                aria-label="Set schedule"
+                onClick={() => settings(ai)}
+              >
+                <Clock3 size={15} />
               </button>
+              <Typed text={motto(ai)} />
             </div>
           </div>
         ) : (

@@ -184,3 +184,13 @@
 .edition .dia-hero-slim small{color:#e2e2ff}
 .dia-hero-slim .dia-schedule{color:#fff7ef}
 .dia-hero.dia-hero-slim>.dia-flex{padding:0 33px}
+.dia-hero-slim .dia-flex{align-items:center;gap:8px}
+.dia-icon{width:34px;height:34px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;border:1px solid #ffffff38;background:#ffffff14;color:#fff7ef;cursor:pointer;flex:none}
+.dia-icon:hover{background:#ffffff26}
+.dia-icon.on{background:#fff7ed;color:#291f28;border-color:#fff7ed}
+.dia-quote{font:italic 400 15px/1.3 Georgia,serif;color:#ffe9d6;margin-left:8px;opacity:.92}
+.edition .dia-quote{color:#e2e2ff}
+.dia-caret{display:inline-block;width:1.5px;height:1em;background:currentColor;margin-left:2px;vertical-align:-2px;animation:dia-blink 1s steps(1) infinite}
+.dia-caret.done{animation:dia-blink 1s steps(1) 4 forwards}
+@keyframes dia-blink{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.dia-caret{display:none}}
