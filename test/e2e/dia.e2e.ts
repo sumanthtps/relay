@@ -79,7 +79,6 @@ try {
   const height = await bar.evaluate(() => innerHeight)
   await bar.getByRole('button', { name: 'Options' }).click()
   await bar.waitForFunction((h) => innerHeight > h, height)
-  await bar.getByRole('button', { name: 'Control', exact: true }).click()
   await bar.getByLabel('Ask Dia', { exact: true }).fill('Help me organize these notes')
   await bar.screenshot({ path: join(shots, 'options.png') })
   await bar.getByRole('button', { name: 'Close Dia' }).click()
