@@ -177,3 +177,10 @@
 .dia-goal>div{min-width:0}
 .dia-goal-tag{display:flex!important;width:fit-content;margin-top:3px}
 .dia-stage .dia-line{min-height:34px;align-items:center}
+.dia-hero-slim{flex-direction:column;align-items:flex-start;justify-content:center;min-height:156px;padding:20px 0}
+.dia-hero-slim>div{padding:0 33px}
+.dia-hero-slim h1{font-size:38px;margin:3px 0 4px}
+.dia-hero-slim small{display:block;color:#ffe9d6;font-size:13.5px;margin-bottom:12px}
+.edition .dia-hero-slim small{color:#e2e2ff}
+.dia-hero-slim .dia-schedule{color:#fff7ef}
+.dia-hero.dia-hero-slim>.dia-flex{padding:0 33px}

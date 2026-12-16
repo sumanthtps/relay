@@ -28,6 +28,7 @@ import {
   Plug
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
+import { DiaSky } from './DiaSky'
 import { api, openSession, safe, set, toast, useStore } from './store'
 import {
   dateKey,
@@ -955,10 +956,17 @@ export function DiaPage({ ai }: { ai: boolean }) {
           })}
         </div>
         {isFront ? (
-          <div className="dia-greet">
+          <div className="dia-hero dia-hero-slim">
+            <DiaSky night={ai} />
             <div>
               <span>{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span>
               <h1>{ai ? 'Your reading list' : greeting()}</h1>
+              {ai && (
+                <small>
+                  {state.digest.length ? state.digest.length + ' stories saved for you' : 'News, papers and videos on your topics'}
+                  {s.ai ? ' · next digest ' + when(nextAt(s.digest)) : ''}
+                </small>
+              )}
               {!ai && (
                 <small>
                   {upcoming[0]
