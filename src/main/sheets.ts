@@ -21,7 +21,8 @@ export function sheetNames(path: string): string[] {
 }
 
 function fromRows(name: string, rows: string[][]): SheetData {
-  const cols = Math.max(0, ...rows.map((r) => r.length))
+  // A loop, not Math.max(...rows), which overflows the call stack past roughly 100,000 rows.
+  const cols = rows.reduce((n, r) => Math.max(n, r.length), 0)
   const raw = rows.map((r) => r.map((t) => (t !== '' && /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(t.trim()) ? Number(t) : t)))
   return { name, rows: rows.length, cols, text: rows, raw, formulas: {}, truncated: false }
 }
