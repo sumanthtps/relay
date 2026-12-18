@@ -59,3 +59,37 @@ describe('shell wrappers', () => {
     expect(isDestructiveCommand(`/bin/zsh -lc 'rm -rf build'`)).toBe(true)
   })
 })
+
+describe('commands that only look read-only', () => {
+  it('asks when a safe-looking command runs another program or writes a file', async () => {
+    const { isSafeCommand } = await import('../src/core/policy')
+    for (const c of [
+      'env bash -c "rm x"',
+      'env npm publish',
+      'find . -execdir rm {} ;',
+      'find . -ok rm {} ;',
+      'find . -fprint /tmp/x',
+      'ls\nrm a',
+      'ls & rm a',
+      'cat <(npm publish)',
+      'git branch -D main',
+      'git branch -m old new',
+      'git branch topic',
+      'git diff --output=/tmp/x',
+      'sort -o /etc/x a',
+      'uniq a /tmp/b',
+      'tree -o out.txt',
+      'date -s 2020-01-01',
+      'npx eslint --fix .',
+      'npx tsc'
+    ])
+      expect(isSafeCommand(c), c).toBe(false)
+    for (const c of ['env', 'git log --oneline', 'git branch', 'git branch -a', 'git branch --show-current', 'git branch --contains abc123', 'sort a b', 'uniq -c a', 'tree -L 2', 'npx eslint .', 'npx tsc --noEmit -p tsconfig.json', 'ls 2>&1', 'ls > /dev/null', 'npm test 2>&1 | tail -5'])
+      expect(isSafeCommand(c), c).toBe(true)
+  })
+  it('treats rm with separate recursive and force options and forced refspecs as destructive', () => {
+    for (const c of ['rm -r -f build', 'rm -R -f build', 'rm --recursive --force build', 'ls && /bin/rm -f -r build', 'git push origin +main'])
+      expect(isDestructiveCommand(c), c).toBe(true)
+    for (const c of ['rm -r build', 'rm -f a.txt', 'git push origin main', 'npm run format']) expect(isDestructiveCommand(c), c).toBe(false)
+  })
+})
