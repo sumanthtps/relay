@@ -50,13 +50,13 @@ async function sweep(where: string) {
 }
 await sweep('chat')
 await win.getByRole('button', { name: 'Settings', exact: true }).click()
-for (const t of ['General', 'Orchestrator', 'Instructions and memory', 'Profile and accounts', 'Connectors', 'Shortcuts']) {
-  await win.getByRole('button', { name: t, exact: true }).click()
+for (const t of ['Account', 'Claude Code and Codex', 'Usage', 'Appearance', 'Your Thunder', 'Permissions', 'Orchestrator', 'Notifications', 'Plugins', 'Dia Daily', 'Code', 'Shortcuts']) {
+  await win.getByRole('dialog', { name: 'Settings' }).locator('.settings-nav').getByRole('button', { name: t, exact: true }).click()
   await sweep(`settings/${t}`)
   if (!(await win.getByRole('dialog', { name: 'Settings' }).count())) await win.getByRole('button', { name: 'Settings', exact: true }).click()
 }
 await win.keyboard.press('Escape')
-for (const p of ['Projects', 'Plugins', 'Taxila', 'Artifacts', 'Code', 'Scheduled']) {
+for (const p of ['Projects', 'Taxila', 'Artifacts', 'Code', 'Scheduled']) {
   if (['Artifacts', 'Code', 'Scheduled'].includes(p)) await win.getByRole('button', { name: 'Taxila' }).click()
   await win.getByRole(['Artifacts', 'Code', 'Scheduled'].includes(p) ? 'tab' : 'button', { name: p, exact: true }).first().click()
   await win.waitForTimeout(300)
