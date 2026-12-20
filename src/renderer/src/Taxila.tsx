@@ -13,6 +13,14 @@ import './taxila.css'
 const tabs = Object.keys(taxilaTabs) as TaxilaTab[]
 const labels = { Pages: 'Doc', Slides: 'Slides', Sheets: 'Sheet', Images: 'Image', Sites: 'Site', Video: 'Video', Audio: 'Audio', Code: 'Code', File: 'File' }
 const time = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+const sortOptions = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'name', label: 'Name A–Z' }
+] as const
+type LibrarySort = typeof sortOptions[number]['value']
+type LibraryTab = Exclude<TaxilaTab, 'scheduled'>
 
 function dayLabel(at: number, now: number) {
   const day = new Date(at)
@@ -37,7 +45,7 @@ function Thumbnail({ file }: { file: ArtifactItem }) {
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return
       observer.disconnect()
-      void api.call('artifactThumbnail', file.path).then((src) => { if (live) setUrl(src) })
+      void api.call('artifactThumbnail', file.path).then((src) => { if (live) setUrl(src) }).catch(() => {})
     })
     observer.observe(ref.current!)
     return () => { live = false; observer.disconnect() }
@@ -73,7 +81,7 @@ interface Entry {
   file?: ArtifactItem
 }
 
-function Timeline({ entries, refresh }: { entries: Entry[]; refresh: () => void }) {
+function Timeline({ entries, refresh, groupByDay }: { entries: Entry[]; refresh: () => void; groupByDay: boolean }) {
   const [now, setNow] = useState(Date.now)
   const [diff, setDiff] = useState<string | null>(null)
   const [limit, setLimit] = useState(80)
@@ -85,8 +93,8 @@ function Timeline({ entries, refresh }: { entries: Entry[]; refresh: () => void 
   let previous = ''
   return <>
     {entries.slice(0, limit).map(({ id, title, type, engine, project, file, at }) => {
-      const day = dayLabel(at, now)
-      const first = day !== previous
+      const day = groupByDay ? dayLabel(at, now) : ''
+      const first = day && day !== previous
       previous = day
       const meta = [type, when(at, now), project, engine === 'claude' ? 'Claude' : 'Codex'].filter(Boolean).join(' · ')
       return <div key={id}>
@@ -102,7 +110,7 @@ function Timeline({ entries, refresh }: { entries: Entry[]; refresh: () => void 
         {file?.diff && diff === id && <Markdown text={'```diff\n' + file.diff.slice(0, 20000).replace(/```/g, '`\u200b``') + '\n```'} />}
       </div>
     })}
-    {entries.length > limit && <button className="btn" onClick={() => setLimit(limit + 80)}>Show more</button>}
+    {entries.length > limit && <button className="btn" onClick={() => setLimit(limit + 80)}>Show {Math.min(80, entries.length - limit)} more</button>}
   </>
 }
 
@@ -114,19 +122,32 @@ export function TaxilaPage({ tab }: { tab: TaxilaTab }) {
   const [filter, setFilter] = useState<ArtifactFilter>('Suggested')
   const [source, setSource] = useState<EngineId | 'all'>('all')
   const [space, setSpace] = useState('')
-  const [query, setQuery] = useState('')
+  const [queries, setQueries] = useState<Record<LibraryTab, string>>({ recents: '', artifacts: '', code: '' })
+  const [sort, setSort] = useState<LibrarySort>('newest')
   const [progress, setProgress] = useState('')
   const [status, setStatus] = useState('')
   const [warning, setWarning] = useState('')
+  const [scanError, setScanError] = useState('')
   const [revision, setRevision] = useState(0)
   const refresh = () => setRevision((v) => v + 1)
   const [options, setOptions] = useState(false)
   const ref = usePopover(options, setOptions)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const scroll = useRef<HTMLDivElement>(null)
   const library = tab !== 'scheduled'
+  const query = library ? queries[tab] : ''
+  const setQuery = (value: string) => { if (library) setQueries((previous) => ({ ...previous, [tab]: value })) }
+  const hasFilters = !!query || (tab === 'artifacts' && (filter !== 'Suggested' || source !== 'all' || !!space))
+  const resetFilters = () => {
+    setQuery('')
+    if (tab === 'artifacts') { setFilter('Suggested'); setSource('all'); setSpace('') }
+    searchInput.current?.focus()
+  }
   useEffect(() => {
     if (!library) return
     let active = true
     setProgress('Scanning local history…')
+    setScanError('')
     const off = api.on(({ type, data }) => {
       if (type === 'artifact-progress') setProgress(`Scanning ${data.n} of ${data.total} sessions…`)
     })
@@ -135,7 +156,7 @@ export function TaxilaPage({ tab }: { tab: TaxilaTab }) {
       setItems(items)
       setStatus(`${scanned} local session${scanned === 1 ? '' : 's'}`)
       setWarning(skipped ? `${skipped} unreadable` : '')
-    }).catch((e) => { if (active) setWarning(e.message) }).finally(() => { if (active) setProgress('') })
+    }).catch((e) => { if (active) setScanError((e as Error).message || 'Scan failed.') }).finally(() => { if (active) setProgress('') })
     return () => { active = false; off() }
   }, [library, revision, scanOutputs])
 
@@ -163,11 +184,14 @@ export function TaxilaPage({ tab }: { tab: TaxilaTab }) {
       if (q && ![file.path, file.sessionTitle, file.engine, project?.name].join(' ').toLowerCase().includes(q)) continue
       rows.push({ id: file.id, title: file.path.split('/').pop()!, type: labels[kind], engine: file.engine, at: file.at, project: project?.name ?? (file.imported ? 'Imported' : shortDir(file.path).split('/').pop()), file })
     }
-    return rows.sort((a, b) => b.at - a.at)
-  }, [tab, sessions, items, projects, space, source, query, filter])
+    return rows.sort((a, b) => {
+      if (sort === 'oldest') return a.at - b.at
+      return (sort === 'name' ? names.compare(a.title, b.title) : 0) || b.at - a.at
+    })
+  }, [tab, sessions, items, projects, space, source, query, filter, sort])
+  useEffect(() => { if (scroll.current) scroll.current.scrollTop = 0 }, [tab, query, sort, space, source, filter])
 
   const pick = (next: TaxilaTab) => {
-    setQuery('')
     setOptions(false)
     set({ page: next })
   }
@@ -176,6 +200,7 @@ export function TaxilaPage({ tab }: { tab: TaxilaTab }) {
     setFilter('Suggested')
     setSource('claude')
     setSpace('')
+    setQueries((previous) => ({ ...previous, artifacts: '' }))
     pick('artifacts')
     refresh()
   }
@@ -185,7 +210,7 @@ export function TaxilaPage({ tab }: { tab: TaxilaTab }) {
       <div className="txl-title">
         <h1>Taxila</h1>
         {library && <>
-          <label className="txl-search"><I n="search" /><input type="search" aria-label="Search Taxila" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
+          <label className="txl-search"><I n="search" /><input ref={searchInput} type="search" aria-label="Search Taxila" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
           {tab === 'artifacts' && <button className="ib" title="Import files downloaded from Claude" aria-label="Import Claude artifacts" onClick={() => void importFiles()}><I n="plus" s={17} /><span>Import Claude artifacts</span></button>}
           <button className="ib" title="Refresh" aria-label="Refresh" disabled={!!progress} onClick={refresh}><I n="refresh" /></button>
           <div ref={ref as React.RefObject<HTMLDivElement>} style={{ position: 'relative' }}>
@@ -215,12 +240,20 @@ export function TaxilaPage({ tab }: { tab: TaxilaTab }) {
           {artifactFilters.map((type) => <button key={type} aria-pressed={type === filter} onClick={() => setFilter(type)}>{type}</button>)}
         </div>
       </div>}
-      {library && <div className="txl-status" role="status">{progress || [tab === 'artifacts' && `${entries.length} file${entries.length === 1 ? '' : 's'}`, tab === 'artifacts' && status, warning].filter(Boolean).join(' · ')}</div>}
+      {library && <div className="txl-results-bar">
+        <div className="txl-status" role="status">{progress || [tab === 'artifacts' ? `${entries.length} file${entries.length === 1 ? '' : 's'}` : `${entries.length} item${entries.length === 1 ? '' : 's'}`, tab === 'artifacts' && status, warning].filter(Boolean).join(' · ')}</div>
+        {hasFilters && <button type="button" className="ib" onClick={resetFilters}><I n="x" s={14} />Reset filters</button>}
+        <Dropdown label="Sort" compact align="right" width={160} value={sort} onChange={setSort} options={[...sortOptions]} />
+      </div>}
+      {library && scanError && <div className="txl-scan-error">
+        <span role="alert">Couldn’t scan local history. {scanError}</span>
+        <button type="button" className="btn" onClick={() => { refresh(); searchInput.current?.focus() }}>Retry scan</button>
+      </div>}
     </div>
-    <div className="scroll txl-scroll" key={tab} role="tabpanel" id="taxila-content" aria-labelledby={'taxila-' + tab}>
+    <div ref={scroll} className="scroll txl-scroll" key={tab} role="tabpanel" id="taxila-content" aria-labelledby={'taxila-' + tab}>
       {library ? <>
-        <Timeline entries={entries} refresh={refresh} />
-        {!progress && !entries.length && <div className="empty">No matching {tab === 'artifacts' ? 'files' : 'items'}.{tab === 'artifacts' && filter !== 'All' && <button className="btn gh" onClick={() => setFilter('All')}>Show all types</button>}</div>}
+        <Timeline entries={entries} refresh={refresh} groupByDay={sort !== 'name'} />
+        {!progress && !scanError && !entries.length && <div className="empty">No matching {tab === 'artifacts' ? 'files' : 'items'}.{tab === 'artifacts' && !hasFilters && <button className="btn gh" onClick={() => setFilter('All')}>Show all types</button>}</div>}
       </> : <ScheduledTasks />}
     </div>
   </div>

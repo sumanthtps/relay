@@ -46,6 +46,17 @@ async function turn(threadId, turnId, params) {
   }
   if (text.includes('DISCONNECT')) process.exit(1)
   if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, images: params.input.length - 1, threadId })
+  if (text === 'WEB_SEARCH_ACTIVITY') {
+    const item = { type: 'webSearch', query: '', action: null }
+    const notify = (method, fields) => out({ method, params: { threadId, turnId, item: { ...item, ...fields } } })
+    notify('item/started', { id: 'search' })
+    notify('item/completed', { id: 'search', action: { type: 'search', query: null, queries: ['Thunder releases', 'Thunder changelog'] } })
+    notify('item/started', { id: 'open' })
+    notify('item/completed', { id: 'open', action: { type: 'openPage', url: 'https://example.com/releases' } })
+    notify('item/completed', { id: 'find', action: { type: 'findInPage', url: 'https://example.com/releases', pattern: 'Thunder' } })
+    notify('item/started', { id: 'legacy', query: 'Thunder docs' })
+    notify('item/completed', { id: 'legacy' })
+  }
   if (text.includes('CMD')) {
     out({ method: 'item/started', params: { threadId, turnId, item: { type: 'commandExecution', id: 'c1', command: 'git push --force', cwd: '/tmp' } } })
     const res = await ask('item/commandExecution/requestApproval', { threadId, turnId, itemId: 'c1', command: 'git push --force', cwd: '/tmp', kind: 'command', startedAtMs: Date.now(), environmentId: null })
@@ -53,7 +64,7 @@ async function turn(threadId, turnId, params) {
     out({ method: 'item/completed', params: { threadId, turnId, item: { type: 'commandExecution', id: 'c1', command: 'git push --force', cwd: '/tmp', aggregatedOutput: res.decision, exitCode: res.decision === 'accept' ? 0 : 1 } } })
   }
   for (const part of reply.match(/.{1,12}/g)) out({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'm1', delta: part } })
-  out({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'm1', text: reply, phase: 'final_answer' } } })
+  out({ method: 'item/completed', params: { threadId, turnId, contentTokenCount: 7, item: { type: 'agentMessage', id: 'm1', text: reply, phase: 'final_answer' } } })
   t.total += 2000
   out({ method: 'thread/tokenUsage/updated', params: { threadId, turnId, tokenUsage: { total: { totalTokens: t.total, inputTokens: t.total, cachedInputTokens: t.total / 2, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 0 }, last: { totalTokens: 2000, inputTokens: 2000, cachedInputTokens: 1000, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 0 }, modelContextWindow: null } } })
   used += 1

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { parsePrUrl, changedLines, parseFindings, trimDiff, reviewBody } from '../src/core/review'
 import { applyBlock, parseImport, BLOCK_START, searchHistory, keywords } from '../src/core/memory'
 import { nextRunAt } from '../src/core/relay'
+import { parseDiff, prefixDiffPaths, splitDiffByFile } from '../src/shared/reviewDiff'
 
 const DIFF = `diff --git a/src/a.ts b/src/a.ts
 --- a/src/a.ts
@@ -22,6 +23,16 @@ describe('PR review helpers', () => {
   it('maps new-side line numbers so only valid lines get inline comments', () => {
     const m = changedLines(DIFF)
     expect([...m.get('src/a.ts')!]).toEqual([10, 11, 12, 13])
+  })
+  it('opens and anchors quoted paths with spaces and UTF-8 names, even in multi-PR reviews', () => {
+    const original = DIFF.replaceAll(/([ab])\/src\/a.ts/g, (_match, side: string) =>
+      '"' + side + '/src/caf\\303\\251 with spaces.ts"')
+    const path = 'src/café with spaces.ts'
+    expect(splitDiffByFile(original)[0]?.path).toBe(path)
+    expect(changedLines(original).get(path)).toEqual(new Set([10, 11, 12, 13]))
+    const tagged = prefixDiffPaths(original, 'shop#9')
+    expect(splitDiffByFile(tagged)[0]?.path).toBe('shop#9/' + path)
+    expect(parseDiff(tagged).get('shop#9/' + path)?.[0]?.find((line) => line.n === 11)?.text).toBe('new1')
   })
   it('parses and cleans findings', () => {
     const r = parseFindings('```json\n{"summary":"ok","findings":[{"file":"src/a.ts","line":11,"severity":"high","title":"Bug","detail":"d","suggestion":null},{"file":"x","line":"7","severity":"weird","title":"T","detail":""}]}\n```')

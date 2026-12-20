@@ -4,7 +4,7 @@ import type React from 'react'
 import { I } from './icons'
 import hljs from 'highlight.js/lib/common'
 import { Comment } from './ReviewComment'
-import { parseDiff, type DLine } from '../../shared/reviewDiff'
+import { parseDiff, type DLine, type DiffAnchor } from '../../shared/reviewDiff'
 import type { api } from './store'
 
 type Review = NonNullable<Awaited<ReturnType<typeof api.call<'crGet'>>>>
@@ -54,11 +54,13 @@ const Code = memo(function Code({ text, language }: { text: string; language: st
   return <span dangerouslySetInnerHTML={{ __html: hljs.highlight(text, { language, ignoreIllegals: true }).value }} />
 })
 
-export function FileDiffCard({ path, diff, review, comments, opts, open, toggle, added, removed, status, loadFile, selected, onSelect, viewed, onViewed, actions }: {
+export function FileDiffCard({ path, diff, review, comments, opts, open, toggle, added, removed, status, loadFile, selected, onSelect, viewed, onViewed, actions, onAnchor, anchor, moved }: {
   path: string; diff: string; review: Review | null; comments: C[]; opts: DiffOptions; open: boolean; toggle: () => void
   added: number; removed: number; status?: string; loadFile?: () => Promise<string[] | null>
   selected?: Set<string>; onSelect?: (id: string, v: boolean) => void
   viewed?: boolean; onViewed?: (v: boolean) => void; actions?: React.ReactNode
+  onAnchor?: (side: DiffAnchor['side'], line: number, extend: boolean) => void
+  anchor?: DiffAnchor; moved?: Set<string>
 }) {
   const ext = path.split('.').pop()?.toLowerCase() ?? ''
   const language = ext === 'tsx' ? 'typescript' : ext === 'jsx' ? 'javascript' : ext
@@ -71,11 +73,10 @@ export function FileDiffCard({ path, diff, review, comments, opts, open, toggle,
   const [failed, setFailed] = useState(false)
   const placed = new Set<string>()
   const commentRow = (c: C, span: number) => (
-    <tr key={`c-${c.id}`} className="dv-crow rv-crow"><td colSpan={span}><Comment r={review!} c={c} inline selected={!!selected?.has(c.id)} onSelect={(v) => onSelect?.(c.id, v)} files={parsed} /></td></tr>
+    <tr key={`c-${c.id}`} className="dv-crow rv-crow"><td colSpan={span}><Comment r={review!} c={c} inline selected={!!selected?.has(c.id)} onSelect={(v) => onSelect?.(c.id, v)} files={parsed} moved={moved?.has(c.id)} /></td></tr>
   )
-  const commentsAt = (n: number | null) => {
-    if (!n) return []
-    const here = comments.filter((c) => c.line === n && !placed.has(c.id))
+  const commentsAt = (n: number | null, o: number | null) => {
+    const here = comments.filter((c) => c.line != null && c.line === (c.anchor?.side === 'LEFT' ? o : n) && !placed.has(c.id))
     here.forEach((c) => placed.add(c.id))
     return here
   }
@@ -112,18 +113,25 @@ export function FileDiffCard({ path, diff, review, comments, opts, open, toggle,
     </>
   }
   const span = opts.mode === 'split' ? 6 : 4
-  const unifiedRow = (l: DLine, key: string) => (
-    <tr key={key} className={l.t === '+' ? 'add' : l.t === '-' ? 'del' : ''}><td className="ln">{l.o ?? ''}</td><td className="ln">{l.n ?? ''}</td><td className="sg">{l.t === ' ' ? '' : l.t}</td><td className="cd"><Code text={l.text} language={language} /></td></tr>
+  const gutter = (side: DiffAnchor['side'], line: number | null, tone = '', selectable = true) => (
+    <td className={`ln ${tone}${anchor && anchor.side === side && line != null && line >= anchor.start && line <= anchor.end ? ' dv-selected-line' : ''}`}
+      data-old-line={side === 'LEFT' && line != null ? line : undefined} data-new-line={side === 'RIGHT' && line != null ? line : undefined}>
+      {line != null && onAnchor && selectable ? <button type="button" className="dv-line-action" title="Add comment · Shift-click to extend selection"
+        aria-label={`Comment on ${side === 'LEFT' ? 'old' : 'new'} line ${line}`} onClick={(e) => onAnchor(side, line, e.shiftKey)}>{line}</button> : line}
+    </td>
   )
-  const splitRow = (r: { left: DLine | null; right: DLine | null }, key: string) => (
-    <tr key={key}>
-      <td className={`ln ${r.left?.t === '-' ? 'del' : ''}`}>{r.left?.o ?? ''}</td><td className={`sg ${r.left?.t === '-' ? 'del' : ''}`}>{r.left?.t === '-' ? '-' : ''}</td><td className={`cd half ${r.left ? (r.left.t === '-' ? 'del' : '') : 'empty'}`}><Code text={r.left?.text ?? ''} language={language} /></td>
-      <td className={`ln ${r.right?.t === '+' ? 'add' : ''}`}>{r.right?.n ?? ''}</td><td className={`sg ${r.right?.t === '+' ? 'add' : ''}`}>{r.right?.t === '+' ? '+' : ''}</td><td className={`cd half ${r.right ? (r.right.t === '+' ? 'add' : '') : 'empty'}`}><Code text={r.right?.text ?? ''} language={language} /></td>
+  const unifiedRow = (l: DLine, key: string, hi?: number) => (
+    <tr key={key} data-hunk={hi} className={l.t === '+' ? 'add' : l.t === '-' ? 'del' : ''}>{gutter('LEFT', l.o, '', hi != null && l.t === '-')}{gutter('RIGHT', l.n, '', hi != null)}<td className="sg">{l.t === ' ' ? '' : l.t}</td><td className="cd"><Code text={l.text} language={language} /></td></tr>
+  )
+  const splitRow = (r: { left: DLine | null; right: DLine | null }, key: string, hi?: number) => (
+    <tr key={key} data-hunk={hi}>
+      {gutter('LEFT', r.left?.o ?? null, r.left?.t === '-' ? 'del' : '', hi != null && r.left?.t === '-')}<td className={`sg ${r.left?.t === '-' ? 'del' : ''}`}>{r.left?.t === '-' ? '-' : ''}</td><td className={`cd half ${r.left ? (r.left.t === '-' ? 'del' : '') : 'empty'}`}><Code text={r.left?.text ?? ''} language={language} /></td>
+      {gutter('RIGHT', r.right?.n ?? null, r.right?.t === '+' ? 'add' : '', hi != null)}<td className={`sg ${r.right?.t === '+' ? 'add' : ''}`}>{r.right?.t === '+' ? '+' : ''}</td><td className={`cd half ${r.right ? (r.right.t === '+' ? 'add' : '') : 'empty'}`}><Code text={r.right?.text ?? ''} language={language} /></td>
     </tr>
   )
   const rowsFor = (h: DLine[], hi: number) => {
-    if (opts.mode === 'unified') return h.flatMap((l, li) => [unifiedRow(l, `${hi}:${li}`), ...commentsAt(l.n).map((c) => commentRow(c, span))])
-    return pairRows(h).flatMap((r, ri) => [splitRow(r, `${hi}:${ri}`), ...commentsAt(r.right?.n ?? null).map((c) => commentRow(c, span))])
+    if (opts.mode === 'unified') return h.flatMap((l, li) => [unifiedRow(l, `${hi}:${li}`, hi), ...commentsAt(l.n, l.o).map((c) => commentRow(c, span))])
+    return pairRows(h).flatMap((r, ri) => [splitRow(r, `${hi}:${ri}`, hi), ...commentsAt(r.right?.n ?? null, r.left?.o ?? null).map((c) => commentRow(c, span))])
   }
   const ctxRows = (lines: DLine[], key: string) => (opts.mode === 'unified' ? lines.map((l, i) => unifiedRow(l, `${key}:${i}`)) : lines.map((l, i) => splitRow({ left: l, right: l }, `${key}:${i}`)))
   const total = comments.length

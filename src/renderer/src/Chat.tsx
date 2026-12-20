@@ -1,17 +1,18 @@
 import { openMemory } from './SharedMemory'
 import { previewWaves } from '../../shared/waves'
-import { unwrapShell } from '../../core/policy'
+import { unwrapShell } from '../../shared/shell'
+import { describeWebSearch } from '../../shared/webSearch'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { I } from './icons'
 import { siClaude } from 'simple-icons'
 import { openBrowser } from './Browser'
 import { Markdown } from './md'
-import { PathChip, middleTruncate, openFile, fileIcon } from './files'
+import { middleTruncate, openFile, fileIcon } from './files'
 import { Composer, EffortIcon, engineColor } from './Composer'
 import { threadColor } from './Thread'
 import { ProjectIcon } from './ProjectSettings'
 import { usePopover } from './popover'
-import { addQuote, api, approveDraft, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, toast, useStore } from './store'
+import { addQuote, api, approveDraft, askInSideChat, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, toast, useStore } from './store'
 
 import { folderFailure } from '../../shared/folder'
 import { stepKey } from '../../shared/types'
@@ -106,8 +107,22 @@ export function StepsRow({ events, title = 'Activity', live = false }: { events:
           const p = e.payload
           const result = e.kind === 'tool_call' ? events.find((r) => r.kind === 'tool_result' && r.subtaskId === e.subtaskId && r.at >= e.at && r.payload.id === p.id) : null
           const failed = !!result?.payload.isError || e.kind === 'error' || p.state === 'failed'
-          const pending = live && e.kind === 'tool_call' && !result && p.tool !== 'WebSearch'
+          const pending = live && e.kind === 'tool_call' && !result
           const ms = result ? result.at - e.at : 0
+          if (e.kind === 'tool_call' && p.tool === 'WebSearch') {
+            const { title, detail } = describeWebSearch(result?.payload.input ?? p.input, pending)
+            const label = failed ? 'Web search failed' : title
+            const fullLabel = detail ? `${label} · ${detail}` : label
+            const row = <>
+              <I n="browser" s={15} color={failed ? 'var(--bd)' : pending ? 'var(--ac)' : undefined} />
+              <span>{fullLabel}</span>
+              {ms >= 1000 && <small>in {Math.round(ms / 1000)}s</small>}
+            </>
+            const output = [detail, result?.payload.content].filter(Boolean).join('\n\n')
+            return <div role="listitem" key={e.id}>
+              {output ? <details><summary title={fullLabel}>{row}</summary><pre>{output}</pre></details> : <div className="timeline-label">{row}</div>}
+            </div>
+          }
           const rawCmd = (p.input as { command?: string })?.command
           const command = rawCmd ? unwrapShell(rawCmd).replace(/\s+/g, ' ') : rawCmd
           const detail = command || (e.kind === 'diff' ? (p.files as { path: string }[]).map((f) => f.path).join(', ') :
@@ -177,33 +192,36 @@ function summarizeInput(input: unknown): string {
   }
 }
 
-export function quoteSelection(sessionId: string, fallback: string): string {
+function quoteSelection(fallback: string): string {
   const sel = window.getSelection()?.toString().trim()
   return (sel && fallback.includes(sel.slice(0, 40)) ? sel : fallback).slice(0, 2000)
 }
 
-export async function askInSideChat(session: Session, text: string): Promise<void> {
-  const st = getState()
-  let sideId = st.sideChat[session.id] ?? null
-  if (!sideId) {
-    const side = await safe(api.call('createSideChat', session.id))
-    if (!side) return
-    sideId = side.id
-    set((s) => ({ sessions: [...s.sessions.filter((x) => x.id !== side.id), side] }))
-  }
-  set((s) => ({ sideChat: { ...s.sideChat, [session.id]: sideId }, pane: 'panel' }))
-  addQuote(sideId, text)
+function CopyMessage({ text, label = 'Copy' }: { text: string; label?: string }) {
+  const [copiedAt, setCopiedAt] = useState(0)
+  const copied = copiedAt > 0
+  useEffect(() => {
+    if (!copiedAt) return
+    const timer = setTimeout(() => setCopiedAt(0), 1600)
+    return () => clearTimeout(timer)
+  }, [copiedAt])
+  return <>
+    <button type="button" className={`ib message-copy${copied ? ' copied' : ''}`} title={copied ? 'Copied' : 'Copy'} aria-label={label} onClick={async () => {
+      if (await safe(api.call('copyText', text)) === null) return
+      setCopiedAt(Date.now())
+    }}><I n={copied ? 'check' : 'copy'} s={14} /></button>
+    <span className="sr-only" role="status">{copied ? 'Message copied' : ''}</span>
+  </>
 }
 
 function MsgActions({ text, session, m }: { text: string; session: Session; m?: ChatMessage }) {
-  const [copied, setCopied] = useState(false)
   const sm = { height: 28, minWidth: 28 }
   return (
     <div className="acts">
       {m && <ReactButton m={m} session={session} />}
-      <button type="button" className="ib" style={sm} title="Quote and ask here" aria-label="Quote and ask here" onClick={() => addQuote(session.id, quoteSelection(session.id, text))}><I n="quote" s={14} /></button>
-      {!session.parentId && <button type="button" className="ib" style={sm} title="Ask in a side chat" aria-label="Ask in a side chat" onClick={() => void askInSideChat(session, quoteSelection(session.id, text))}><I n="threads" s={14} /></button>}
-      <button type="button" className="ib" style={sm} title="Copy" aria-label="Copy" onClick={() => { void api.call('copyText', text); setCopied(true); setTimeout(() => setCopied(false), 1200) }}><I n={copied ? 'check' : 'copy'} s={14} /></button>
+      <button type="button" className="ib" style={sm} title="Quote and ask here" aria-label="Quote and ask here" onClick={() => addQuote(session.id, quoteSelection(text))}><I n="quote" s={14} /></button>
+      {!session.parentId && <button type="button" className="ib" style={sm} title="Ask in a side chat" aria-label="Ask in a side chat" onClick={() => void askInSideChat(session, quoteSelection(text))}><I n="threads" s={14} /></button>}
+      <CopyMessage text={text} />
     </div>
   )
 }
@@ -327,7 +345,7 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
           {((meta.imagePaths as string[]) ?? []).map((p) => <SentImage key={p} path={p} />)}
           {((meta.files as string[]) ?? []).map((p) => <button key={p} type="button" className="attach-file" title={p} onClick={() => openFile(p)}>{fileIcon(p, !/\.[a-z0-9]{1,8}$/i.test(p), 16)}<span>{middleTruncate(p.split('/').pop() ?? p, 26)}</span></button>)}
         </div>}
-        <div className="user-bubble-wrap">
+        <div className="user-bubble-wrap" tabIndex={-1}>
           <UserTools m={m} session={session} />
           <div style={{ background: 'var(--rs)', borderRadius: 16, padding: '9px 14px', maxWidth: '100%', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.content}</div>
         </div>
@@ -360,7 +378,11 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
   }
   const streaming = meta.streaming === true
   const text = streaming ? (lane?.text ?? '') : m.content
-  const tokens = meta.usage && ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'].reduce((n, k) => n + (meta.usage[k] ?? 0), 0)
+  const contentTokenCount = meta.contentTokenCount as number | undefined
+  const replyTokens = !streaming && !meta.error && !meta.cancelled && meta.usage && text.trim()
+    ? contentTokenCount ?? Math.ceil(new TextEncoder().encode(text).length / 4)
+    : 0
+  const tokenLabel = contentTokenCount ? 'Reply tokens' : 'Estimated reply tokens'
   const claude = meta.engine === 'claude'
   const name = claude ? 'Claude' : 'Codex'
   const threadPlan = session.projectId && isFinal && meta.planId ? plans.find((p) => p.id === meta.planId) : undefined
@@ -374,7 +396,7 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
         <strong>{name}</strong>
         <span className="answer-model">{modelLabel(meta.model)}</span>
         {meta.effort && <EffortIcon effort={meta.effort} size={13} />}
-        {tokens > 0 && <span className="answer-tokens" title={`${tokens.toLocaleString()} tokens including cached context`}>{tokens >= 1000 ? `${+(tokens / 1000).toFixed(1)}k` : tokens} tokens</span>}
+        {replyTokens > 0 && <span className="answer-tokens" title={`${tokenLabel}: ${replyTokens.toLocaleString()}`}>{contentTokenCount ? '' : '≈'}{replyTokens >= 1000 ? `${+(replyTokens / 1000).toFixed(1)}k` : replyTokens} reply tokens</span>}
       </div>}
       {!isFinal && lane && <StepsRow live={streaming} title={streaming ? 'Working on your request' : 'Activity'} events={lane.events.filter((e) => e.at >= m.createdAt && (!until || e.at < until))} />}
       {text ? <Markdown text={text} /> : streaming ? null : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
@@ -485,35 +507,63 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
   const pane = useStore((s) => s.pane)
   const settings = useStore((s) => s.settings)
   const mainLane = useStore((s) => s.lanes[laneKey(session.id, null)])
+  const messageJump = useStore((s) => compact ? undefined : s.messageJump)
   const scroller = useRef<HTMLDivElement>(null)
-  const end = useRef<HTMLDivElement>(null)
   const browsing = useStore((s) => s.browsing)
   const [showAll, setShowAll] = useState(false)
+  const [away, setAway] = useState(false)
   const stick = useRef(true)
   const showStart = !compact && loadedMessages?.length === 0 && session.status === 'idle' && approvals.length === 0
+  const virtual = settings?.virtualization !== false && !showAll && messages.length > 60
+  const shown = virtual ? messages.slice(-60) : messages
   const lastLen = (mainLane?.text.length ?? 0) + messages.length + approvals.length + (mainLane?.events.length ?? 0)
-  const lastUserId = [...messages].reverse().find((m) => m.role === 'user')?.id
+  const lastUserId = messages.findLast((m) => m.role === 'user')?.id
+  const toLatest = () => {
+    const el = scroller.current
+    if (el) el.scrollTop = el.scrollHeight
+  }
   useEffect(() => {
     if (!messages.length && !compact) void loadSessionData(session.id)
   }, [session.id])
-  useEffect(() => {
-    if (!showStart && stick.current) end.current?.scrollIntoView({ block: 'end' })
+  useLayoutEffect(() => {
+    if (!showStart && stick.current && !messageJump) toLatest()
   }, [lastLen, session.id, showStart])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (lastUserId && settings?.scrollOnSend !== false) {
       stick.current = true
-      end.current?.scrollIntoView({ block: 'end' })
+      if (!messageJump) toLatest()
     }
   }, [lastUserId])
-  const [away, setAway] = useState(false)
+  useLayoutEffect(() => {
+    if (!messageJump) return
+    if (virtual && !shown.some((m) => m.id === messageJump)) {
+      setShowAll(true)
+      return
+    }
+    const target = document.getElementById(`msg-${messageJump}`)
+    if (scroller.current && target && scroller.current.contains(target)) {
+      stick.current = false
+      target.querySelector<HTMLElement>('.user-bubble-wrap')?.focus({ preventScroll: true })
+      target.scrollIntoView({ block: 'start', inline: 'nearest' })
+    }
+    set({ messageJump: undefined })
+  }, [messageJump, virtual])
+  useEffect(() => {
+    const el = scroller.current
+    if (!el || showStart) return
+    const observer = new ResizeObserver(() => {
+      if (stick.current) toLatest()
+      setAway(el.scrollHeight - el.scrollTop - el.clientHeight >= 80)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [showStart])
   const onScroll = () => {
     const el = scroller.current
     if (!el) return
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-    setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 400)
+    setAway(!stick.current)
   }
-  const virtual = settings?.virtualization !== false && !showAll && messages.length > 60
-  const shown = virtual ? messages.slice(-60) : messages
   const busy = session.status !== 'idle' && session.status !== 'awaiting_approval'
 
   return (
@@ -541,28 +591,34 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
         </header>
       )}
       <div className={`chat-body ${showStart ? 'chat-start scroll' : ''}`}>
-        <div ref={scroller} onScroll={onScroll} className="scroll transcript" tabIndex={showStart ? undefined : 0} role="region" aria-label={compact ? "Side chat messages" : "Chat messages"} style={{ position: 'relative', minHeight: 0, padding: compact ? '8px 14px 14px' : '8px 24px 24px', display: 'flex', justifyContent: 'center' }}>
-          <div className="sr-only" role="status">{approvals.length ? 'Approval requested' : busy ? 'Working' : messages.length ? 'Conversation updated' : ''}</div>
-          <SelectionPopover session={session} container={scroller} />
-          <div style={{ width: '100%', maxWidth: 'var(--tw)', display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {showStart && (
-              <div className="chat-welcome">
-                <I n="logo" s={60} />
-                <h1>{project ? `What should we do in ${project.name}?` : 'What should we work on?'}</h1>
-                <p>{project ? 'Ask about this project or start a task in its own thread.' : 'Ask a question, start a task, or paste a pull request link to review it.'}</p>
-              </div>
-            )}
-            {messages.length === 0 && compact && <div className="empty">Ask about the quoted text without adding to the main chat.</div>}
-            {virtual && <button type="button" className="btn gh" style={{ alignSelf: 'center' }} onClick={() => setShowAll(true)}>Show {messages.length - 60} earlier messages</button>}
-            {shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`}><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} /></div>)}
-            {approvals.filter((a) => !a.subtaskId).map((a) => <ApprovalCard key={a.id} a={a} />)}
-            {approvals.some((a) => a.subtaskId) && (
-              <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel', openPlanId: approvals.find((a) => a.subtaskId)?.subtaskId?.split('/')[0] ?? null })}><I n="shield" />A step needs your input</button>
-            )}
-            {busy && !plans.some((p) => p.status === 'running') && !messages.some((x) => (x.meta as any)?.streaming) && <Typing since={session.updatedAt} />}
-            <div ref={end} />
-            {away && <button type="button" className="jump-bottom" aria-label="Jump to latest" title="Jump to latest" onClick={() => { stick.current = true; end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }) }}><I n="down" s={16} /></button>}
+        <div className="chat-history">
+          <div ref={scroller} onScroll={onScroll} className="scroll transcript" tabIndex={showStart ? undefined : 0} role="region" aria-label={compact ? "Side chat messages" : "Chat messages"} style={{ position: 'relative', minHeight: 0, padding: compact ? '8px 14px 14px' : '8px 24px 24px', display: 'flex', justifyContent: 'center' }}>
+            <div className="sr-only" role="status">{approvals.length ? 'Approval requested' : busy ? 'Working' : messages.length ? 'Conversation updated' : ''}</div>
+            <SelectionPopover session={session} container={scroller} />
+            <div style={{ width: '100%', maxWidth: 'var(--tw)', display: 'flex', flexDirection: 'column', gap: 16 }}>
+              {showStart && (
+                <div className="chat-welcome">
+                  <I n="logo" s={60} />
+                  <h1>{project ? `What should we do in ${project.name}?` : 'What should we work on?'}</h1>
+                  <p>{project ? 'Ask about this project or start a task in its own thread.' : 'Ask a question, start a task, or paste a pull request link to review it.'}</p>
+                </div>
+              )}
+              {messages.length === 0 && compact && <div className="empty">Ask about the quoted text without adding to the main chat.</div>}
+              {virtual && <button type="button" className="btn gh" style={{ alignSelf: 'center' }} onClick={() => setShowAll(true)}>Show {messages.length - 60} earlier messages</button>}
+              {shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} /></div>)}
+              {approvals.filter((a) => !a.subtaskId).map((a) => <ApprovalCard key={a.id} a={a} />)}
+              {approvals.some((a) => a.subtaskId) && (
+                <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel', openPlanId: approvals.find((a) => a.subtaskId)?.subtaskId?.split('/')[0] ?? null })}><I n="shield" />A step needs your input</button>
+              )}
+              {busy && !plans.some((p) => p.status === 'running') && !messages.some((x) => (x.meta as any)?.streaming) && <Typing since={session.updatedAt} />}
+            </div>
           </div>
+          {!showStart && away && <button type="button" className="btn jump-bottom" onClick={() => {
+            scroller.current?.focus({ preventScroll: true })
+            stick.current = true
+            toLatest()
+            setAway(false)
+          }}><I n="down" s={15} />Jump to latest</button>}
         </div>
         <Composer key={session.id} session={session} compact={compact} />
         {showStart && <ChatStarters sessionId={session.id} project={!!project} />}
@@ -690,7 +746,7 @@ function ProgressCard({ plan }: { plan: Plan }) {
   )
 }
 
-const EMOJI = ['👍', '❤️', '😂', '🎉', '👀', '✅', '🙏', '🔥']
+const EMOJI = ['👍', '❤️', '😂', '🎉', '👋', '🔥', '👀', '🔍', '🛠️', '✅', '🙏']
 
 function ReactButton({ m, session }: { m: ChatMessage; session: Session }) {
   const [open, setOpen] = useState(false)
@@ -704,12 +760,11 @@ function ReactButton({ m, session }: { m: ChatMessage; session: Session }) {
 }
 
 function UserTools({ m, session }: { m: ChatMessage; session: Session }) {
-  const [copied, setCopied] = useState(false)
   return (
     <div className="user-tools">
       <ReactButton m={m} session={session} />
       <button type="button" className="ib" style={{ height: 28, minWidth: 28 }} title="Reply" aria-label="Reply" onClick={() => addQuote(session.id, m.content.slice(0, 600))}><I n="reply" s={14} /></button>
-      <button type="button" className="ib" style={{ height: 28, minWidth: 28 }} title="Copy" aria-label="Copy message" onClick={() => { void api.call('copyText', m.content); setCopied(true); setTimeout(() => setCopied(false), 1200) }}><I n={copied ? 'check' : 'copy'} s={14} /></button>
+      <CopyMessage text={m.content} label="Copy message" />
     </div>
   )
 }

@@ -31,6 +31,19 @@ describe('router', () => {
     const full = ctx({ engines: [{ engine: 'claude', state: 'available', usedPercent: 70 }, { engine: 'codex', state: 'available', usedPercent: 10 }] })
     expect(routeSubtask(st({ kind: 'edit_small' }), full)).toMatchObject({ engine: 'codex', model: 'gpt-6.2-sol' })
   })
+  it.each(['claude', 'codex'] as const)('balances eligible steps with a %s planner', (preferEngine) => {
+    const other = preferEngine === 'claude' ? 'codex' : 'claude'
+    const steps = ['a', 'b', 'c', 'd'].map((id) => st({ id }))
+    const plan = routePlan(steps, ctx({ preferEngine }))
+    expect(plan.map((a) => a.engine)).toEqual([preferEngine, other, preferEngine, other])
+    expect(routePlan([steps[1]], ctx({ preferEngine }), [plan[0]])).toEqual([plan[1]])
+  })
+  it.each(['near_limit', 'exhausted'] as const)('does not balance onto a %s provider', (state) => {
+    const context = ctx()
+    context.engines[1].state = state
+    const plan = routePlan([st({ id: 'a' }), st({ id: 'b' })], context)
+    expect(plan.map((a) => a.engine)).toEqual(['claude', 'claude'])
+  })
   it('applies user rules first', () => {
     const a = routeSubtask(st({ kind: 'connector_read', toolsNeeded: ['mcp__linear__list'] }), ctx({ rules: [{ id: 'r', match: { connector: 'linear' }, engine: 'codex', modelId: 'gpt-6-luna', tier: 'light', priority: 1 }] }))
     expect(a).toMatchObject({ engine: 'codex', model: 'gpt-6-luna', reason: 'your rule' })

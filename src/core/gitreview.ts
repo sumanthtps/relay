@@ -1,7 +1,10 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { realpath, stat, readFile } from 'node:fs/promises'
+import { join, relative, isAbsolute } from 'node:path'
 import { cleanEnv } from './env'
 import { ghPath } from './review'
+import { parseDiff, splitDiffByFile } from '../shared/reviewDiff'
 
 const run = promisify(execFile)
 
@@ -36,26 +39,25 @@ export async function gitState(cwd: string): Promise<GitState> {
     ahead = Number(lr[1] ?? 0) || 0
   }
   const base = hasHead ? ['HEAD'] : []
-  const numstat = (await git(root, ['diff', ...base, '--numstat', '-M'], true)).trim().split('\n').filter(Boolean)
-  const nameStatus = new Map((await git(root, ['diff', ...base, '--name-status', '-M'], true)).trim().split('\n').filter(Boolean).map((l) => { const p = l.split('\t'); return [p[p.length - 1]!, p[0]!] as const }))
-  const files: ChangedFile[] = []
-  for (const l of numstat.slice(0, MAX_FILES)) {
-    const [a, r, ...rest] = l.split('\t')
-    const path = rest.join('\t').replace(/^.*=> /, '').replace(/[{}]/g, '')
-    const st = nameStatus.get(path) ?? 'M'
-    files.push({ path, added: Number(a) || 0, removed: Number(r) || 0, status: st.startsWith('A') ? 'added' : st.startsWith('D') ? 'deleted' : st.startsWith('R') ? 'renamed' : 'modified', diff: '' })
-  }
-  const cached = new Set((await git(root, ['diff', '--cached', '--name-only'], true)).trim().split('\n').filter(Boolean))
-  const unstagedSet = new Set((await git(root, ['diff', '--name-only'], true)).trim().split('\n').filter(Boolean))
-  for (const f of files) f.staged = cached.has(f.path) ? (unstagedSet.has(f.path) ? 'some' : 'all') : 'none'
-  const untracked = (await git(root, ['ls-files', '--others', '--exclude-standard'], true)).trim().split('\n').filter(Boolean)
+  const [trackedDiff, cachedNames, unstagedNames, untrackedNames] = await Promise.all([
+    git(root, ['diff', ...base, '--no-color', '--no-ext-diff', '-M']),
+    git(root, ['diff', '--cached', '--name-only', '-z']),
+    git(root, ['diff', '--name-only', '-z']),
+    git(root, ['ls-files', '--others', '--exclude-standard', '-z'])
+  ])
+  const tracked = splitDiffByFile(trackedDiff)
+  const cached = new Set(cachedNames.split('\0'))
+  const unstagedSet = new Set(unstagedNames.split('\0'))
+  const files: ChangedFile[] = tracked.slice(0, MAX_FILES).map((f) => ({
+    ...f, staged: cached.has(f.path) ? (unstagedSet.has(f.path) ? 'some' : 'all') : 'none'
+  }))
+  const untracked = untrackedNames.split('\0').filter(Boolean)
   for (const p of untracked.slice(0, Math.max(0, MAX_FILES - files.length))) {
     const d = await git(root, ['diff', '--no-index', '--', '/dev/null', p], true)
     files.push({ path: p, added: d.split('\n').filter((x) => x.startsWith('+') && !x.startsWith('+++')).length, removed: 0, status: 'untracked', diff: d, staged: 'none' })
   }
-  for (const f of files) if (!f.diff) f.diff = await git(root, ['diff', ...base, '-M', '--', f.path], true)
   const branches = (await git(root, ['branch', '--format=%(refname:short)'], true)).trim().split('\n').filter(Boolean).slice(0, 50)
-  return { repo: true, root, branch, upstream, remote, ahead, behind, added: files.reduce((s, f) => s + f.added, 0), removed: files.reduce((s, f) => s + f.removed, 0), files, branches, truncated: numstat.length + untracked.length > MAX_FILES }
+  return { repo: true, root, branch, upstream, remote, ahead, behind, added: files.reduce((s, f) => s + f.added, 0), removed: files.reduce((s, f) => s + f.removed, 0), files, branches, truncated: tracked.length + untracked.length > MAX_FILES }
 }
 
 export function combinedDiff(st: GitState): string {
@@ -94,9 +96,28 @@ export async function openPr(cwd: string): Promise<string> {
 
 export type ReviewScope = 'all' | 'unstaged' | 'staged' | 'branch' | 'commit'
 
+export async function localReviewContents(root: string, path: string, scope?: string): Promise<string | null> {
+  if (!path || isAbsolute(path) || path.split('/').includes('..')) return null
+  try {
+    if (scope === 'staged' || scope === 'branch' || scope === 'commit') {
+      const ref = scope === 'staged' ? ':' : 'HEAD:'
+      const size = Number(await git(root, ['cat-file', '-s', ref + path]))
+      return size <= 2_000_000 ? await git(root, ['show', ref + path]) : null
+    }
+    const diskPath = await realpath(join(root, path))
+    const within = relative(await realpath(root), diskPath)
+    if (within === '..' || within.startsWith('../') || isAbsolute(within)) return null
+    const info = await stat(diskPath)
+    return info.isFile() && info.size <= 2_000_000 ? await readFile(diskPath, 'utf8') : null
+  } catch { return null }
+}
+
 export async function scopedDiff(cwd: string, scope: ReviewScope, st: GitState): Promise<{ diff: string; label: string }> {
   if (scope === 'all') return { diff: combinedDiff(st), label: 'All uncommitted changes' }
-  if (scope === 'unstaged') return { diff: await git(cwd, ['diff', '--no-color', '--no-ext-diff']), label: 'Unstaged changes' }
+  if (scope === 'unstaged') return {
+    diff: [await git(cwd, ['diff', '--no-color', '--no-ext-diff']), ...st.files.filter((f) => f.status === 'untracked').map((f) => f.diff)].join('\n'),
+    label: 'Unstaged changes'
+  }
   if (scope === 'staged') return { diff: await git(cwd, ['diff', '--cached', '--no-color', '--no-ext-diff']), label: 'Staged changes' }
   if (scope === 'commit') return { diff: await git(cwd, ['show', '--no-color', '--no-ext-diff', '--format=', 'HEAD']), label: 'Last commit' }
   const head = (await git(cwd, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], true)).trim()
@@ -114,7 +135,8 @@ export function reviewRules(text: string): string {
 }
 
 export function changedPaths(diff: string): string[] {
-  return [...new Set([...diff.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((m) => m[1]!))]
+  const files = splitDiffByFile(diff)
+  return files.length ? [...new Set(files.map((file) => file.path))] : [...parseDiff(diff).keys()]
 }
 
 export function agentsFilesFor(paths: string[]): string[] {
@@ -126,21 +148,21 @@ export function agentsFilesFor(paths: string[]): string[] {
   return [...dirs].sort((a, b) => a.length - b.length).slice(0, 12).map((d) => (d ? d + '/' : '') + 'AGENTS.md')
 }
 
-function safePath(root: string, path: string): string {
+function safePath(path: string): string {
   if (!path || path.startsWith('/') || path.split('/').includes('..')) throw new Error('Invalid path')
   return path
 }
 
 export async function gitStage(cwd: string, path: string, on: boolean): Promise<void> {
   const root = (await git(cwd, ['rev-parse', '--show-toplevel'])).trim()
-  const p = safePath(root, path)
+  const p = safePath(path)
   if (on) await git(root, ['add', '--', p])
   else await git(root, ['restore', '--staged', '--', p])
 }
 
 export async function gitRevert(cwd: string, path: string): Promise<void> {
   const root = (await git(cwd, ['rev-parse', '--show-toplevel'])).trim()
-  const p = safePath(root, path)
+  const p = safePath(path)
   const tracked = (await git(root, ['ls-files', '--error-unmatch', '--', p], true)).trim()
   if (tracked) await git(root, ['restore', '--staged', '--worktree', '--source=HEAD', '--', p])
   else await git(root, ['clean', '-f', '--', p])

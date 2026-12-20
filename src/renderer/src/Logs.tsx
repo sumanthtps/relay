@@ -1,6 +1,7 @@
 import { navigateGroup } from './navigation'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { I } from './icons'
+import { SearchField } from './SearchField'
 import { api, useStore } from './store'
 import { EffortIcon, engineColor } from './Composer'
 import type { Session } from '../../shared/types'
@@ -60,16 +61,18 @@ function EntryRow({ e }: { e: Entry }) {
   )
 }
 
-function GroupCard({ g, first }: { g: Group; first: boolean }) {
-  const [open, setOpen] = useState(first)
+function GroupCard({ g, expanded, filtered }: { g: Group; expanded: boolean; filtered: boolean }) {
+  const [override, setOverride] = useState<boolean>()
+  const open = override ?? expanded
   const meta = [g.model, tokens(g), dur(g.endedAt - g.startedAt)].filter(Boolean).join(' · ')
+  const failures = filtered ? g.entries.filter((e) => e.result === 'error').length : g.counts.errors
   return (
     <section className="log-group">
-      <button type="button" className="log-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" className="log-head" aria-expanded={open} onClick={() => setOverride(!open)}>
         <I n={open ? 'chev' : 'chevr'} s={13} />
         <span className={`dot${g.status === 'running' ? ' pulse' : ''}`} style={{ background: statusColor(g.status) }} title={g.status} />
         <span className="log-gtitle" title={g.title}>{g.title}</span>
-        <span className="log-count">{g.counts.actions}{g.counts.errors ? <span style={{ color: 'var(--bd)' }}> · {g.counts.errors} failed</span> : null}</span>
+        <span className="log-count">{filtered ? `${g.entries.length} ${g.entries.length === 1 ? 'match' : 'matches'}` : g.counts.actions}{failures > 0 && <span style={{ color: 'var(--bd)' }}> · {failures} failed</span>}</span>
       </button>
       <div className="log-meta">
         {g.engine && <span className="dot" style={{ background: engineColor(g.engine), width: 6, height: 6 }} />}
@@ -84,26 +87,39 @@ function GroupCard({ g, first }: { g: Group; first: boolean }) {
 export function LogsPanel({ session }: { session: Session }) {
   const [groups, setGroups] = useState<Group[] | null>(null)
   const [filter, setFilter] = useState<'all' | 'errors' | 'approvals'>('all')
+  const [search, setSearch] = useState('')
   const tick = useStore((s) => s.lanes)
-  const timer = useRef<number | undefined>(undefined)
   useEffect(() => {
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => void api.call('logs', session.id).then(setGroups).catch(() => setGroups([])), groups ? 600 : 0)
-    return () => window.clearTimeout(timer.current)
+    let current = true
+    const timer = window.setTimeout(() => void api.call('logs', session.id).then((result) => {
+      if (current) setGroups(result)
+    }).catch(() => { if (current) setGroups((previous) => previous ?? []) }), groups ? 600 : 0)
+    return () => { current = false; window.clearTimeout(timer) }
   }, [session.id, tick, session.status])
+  const query = search.trim().toLowerCase()
+  const filtered = filter !== 'all' || !!query
+  const shown = useMemo(() => (groups ?? []).map((g) => {
+    const taskMatches = g.title.toLowerCase().includes(query)
+    const entries = g.entries.filter((e) => {
+      const kindMatches = filter === 'all' || (filter === 'errors' ? e.result === 'error' || e.result === 'denied' : e.kind === 'approval' || !!e.decision)
+      return kindMatches && (taskMatches || [e.title, e.detail, e.decision, e.resultText.slice(0, 6000)].some((value) => value?.toLowerCase().includes(query)))
+    })
+    return { ...g, entries }
+  }).filter((g) => g.entries.length), [groups, filter, query])
   if (!groups) return <div className="empty">Loading…</div>
-  const shown = groups
-    .map((g) => ({ ...g, entries: g.entries.filter((e) => filter === 'all' || (filter === 'errors' ? e.result === 'error' || e.result === 'denied' : e.kind === 'approval' || !!e.decision)) }))
-    .filter((g) => g.entries.length)
+  const matches = shown.reduce((count, g) => count + g.entries.length, 0)
   return (
     <div className="logs">
       <div className="logs-bar">
-        <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Show">
-          {(['all', 'errors', 'approvals'] as const).map((f) => <button key={f} type="button" role="radio" aria-checked={filter === f} tabIndex={filter === f ? 0 : -1} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'errors' ? 'Problems' : 'Approvals'}</button>)}
+        <SearchField label="Search logs" value={search} onChange={setSearch} />
+        <div className="logs-filters">
+          <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Show">
+            {(['all', 'errors', 'approvals'] as const).map((f) => <button key={f} type="button" role="radio" aria-checked={filter === f} tabIndex={filter === f ? 0 : -1} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{f === 'all' ? 'All' : f === 'errors' ? 'Problems' : 'Approvals'}</button>)}
+          </div>
+          <span className="logs-sum" role="status">{filtered ? `${matches} ${matches === 1 ? 'match' : 'matches'}` : `${groups.length} task${groups.length === 1 ? '' : 's'}`}</span>
         </div>
-        <span className="logs-sum">{groups.length} task{groups.length === 1 ? '' : 's'}</span>
       </div>
-      {shown.length === 0 ? <div className="empty" style={{ padding: '24px 4px' }}>{groups.length ? 'Nothing matches.' : 'Actions show up here as tasks run.'}</div> : shown.map((g, i) => <GroupCard key={g.id} g={g} first={i === 0} />)}
+      {shown.length === 0 ? <div className="empty" style={{ padding: '24px 4px' }}>{groups.length ? 'No actions match these filters.' : 'Actions show up here as tasks run.'}</div> : shown.map((g, i) => <GroupCard key={`${query ? 'search:' : ''}${g.id}`} g={g} expanded={i === 0 || !!query} filtered={filtered} />)}
     </div>
   )
 }

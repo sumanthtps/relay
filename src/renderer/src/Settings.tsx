@@ -8,7 +8,7 @@ import { PERM_MODES } from './Composer'
 import { Markdown } from './md'
 import { Dropdown, type Option } from './Dropdown'
 import { api, safe, set, toast, useStore } from './store'
-import type { Effort, EngineId, OrchestratorMode, PermMode, Settings, SubtaskKind } from '../../shared/types'
+import type { AccentColor, Effort, EngineId, OrchestratorMode, PermMode, Settings, SubtaskKind } from '../../shared/types'
 import type { RoutingRule } from '../../core/router'
 
 export const EFFORT_OPTIONS: Option<Effort>[] = [
@@ -32,7 +32,7 @@ const NAV: { label: string; items: { id: Tab; label: string; icon: string; summa
     { id: 'usage', label: 'Usage', icon: 'clock', summary: 'Provider limits and credits', keys: 'extra usage budget 5-hour weekly tokens by model' }
   ] },
   { label: 'Preferences', items: [
-    { id: 'appearance', label: 'Appearance', icon: 'palette', summary: 'Theme, fonts, zoom, and accessibility', keys: 'dark light system interface font response font transcript width motion contrast popups dynamic conversations scroll on send single-key shortcuts' },
+    { id: 'appearance', label: 'Appearance', icon: 'palette', summary: 'Theme, accent color, fonts, and accessibility', keys: 'color colour accent tint dark light system interface font response font transcript width motion contrast popups dynamic conversations scroll on send single-key shortcuts' },
     { id: 'personal', label: 'Your Thunder', icon: 'brain', summary: 'Instructions and memory', keys: 'search reference chats generate sensitive topics global import export' },
     { id: 'permissions', label: 'Permissions', icon: 'shield', summary: 'Approval rules and access', keys: 'ask auto-run read-only full access auto-approve review waves budget countdown failover always allowed' },
     { id: 'orchestrator', label: 'Orchestrator', icon: 'threads', summary: 'Models, effort, and routing rules', keys: 'default mode model workers near-limit planning concurrency' },
@@ -112,10 +112,18 @@ function CodePreview({ theme }: { theme: string }) {
   )
 }
 
+const ACCENT_OPTIONS: Option<AccentColor>[] = (['Indigo', 'Violet', 'Rose', 'Amber', 'Green', 'Teal', 'Graphite'] as const).map((label) => {
+  const value = label.toLowerCase() as AccentColor
+  return { value, label, icon: <span className={`dot accent-swatch accent-${value}`} /> }
+})
+
 function Appearance({ s, save }: { s: Settings; save: (p: Partial<Settings>) => void }) {
   return (
     <div>
       <Row label="Theme"><Seg value={s.theme} options={[{ v: 'light', l: 'Light' }, { v: 'dark', l: 'Dark' }, { v: 'system', l: 'System' }]} onChange={(theme) => save({ theme })} /></Row>
+      <Row label="Accent color" hint="Applies across Thunder, including links, selections, and focus rings.">
+        <Dropdown label="Accent color" align="right" value={s.accentColor} onChange={(accentColor) => save({ accentColor })} options={ACCENT_OPTIONS} />
+      </Row>
       <Row label="Interface font" hint="Font for menus, sidebars and panels.">
         <Dropdown label="Interface font" align="right" value={s.interfaceFont} onChange={(interfaceFont) => save({ interfaceFont })} options={[{ value: 'system', label: 'System' }, { value: 'inter', label: 'Inter' }, { value: 'serif', label: 'Serif' }, { value: 'mono', label: 'Monospace' }]} />
       </Row>

@@ -1,6 +1,9 @@
 import { realpathSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
+import { unwrapShell } from '../shared/shell'
 import type { ApprovalDecision } from '../shared/types'
+
+export { unwrapShell }
 
 export type SideEffect = 'read' | 'write' | 'exec' | 'unknown'
 
@@ -66,12 +69,6 @@ function writesOrRuns(p: string): boolean {
   if (first === 'npx' && args[0] === 'eslint') return args.includes('--fix') || args.some((a) => a.startsWith('--fix-'))
   if (first === 'npx' && args[0] === 'tsc') return !args.some((a) => a === '--noEmit' || a === '--version' || a === '-v')
   return false
-}
-
-export function unwrapShell(cmd: string): string {
-  const m = cmd.trim().match(/^(?:\/bin\/|\/usr\/bin\/)?(?:zsh|bash|sh)\s+-l?c\s+(['"])([\s\S]*)\1$/)
-  if (!m) return cmd.trim()
-  return m[1] === "'" ? m[2].replace(/'"'"'/g, "'") : m[2].replace(/\\"/g, '"')
 }
 
 export function isSafeCommand(cmd: string): boolean {

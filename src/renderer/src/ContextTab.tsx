@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ConnectorIcon, I } from './icons'
+import { SearchField } from './SearchField'
 import { usePopover } from './popover'
 import { fileIcon, openFile } from './files'
 import { api, safe, set, toast, useStore } from './store'
@@ -100,6 +101,7 @@ export function ContextTab({ session }: { session: Session }) {
   const [data, setData] = useState<Data | null>(null)
   const [q, setQ] = useState('')
   const [searching, setSearching] = useState(false)
+  const searchToggle = useRef<HTMLButtonElement>(null)
   const [sort, setSort] = useState<{ by: 'name' | 'edited' | 'size'; desc: boolean }>({ by: 'edited', desc: true })
   const [over, setOver] = useState(false)
   const [instr, setInstr] = useState('')
@@ -108,12 +110,16 @@ export function ContextTab({ session }: { session: Session }) {
   useEffect(reload, [projectId, contextVersion])
   useEffect(() => { void api.call('instructions', projectId).then(setInstr) }, [projectId])
   useEffect(() => { void api.call('connectorStatus', projectId, false).then((r) => setDriveOn(r.some((c) => c.id === 'google-drive' && (c.claude.state === 'connected' || c.codex.state === 'connected')))).catch(() => {}) }, [projectId])
+  const query = q.trim().toLowerCase()
   const items = useMemo(() => {
-    const list = (data?.items ?? []).filter((i) => !q || i.name.toLowerCase().includes(q.toLowerCase()) || i.path.toLowerCase().includes(q.toLowerCase()))
+    const list = (data?.items ?? []).filter((i) => i.name.toLowerCase().includes(query) || i.path.toLowerCase().includes(query))
     const k = (i: Item) => (sort.by === 'name' ? i.name.toLowerCase() : sort.by === 'size' ? i.size : i.mtime)
     return [...list].sort((a, b) => (Number(b.isDir && !b.stored) - Number(a.isDir && !a.stored)) || ((k(a) < k(b) ? -1 : k(a) > k(b) ? 1 : 0) * (sort.desc ? -1 : 1)))
-  }, [data, q, sort])
+  }, [data, query, sort])
   const pinned = items.filter((i) => i.pinned)
+  const workingFolder = project && (!query || project.path.toLowerCase().includes(query)) ? project : null
+  const matches = items.length + Number(!!workingFolder)
+  const closeSearch = () => { setSearching(false); setQ(''); searchToggle.current?.focus() }
   const dropPin = (e: React.DragEvent) => {
     e.preventDefault()
     setOver(false)
@@ -145,27 +151,33 @@ export function ContextTab({ session }: { session: Session }) {
         <span>All files</span>
         <span style={{ flex: 1 }} />
         <AddMenu projectId={projectId} reload={reload} driveOn={driveOn} />
-        <button type="button" className={`ib sm ${searching ? 'on' : ''}`} title="Search" aria-label="Search files" onClick={() => { setSearching(!searching); setQ('') }}><I n="search" s={15} /></button>
+        <button ref={searchToggle} type="button" className={`ib sm ${searching ? 'on' : ''}`} title="Search files" aria-label="Search files" aria-expanded={searching} onClick={() => searching ? closeSearch() : setSearching(true)}><I n="search" s={15} /></button>
         <button type="button" className="ib sm" title={`Sort by ${sort.by === 'name' ? 'size' : sort.by === 'size' ? 'edited' : 'name'}`} aria-label="Change sort" onClick={() => setSort({ by: sort.by === 'name' ? 'size' : sort.by === 'size' ? 'edited' : 'name', desc: sort.by !== 'size' })}><I n="sort" s={15} /></button>
       </div>
-      {searching && <input className="inp cx-search" autoFocus placeholder="Search files" aria-label="Search files" value={q} onChange={(e) => setQ(e.target.value)} />}
+      {searching && <div className="cx-file-search" onKeyDown={(e) => {
+        if (e.key === 'Escape' && !e.nativeEvent.isComposing) { e.stopPropagation(); closeSearch() }
+      }}>
+        <SearchField label="Search files" value={q} onChange={setQ} autoFocus />
+        {query && data && <span className="cx-none" role="status">{matches ? `${matches} ${matches === 1 ? 'match' : 'matches'}` : 'No files match your search.'}</span>}
+      </div>}
       <button type="button" className="cx-instr" onClick={() => set({ projectSettings: projectId, projectSettingsTab: 'instructions' })}>
         <span className="cx-instr-t">Instructions</span>
         <span className="cx-instr-d">{instr.trim() ? instr.trim().slice(0, 140) : 'Tell Claude and Codex how to work in this project.'}</span>
       </button>
-      <div className="cx-lbl">Pinned</div>
-      <div className={`cx-drop${over ? ' over' : ''}${pinned.length ? ' has' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={dropPin}>
-        {pinned.length ? pinned.map(row) : 'Drag a file here to pin it'}
-      </div>
-      <div className="cx-cols">{head('name', 'Name')}<span style={{ flex: 1 }} />{head('edited', 'Edited')}</div>
-      {project && !q && (
-        <button className="cx-row" type="button" title={project.path} onClick={() => void api.call('revealPath', project.path)}>
+      {(!query || pinned.length > 0) && <>
+        <div className="cx-lbl">Pinned</div>
+        <div className={`cx-drop${over ? ' over' : ''}${pinned.length ? ' has' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={dropPin}>
+          {pinned.length ? pinned.map(row) : 'Drag a file here to pin it'}
+        </div>
+      </>}
+      {(!query || matches > pinned.length) && <div className="cx-cols">{head('name', 'Name')}<span style={{ flex: 1 }} />{head('edited', 'Edited')}</div>}
+      {workingFolder && (
+        <button className="cx-row" type="button" title={workingFolder.path} onClick={() => void api.call('revealPath', workingFolder.path)}>
           <span className="cx-thumb icon"><I n="link" s={18} /></span>
-          <span className="cx-main"><span className="cx-name">{project.path.split('/').pop()}<span className="cx-where">This computer</span></span><span className="cx-sub">Working folder</span></span>
+          <span className="cx-main"><span className="cx-name">{workingFolder.path.split('/').pop()}<span className="cx-where">This computer</span></span><span className="cx-sub">Working folder</span></span>
         </button>
       )}
       {items.filter((i) => !i.pinned).map(row)}
-      {data && items.length === 0 && q && <div className="cx-none">No files match.</div>}
       {data && (
         <div className="cx-foot" title={data.store}>
           <span>Project storage</span><span className="cx-free">{size(data.used)} used · {size(data.free)} free</span>

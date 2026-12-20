@@ -62,7 +62,7 @@ const reply = z.object({
     .optional(),
   picks: z.array(z.object({ index: z.number().int(), reason: z.string() })).optional(),
   data: z
-    .object({
+    .looseObject({
       glance: z.string().nullish(),
       top: z.array(z.object({ title: z.string(), why: z.string().nullish(), goal: z.string().nullish(), index: z.number().int().nullish() })).nullish(),
       urgent: z.array(z.object({ title: z.string(), why: z.string().nullish(), index: z.number().int().nullish() })).nullish(),
@@ -75,7 +75,6 @@ const reply = z.object({
       slipped: z.array(z.string()).nullish(),
       next: z.array(z.string()).nullish()
     })
-    .passthrough()
     .nullish()
 })
 const shapes: Partial<Record<Job, string>> = {

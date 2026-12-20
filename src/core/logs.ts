@@ -1,4 +1,5 @@
-import { unwrapShell } from './policy'
+import { unwrapShell } from '../shared/shell'
+import { describeWebSearch } from '../shared/webSearch'
 import { stepKey, type ChatMessage, type Plan, type RelayEvent, type Usage } from '../shared/types'
 
 export interface AuditRow {
@@ -49,7 +50,7 @@ function describe(tool: string, input: any): { kind: LogKind; title: string; det
   if (tool === 'Read') return { kind: 'tool', title: 'Read a file', detail: String(i.file_path ?? '') }
   if (tool === 'Glob') return { kind: 'tool', title: 'Listed files', detail: String(i.pattern ?? '') }
   if (tool === 'Grep') return { kind: 'tool', title: 'Searched files', detail: String(i.pattern ?? '') }
-  if (tool === 'WebSearch') return { kind: 'tool', title: 'Searched the web', detail: String(i.query ?? '') }
+  if (tool === 'WebSearch') return { kind: 'tool', ...describeWebSearch(i) }
   if (tool === 'WebFetch') return { kind: 'tool', title: 'Fetched a page', detail: String(i.url ?? '') }
   if (tool === 'TodoWrite') return { kind: 'tool', title: 'Updated its to-do list', detail: Array.isArray(i.todos) ? `${i.todos.length} items` : '' }
   if (tool === 'Task' || tool === 'Agent') return { kind: 'tool', title: 'Started a subagent', detail: String(i.description ?? i.prompt ?? '').slice(0, 200) }
@@ -122,6 +123,10 @@ export function buildLogs(messages: ChatMessage[], plans: Plan[], events: RelayE
     } else if (e.kind === 'tool_result') {
       const entry = calls.get(`${e.subtaskId ?? ''}|${p.id}`)
       if (entry) {
+        if (p.input) {
+          const { tool } = entry.input as { tool: string }
+          Object.assign(entry, describe(tool, p.input), { input: { tool, ...p.input } })
+        }
         entry.result = p.isError ? 'error' : 'ok'
         entry.resultText = String(p.content ?? '')
         entry.durationMs = e.at - entry.at

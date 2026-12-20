@@ -83,8 +83,8 @@
 .dia-tasks .seg button{border-radius:20px;padding:0 12px}
 .dia-tasks .seg button.on{color:var(--accent);background:var(--tint);box-shadow:none}
 .dia-add{border:1px solid var(--ln);border-radius:10px;padding:0 11px;color:var(--tx3);margin:6px 0 12px;background:var(--bg)}
-.dia .dia-add input{width:100%;background:transparent;border:0;outline:none;color:var(--tx);padding:10px 0}
-.dia-add:focus-within{border-color:var(--accent)}
+.dia .dia-add input{width:100%;min-width:0;background:transparent;border:0;outline:none;color:var(--tx);padding:10px 2px}
+.dia-add:focus-within{border-color:var(--ac)}
 .dia-body .dia-interests{padding:26px 28px}
 .dia-interests h3{font-size:18px;letter-spacing:-.3px}
 .dia-interests .dia-flex{gap:10px;padding:9px 0}
@@ -196,7 +196,7 @@
 @media (prefers-reduced-motion:reduce){.dia-caret{display:none}}
 
 .dia-workspace{display:flex;flex:1;min-height:0;position:relative;container:dia-layout / inline-size}
-.dia-workspace .dia.scroll{min-width:0;--accent:light-dark(#2965bf,#91bcff)}
+.dia-workspace .dia.scroll{min-width:0;--accent:var(--ac)}
 .dia-workspace header{height:54px;border:0;padding-inline:26px;font-size:15px}
 .dia-workspace header .ib{gap:8px;padding:7px 10px;border-radius:12px}
 .dia-workspace .dia-tabs{gap:4px;border:none;margin:0 0 22px}

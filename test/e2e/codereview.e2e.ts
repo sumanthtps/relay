@@ -20,8 +20,10 @@ const check = (ok: boolean, m: string) => (ok ? console.log('ok', m) : fail(m))
 await win.getByRole('button', { name: /Code review/ }).first().click()
 await win.getByLabel('Pull request link').waitFor()
 await win.locator('.cr-item').first().waitFor({ timeout: 30000 }).catch(() => {})
+await win.getByRole('button', { name: 'Review settings', exact: true }).click()
 check(await win.locator('.cr-side .crs-h', { hasText: 'Reviewers' }).isVisible(), 'right panel shows reviewers')
 await win.screenshot({ path: join(shots, 'cr-empty.png') })
+await win.getByRole('button', { name: 'Close review settings' }).click()
 if (process.env.NO_RUN) { await app.close(); process.exit(process.exitCode ?? 0) }
 const pr = process.env.PR ?? 'https://github.com/sumanthtps/playwright-studio/pull/22'
 await win.getByLabel('Pull request link').fill(pr)

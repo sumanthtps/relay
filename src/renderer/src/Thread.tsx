@@ -6,19 +6,15 @@ import { Markdown } from './md'
 import { usePopover } from './popover'
 import { openBrowser } from './Browser'
 import { ActivityLine, ApprovalCard, StepsRow } from './Chat'
-import { EffortIcon, EffortPicker, ModelPicker, PermPicker, engineColor } from './Composer'
-import { api, laneKey, modelInfo, safe, set, toast, useStore } from './store'
+import { EffortPicker, ModelPicker, PermPicker, engineColor } from './Composer'
+import { api, laneKey, modelInfo, orderedThreads, safe, set, toast, useStore } from './store'
+import { usePromptHistory } from './usePromptHistory'
 import { stepKey } from '../../shared/types'
 import type { ChatMessage, Plan, Session } from '../../shared/types'
 
 export function threadColor(p: Plan): string {
   if (p.resolvedAt) return 'var(--tx3)'
   return p.status === 'done' ? 'var(--ok)' : p.status === 'running' ? 'var(--ac)' : ['draft', 'paused'].includes(p.status) ? 'var(--wn)' : p.status === 'cancelled' ? 'var(--tx3)' : 'var(--bd)'
-}
-
-export function orderedThreads(plans: Plan[]): Plan[] {
-  const open = plans.filter((p) => !p.resolvedAt)
-  return [...open.filter((p) => p.pinned).reverse(), ...open.filter((p) => !p.pinned).reverse(), ...plans.filter((p) => p.resolvedAt).reverse()]
 }
 
 type Item = { kind: 'user'; id: string; text: string; forwarded: boolean; at: number } | { kind: 'reply'; m: ChatMessage }
@@ -102,7 +98,12 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
   const items = useMemo(() => buildItems(plan, messages), [plan, messages])
   const [renaming, setRenaming] = useState(false)
   const [title, setTitle] = useState(plan.title)
-  const [text, setText] = useState('')
+  const [draft, setDraft] = useState('')
+  const { text, recalling, finishRecall, setText, navigateHistory } = usePromptHistory(
+    draft,
+    setDraft,
+    () => items.flatMap((item) => item.kind === 'user' && item.text.trim() ? [item.text] : [])
+  )
   const end = useRef<HTMLDivElement>(null)
   const running = plan.status === 'running'
   const canReply = canSteer(plan)
@@ -113,7 +114,8 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
     const t = text.trim()
     if (!t || !canReply) return
     void safe(api.call('steerThread', plan.id, t))
-    setText('')
+    if (recalling) finishRecall()
+    else setText('')
   }
   const model = row ? modelInfo(row.assignment.model) : undefined
   return (
@@ -154,12 +156,15 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
       </div>
       {(!showPlan || canReply) && <div className="thread-compose">
         <div className="card thread-box">
-          <textarea rows={1} aria-label="Reply in thread" placeholder={canReply ? 'Reply in thread' : running ? 'Working… reply when it finishes' : 'Approve the plan to start this thread'} disabled={!canReply} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} />
+          <textarea rows={1} aria-label="Reply in thread" placeholder={canReply ? 'Reply in thread' : running ? 'Working… reply when it finishes' : 'Approve the plan to start this thread'} disabled={!canReply} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => {
+            if (navigateHistory(e)) return
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
+          }} />
           <div className="thread-ctl">
             {row && <span className="thread-model">
               <ModelPicker session={{ model: row.assignment.model, engine: row.assignment.engine }} label="Thread model" onPick={(m) => void safe(api.call('setThreadModel', plan.id, { model: m.id }))} />
               <EffortPicker compact value={row.assignment.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('setThreadModel', plan.id, { effort }))} />
-              <PermPicker session={session} iconOnly />
+              <PermPicker session={session} />
             </span>}
             {running ? (
               <button type="button" className="ib send" title="Stop" aria-label="Stop thread" onClick={() => void safe(api.call('stop', session.id, plan.id))}><I n="stop" s={13} /></button>

@@ -14,10 +14,11 @@ export function webAddress(input: string): string {
 export function createBrowser(win: BrowserWindow, send: (type: string, data: unknown) => void) {
   let view: WebContentsView | undefined
   let error = ''
+  let failedUrl = ''
   function notify() {
     if (!view || view.webContents.isDestroyed()) return
     const wc = view.webContents
-    send('browser', { url: wc.getURL(), loading: wc.isLoading(), back: wc.navigationHistory.canGoBack(), forward: wc.navigationHistory.canGoForward(), error })
+    send('browser', { url: wc.getURL(), loading: wc.isLoading(), back: wc.navigationHistory.canGoBack(), forward: wc.navigationHistory.canGoForward(), error, failedUrl })
   }
   function close() {
     const old = view
@@ -26,6 +27,7 @@ export function createBrowser(win: BrowserWindow, send: (type: string, data: unk
     if (!win.isDestroyed()) win.contentView.removeChildView(old)
     if (!old.webContents.isDestroyed()) old.webContents.close()
     error = ''
+    failedUrl = ''
   }
   win.once('closed', close)
   function create() {
@@ -43,10 +45,16 @@ export function createBrowser(win: BrowserWindow, send: (type: string, data: unk
     })
     wc.on('will-navigate', (e) => { if (!/^https?:\/\//i.test(e.url)) e.preventDefault() })
     wc.on('will-redirect', (e) => { if (!/^https?:\/\//i.test(e.url)) e.preventDefault() })
-    wc.on('did-start-loading', () => { error = ''; notify() })
+    wc.on('did-start-loading', () => { error = ''; failedUrl = ''; notify() })
     wc.on('did-stop-loading', notify)
     wc.on('did-navigate', notify)
     wc.on('did-navigate-in-page', notify)
+    wc.on('did-fail-load', (_event, code, description, url, mainFrame) => {
+      if (view !== v || code === -3 || !mainFrame) return
+      error = description
+      failedUrl = url
+      notify()
+    })
     const toggleDevTools = () => (wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools({ mode: 'detach', activate: true }))
     wc.on('before-input-event', (e, input) => {
       if (input.type !== 'keyDown') return
@@ -74,7 +82,12 @@ export function createBrowser(win: BrowserWindow, send: (type: string, data: unk
       )
       Menu.buildFromTemplate(items).popup({ window: win })
     })
-    wc.on('render-process-gone', () => { error = 'Page stopped responding. Reload to try again.'; notify() })
+    wc.on('render-process-gone', () => {
+      if (view !== v) return
+      error = 'The page stopped responding.'
+      failedUrl = wc.getURL()
+      notify()
+    })
     return v
   }
   async function navigate(input: string) {
@@ -83,7 +96,9 @@ export function createBrowser(win: BrowserWindow, send: (type: string, data: unk
     try { await v.webContents.loadURL(url) }
     catch (e) {
       if (v !== view || (e as { code?: string }).code === 'ERR_ABORTED') return
+      if (failedUrl) return
       error = (e as Error).message
+      failedUrl = url
       notify()
     }
   }

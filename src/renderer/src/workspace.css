@@ -119,9 +119,24 @@
   min-height: 0;
   flex-direction: column;
 }
-.chat-body > .transcript { flex: 1; }
+.chat-history { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.chat-history > .transcript { flex: 1; }
 .chat-start { justify-content: safe center; padding: 18px 0 24px; }
-.chat-start > .transcript { flex: none; overflow: visible; }
+.chat-start .chat-history, .chat-start .transcript { flex: none; overflow: visible; }
+.jump-bottom {
+  position: absolute;
+  inset: auto auto 12px 50%;
+  translate: -50% 0;
+  z-index: 4;
+  border: 1px solid var(--ln2);
+  border-radius: 999px;
+  background: var(--pn);
+  box-shadow: var(--sh);
+}
+.transcript-message { scroll-margin-top: 8px; }
+.transcript-message .user-bubble-wrap:focus { border-radius: 16px; outline: 2px solid var(--ac); outline-offset: 3px; }
+.ib.message-copy { height: 28px; min-width: 28px; }
+.ib.message-copy.copied { color: var(--ok); }
 .chat-welcome { color: var(--tx); text-align: center; }
 .chat-welcome img { margin: 0 auto 4px; }
 .chat-welcome h1 { font-size: clamp(25px, 3.2vw, 40px); }
@@ -144,6 +159,55 @@
   .chat-start { padding-block: 8px 12px; }
   .chat-welcome img { width: 44px; height: 44px; }
   .chat-welcome h1 { font-size: 25px; }
+}
+
+.chat-search {
+  width: 560px;
+  max-width: 100%;
+  max-height: min(560px, 76vh);
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--sh);
+}
+.chat-search-input, .chat-search-keys { display: flex; align-items: center; gap: 10px; flex: none; }
+.chat-search-input { min-height: 52px; padding: 8px 14px; border-bottom: 1px solid var(--ln); color: var(--tx2); }
+.chat-search-input input { flex: 1; min-width: 0; height: 34px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--tx); }
+.chat-search-input input::placeholder { color: var(--tx3); }
+.chat-search-results { min-height: 0; padding: 6px; }
+.chat-search-results .si svg { flex: none; }
+.chat-search-results .si:focus-visible { background: var(--acb); }
+.chat-search-results :is(time, .chat-search-project) { color: var(--tx3); font-size: 12px; white-space: nowrap; }
+.chat-search-project { max-width: 32%; overflow: hidden; text-overflow: ellipsis; }
+.chat-search-status:not(:empty) { padding: 6px 10px; color: var(--tx3); font-size: 12px; }
+.chat-search-keys { flex-wrap: wrap; padding: 5px 10px; border-top: 1px solid var(--ln); color: var(--tx3); font-size: 11.5px; }
+.chat-search-keys kbd { padding: 1px 4px; border-radius: 4px; background: var(--hv2); color: var(--tx2); font-size: 11px; }
+.chat-search-dismiss { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.chat-search-dismiss button { height: 27px; }
+
+.inline-search { position: relative; min-width: 0; color: var(--tx3); }
+.inline-search > svg { position: absolute; inset: 50% auto auto 10px; translate: 0 -50%; pointer-events: none; }
+.inline-search .inp { padding-inline: 32px; font-size: 13px; }
+.inline-search .inp::placeholder { color: var(--tx3); }
+.inline-search .ib { position: absolute; inset: 50% 4px auto auto; translate: 0 -50%; height: 26px; min-width: 26px; padding: 0; }
+.cx-file-search .cx-none { display: block; }
+.project-catalog { display: grid; gap: 12px; min-width: 0; }
+.project-catalog-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.project-catalog-tools .inline-search { flex: 1 1 210px; max-width: 350px; }
+.project-catalog-tools > span { color: var(--tx3); font-size: 12px; }
+.project-list { min-width: 0; padding-inline: 8px; }
+.project-list-row { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+.project-list-row + .project-list-row { border-top: 1px solid var(--ln); }
+.project-list-open { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 7px 8px; border: 0; border-radius: 8px; background: transparent; text-align: left; cursor: pointer; }
+.project-list-open:hover { background: var(--hv); }
+.project-list-open .bi { width: 32px; height: 32px; background: var(--acb); color: var(--ac); }
+.project-list-name { min-width: 0; }
+.project-list-name > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-list-name .mono { color: var(--tx3); font-size: 11.5px; }
+.project-list-count { color: var(--tx3); font-size: 12px; white-space: nowrap; }
+.project-list-actions { display: flex; gap: 2px; }
+.project-list-actions .ib[aria-pressed='true'] { background: var(--acb); color: var(--ac); }
+@container shell (width < 560px) {
+  .project-list-count { display: none; }
 }
 
 .plugins-content {

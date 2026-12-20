@@ -29,6 +29,11 @@
 .txl-types button:hover{color:var(--tx);background:var(--hv)}
 .txl-types button[aria-pressed=true]{color:var(--tx);background:var(--hv2)}
 .txl-status:not(:empty){padding-block:3px}
+.txl-results-bar{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin:4px 0 2px;min-height:30px}
+.txl-results-bar .txl-status{flex:1 1 135px}
+.txl-results-bar .ib,.txl-results-bar .dd{font-size:12px}
+.txl-scan-error{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:6px 0;padding:8px 10px;border:1px solid var(--ln2);border-radius:9px;color:var(--bd);background:var(--pn);font-size:12.5px}
+.txl-scan-error span{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
 .txl-day{color:var(--tx3);font-size:13px;font-weight:400;margin:20px 0 9px}
 .txl-scroll>div:first-child .txl-day{margin-top:13px}
 .txl-row{position:relative;display:flex;align-items:center;min-height:58px;gap:8px;border-radius:14px;padding:4px 6px 4px 12px;margin:1px -10px 1px -12px}

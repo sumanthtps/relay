@@ -1,10 +1,10 @@
-import { navigateGroup } from './navigation'
-import { useEffect, useState } from 'react'
-import { File, FileCode, FileImage, FileText, FileJson, Folder, FileSpreadsheet, FileArchive, FileVideo, FileAudio, Presentation, Copy, ExternalLink, FolderOpen, X } from 'lucide-react'
+import { navigateGroup, navigationIndex } from './navigation'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { File, FileCode, FileImage, FileText, FileJson, Folder, FileSpreadsheet, FileArchive, FileVideo, FileAudio, Presentation, Copy, ExternalLink, FolderOpen, ArrowUp, RefreshCw, X } from 'lucide-react'
 import { Markdown } from './md'
 import { Resizer, usePanelWidth } from './resize'
 import { SheetGrid } from './SheetGrid'
-import { api, getState, set, toast, useStore } from './store'
+import { api, getState, safe, set, toast, useStore } from './store'
 import { artifactType } from '../../shared/artifacts'
 
 export function fileIcon(path: string, isDir = false, size = 16) {
@@ -96,17 +96,19 @@ function langOf(path: string): string {
 }
 
 type FileData = Awaited<ReturnType<typeof api.call<'readFile'>>>
+type FileResult = { path: string; revision: number } & ({ data: FileData; error?: never } | { error: string; data?: never })
 
 function formatSize(n: number): string {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
 }
 
-function Fallback({ path, why }: { path: string; why: string }) {
+function Fallback({ path, why, retry }: { path: string; why: string; retry?: () => void }) {
   return (
     <div className="empty" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, paddingTop: '18vh' }}>
       {fileIcon(path, false, 40)}
-      <div>{why}</div>
-      <div style={{ display: 'flex', gap: 8 }}>
+      <div role={retry ? 'alert' : undefined}>{why}</div>
+      <div className="file-fallback-actions">
+        {retry && <button type="button" className="btn" onClick={retry}><RefreshCw size={14} /> Retry preview</button>}
         <button type="button" className="btn pr" onClick={() => void api.call('openInApp', path)}><ExternalLink size={14} /> Open in default app</button>
         <button type="button" className="btn" onClick={() => void api.call('reveal', path)}><FolderOpen size={14} /> Show in Finder</button>
       </div>
@@ -114,9 +116,39 @@ function Fallback({ path, why }: { path: string; why: string }) {
   )
 }
 
+function DirectoryPreview({ path, entries }: { path: string; entries: string[] }) {
+  const folder = path.replace(/\/+$/, '')
+  const parent = folder.slice(0, folder.lastIndexOf('/')) || '/'
+  return <div className="directory-preview">
+    <div className="directory-tools">
+      {folder && <button type="button" className="btn gh" title={parent} onClick={() => openFile(parent)}><ArrowUp size={15} />Parent folder</button>}
+      <span>{entries.length} {entries.length === 1 ? 'item' : 'items'} shown</span>
+    </div>
+    {entries.length ? [...entries].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map((name) => <PathLabel key={name} path={`${folder}/${name}`} root={folder || '/'} />)
+      : <div className="empty">No items to show in this folder.</div>}
+  </div>
+}
+
+function ImagePreview({ url, name }: { url: string; name: string }) {
+  const [mode, setMode] = useState<'fit' | 'actual'>('fit')
+  const [dimensions, setDimensions] = useState('')
+  const [failed, setFailed] = useState(false)
+  return <div className="image-preview">
+    <div className="image-preview-tools">
+      <div className="seg" role="radiogroup" aria-label="Image size" onKeyDown={navigateGroup}>
+        {(['fit', 'actual'] as const).map((value) => <button type="button" key={value} role="radio" aria-checked={mode === value} tabIndex={mode === value ? 0 : -1} className={mode === value ? 'on' : ''} disabled={failed} onClick={() => setMode(value)}>{value === 'fit' ? 'Fit' : 'Actual size'}</button>)}
+      </div>
+      <span>{dimensions}</span>
+    </div>
+    <div className="scroll image-preview-scroll">{failed ? <div className="empty" role="alert">Couldn’t display this image.</div> : <div className={`fimg${mode === 'actual' ? ' actual' : ''}`}>
+      <img src={url} alt={name} onLoad={(e) => setDimensions(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight} px`)} onError={() => setFailed(true)} />
+    </div>}</div>
+  </div>
+}
+
 function Body({ data, path, name, view }: { data: FileData; path: string; name: string; view: 'preview' | 'source' }) {
-  if (data.kind === 'dir') return <div style={{ padding: '10px 14px' }}>{(data.entries ?? []).map((n) => <PathLabel key={n} path={`${path}/${n}`} root={path} />)}</div>
-  if (data.kind === 'image') return <div className="fimg"><img src={data.url} alt={name} /></div>
+  if (data.kind === 'dir') return <DirectoryPreview path={path} entries={data.entries} />
+  if (data.kind === 'image') return <ImagePreview url={data.url} name={name} />
   if (data.kind === 'pdf') return <iframe title={name} src={data.url} style={{ width: '100%', height: '100%', border: 0, display: 'block' }} />
   if (data.kind === 'office') return <iframe title={name} src={data.url} sandbox="allow-scripts" style={{ width: '100%', height: '100%', border: 0, display: 'block', background: '#fff' }} />
   if (data.kind === 'media') return <div className="fmedia">{data.media === 'video' ? <video src={data.url} controls preload="metadata" aria-label={name} /> : <><div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--tx2)' }}>{fileIcon(path, false, 28)}<span>{name}</span></div><audio src={data.url} controls preload="metadata" aria-label={name} /></>}</div>
@@ -137,18 +169,34 @@ export function FileViewer() {
   const path = useStore((s) => s.viewer)
   const tabs = useStore((s) => s.fileTabs)
   const [fw, setFw] = usePanelWidth('files', Math.round(window.innerWidth * 0.45))
-  const [data, setData] = useState<FileData | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  const [view, setView] = useState<'preview' | 'source'>('preview')
+  const [result, setResult] = useState<FileResult | null>(null)
+  const [revision, setRevision] = useState(0)
+  const [sourcePath, setSourcePath] = useState<string | null>(null)
+  const tabList = useRef<HTMLDivElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  const refreshButton = useRef<HTMLButtonElement>(null)
+  const restoreTabFocus = useRef(false)
+  const loaded = result?.path === path ? result : null
+  const data = loaded?.data
+  const pending = !loaded || loaded.revision !== revision
+  const err = pending ? undefined : loaded.error
+  const view = sourcePath === path ? 'source' : 'preview'
+  const refresh = () => setRevision((value) => value + 1)
   useEffect(() => {
-    setData(null)
-    setErr(null)
-    setView('preview')
     if (!path) return
     let live = true
-    void api.call('readFile', path).then((d) => live && setData(d)).catch((e) => live && setErr((e as Error).message))
+    void api.call('readFile', path).then(
+      (data) => { if (live) setResult({ path, revision, data }) },
+      (error) => { if (live) setResult({ path, revision, error: (error as Error).message || 'Couldn’t read this file.' }) }
+    )
     return () => { live = false }
-  }, [path])
+  }, [path, revision])
+  useLayoutEffect(() => {
+    const current = tabList.current?.querySelector<HTMLButtonElement>('[data-file-tab][aria-pressed=true]')
+    current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    if (restoreTabFocus.current) (current ?? closeButton.current)?.focus({ preventScroll: true })
+    restoreTabFocus.current = false
+  }, [path, tabs])
   useEffect(() => {
     if (!path) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open], .pop')) closeFileTab(path) }
@@ -158,32 +206,54 @@ export function FileViewer() {
     return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('message', onMsg) }
   }, [path])
   if (!path) return null
-  const name = path.split('/').pop() ?? path
+  const name = path.split('/').filter(Boolean).at(-1) ?? path
   const close = () => closeFileTab(path)
+  const closeTab = (tab: string) => { restoreTabFocus.current = true; closeFileTab(tab) }
+  const handleTabKeys = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Delete', 'Backspace'].includes(e.key)) return
+    const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[data-file-tab]')]
+    const index = buttons.findIndex((button) => button === e.target)
+    if (index < 0) return
+    e.preventDefault()
+    if (e.key === 'Delete' || e.key === 'Backspace') { closeTab(tabs[index]); return }
+    const next = navigationIndex(e.key, index, buttons.length)
+    if (next !== null) {
+      buttons[next].focus({ preventScroll: true })
+      set({ viewer: tabs[next] })
+    }
+  }
   const canToggle = data && ((data.kind === 'sheet' && data.text != null) || (data.kind === 'text' && /\.(md|markdown|mdx)$/i.test(path)))
   const slow = /\.(docx?|pptx?|key|pages|rtf|od[tp])$/i.test(path)
   return (
     <aside role="dialog" aria-modal="false" aria-label={`File ${name}`} className="file-pane" style={{ width: fw, maxWidth: '92vw' }}>
       <Resizer side="left" label="Resize file panel" width={fw} setWidth={setFw} min={360} max={() => Math.min(1300, window.innerWidth * 0.92 - (window.innerWidth >= 1180 ? 420 : 0))} def={Math.round(window.innerWidth * 0.45)} />
-      {tabs.length > 1 && <div className="file-tabs drag" role="group" aria-label="Open files">{tabs.map((t) => <span key={t} className={`file-tab nodrag ${t === path ? 'on' : ''}`} title={t}><button type="button" aria-pressed={t === path} aria-label={t.split('/').pop()} onClick={() => set({ viewer: t })}>{fileIcon(t, false, 13)}<span>{middleTruncate(t.split('/').pop() ?? t, 22)}</span></button><button type="button" className="file-tab-x" aria-label={`Close ${t.split('/').pop()}`} onClick={() => closeFileTab(t)}><X size={11} /></button></span>)}</div>}
-      <div className={tabs.length > 1 ? '' : 'drag'} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 8px 8px 14px', borderBottom: '1px solid var(--ln)', minHeight: 48 }}>
+      {tabs.length > 1 && <div ref={tabList} className="file-tabs drag" role="group" aria-label="Open files" onKeyDown={handleTabKeys}>{tabs.map((t) => {
+        const title = t.split('/').filter(Boolean).at(-1) ?? t
+        return <span key={t} className={`file-tab nodrag ${t === path ? 'on' : ''}`} title={t}>
+          <button type="button" data-file-tab aria-pressed={t === path} aria-keyshortcuts="ArrowLeft ArrowRight Home End Delete" onClick={() => set({ viewer: t })}>{fileIcon(t, false, 13)}<span>{title}</span></button>
+          <button type="button" className="file-tab-x" aria-label={`Close ${title}`} onClick={() => closeTab(t)}><X size={11} /></button>
+        </span>
+      })}</div>}
+      <div className={`file-heading${tabs.length > 1 ? '' : ' drag'}`}>
           {fileIcon(path, data?.kind === 'dir', 18)}
-          <div style={{ minWidth: 0, flexGrow: 1 }}>
+          <div className="file-heading-name">
             <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</div>
             <div className="mono" style={{ fontSize: 11.5, color: 'var(--tx3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={path}>{middleTruncate(path.replace(/^\/Users\/[^/]+/, '~').split('/').slice(0, -1).join('/'), 70)}{data && data.kind !== 'dir' ? ` · ${formatSize(data.size)}` : ''}</div>
           </div>
-          {canToggle && <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="View">{(['preview', 'source'] as const).map((v) => <button key={v} type="button" role="radio" aria-checked={view === v} tabIndex={view === v ? 0 : -1} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{v === 'preview' ? (data.kind === 'sheet' ? 'Table' : 'Preview') : 'Source'}</button>)}</div>}
+          {canToggle && <div className="seg nodrag" role="radiogroup" onKeyDown={navigateGroup} aria-label="View">{(['preview', 'source'] as const).map((v) => <button key={v} type="button" role="radio" aria-checked={view === v} tabIndex={view === v ? 0 : -1} className={view === v ? 'on' : ''} onClick={() => setSourcePath(v === 'source' ? path : null)}>{v === 'preview' ? (data.kind === 'sheet' ? 'Table' : 'Preview') : 'Source'}</button>)}</div>}
           <span className="nodrag" style={{ display: 'inline-flex', gap: 2 }}>
-          <button type="button" className="ib" title="Copy path" aria-label="Copy path" onClick={() => { void navigator.clipboard.writeText(path); toast('Path copied') }}><Copy size={16} /></button>
+          <button ref={refreshButton} type="button" className="ib" title="Reload preview" aria-label="Reload preview" aria-disabled={pending} onClick={() => { if (!pending) refresh() }}><RefreshCw size={16} /></button>
+          <button type="button" className="ib" title="Copy path" aria-label="Copy path" onClick={async () => { if (await safe(api.call('copyText', path)) !== null) toast('Path copied') }}><Copy size={16} /></button>
           <button type="button" className="ib" title="Open in default app" aria-label="Open in default app" onClick={() => void api.call('openInApp', path)}><ExternalLink size={16} /></button>
           <button type="button" className="ib" title="Show in Finder" aria-label="Show in Finder" onClick={() => void api.call('reveal', path)}><FolderOpen size={16} /></button>
-          <button type="button" className="ib" title="Close (Esc)" aria-label="Close" onClick={close}><X size={18} /></button>
+          <button ref={closeButton} type="button" className="ib" title="Close (Esc)" aria-label="Close" onClick={() => tabs.length > 1 ? closeTab(path) : close()}><X size={18} /></button>
           </span>
         </div>
-        <div className={data && ['pdf', 'office', 'sheet', 'image', 'media'].includes(data.kind) ? '' : 'scroll'} style={{ flexGrow: 1, minHeight: 0, overflow: data && ['pdf', 'office', 'sheet'].includes(data.kind) ? 'hidden' : 'auto' }}>
-          {err && <Fallback path={path} why={err} />}
-          {!data && !err && <div className="empty" style={{ paddingTop: '18vh' }}>{slow ? 'Rendering preview…' : 'Loading…'}</div>}
-          {data && <Body data={data} path={path} name={name} view={view} />}
+        {data && pending && <div className="file-reload-status" role="status">Reloading preview…</div>}
+        <div className={data && ['pdf', 'office', 'sheet', 'image', 'media'].includes(data.kind) ? '' : 'scroll'} style={{ flexGrow: 1, minHeight: 0, overflow: data && ['pdf', 'office', 'sheet', 'image'].includes(data.kind) ? 'hidden' : 'auto' }}>
+          {err && <Fallback path={path} why={err} retry={() => { refreshButton.current?.focus(); refresh() }} />}
+          {!data && !err && <div className="empty" role="status" style={{ paddingTop: '18vh' }}>{slow ? 'Rendering preview…' : 'Loading…'}</div>}
+          {data && <Body key={`${path}:${loaded.revision}`} data={data} path={path} name={name} view={view} />}
         </div>
     </aside>
   )

@@ -1,24 +1,40 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { ConnectorIcon, I } from './icons'
 import { Dropdown } from './Dropdown'
 import { EFFORT_LABEL, engineColor } from './Composer'
 import { modelOptions } from './Settings'
+import { usePopover } from './popover'
+import { ReviewGuidance, type EditGuidance } from './ReviewGuidance'
 import { api, safe, set, useStore } from './store'
-import type { ReviewConfig, Reviewer, ReviewMemory } from '../../core/codereview'
+import { guidanceKey, instructionsFor, type GuidanceKind } from '../../shared/reviewGuidance'
+import type { CodeReview, ReviewConfig, Reviewer, ReviewMemory, ReviewMode, ReviewSetup } from '../../core/codereview'
 import type { Effort } from '../../shared/types'
 
 type Props = { cfg: ReviewConfig; setCfg: (patch: Partial<ReviewConfig>) => void }
 
 export function useReviewConfig() {
   const [cfg, save] = useState<ReviewConfig | null>(null)
+  const tick = useStore((s) => s.crTick)
   useEffect(() => { void safe(api.call('crConfig')).then(save) }, [])
+  useEffect(() => {
+    if (!cfg?.saveReviewLessons) return
+    let live = true
+    void api.call('crConfig').then((next) => {
+      if (live) save((prev) => prev && { ...prev, memories: next.memories })
+    }).catch(() => {})
+    return () => { live = false }
+  }, [tick, cfg?.saveReviewLessons])
   const setCfg = (patch: Partial<ReviewConfig>) => {
     save((prev) => prev && { ...prev, ...patch })
     void safe(api.call('crSetConfig', patch)).then((result) => {
       if (!result) void safe(api.call('crConfig')).then(save)
     })
   }
-  return { cfg, setCfg }
+  const editGuidance: EditGuidance = async (kind, change) => {
+    const next = await api.call('crEditGuidance', kind, change)
+    save((prev) => prev && { ...prev, instructions: next.instructions, instructionEntries: next.instructionEntries, memories: next.memories })
+  }
+  return { cfg, setCfg, editGuidance }
 }
 
 export function modelName(id: string, catalog: { id: string; label: string }[]): string {
@@ -53,11 +69,15 @@ function Chips({ items, onRemove, onAdd, placeholder, mono, indent }: { items: s
   )
 }
 
+function reviewSetup(cfg: ReviewConfig): ReviewSetup {
+  const { reviewers, consolidator, checklists, focus, minSeverity, ignore } = cfg
+  return { reviewers, consolidator, checklists, focus, minSeverity, ignore }
+}
+
 function Presets({ cfg, setCfg }: Props) {
   const [saving, setSaving] = useState(false)
   const [name, setName] = useState('')
-  const { reviewers, consolidator, checklists, focus, minSeverity, ignore } = cfg
-  const setup = { reviewers, consolidator, checklists, focus, minSeverity, ignore }
+  const setup = reviewSetup(cfg)
   const current = cfg.presets.find((p) => JSON.stringify(p.setup) === JSON.stringify(setup))
   const duplicate = cfg.presets.some((p) => p.name.toLowerCase() === name.trim().toLowerCase())
   if (saving) return <div className="crs-preset">
@@ -91,31 +111,69 @@ function Presets({ cfg, setCfg }: Props) {
 function Reviewers({ cfg, setCfg }: Props) {
   const catalog = useStore((s) => s.catalog)
   const opts = modelOptions(catalog)
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const menuId = useId()
+  const picker = usePopover(open, setOpen)
+  const selected = new Set(cfg.reviewers.map((r) => r.model))
+  const choices = [...opts, ...[...selected].filter((id) => !opts.some((o) => o.value === id))
+    .map((id) => ({ value: id, label: modelName(id, catalog), group: 'Saved models', icon: null, right: null }))].filter((o) =>
+    `${o.label} ${o.group ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()))
+  const toggle = (id: string) => {
+    if (selected.has(id)) {
+      const next = cfg.reviewers.filter((r) => r.model !== id)
+      if (next.length) setCfg({ reviewers: next })
+    } else if (cfg.reviewers.length < 6) {
+      const model = catalog.find((m) => m.id === id)
+      setCfg({ reviewers: [...cfg.reviewers, { model: id, effort: model?.defaultEffort ?? 'medium' }] })
+    }
+  }
   const row = (rv: Reviewer, index?: number) => {
     const model = catalog.find((x) => x.id === rv.model)
+    const name = modelName(rv.model, catalog)
     const efforts: Effort[] = model?.efforts.length ? model.efforts : ['low', 'medium', 'high', 'xhigh', 'max']
     const change = (next: Reviewer) => index == null ? setCfg({ consolidator: next }) : setCfg({ reviewers: cfg.reviewers.map((x, j) => j === index ? next : x) })
     return <div className="crs-row crs-reviewer" key={index ?? 'merge'}>
       <span className="dot" style={{ background: engineColor(model?.engine ?? (rv.model.startsWith('gpt') ? 'codex' : 'claude')) }} />
-      <Dropdown label="Model" value={rv.model} options={opts} compact onChange={(id) => {
+      {index == null ? <Dropdown label="Merge model" value={rv.model} options={opts} compact onChange={(id) => {
         const m = catalog.find((x) => x.id === id)
         change({ model: id, effort: m && !m.efforts.includes(rv.effort) ? m.defaultEffort : rv.effort })
-      }} trigger={<><span className="dd-label">{modelName(rv.model, catalog)}</span><I n="chev" /></>} />
-      <Dropdown label="Effort" value={rv.effort} compact align="right" options={efforts.map((e) => ({ value: e, label: EFFORT_LABEL[e] }))} onChange={(effort) => change({ ...rv, effort })} />
-      {index == null ? <span className="crs-xpad" /> : <button className="ib sm" aria-label="Remove reviewer" title="Remove reviewer" disabled={cfg.reviewers.length === 1} onClick={() => setCfg({ reviewers: cfg.reviewers.filter((_, j) => j !== index) })}><I n="x" /></button>}
+      }} trigger={<><span className="dd-label">{name}</span><I n="chev" /></>} /> : <span className="crs-reviewer-name" title={name}>{name}</span>}
+      <Dropdown label={index == null ? 'Merge model effort' : `${name} effort`} value={rv.effort} compact align="right"
+        options={efforts.map((e) => ({ value: e, label: EFFORT_LABEL[e] }))} onChange={(effort) => change({ ...rv, effort })}
+        trigger={<><I n="bolt" s={13} /><span className="dd-label">{EFFORT_LABEL[rv.effort]}</span><I n="chev" s={11} /></>} />
     </div>
   }
-  return <Sec title="Reviewers" action={<button className="btn gh sm" aria-label="Add reviewer" disabled={cfg.reviewers.length >= 6} onClick={() => {
-    const model = catalog.find((m) => !cfg.reviewers.some((x) => x.model === m.id))
-    setCfg({ reviewers: [...cfg.reviewers, { model: model?.id ?? 'haiku', effort: model?.defaultEffort ?? 'medium' }] })
-  }}><I n="plus" />Add</button>}>
+  return <Sec title="Reviewers">
+    <div className="crs-reviewer-picker" ref={(node) => { picker.current = node }}>
+      <button type="button" className="dd" aria-label="Choose reviewer models" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
+        onClick={() => { setQuery(''); setOpen(!open) }}>
+        <I n="threads" s={14} /><span className="dd-label">{selected.size} {selected.size === 1 ? 'model' : 'models'} selected</span><I n="chev" s={12} />
+      </button>
+      {open && <div className="pop rise crs-reviewer-menu" id={menuId}>
+        <input className="inp" type="search" aria-label="Filter reviewer models" placeholder="Find a model…" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <div role="menu" aria-label="Reviewer models">
+          {choices.map((o, index) => {
+            const checked = selected.has(o.value)
+            return <div role="presentation" key={o.value}>
+              {o.group && o.group !== choices[index - 1]?.group && <div className="ph" role="presentation">{o.group}</div>}
+              <button type="button" role="menuitemcheckbox" aria-checked={checked} aria-label={o.label}
+                disabled={checked ? selected.size === 1 : cfg.reviewers.length >= 6} onClick={() => toggle(o.value)}>
+                {o.icon}<span className="crs-reviewer-name">{o.label}</span>{checked && <I n="check" s={13} />}
+              </button>
+            </div>
+          })}
+          {!choices.length && <div className="ph">No matching models</div>}
+        </div>
+      </div>}
+    </div>
     {cfg.reviewers.map(row)}
     <div className="crs-sub"><I n="threads" />{cfg.reviewers.length === 1 ? 'Merge model · used with multiple reviewers' : 'Merge and rank findings'}</div>
     {row(cfg.consolidator)}
   </Sec>
 }
 
-function Setup({ cfg, setCfg }: Props) {
+function Setup({ cfg, setCfg, openGuidance }: Props & { openGuidance: (kind: GuidanceKind) => void }) {
   const [openList, setOpenList] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
@@ -129,6 +187,14 @@ function Setup({ cfg, setCfg }: Props) {
   }, [settingsOpen])
   return <>
     <Presets cfg={cfg} setCfg={setCfg} />
+    <div className="crs-guidance">
+      <button type="button" aria-label="Instructions" onClick={() => openGuidance('instruction')}>
+        <I n="sliders" s={15} /><span>Instructions</span><small>{instructionsFor(cfg).filter((entry) => entry.on && !entry.archived).length} enabled</small><I n="chevr" s={12} />
+      </button>
+      <button type="button" aria-label="Memory" onClick={() => openGuidance('memory')}>
+        <I n="brain" s={15} /><span>Memory</span><small>{cfg.memories.filter((entry) => entry.on && !entry.archived).length} enabled</small><I n="chevr" s={12} />
+      </button>
+    </div>
     <Reviewers cfg={cfg} setCfg={setCfg} />
     <Sec title="Review scope">
       <div className="crs-label">Report findings</div>
@@ -182,70 +248,56 @@ function Setup({ cfg, setCfg }: Props) {
   </>
 }
 
-function Memory({ cfg, setCfg, scopes }: Props & { scopes: string[] }) {
-  const [draft, edit] = useState<ReviewMemory | null>(null)
-  const invalid = draft?.scope.trim() && !/^(?:[\w.-]+\/[\w.-]+|\/.+)$/.test(draft.scope.trim())
-  const save = () => {
-    if (!draft?.text.trim() || invalid) return
-    const note = { ...draft, text: draft.text.trim(), scope: draft.scope.trim() }
-    setCfg({ memories: [note, ...cfg.memories.filter((m) => m.id !== note.id)] })
-    edit(null)
-  }
-  return <>
-    <section className="crs">
-      <div className="crs-h">Use review history
-        <label className="sw"><input type="checkbox" aria-label="Use review history" checked={cfg.useHistory} onChange={(e) => setCfg({ useHistory: e.target.checked })} /><span className="tr"><span className="kn" /></span></label>
-      </div>
-      <p>Look back through the 25 most recent related PRs in each repository. Reviewers use relevant GitHub feedback, your edits and replies, and the current PR discussion.</p>
-      <p>File paths separate frontend and backend feedback. Mixed PRs contribute only matching inline comments.</p>
-    </section>
-    <section className="crs">
-      <div className="crs-h">Saved notes
-        <button className="btn gh sm" disabled={!!draft} onClick={() => edit({ id: crypto.randomUUID(), text: '', scope: scopes[0] ?? '', on: true })}><I n="plus" />Add memory</button>
-      </div>
-      <p>Enabled notes go to the reviewers for matching repositories. They stay separate from chat memory.</p>
-      {draft && <div className="crs-note">
-        <label>Repository or local folder
-          <input className="inp" list="review-targets" aria-label="Memory scope" placeholder="All repositories" value={draft.scope} onChange={(e) => edit({ ...draft, scope: e.target.value })} />
-          <datalist id="review-targets">{[...new Set(scopes)].map((s) => <option key={s} value={s} />)}</datalist>
-        </label>
-        {invalid && <div className="cr-error">Use owner/repo or an absolute folder path.</div>}
-        <textarea autoFocus className="inp" aria-label="Memory text" maxLength={1500} placeholder="What should reviewers remember?" value={draft.text} onChange={(e) => edit({ ...draft, text: e.target.value })} />
-        <div className="crs-row"><button className="btn pr sm" disabled={!draft.text.trim() || !!invalid} onClick={save}>Save memory</button><button className="btn gh sm" onClick={() => edit(null)}>Cancel</button></div>
-      </div>}
-      {cfg.memories.map((m) => <div className="crs-note" key={m.id}>
-        <div className="crs-row">
-          <label className="sw sm"><input type="checkbox" aria-label={`Use memory ${m.text}`} checked={m.on} disabled={!!draft} onChange={() => setCfg({ memories: cfg.memories.map((x) => x === m ? { ...x, on: !m.on } : x) })} /><span className="tr"><span className="kn" /></span></label>
-          <strong>{m.scope || 'All repositories'}</strong>
-          <button className="ib sm" disabled={!!draft} aria-label="Edit memory" onClick={() => edit(m)}><I n="edit" /></button>
-          <button className="ib sm" disabled={!!draft} aria-label="Delete memory" onClick={() => {
-            if (confirm('Delete this review memory?')) setCfg({ memories: cfg.memories.filter((x) => x !== m) })
-          }}><I n="trash" /></button>
-        </div>
-        <div>{m.text}</div>
-      </div>)}
-    </section>
-  </>
-}
+export type SettingsRequest = { tab: 'Setup' | 'This run' | 'Memory'; note?: ReviewMemory }
 
-export function ReviewSettings({ cfg, setCfg, close, scopes }: Props & { close: () => void; scopes: string[] }) {
-  const [tab, setTab] = useState('Setup')
+type RunSettings = { mode: ReviewMode; onChange: (mode: ReviewMode) => void; preflight?: ReactNode }
+
+export function ReviewSettings({ cfg, setCfg, close, scopes, request, run, editGuidance, reviews, onOpenReview }: Props & {
+  close: () => void; scopes: string[]; request?: SettingsRequest; run?: RunSettings
+  editGuidance: EditGuidance; reviews: CodeReview[]; onOpenReview?: (id: string) => void
+}) {
+  const [tab, setTab] = useState<'Setup' | 'This run'>(request?.tab === 'This run' ? 'This run' : 'Setup')
+  const [modal, setModal] = useState<{ kind: GuidanceKind; note?: ReviewMemory } | null>(request?.tab === 'Memory' ? { kind: 'memory', note: request.note } : null)
+  useEffect(() => {
+    if (request) setTab(request.tab === 'This run' ? 'This run' : 'Setup')
+    if (request?.tab === 'Memory') setModal({ kind: 'memory', note: request.note })
+  }, [request])
   return <aside className="cr-side" aria-label="Review settings">
     <div className="cr-side-head">Review settings<button className="ib sm" aria-label="Close review settings" onClick={close}><I n="x" /></button></div>
     <div className="cr-tabs">
-      {['Setup', 'Instructions', 'Memory'].map((name) => <button key={name} aria-pressed={tab === name} onClick={() => setTab(name)}>
-        {name}{((name === 'Instructions' && !!cfg.instructions.trim()) || (name === 'Memory' && (cfg.useHistory || cfg.memories.some((m) => m.on)))) && <i className="dot" />}
-      </button>)}
+      <button type="button" aria-pressed={tab === 'Setup'} onClick={() => setTab('Setup')}>Setup</button>
+      {run && <button type="button" aria-pressed={tab === 'This run'} onClick={() => setTab('This run')}>This run</button>}
     </div>
     <div className="scroll" key={tab}>
-      {tab === 'Setup' && <Setup cfg={cfg} setCfg={setCfg} />}
-      {tab === 'Instructions' && <section className="crs">
-        <div className="crs-h">Review instructions</div>
-        <p>Give every reviewer and the merge model directions for future reviews, including local changes.</p>
-        <textarea className="inp" maxLength={6000} value={cfg.instructions} aria-label="Review instructions" placeholder="For each issue, describe a failing scenario and recommend a test…" onChange={(e) => setCfg({ instructions: e.target.value })} />
-        <div className="crs-hint">Saved automatically · {cfg.instructions.length.toLocaleString()} / 6,000</div>
-      </section>}
-      {tab === 'Memory' && <Memory cfg={cfg} setCfg={setCfg} scopes={scopes} />}
+      {tab === 'Setup' && <Setup cfg={cfg} setCfg={setCfg} openGuidance={(kind) => setModal({ kind })} />}
+      {tab === 'This run' && run && <ThisRun cfg={cfg} {...run} />}
     </div>
+    {modal && <ReviewGuidance key={modal.note?.id ?? modal.kind} kind={modal.kind} cfg={cfg} scopes={scopes} reviews={reviews}
+      initial={modal.note && {
+        ...modal.note,
+        id: cfg.memories.find((entry) => guidanceKey(entry) === guidanceKey(modal.note!))?.id ?? modal.note.id
+      }} onEdit={editGuidance} onConfig={setCfg} close={() => setModal(null)}
+      onOpenReview={onOpenReview && ((id) => { setModal(null); onOpenReview(id) })} />}
   </aside>
+}
+
+function ThisRun({ cfg, mode, onChange, preflight }: { cfg: ReviewConfig } & RunSettings) {
+  const options = { ...cfg, ...mode.setup }
+  const preset = mode.setup && cfg.presets.find((p) => JSON.stringify(p.setup) === JSON.stringify(mode.setup))
+  return <>
+    <section className="crs cr-run-fields">
+      <label>Preset<select className="inp" aria-label="Preset for this run" value={preset ? 'preset:' + preset.name : mode.setup ? 'custom' : ''} onChange={(e) =>
+        onChange({ ...mode, setup: cfg.presets.find((p) => 'preset:' + p.name === e.target.value)?.setup })}>
+        <option value="">Use defaults</option>
+        {mode.setup && !preset && <option value="custom" disabled>Custom overrides</option>}
+        {cfg.presets.map((item) => <option key={item.name} value={'preset:' + item.name}>{item.name}</option>)}
+      </select></label>
+      <label>Focus for this run<input className="inp" value={mode.focus ?? ''} maxLength={300} onChange={(e) => onChange({ ...mode, focus: e.target.value })} /></label>
+    </section>
+    <Reviewers cfg={options} setCfg={(patch) => onChange({ ...mode, setup: reviewSetup({ ...options, ...patch }) })} />
+    <section className="crs crs-row">
+      <button type="button" className="btn sm" disabled={!mode.setup && !mode.focus} onClick={() => onChange({ ...mode, setup: undefined, focus: undefined })}>Reset run options</button>
+      {preflight}
+    </section>
+  </>
 }

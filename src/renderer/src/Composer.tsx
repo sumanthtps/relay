@@ -1,14 +1,15 @@
 import { navigateGroup } from './navigation'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { folderFailure, isFolderError } from '../../shared/folder'
 import { I } from './icons'
 import { usePopover } from './popover'
-import { fileIcon, middleTruncate, openFile } from './files'
+import { openFile } from './files'
 import { api, getState, safe, set, toast, useStore } from './store'
+import { usePromptHistory } from './usePromptHistory'
 import type { Effort, ModelInfo, OrchestratorMode, PermMode, Session } from '../../shared/types'
 
 export const EFFORT_LABEL: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
-export const EFFORT_COLOR: Record<Effort, string> = { low: 'var(--tx3)', medium: '#5B8DEF', high: '#E2A33B', xhigh: '#E0664F', max: '#A46BE0' }
+export const EFFORT_COLOR: Record<Effort, string> = { low: 'var(--tx3)', medium: 'var(--ac)', high: '#E2A33B', xhigh: '#E0664F', max: '#A46BE0' }
 
 export function EffortIcon({ effort, size = 14 }: { effort: string; size?: number }) {
   const e = (effort in EFFORT_COLOR ? effort : 'medium') as Effort
@@ -78,7 +79,7 @@ export function ModelPicker({ session, onPick, label }: { session: Pick<Session,
   )
 }
 
-export function EffortPicker({ value, efforts, onPick, compact }: { value: Effort; efforts: Effort[]; onPick: (e: Effort) => void; compact?: boolean; iconOnly?: boolean }) {
+export function EffortPicker({ value, efforts, onPick, compact }: { value: Effort; efforts: Effort[]; onPick: (e: Effort) => void; compact?: boolean }) {
   const [open, setOpen] = useState(false)
   const pref = usePopover(open, setOpen)
   return (
@@ -108,7 +109,7 @@ export const PERM_MODES: { id: PermMode; label: string; icon: string; hint: stri
   { id: 'full', label: 'Full access', icon: 'rocket', hint: 'Never asks. Commands, edits and connector writes all run without approval, outside the sandbox.' }
 ]
 
-export function PermPicker({ session, iconOnly }: { session: Session; iconOnly?: boolean }) {
+export function PermPicker({ session }: { session: Session }) {
   const [open, setOpen] = useState(false)
   const pref = usePopover(open, setOpen)
   const cur = PERM_MODES.find((m) => m.id === (session.permMode === 'acceptEdits' ? 'auto' : session.permMode)) ?? PERM_MODES[1]
@@ -204,14 +205,22 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   const project = useStore((s) => s.projects.find((p) => p.id === session.projectId))
   const isProject = !!project && !session.parentId
   const busy = !isProject && session.status !== 'idle' && session.status !== 'awaiting_approval'
-  const text = useStore((s) => s.drafts[session.id] ?? '')
-  const setText = (value: string) => set((s) => ({ drafts: { ...s.drafts, [session.id]: value } }))
+  const draft = useStore((s) => s.drafts[session.id] ?? '')
+  const { text, recalling, finishRecall, setText, navigateHistory } = usePromptHistory(
+    draft,
+    (value) => set((s) => ({ drafts: { ...s.drafts, [session.id]: value } })),
+    () => (getState().messages[session.id] ?? [])
+      .filter((m) => m.role === 'user' && (!session.projectId || !m.meta?.planId) && m.content.trim())
+      .map((m) => m.content)
+  )
   const composerId = compact ? 'side-composer' : 'composer'
   const sending = useRef(false)
   const [images, setImages] = useState<string[]>([])
   const [files, setFiles] = useState<string[]>([])
   const [exts, setExts] = useState<Awaited<ReturnType<typeof api.call<'extensions'>>>>([])
   const [slashIdx, setSlashIdx] = useState(0)
+  const [dismissedSlash, setDismissedSlash] = useState<string | null>(null)
+  const slashId = useId()
   const extVersion = useStore((s) => s.extVersion)
   const contextVersion = useStore((s) => s.contextVersion)
   useEffect(() => {
@@ -221,8 +230,10 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
     }).catch(() => { if (current) setExts([]) })
     return () => { current = false }
   }, [session.id, contextVersion, extVersion])
-  const slashQ = /^[/$]([\w:.-]*)$/.exec(text)?.[1]
-  const slashList = slashQ !== undefined ? exts.filter((e) => e.kind !== 'plugin' && (e.invoke.startsWith(text[0]!) || text[0] === '/') && (e.name.toLowerCase().includes(slashQ.toLowerCase()) || e.description.toLowerCase().includes(slashQ.toLowerCase()))).slice(0, 40) : []
+  const slashQ = recalling ? undefined : /^[/$]([\w:.-]*)$/.exec(text)?.[1]
+  const slashList = slashQ !== undefined && dismissedSlash !== text ? exts.filter((e) => e.kind !== 'plugin' && (e.invoke.startsWith(text[0]!) || text[0] === '/') && (e.name.toLowerCase().includes(slashQ.toLowerCase()) || e.description.toLowerCase().includes(slashQ.toLowerCase()))).slice(0, 40) : []
+  const activeSlash = Math.min(slashIdx, slashList.length - 1)
+  const activeSlashId = activeSlash >= 0 ? `${slashId}-${activeSlash}` : undefined
   const pickSlash = (i: number) => { const e = slashList[i]; if (!e) return; setText(e.invoke.endsWith(' ') ? e.invoke : `${e.invoke} `); setSlashIdx(0); ta.current?.focus() }
   const IMG = /\.(png|jpe?g|gif|webp)$/i
   const attach = (paths: string[]) => {
@@ -258,15 +269,6 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   const [plus, setPlus] = useState(false)
   const plusRef = usePopover(plus, setPlus)
   const [dropping, setDropping] = useState(false)
-  const wrap = useRef<HTMLDivElement>(null)
-  const [narrow, setNarrow] = useState(false)
-  useEffect(() => {
-    const el = wrap.current
-    if (!el) return
-    const ro = new ResizeObserver(() => setNarrow(el.clientWidth < 600))
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
   const ta = useRef<HTMLTextAreaElement>(null)
   const model = catalog.find((m) => m.id === session.model)
   const st = engines.find((e) => e.engine === session.engine)
@@ -320,7 +322,8 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
       else toast(message)
       return
     } finally { sending.current = false }
-    if (getState().drafts[session.id] === text) setText('')
+    if (recalling) finishRecall()
+    else if (getState().drafts[session.id] === draft) setText('')
     setImages([])
     setFiles([])
     if (getState().quote[session.id] === quotes) set((s) => ({ quote: { ...s.quote, [session.id]: [] } }))
@@ -330,7 +333,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
 
   return (
     <div style={{ padding: compact ? '0 12px 12px' : '0 24px 18px', display: 'flex', justifyContent: 'center' }}>
-      <div ref={wrap} style={{ width: '100%', maxWidth: 'var(--tw)', minWidth: 0 }}>
+      <div style={{ width: '100%', maxWidth: 'var(--tw)', minWidth: 0 }}>
         {(blocked || failed) && <FolderRecovery session={session} onReady={folderReady} />}
         {!compact && <LimitBanner session={session} isProject={isProject} />}
         <div className="scroll" style={{ maxHeight: '16vh' }}>{quotes?.map((quote, i) => (
@@ -359,9 +362,9 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
           }}
         >
           {slashList.length > 0 && (
-            <div className="slash-pop" role="listbox" aria-label="Skills and commands">
+            <div id={slashId} className="slash-pop" role="listbox" aria-label="Skills and commands">
               {slashList.map((e, i) => (
-                <button key={`${e.engine}:${e.kind}:${e.name}`} type="button" role="option" aria-selected={i === slashIdx} className={i === slashIdx ? 'on' : ''} onMouseEnter={() => setSlashIdx(i)} onMouseDown={(ev) => { ev.preventDefault(); pickSlash(i) }}>
+                <button key={`${e.engine}:${e.kind}:${e.name}`} id={`${slashId}-${i}`} type="button" role="option" tabIndex={-1} aria-selected={i === activeSlash} className={i === activeSlash ? 'on' : ''} onMouseEnter={() => setSlashIdx(i)} onMouseDown={(ev) => ev.preventDefault()} onClick={() => pickSlash(i)}>
                   <span className="dot" style={{ background: engineColor(e.engine), width: 7, height: 7 }} title={e.engine === 'claude' ? 'Claude Code' : 'Codex'} />
                   <span className="slash-name">{e.invoke.trim()}</span>
                   <span className="slash-kind">{e.kind}</span>
@@ -376,16 +379,26 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             ref={ta}
             rows={1}
             value={text}
+            aria-autocomplete="list"
+            aria-controls={activeSlashId ? slashId : undefined}
+            aria-activedescendant={activeSlashId}
             placeholder={compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Thunder a question or start a task…'}
-            onChange={(e) => { setText(e.target.value); setSlashIdx(0) }}
+            onChange={(e) => { setText(e.target.value); setSlashIdx(0); setDismissedSlash(null) }}
             onPaste={(e) => void onPaste(e)}
             onKeyDown={(e) => {
-              if (slashList.length && !e.nativeEvent.isComposing) {
-                if (e.key === 'ArrowDown') { e.preventDefault(); setSlashIdx((slashIdx + 1) % slashList.length); return }
-                if (e.key === 'ArrowUp') { e.preventDefault(); setSlashIdx((slashIdx - 1 + slashList.length) % slashList.length); return }
-                if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); pickSlash(slashIdx); return }
-                if (e.key === 'Escape') { e.preventDefault(); setText(text + ' '); return }
+              if (slashList.length && !e.nativeEvent.isComposing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  const direction = e.key === 'ArrowDown' ? 1 : -1
+                  const next = (activeSlash + direction + slashList.length) % slashList.length
+                  setSlashIdx(next)
+                  document.getElementById(`${slashId}-${next}`)?.scrollIntoView({ block: 'nearest' })
+                  return
+                }
+                if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) { e.preventDefault(); pickSlash(activeSlash); return }
+                if (e.key === 'Escape') { e.preventDefault(); setDismissedSlash(text); return }
               }
+              if (navigateHistory(e)) return
               if (e.key.toLowerCase() === 'p' && e.shiftKey && e.metaKey && !e.repeat) {
                 e.preventDefault()
                 const i = PERM_MODES.findIndex((m) => m.id === session.permMode)
@@ -419,9 +432,9 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
                 </button>
               ))}
             </div>}
-            <PermPicker session={session} iconOnly={compact || narrow} />
+            <PermPicker session={session} />
             <ModelPicker session={session} label={isProject ? 'Coordinator model' : session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
-            <EffortPicker iconOnly={compact || narrow} value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />
+            <EffortPicker value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />
             <div style={{ flexGrow: 1 }} />
             {windowLimit && <Ring used={used} fraction={used / 100} danger={est[1] > left || st?.state === 'exhausted'} tip={ringTip} />}
             {busy ? (

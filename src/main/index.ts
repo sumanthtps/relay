@@ -80,6 +80,14 @@ function openThreadWindow(planId: string): void {
 }
 
 function openThreadLink(url: string): void {
+  const chat = /^(?:thunder|relay):\/\/chat\/([\w-]+)/.exec(url)
+  if (chat && relay?.db.getSession(chat[1]!)) {
+    if (!win || win.isDestroyed()) createWindow()
+    win?.show()
+    win?.focus()
+    send('open-session', chat[1])
+    return
+  }
   const m = /^(?:thunder|relay):\/\/thread\/([\w-]+)/.exec(url)
   if (!m || !relay) return
   const plan = relay.db.getPlan(m[1]!)
@@ -217,7 +225,7 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
-function newMainWindow(): void {
+function newMainWindow(sessionId?: string): void {
   const w = new BrowserWindow({
     width: 1200, height: 820, minWidth: 960, minHeight: 620, show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#F5F4EF',
@@ -228,10 +236,11 @@ function newMainWindow(): void {
   const wid = w.webContents.id
   w.on('closed', () => trusted.delete(wid))
   w.once('ready-to-show', () => w.show())
+  const hash = sessionId ? `chat=${encodeURIComponent(sessionId)}` : 'window'
   w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) void shell.openExternal(url); return { action: 'deny' } })
   w.webContents.on('will-navigate', (e) => e.preventDefault())
-  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void w.loadURL(`${process.env.ELECTRON_RENDERER_URL}#window`)
-  else void w.loadFile(join(import.meta.dirname, '../renderer/index.html'), { hash: 'window' })
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void w.loadURL(`${process.env.ELECTRON_RENDERER_URL}#${hash}`)
+  else void w.loadFile(join(import.meta.dirname, '../renderer/index.html'), { hash })
 }
 
 app.setName('Thunder')
@@ -330,6 +339,10 @@ else app.whenReady().then(async () => {
     openPathDefault: (path: string) => void shell.openPath(path),
     openTerminal: (dir: string) => { execFile('/usr/bin/open', ['-a', 'Terminal', dir]) },
     openThreadWindow: (planId: string) => openThreadWindow(planId),
+    openChatWindow: (sessionId: string) => {
+      if (!relay!.db.getSession(sessionId)) throw new Error('Chat not found')
+      newMainWindow(sessionId)
+    },
     setMenuState: (st) => { const next = { ...menuState, ...st }; if (JSON.stringify(next) !== JSON.stringify(menuState)) { menuState = next; buildMenu() } },
     emit: send
   })
@@ -337,6 +350,8 @@ else app.whenReady().then(async () => {
     ipcMain.handle(`relay:${name}`, async (_e, ...args: unknown[]) => {
       if (!trusted.has(_e.sender.id) || _e.senderFrame !== _e.sender.mainFrame) return { ok: false, error: 'Unknown sender' }
       try {
+        if (name === 'diaListen') args = [args[0], args[1], _e.sender.id]
+        if (name === 'diaStopWake') args = [_e.sender.id]
         if (name === 'diaShare') args = [args[0], _e.sender.id]
         return { ok: true, value: await (fn as (...a: unknown[]) => unknown)(...args) }
       } catch (e) {

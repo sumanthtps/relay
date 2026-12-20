@@ -3,9 +3,11 @@ import { I } from './icons'
 import { usePopover } from './popover'
 import { DiffToolbar, FileDiffCard, useDiffOptions } from './DiffView'
 import { ReviewSettings, useReviewConfig } from './ReviewSettings'
+import { Preflight } from './ReviewPanels'
+import type { ReviewMode } from '../../core/codereview'
 import { matchPath } from '../../shared/reviewDiff'
 import { engineColor } from './Composer'
-import { api, safe, toast, useStore } from './store'
+import { api, safe, set, toast, useStore } from './store'
 import type { Session } from '../../shared/types'
 
 type Git = Awaited<ReturnType<typeof api.call<'gitState'>>>
@@ -63,13 +65,14 @@ function CommitMenu({ session, git, reload }: { session: Session; git: Git; relo
 }
 
 export function ReviewPane({ session }: { session: Session }) {
-  const { cfg, setCfg } = useReviewConfig()
+  const { cfg, setCfg, editGuidance } = useReviewConfig()
   const [setup, setSetup] = useState(false)
   const [opts, setOpts] = useDiffOptions()
   const [query, setQuery] = useState('')
   const [git, setGit] = useState<Git | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [review, setReview] = useState<Review | null>(null)
+  const [prior, setPrior] = useState<Review[]>([])
   const [open, setOpen] = useState<Set<string>>(new Set())
   const catalog = useStore((s) => s.catalog)
   const crTick = useStore((s) => s.crTick)
@@ -89,7 +92,15 @@ export function ReviewPane({ session }: { session: Session }) {
     return () => { current = false }
   }, [session.id, crTick])
   const [scope, setScope] = useState<'all' | 'unstaged' | 'staged' | 'branch' | 'commit'>('all')
+  useEffect(() => {
+    if (!setup) return
+    let live = true
+    void api.call('crList').then((reviews) => { if (live) setPrior(reviews) }).catch(() => {})
+    return () => { live = false }
+  }, [setup, crTick])
   const [security, setSecurity] = useState(false)
+  const [options, setOptions] = useState<ReviewMode>({})
+  const mode = { ...options, scope, security }
   const viewKey = `thunder:viewed:${session.id}`
   const [viewed, setViewed] = useState<Record<string, number>>(() => { try { return JSON.parse(localStorage.getItem(viewKey) ?? '{}') } catch { return {} } })
   const sig = (f: { path: string; added: number; removed: number }) => f.added * 100003 + f.removed
@@ -106,8 +117,8 @@ export function ReviewPane({ session }: { session: Session }) {
     if (await safe(api.call('gitRevert', session.id, path)) !== null) load()
   }
   const startReview = async () => {
-    const r = await safe(api.call('crStartLocal', session.id, { scope, security }))
-    if (r) { setReview(r); setOpen(new Set(git?.files.map((f) => f.path) ?? [])) }
+    const r = await safe(api.call('crStartLocal', session.id, mode))
+    if (r) { setOptions({}); setReview(r); setOpen(new Set(git?.files.map((f) => f.path) ?? [])) }
   }
   if (err) return <div className="empty" style={{ padding: 16 }}>{err}</div>
   if (!git) return <div className="empty" style={{ padding: 16 }}>Reading changes…</div>
@@ -118,7 +129,10 @@ export function ReviewPane({ session }: { session: Session }) {
   const running = review?.status === 'running'
   return (
     <div className="rv">
-      {setup && cfg && <><button className="cr-shade" aria-label="Dismiss settings" onClick={() => setSetup(false)} /><ReviewSettings cfg={cfg} setCfg={setCfg} scopes={git.root ? [git.root] : []} close={() => setSetup(false)} /></>}
+      {setup && cfg && <><button className="cr-shade" aria-label="Dismiss settings" onClick={() => setSetup(false)} /><ReviewSettings cfg={cfg} setCfg={setCfg}
+        scopes={[git.root, git.remote].filter((s): s is string => !!s)} close={() => setSetup(false)} editGuidance={editGuidance}
+        reviews={prior} onOpenReview={(id) => set({ page: 'review', reviewId: id })}
+        run={{ mode: options, onChange: setOptions, preflight: <Preflight urls={[]} mode={mode} sessionId={session.id} disabled={running} /> }} /></>}
       <div className="rv-top">
         <BranchMenu session={session} git={git} reload={load} />
         <span className="rv-add">+{git.added.toLocaleString()}</span><span className="rv-del">-{git.removed.toLocaleString()}</span>
@@ -132,7 +146,7 @@ export function ReviewPane({ session }: { session: Session }) {
           <option value="commit">Last commit</option>
         </select>
         <button type="button" className={'ib sm' + (security ? ' on' : '')} aria-pressed={security} title={security ? 'Security review on' : 'Security review off'} aria-label="Security review" onClick={() => setSecurity(!security)}><I n="shield" s={14} /></button>
-        <button type="button" className={`btn sm ${running ? '' : 'gh'}`} disabled={running || (!git.files.length && scope !== 'branch' && scope !== 'commit')} title="Review with your reviewers" onClick={() => void startReview()}>{running ? <><span className="pc-ic spin" />Reviewing</> : <><I n="pr" s={12} />Review</>}</button>
+        <button type="button" className={`btn sm ${running ? '' : 'gh'}`} disabled={running || (!git.files.length && scope === 'all')} title="Review with your reviewers" onClick={() => void startReview()}>{running ? <><span className="pc-ic spin" />Reviewing</> : <><I n="pr" s={12} />Review</>}</button>
         <button className="ib sm" title="Review settings" aria-label="Review settings" onClick={() => setSetup(true)}><I n="sliders" /></button>
         <CommitMenu session={session} git={git} reload={load} />
         <button type="button" className="btn gh sm" disabled={!git.remote} title={git.remote ? 'Open or create a draft pull request' : 'No GitHub remote'} onClick={() => { if (confirm('Open the pull request for this branch, creating a draft one if needed?')) void safe(api.call('gitOpenPr', session.id)) }}>Open PR</button>
@@ -144,6 +158,7 @@ export function ReviewPane({ session }: { session: Session }) {
           {running && <><span className="rv-rsum">{review.stage}</span><button className="btn gh sm" onClick={() => void safe(api.call('crStop', review.id))}>Stop</button></>}
           {review.history && <span className="rv-rsum">{review.history.lookups.reduce((sum, item) => sum + item.checked.length, 0)} related PRs · {review.history.sources.length} comments used{review.history.lookups.some((item) => item.partial) && ' · Partial history'}</span>}
           {review.status === 'done' && <span className="rv-rsum">{review.comments.filter((c) => !c.resolved).length} open · {review.comments.filter((c) => c.resolved).length} resolved</span>}
+          <button className="btn sm" title="Open the diff captured when this review started" onClick={() => set({ page: 'review', reviewId: review.id })}>Open review<I n="chevr" /></button>
           {review.status === 'failed' && <span className="rv-rsum" style={{ color: 'var(--bd)' }}>{review.error}</span>}
         </div>
       )}

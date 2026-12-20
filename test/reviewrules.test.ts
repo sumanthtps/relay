@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { agentsFilesFor, changedPaths, gitState, reviewRules, scopedDiff } from '../src/core/gitreview'
+import { agentsFilesFor, changedPaths, gitState, localReviewContents, reviewRules, scopedDiff } from '../src/core/gitreview'
 import { reviewerPrompt, defaultConfig } from '../src/core/codereview'
 
 describe('review rules', () => {
@@ -35,11 +35,16 @@ describe('review scopes', () => {
     writeFileSync(join(dir, 'a.txt'), 'one\ntwo\n'); g('commit', '-qam', 'two')
     mkdirSync(join(dir, 's'))
     writeFileSync(join(dir, 's', 'b.txt'), 'staged\n'); g('add', '.')
+    writeFileSync(join(dir, 's', 'b.txt'), 'working copy\n')
     writeFileSync(join(dir, 'a.txt'), 'one\ntwo\nthree\n')
+    writeFileSync(join(dir, 'new file.txt'), 'untracked\n')
     const st = await gitState(dir)
     expect((await scopedDiff(dir, 'staged', st)).diff).toMatch(/\+staged/)
     expect((await scopedDiff(dir, 'staged', st)).diff).not.toMatch(/three/)
     expect((await scopedDiff(dir, 'unstaged', st)).diff).toMatch(/\+three/)
+    expect((await scopedDiff(dir, 'unstaged', st)).diff).toContain('+untracked')
     expect((await scopedDiff(dir, 'commit', st)).diff).toMatch(/\+two/)
+    expect(await localReviewContents(dir, 's/b.txt', 'staged')).toBe('staged\n')
+    expect(await localReviewContents(dir, 's/b.txt', 'unstaged')).toBe('working copy\n')
   })
 })

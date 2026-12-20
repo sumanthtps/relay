@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { splitDiffByFile } from '../shared/reviewDiff'
 import { cleanEnv } from './env'
 import { ghPath } from './review'
 import type { CodeReview, ReviewTarget } from './codereview'
@@ -13,7 +14,7 @@ export type Feedback = {
   url?: string
   at: number
 }
-export type HistorySource = Omit<Feedback, 'text' | 'at'> & { repo: string }
+export type HistorySource = Omit<Feedback, 'text' | 'at'> & { repo: string; area?: Area }
 export function previousFeedback(reviews: CodeReview[], repo: string, cwd?: string): Feedback[] {
   const rows: Feedback[] = []
   for (const r of reviews) {
@@ -50,7 +51,7 @@ export function areaOf(path: string): Area {
   return 'other'
 }
 
-function scopeFor(diff: string) {
+export function scopeFor(diff: string) {
   const paths = diff.split(/(?=^diff --git )/m).flatMap((chunk) => {
     const header = chunk.split(/^@@ /m, 1)[0]!
     const match = /^\+\+\+ b\/(.+)$/m.exec(header) ?? /^--- a\/(.+)$/m.exec(header) ?? /^diff --git a\/.+? b\/(.+)$/m.exec(header)
@@ -60,6 +61,7 @@ function scopeFor(diff: string) {
   const folder = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
   const folders = new Set(paths.map(folder).filter(Boolean))
   const areas = new Set(paths.map(areaOf))
+  const discussionArea = areas.size === 1 ? areaOf(paths[0]!) : null
   areas.delete('other')
   const score = (path: string) => {
     const area = areaOf(path)
@@ -69,7 +71,7 @@ function scopeFor(diff: string) {
     if (folders.has(folder(path))) return 4
     return areas.has(area) ? 2 : 0
   }
-  return { score, area: [...areas].join(' + ') || 'matching files', files }
+  return { score, areas, discussionArea, area: [...areas].join(' + ') || 'matching files', files }
 }
 
 type Page<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }
@@ -82,7 +84,35 @@ type Discussion = {
 }
 type Query = <T>(fields: string, threadIds?: string[]) => Promise<T>
 type Lookup = { repo: string; area: string; scanned: number; checked: number[]; partial: boolean }
-export interface HistoryReport { sources: HistorySource[]; lookups: Lookup[] }
+export interface HistoryCheck { sourceId: number; file: string; check: string }
+export interface HistoryReport { sources: HistorySource[]; lookups: Lookup[]; checks?: HistoryCheck[] }
+
+// A check is private context. Keep it out of findings, the merge prompt and public summaries.
+export function historyChecks(review: ReviewTarget, sources: HistorySource[], diff: string, candidates: unknown[]) {
+  const files = new Set(splitDiffByFile(diff).filter((f) => f.added || f.removed).map((f) => f.path))
+  const targets = [review.pr, ...(review.related ?? [])]
+  const checks: HistoryCheck[] = []
+  const seen = new Set<string>()
+  for (const item of candidates) {
+    if (!item || typeof item !== 'object') continue
+    const { sourceId, file, check } = item as HistoryCheck
+    if (!Number.isInteger(sourceId) || !files.has(file) || typeof check !== 'string') continue
+    const source = sources[sourceId - 1]
+    if (!source) continue
+    const target = targets.find((p) => targets.length === 1 || file.startsWith(`${p.repo}#${p.number}/`))
+    if (!target) continue
+    const repo = review.local ? review.local.github || target.repo : `${target.owner}/${target.repo}`
+    const path = targets.length === 1 ? file : file.slice(file.indexOf('/') + 1)
+    if (source.repo.toLowerCase() !== repo.toLowerCase() || source.area !== areaOf(path)) continue
+    const text = check.trim().replace(/\s+/g, ' ')
+    const key = repo + '/' + source.area + '/' + text.toLowerCase()
+    if (!text || text.length > 240 || /https?:\/\//i.test(text) || seen.has(key)) continue
+    checks.push({ sourceId, file, check: text })
+    seen.add(key)
+    if (checks.length === 5) break
+  }
+  return checks
+}
 
 function githubQuery(repo: string, signal: AbortSignal): Query {
   const gh = ghPath()
@@ -113,12 +143,13 @@ function discussionFields(number: number, general: boolean) {
 }
 
 export async function lookupFeedback(repo: string, number: number, diff: string, local: Feedback[], signal: AbortSignal,
-  query = githubQuery(repo, signal), progress?: (count: number) => void) {
+  query = githubQuery(repo, signal), progress?: (count: number) => void, fullDiff = diff) {
   const scope = scopeFor(diff)
   const report: Lookup = { repo, area: scope.area, scanned: 0, checked: [], partial: false }
   const rows = local.filter((c) => scope.score(c.path))
-  const selected = new Map<number, boolean>()
-  if (number) selected.set(number, !scope.area.includes(' + '))
+  const selected = new Map<number, Area | null>()
+  // Ignored files can still make the current PR mixed. Never request its general discussion in that case.
+  if (number) selected.set(number, fullDiff === diff ? scope.discussionArea : scopeFor(fullDiff).discussionArea)
   const previous = () => selected.size - (number ? 1 : 0)
   // Fetch paths first. A page of recent PRs is not a page of relevant PRs.
   if (repo && scope.files.size) {
@@ -146,7 +177,7 @@ export async function lookupFeedback(repo: string, number: number, diff: string,
           }
           if (!paths.some(scope.score)) continue
           // A mixed or incompletely classified PR contributes only matching line threads.
-          selected.set(pr.number, !more.hasNextPage && paths.every(scope.score) && new Set(paths.map(areaOf)).size === 1)
+          selected.set(pr.number, !more.hasNextPage && paths.every(scope.score) && new Set(paths.map(areaOf)).size === 1 ? areaOf(paths[0]!) : null)
           if (previous() >= 25) break
         }
         progress?.(previous())
@@ -161,7 +192,7 @@ export async function lookupFeedback(repo: string, number: number, diff: string,
       signal.throwIfAborted()
       const batch = entries.slice(i, i + 5)
       try {
-        const data = await query<Record<string, Discussion>>(batch.map(([n, general]) => discussionFields(n, general)).join('\n'))
+        const data = await query<Record<string, Discussion>>(batch.map(([n, general]) => discussionFields(n, !!general)).join('\n'))
         const threads = new Map<string, { n: number; path: string }>()
         const add = (c: Comment, n: number, path: string) => {
           if (!c.body?.trim() || c.author?.__typename === 'Bot' || ['PENDING', 'DISMISSED'].includes(c.state ?? '')) return
@@ -201,28 +232,29 @@ export async function lookupFeedback(repo: string, number: number, diff: string,
   for (const row of rows.sort((a, b) => score(b) - score(a) || b.at - a.at)) {
     const key = row.text.toLowerCase().replace(/\s+/g, ' ').trim()
     if (key.length < 8 || seen.has(key)) continue
+    if (row.source === 'GitHub' && /^(?:lgtm|looks good(?: to me)?|approved|done|fixed|thanks?(?: you)?|thank you|addressed|resolved)(?:[,.! ]+(?:thanks|done|fixed|lgtm))?[.! ]*$/.test(key)) continue
     seen.add(key)
     const target = represented.has(row.number) ? extra : first
     target.push({ ...row, text: row.text.slice(0, 380) })
     represented.add(row.number)
   }
-  return { report, rows: [...first, ...extra] }
+  return { report, rows: [...first, ...extra], discussionAreas: selected }
 }
 
-export async function reviewHistory(review: ReviewTarget, previous: CodeReview[], diffFor: (index: number) => string, signal: AbortSignal, progress: (count: number) => void) {
+export async function reviewHistory(review: ReviewTarget, previous: CodeReview[], diffFor: (index: number) => string, signal: AbortSignal, progress: (count: number) => void, fullDiffs: string[] = []) {
   const report: HistoryReport = { sources: [], lookups: [] }
-  const examples: (Omit<HistorySource, 'url'> & { text: string; current: boolean })[] = []
+  const examples: (Omit<HistorySource, 'url'> & { text: string; current: boolean; sourceId: number })[] = []
   const prs = [review.pr, ...(review.related ?? [])]
   for (const [i, p] of prs.entries()) {
     signal.throwIfAborted()
     const repo = review.local ? review.local.github ?? '' : `${p.owner}/${p.repo}`
     const local = previousFeedback(previous, repo, review.local?.cwd)
-    const result = await lookupFeedback(repo, p.number, diffFor(i), local, signal, undefined, progress)
+    const result = await lookupFeedback(repo, p.number, diffFor(i), local, signal, undefined, progress, fullDiffs[i])
     report.lookups.push({ ...result.report, repo: repo || p.repo })
     for (const { text, at, url, ...row } of result.rows.slice(0, Math.ceil(36 / prs.length))) {
-      const source = { ...row, repo: repo || p.repo }
+      const source: HistorySource = { ...row, repo: repo || p.repo, area: row.path ? areaOf(row.path) : result.discussionAreas.get(row.number) ?? 'other' }
       report.sources.push({ ...source, url })
-      examples.push({ ...source, text, current: !!p.number && row.number === p.number })
+      examples.push({ ...source, sourceId: report.sources.length, text, current: !!p.number && row.number === p.number })
     }
   }
   const text = examples.length ? [

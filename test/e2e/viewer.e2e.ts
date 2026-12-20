@@ -1,8 +1,9 @@
 /// <reference lib="dom" />
 import { _electron as electron, type Frame } from 'playwright'
-import { mkdtempSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readdirSync, copyFileSync, writeFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { RelayDb } from '../../src/core/db'
 
 const shots = process.env.SHOTS ?? join(tmpdir(), 'relay-viewer-shots')
@@ -44,7 +45,16 @@ const checks: Record<string, () => Promise<string>> = {
     const ok = await f?.evaluate(() => document.contentType === 'application/pdf').catch(() => false)
     return ok ? 'pdf viewer loaded' : `FAIL pdf viewer not found (${f?.url()})`
   },
-  'chart.png': async () => ((await dialog.locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth)) > 0 ? 'image decoded' : 'FAIL image'),
+  'chart.png': async () => {
+    const img = dialog.locator('img')
+    const dimensions = await img.evaluate((i: HTMLImageElement) => `${i.naturalWidth} × ${i.naturalHeight} px`)
+    await dialog.getByText(dimensions, { exact: true }).waitFor()
+    await dialog.getByRole('radio', { name: 'Fit' }).press('ArrowRight')
+    await dialog.getByRole('radio', { name: 'Actual size', checked: true }).waitFor()
+    const natural = await img.evaluate((i: HTMLImageElement) => i.naturalWidth > 0 && Math.abs(i.naturalWidth - i.getBoundingClientRect().width) < 1)
+    await dialog.getByRole('radio', { name: 'Fit' }).click()
+    return natural ? 'image fit, actual size and dimensions' : 'FAIL image actual size'
+  },
   'sample.svg': async () => ((await dialog.locator('img').evaluate((i: HTMLImageElement) => i.naturalWidth)) > 0 ? 'svg decoded' : 'FAIL svg'),
   'sample.md': async () => {
     const h1 = await dialog.locator('h1').count()
@@ -107,6 +117,36 @@ for (const [i, f] of order.entries()) {
   await win.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
 }
+const showFile = (path: string) => app.evaluate(({ BrowserWindow }, path) => {
+  BrowserWindow.getAllWindows().find((window) => window.isVisible())!.webContents.send('relay:event', { type: 'open-file', data: path })
+}, path)
+await showFile(files)
+const directory = win.getByRole('dialog', { name: 'File files' })
+await directory.getByRole('button', { name: 'Parent folder' }).waitFor()
+await directory.getByRole('button', { name: 'sample.md', exact: true }).click()
+const openTabs = win.getByRole('group', { name: 'Open files' })
+const selectedTab = (name: string) => openTabs.getByRole('button', { name, exact: true, pressed: true })
+await selectedTab('sample.md').press('ArrowLeft')
+assert(await selectedTab('files').evaluate((node) => node === document.activeElement))
+await directory.getByRole('button', { name: 'Parent folder' }).click()
+const parentName = basename(data)
+await win.getByRole('dialog', { name: `File ${parentName}` }).getByRole('button', { name: 'files', exact: true }).last().waitFor()
+await selectedTab(parentName).press('Delete')
+assert(await selectedTab('sample.md').evaluate((node) => node === document.activeElement))
+
+await dialog.getByRole('radio', { name: 'Source' }).click()
+writeFileSync(join(files, 'sample.md'), '# Reloaded on disk\n')
+await dialog.getByRole('button', { name: 'Reload preview' }).click()
+await dialog.locator('pre').getByText('# Reloaded on disk').waitFor()
+assert(await dialog.getByRole('radio', { name: 'Source', checked: true }).isVisible())
+
+const missing = join(files, 'retry.md')
+await showFile(missing)
+await dialog.getByRole('button', { name: 'Retry preview' }).waitFor()
+writeFileSync(missing, '# Preview recovered\n')
+await dialog.getByRole('button', { name: 'Retry preview' }).click()
+await dialog.getByRole('heading', { name: 'Preview recovered' }).waitFor()
+console.log('ok directory navigation, keyboard tabs, preview reload and retry')
 const real = errors.filter((e) => !/Autofill|DevTools/.test(e))
 if (real.length) fail('console errors: ' + real.join(' | '))
 await app.close()

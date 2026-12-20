@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { EventEmitter } from 'node:events'
 import { cleanEnv, findOnPath, searchPath } from './env'
+import { parseDiff } from '../shared/reviewDiff'
 
 const run = promisify(execFile)
 
@@ -112,6 +113,32 @@ export async function fetchPr(ref: PrRef): Promise<{ info: PrInfo; diff: string 
   }
 }
 
+export async function githubJson<T>(args: string[]): Promise<T> {
+  const gh = ghPath()
+  if (!gh) throw new Error('GitHub CLI (gh) is not installed')
+  const { stdout } = await run(gh, args, { env: ghEnv(), timeout: 30000, maxBuffer: 8 * 1024 * 1024 })
+  return JSON.parse(stdout) as T
+}
+
+export async function pullHead(ref: PrRef): Promise<string> {
+  const result = await githubJson<Pick<PrInfo, 'headRefOid'>>(['pr', 'view', ref.url, '--json', 'headRefOid'])
+  if (!result.headRefOid) throw new Error('Could not verify the pull request revision')
+  return result.headRefOid
+}
+
+export type CheckRun = { id: number; name: string; status: string; conclusion: string | null; url: string | null; annotationCount: number }
+export type CheckAnnotation = { path: string; start_line: number; end_line: number; title: string | null; message: string }
+
+export async function commitChecks(ref: PrRef, sha: string): Promise<CheckRun[]> {
+  type Run = Omit<CheckRun, 'url' | 'annotationCount'> & { html_url: string; output?: { annotations_count?: number } }
+  const rows = await githubJson<{ check_runs: Run[] }[]>(['api', '--paginate', '--slurp', `repos/${ref.owner}/${ref.repo}/commits/${sha}/check-runs?per_page=100`])
+  return rows.flatMap((page) => page.check_runs.map(({ id, name, status, conclusion, html_url, output }) => ({ id, name, status, conclusion, url: html_url, annotationCount: output?.annotations_count ?? 0 })))
+}
+
+export async function checkAnnotations(ref: PrRef, checkId: number): Promise<CheckAnnotation[]> {
+  return (await githubJson<CheckAnnotation[][]>(['api', '--paginate', '--slurp', `repos/${ref.owner}/${ref.repo}/check-runs/${checkId}/annotations?per_page=100`])).flat()
+}
+
 export function trimDiff(diff: string, max = 120_000): { text: string; truncated: boolean } {
   if (diff.length <= max) return { text: diff, truncated: false }
   const files = diff.split(/(?=^diff --git )/m)
@@ -182,7 +209,7 @@ export function verifyPrompt(info: PrInfo, diff: string, candidates: string): st
   ].join('\n\n')
 }
 
-export function parseFindings(raw: unknown): { summary: string; findings: Finding[] } {
+export function parseFindings(raw: unknown, onChecks?: (checks: unknown[]) => void): { summary: string; findings: Finding[] } {
   let v: any = raw
   if (typeof raw === 'string') {
     const t = raw.trim()
@@ -190,6 +217,7 @@ export function parseFindings(raw: unknown): { summary: string; findings: Findin
     const end = t.lastIndexOf('}')
     v = JSON.parse(t.slice(start, end + 1))
   }
+  if (Array.isArray(v?.historyChecks)) onChecks?.(v.historyChecks.slice(0, 3))
   const findings: Finding[] = (Array.isArray(v?.findings) ? v.findings : [])
     .filter((f: any) => f && typeof f.file === 'string' && typeof f.title === 'string')
     .map((f: any) => ({
@@ -204,32 +232,8 @@ export function parseFindings(raw: unknown): { summary: string; findings: Findin
 }
 
 export function changedLines(diff: string): Map<string, Set<number>> {
-  const out = new Map<string, Set<number>>()
-  let file: string | null = null
-  let line = 0
-  for (const l of diff.split('\n')) {
-    if (l.startsWith('diff --git ')) { file = null; continue }
-    if (!file && l.startsWith('+++ ')) {
-      file = l.slice(4).replace(/^b\//, '').trimEnd()
-      if (file === '/dev/null') file = null
-      if (file && !out.has(file)) out.set(file, new Set())
-      continue
-    }
-    const h = l.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/)
-    if (h) {
-      line = Number(h[1])
-      continue
-    }
-    if (!file) continue
-    if (l.startsWith('+')) {
-      out.get(file)!.add(line)
-      line++
-    } else if (l.startsWith(' ')) {
-      out.get(file)!.add(line)
-      line++
-    }
-  }
-  return out
+  return new Map([...parseDiff(diff)].map(([path, hunks]) =>
+    [path, new Set(hunks.flatMap((hunk) => hunk.flatMap((line) => line.n === null ? [] : [line.n]))) ]))
 }
 
 export function reviewBody(summary: string, findings: Finding[], skipped: Finding[]): string {

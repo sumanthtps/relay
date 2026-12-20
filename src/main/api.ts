@@ -13,7 +13,10 @@ import type { Relay } from '../core/relay'
 import { readConnectors, addConnector, removeConnector, PRIORITY_CONNECTORS } from '../core/connectors'
 import { KNOWN, codexLogin } from '../core/connstatus'
 import { gitCommit, gitStage, gitRevert, gitPush, gitState, gitSwitch, openPr } from '../core/gitreview'
-import type { ReviewConfig } from '../core/codereview'
+import type { FindingDisposition, ReviewConfig, ReviewMode } from '../core/codereview'
+import type { GuidanceChange, GuidanceKind } from '../shared/reviewGuidance'
+import type { DiffAnchor } from '../shared/reviewDiff'
+import { listPullQueue, mergesByViewer, type MergeCursor, type PullQueueKind } from '../core/pullQueues'
 import { INSTALL_COMMANDS } from '../core/env'
 import { ghLogin, ghStatus } from '../core/review'
 import type { ApprovalDecision, Effort, StepEdit, BuildAction, EngineId, OrchestratorMode, Profile, Settings } from '../shared/types'
@@ -28,6 +31,7 @@ export interface Host {
   browser: (action: import('../shared/types').BrowserAction) => Promise<string | void>
   openTerminal: (dir: string) => void
   openThreadWindow: (planId: string) => void
+  openChatWindow: (sessionId: string) => void
   setMenuState: (st: Record<string, boolean>) => void
   openPathDefault: (p: string) => void
   saveFile: (name: string) => Promise<string | null>
@@ -198,11 +202,22 @@ export function buildApi(relay: Relay, host: Host) {
     logs: (sessionId: string) => relay.logs(sessionId),
     crConfig: () => reviewer.config(),
     crSetConfig: (patch: Partial<ReviewConfig>) => reviewer.setConfig(patch),
+    crEditGuidance: (kind: GuidanceKind, change: GuidanceChange) => reviewer.editGuidance(kind, change),
     crList: () => reviewer.list(),
     crGet: (id: string) => reviewer.get(id),
     crPrs: () => reviewer.prs(),
-    crStart: (url: string, mode?: { focus?: string; security?: boolean }) => reviewer.start(url, undefined, mode),
-    crStartMany: (urls: string[], mode?: { focus?: string; security?: boolean }) => reviewer.startMany(urls, mode),
+    crPullQueue: (kind: Exclude<PullQueueKind, 'merged'>) => listPullQueue(kind),
+    crMergePage: (cursor: MergeCursor | null) => mergesByViewer(cursor),
+    crStart: (url: string, mode?: ReviewMode) => reviewer.start(url, undefined, mode),
+    crStartMany: (urls: string[], mode?: ReviewMode) => reviewer.startMany(urls, mode),
+    crPreflight: (urls: string[], mode?: ReviewMode, sessionId?: string) => reviewer.preflight(urls, mode, sessionId ? relay.chatFolder(sessionId) : undefined),
+    crRerun: (id: string, files?: string[]) => reviewer.rerun(id, files),
+    crFreshness: (id: string) => reviewer.freshness(id),
+    crChecks: (id: string) => reviewer.checks(id),
+    crCheckAnnotations: (id: string, target: string, checkId: number) => reviewer.annotations(id, target, checkId),
+    crAddInline: (id: string, path: string, anchor: DiffAnchor, body: string) => reviewer.addInline(id, path, anchor, body),
+    crDeleteInline: (id: string, commentId: string) => reviewer.deleteInline(id, commentId),
+    crDisposition: (id: string, commentId: string, value: FindingDisposition | null) => reviewer.disposition(id, commentId, value),
     crStop: (id: string) => reviewer.stop(id),
     crDelete: (id: string) => reviewer.delete(id),
     crPublishOne: (id: string, commentId: string) => reviewer.publishOne(id, commentId),
@@ -212,7 +227,7 @@ export function buildApi(relay: Relay, host: Host) {
     crEstimate: (diffChars: number) => reviewer.estimate(diffChars),
     crDiff: (id: string) => reviewer.diff(id),
     crFile: (id: string, path: string) => reviewer.fileAt(id, path),
-    crStartLocal: (sessionId: string, mode?: { focus?: string; security?: boolean; scope?: string }) => reviewer.startLocal(relay.chatFolder(sessionId), sessionId, mode),
+    crStartLocal: (sessionId: string, mode?: ReviewMode) => reviewer.startLocal(relay.chatFolder(sessionId), sessionId, mode),
     crLatestLocal: async (sessionId: string) => { const st = await gitState(relay.chatFolder(sessionId)); return st.root ? reviewer.latestFor(st.root) : null },
     gitState: (sessionId: string) => gitState(relay.chatFolder(sessionId)),
     gitCommit: (sessionId: string, message: string) => gitCommit(relay.chatFolder(sessionId), message),
@@ -248,6 +263,26 @@ export function buildApi(relay: Relay, host: Host) {
       return file
     },
     openThreadWindow: (planId: string) => host.openThreadWindow(planId),
+    openChatWindow: (sessionId: string) => host.openChatWindow(sessionId),
+    revealChatFolder: (sessionId: string) => host.reveal(relay.chatFolder(sessionId)),
+    forkSession: (sessionId: string) => {
+      const src = relay.db.getSession(sessionId)
+      if (!src) throw new Error('Chat not found')
+      const copy = relay.createSession({ projectId: src.projectId, mode: src.mode, model: src.model, engine: src.engine, effort: src.effort, title: 'Fork of ' + src.title })
+      for (const m of relay.db.listMessages(sessionId)) relay.db.addMessage({ sessionId: copy.id, role: m.role, content: m.content, meta: m.meta, createdAt: m.createdAt })
+      relay.setChatInstructions(copy.id, relay.chatInstructions(sessionId))
+      return relay.db.getSession(copy.id) ?? copy
+    },
+    exportChat: async (sessionId: string) => {
+      const s = relay.db.getSession(sessionId)
+      if (!s) throw new Error('Chat not found')
+      const body = ['# ' + s.title, '', ...relay.db.listMessages(sessionId).filter((m) => m.role === 'user' || m.role === 'assistant').map((m) => `**${m.role === 'user' ? 'You' : 'Thunder'}**\n\n${m.content}\n`)].join('\n')
+      const file = await host.saveFile(s.title.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80) + '.md')
+      if (!file) return null
+      writeFileSync(file, body)
+      host.reveal(file)
+      return file
+    },
     menuState: (st: Record<string, boolean>) => host.setMenuState(st),
     getPlan: (planId: string) => relay.db.getPlan(planId),
     connectorStatus: (projectId: string | null, refresh = false) => relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null, refresh),

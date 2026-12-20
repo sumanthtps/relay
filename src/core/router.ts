@@ -160,13 +160,19 @@ function reasonForKind(s: PlanSubtask, tier: Tier): string {
   }
 }
 
-export function routePlan(subtasks: PlanSubtask[], ctx: RouteContext): Assignment[] {
+export function routePlan(subtasks: PlanSubtask[], ctx: RouteContext, existing: Assignment[] = []): Assignment[] {
+  const counts = { claude: 0, codex: 0 }
+  for (const a of existing) counts[a.engine]++
   const out: Assignment[] = []
   const writers = new Map<string, Set<EngineId>>()
   for (const s of subtasks) {
     const upstream = new Set(s.dependsOn.flatMap((id) => [...(writers.get(id) ?? [])]))
     const writerEngine = upstream.size === 1 ? [...upstream][0] : ctx.writerEngine
-    const a = routeSubtask(s, { ...ctx, writerEngine })
+    // Balance equally eligible workers. Rules, connector pins, review independence
+    // and capacity checks still take precedence over this tie-breaker.
+    const preferEngine = counts.claude === counts.codex ? ctx.preferEngine : counts.claude < counts.codex ? 'claude' : 'codex'
+    const a = routeSubtask(s, { ...ctx, writerEngine, preferEngine })
+    counts[a.engine]++
     writers.set(s.id, ['edit_small', 'edit_multi', 'refactor', 'debug_hard', 'test_write', 'docs'].includes(s.kind) ? new Set([a.engine]) : upstream)
     out.push(a)
   }

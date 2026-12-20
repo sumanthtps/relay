@@ -234,17 +234,6 @@ function Steer({ plan }: { plan: Plan }) {
   )
 }
 
-function ProjectFiles({ session }: { session: Session }) {
-  const [ctx, setCtx] = useState<Awaited<ReturnType<typeof api.call<'projectContext'>>> | null>(null)
-  useEffect(() => void api.call('projectContext', session.projectId).then(setCtx), [session.projectId])
-  if (!ctx) return null
-  return (
-    <Sec title="Project files" count={ctx.files.length} defaultOpen={false}>
-      {ctx.files.slice(0, 60).map((f) => <PathLabel key={f.name} path={`${ctx.project.path}/${f.name}`} root={ctx.project.path} isDir={f.isDir} />)}
-    </Sec>
-  )
-}
-
 function RemoteRow({ session }: { session: Session }) {
   const st = useStore((s) => s.remote[session.id])
   const [busy, setBusy] = useState(false)

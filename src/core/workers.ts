@@ -4,9 +4,10 @@ import { rmSync } from 'node:fs'
 import { ClaudeProcess, type ClaudeStreamEvent } from './claude/engine'
 import { CodexAppServer } from './codex/engine'
 import { APPROVAL_TOOL, type ApprovalServer } from './approval-server'
-import { unwrapShell } from './policy'
+import { unwrapShell } from '../shared/shell'
 import { failed } from './turn-guard'
 import type { Effort, EngineId, RelayEventKind, Usage } from '../shared/types'
+import type { WebSearchItem } from './codex/protocol/WebSearchItem'
 
 export interface RunContext {
   runId: string
@@ -47,6 +48,7 @@ export interface TurnRequest {
 export interface TurnResult {
   ok: boolean
   text: string
+  contentTokenCount?: number
   structured: unknown
   usage: Usage
   nativeId: string | null
@@ -181,6 +183,16 @@ function codexEffort(e: Effort): string {
   return e
 }
 
+function webSearchInput(item: WebSearchItem): Record<string, unknown> | undefined {
+  const { action } = item
+  if (action?.type === 'openPage') return { action: action.type, ...(action.url ? { url: action.url } : {}) }
+  if (action?.type === 'findInPage') return { action: action.type, ...(action.url ? { url: action.url } : {}), ...(action.pattern ? { pattern: action.pattern } : {}) }
+  const queries = action?.type === 'search' ? action.queries?.map((query) => query.trim()).filter(Boolean) : undefined
+  if (queries?.length) return { queries }
+  const query = (action?.type === 'search' ? action.query?.trim() : '') || item.query?.trim()
+  return query ? { query } : undefined
+}
+
 export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Promise<TurnResult> {
   const s = deps.server
   const stopped = { ...failed('Stopped.'), cancelled: true }
@@ -209,7 +221,8 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   req.emit('status', { state: 'started', nativeId: threadId, model: req.model })
 
   let turnId: string | null = null
-  const agentTexts: { id: string; text: string; phase: string | null }[] = []
+  const agentTexts: { text: string; phase: string | null; contentTokenCount?: number }[] = []
+  const webSearches = new Set<string>()
   let startTotal: Usage | null = null
   let lastTotal: Usage | null = null
   let retryBlocked = false
@@ -237,19 +250,29 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
             req.emit('tool_call', { id: it.id, tool: `mcp__${it.server}__${it.tool}`, input: it.arguments ?? {} })
           } else if (it.type === 'webSearch') {
             req.ctx.untrustedSeen = true
-            req.emit('tool_call', { id: it.id, tool: 'WebSearch', input: { query: it.query ?? '' } })
+            webSearches.add(it.id)
+            req.emit('tool_call', { id: it.id, tool: 'WebSearch', input: webSearchInput(it) ?? {} })
           }
           break
         }
         case 'item/completed': {
           const it = params.item
-          if (it.type === 'agentMessage') agentTexts.push({ id: it.id, text: it.text, phase: it.phase ?? null })
-          else if (it.type === 'commandExecution')
+          if (it.type === 'agentMessage') {
+            const count = params.contentTokenCount
+            agentTexts.push({ text: it.text, phase: it.phase ?? null, contentTokenCount: Number.isSafeInteger(count) && count > 0 ? count : undefined })
+          } else if (it.type === 'commandExecution')
             req.emit('tool_result', { id: it.id, content: String(it.aggregatedOutput ?? '').slice(0, 4000), exitCode: it.status === 'declined' ? null : it.exitCode ?? null, isError: it.exitCode !== 0 || it.status === 'failed' || it.status === 'declined' })
           else if (it.type === 'fileChange') {
             req.emit('diff', { id: it.id, isError: it.status === 'failed' || it.status === 'declined', files: (it.changes ?? []).map((c: any) => ({ path: c.path, kind: c.kind?.type ?? c.kind, diff: String(c.diff ?? '').slice(0, 20000) })) })
           } else if (it.type === 'mcpToolCall')
             req.emit('tool_result', { id: it.id, content: JSON.stringify(it.result ?? it.error ?? null).slice(0, 4000), isError: !!it.error })
+          else if (it.type === 'webSearch') {
+            req.ctx.untrustedSeen = true
+            const started = webSearches.delete(it.id)
+            const input = webSearchInput(it)
+            if (!started) req.emit('tool_call', { id: it.id, tool: 'WebSearch', input: input ?? {} })
+            req.emit('tool_result', { id: it.id, isError: false, ...(started && input ? { input } : {}) })
+          }
           break
         }
         case 'thread/tokenUsage/updated': {
@@ -334,6 +357,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
       ok,
       retryBlocked,
       text,
+      contentTokenCount: final?.contentTokenCount,
       structured,
       usage,
       nativeId: threadId,

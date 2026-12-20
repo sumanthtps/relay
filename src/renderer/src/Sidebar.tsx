@@ -1,41 +1,10 @@
 import { ProjectIcon } from './ProjectSettings'
 import { Resizer, usePanelWidth } from './resize'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { I } from './icons'
 import { usePopover } from './popover'
-import { api, isTaxilaTab, newChat, openProjectChat, openThread, openProject, openSession, safe, set, useStore } from './store'
-import type { EngineStatus, Project, Session } from '../../shared/types'
-
-export function leftPercent(e: EngineStatus | undefined): number | null {
-  if (!e || !e.signedIn) return null
-  const used = Math.max(0, ...e.windows.map((w) => w.usedPercent))
-  return Math.max(0, Math.round(100 - used))
-}
-
-function EngineBar({ e, color, name }: { e: EngineStatus | undefined; color: string; name: string }) {
-  const left = leftPercent(e)
-  const w = e?.windows[0]
-  const tip = !e
-    ? name
-    : !e.cliPath
-      ? `${name}: not installed`
-      : !e.signedIn
-        ? `${name}: signed out`
-        : `${name} · ${e.plan ?? ''} · ${w ? `${w.label} window${w.exact ? '' : ', estimated'}` : 'no limit reading yet'}${e.state === 'exhausted' && e.resetsAt ? ` · resets ${new Date(e.resetsAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}`
-  return (
-    <button type="button" className="nodrag" title={tip} onClick={() => set({ settingsOpen: true, settingsTab: 'accounts' })} style={{ display: 'flex', flexDirection: 'column', gap: 4, border: 0, background: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--tx3)', width: '100%' }}>
-        <span>{name}</span>
-        <span style={{ color: e?.state === 'exhausted' ? 'var(--bd)' : e?.state === 'near_limit' ? 'var(--wn)' : undefined }}>
-          {left === null ? (e?.cliPath ? 'Sign in' : 'Install') : e?.state === 'exhausted' ? 'At limit' : `${left}% left${w && !w.exact ? ' ≈' : ''}`}
-        </span>
-      </div>
-      <div className="bar" style={{ width: '100%' }}>
-        <i style={{ width: `${left ?? 0}%`, background: color }} />
-      </div>
-    </button>
-  )
-}
+import { api, isTaxilaTab, newChat, openProjectChat, openThread, openProject, openSession, safe, set, toast, useStore } from './store'
+import type { Project, Session } from '../../shared/types'
 
 function ProjectGlyph({ p }: { p: Project }) {
   const g = p.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || 'P'
@@ -47,12 +16,25 @@ function SessionRow({ s, depth = 0 }: { s: Session; depth?: number }) {
   const [menu, setMenu] = useState(false)
   const mref = usePopover(menu, setMenu)
   const [renaming, setRenaming] = useState(false)
+  const [unread, setUnreadState] = useState(() => unreadChats().includes(s.id))
+  useEffect(() => {
+    const sync = () => setUnreadState(unreadChats().includes(s.id))
+    window.addEventListener('thunder-unread', sync)
+    window.addEventListener('storage', sync)
+    return () => {
+      window.removeEventListener('thunder-unread', sync)
+      window.removeEventListener('storage', sync)
+    }
+  }, [s.id])
+  useEffect(() => {
+    if (current && unreadChats().includes(s.id)) setUnread(s.id, false)
+  }, [current, s.id])
   if (renaming) return <input className="inp" aria-label="Rename chat" autoFocus defaultValue={s.title}
     onFocus={(e) => e.currentTarget.select()}
     onBlur={() => setRenaming(false)}
     onKeyDown={(e) => {
       if (e.key === 'Escape') setRenaming(false)
-      if (e.key === 'Enter' && e.currentTarget.value.trim()) {
+      if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.currentTarget.value.trim()) {
         void safe(api.call('updateSession', s.id, { title: e.currentTarget.value.trim() }))
         setRenaming(false)
       }
@@ -61,21 +43,100 @@ function SessionRow({ s, depth = 0 }: { s: Session; depth?: number }) {
   return (
     <div ref={mref as React.RefObject<HTMLDivElement>} style={{ position: 'relative' }}>
       <div className={`si ${current ? 'on' : ''}`} style={{ paddingLeft: 10 + depth * 14 }} onContextMenu={(e) => { e.preventDefault(); setMenu(true) }}>
-        <button type="button" className="row-main" title={s.title} aria-current={current ? 'page' : undefined} onClick={() => void openSession(s.id)}>
+        <button type="button" className="row-main" title={s.title} aria-current={current ? 'page' : undefined} onClick={() => {
+          if (unread) setUnread(s.id, false)
+          void openSession(s.id)
+        }}>
         {busy ? <span className="dot pulse" style={{ background: 'var(--ac)' }} aria-label="Working" role="img" /> : null}
-        <span className="tx">{s.title}</span></button>
+        <span className="tx" style={unread ? { fontWeight: 650 } : undefined}>{s.title}</span>{unread && <span className="dot" style={{ background: 'var(--ac)' }} aria-label="Unread" role="img" />}</button>
         <button type="button" className="ib more" style={{ width: 24, height: 24, minWidth: 24, padding: 0 }} aria-label="Chat actions" aria-expanded={menu} onClick={(e) => { e.stopPropagation(); setMenu(!menu) }}>
           <I n="dots" s={13} />
         </button>
       </div>
-      {menu && (
-        <div className="pop rise" style={{ right: 4, top: 30 }}>
-          <button type="button" onClick={() => { void safe(api.call('updateSession', s.id, { pinned: !s.pinned })); setMenu(false) }}><I n="pin" />{s.pinned ? 'Unpin' : 'Pin'}</button>
-          <button type="button" onClick={() => { setMenu(false); setRenaming(true) }}><I n="edit" />Rename</button>
-          <button type="button" onClick={() => { void safe(api.call('updateSession', s.id, { archived: true })).then(() => set((st) => ({ sessions: st.sessions.filter((x) => x.id !== s.id), currentSessionId: st.currentSessionId === s.id ? null : st.currentSessionId }))); setMenu(false) }}><I n="archive" />Archive</button>
-          <button type="button" style={{ color: 'var(--bd)' }} onClick={() => { if (confirm(`Delete “${s.title}” from Thunder? The Claude Code or Codex session files stay.`)) void safe(api.call('deleteSession', s.id)).then(() => set((st) => ({ sessions: st.sessions.filter((x) => x.id !== s.id), currentSessionId: st.currentSessionId === s.id ? null : st.currentSessionId }))); setMenu(false) }}><I n="trash" />Delete</button>
-        </div>
-      )}
+      {menu && <ChatMenu s={s} close={() => setMenu(false)} rename={() => { setMenu(false); setRenaming(true) }} />}
+    </div>
+  )
+}
+
+const unreadKey = 'thunder:unread'
+function unreadChats(): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(unreadKey) ?? '[]')
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+function setUnread(id: string, on: boolean) {
+  const list = unreadChats().filter((x) => x !== id)
+  localStorage.setItem(unreadKey, JSON.stringify(on ? [id, ...list] : list))
+  window.dispatchEvent(new CustomEvent('thunder-unread'))
+}
+
+function ChatMenu({ s, close, rename }: { s: Session; close: () => void; rename: () => void }) {
+  const projects = useStore((st) => st.projects)
+  const [sub, setSub] = useState<'' | 'open' | 'move'>('')
+  const gone = () => set((st) => ({ sessions: st.sessions.filter((x) => x.id !== s.id), currentSessionId: st.currentSessionId === s.id ? null : st.currentSessionId }))
+  const act = {
+    pin: () => { void safe(api.call('updateSession', s.id, { pinned: !s.pinned })); close() },
+    unread: () => { setUnread(s.id, true); close() },
+    rename,
+    link: async () => { close(); if (await safe(api.call('copyText', `thunder://chat/${s.id}`)) !== null) toast('Link copied') },
+    fork: async () => { close(); const f = await safe(api.call('forkSession', s.id)); if (f) { set((st) => ({ sessions: [f, ...st.sessions.filter((x) => x.id !== f.id)] })); void openSession(f.id) } },
+    share: async () => { close(); const f = await safe(api.call('exportChat', s.id)); if (f) toast('Saved as Markdown') },
+    copyId: async () => { close(); if (await safe(api.call('copyText', s.id)) !== null) toast('Session ID copied') },
+    archive: async () => { close(); if (await safe(api.call('updateSession', s.id, { archived: true }))) gone() },
+    remove: async () => { close(); if (confirm(`Delete “${s.title}”? This removes it from Thunder and cannot be undone. Claude Code and Codex session files stay on disk.`) && await safe(api.call('deleteSession', s.id)) !== null) gone() }
+  }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.repeat || !(e.target instanceof HTMLElement) || !e.target.closest('.chat-menu')) return
+      const k = e.key.toLowerCase()
+      const map: Record<string, () => void> = { p: act.pin, u: act.unread, r: act.rename, c: act.link, f: () => void act.fork(), a: act.archive, backspace: act.remove, delete: act.remove }
+      if (map[k]) { e.preventDefault(); e.stopPropagation(); map[k]!() }
+    }
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
+  })
+  const item = (label: string, onClick: () => void, kbd?: string, danger = false, icon?: string) => (
+    <button type="button" role="menuitem" className={'cm-item' + (danger ? ' danger' : '')} onClick={onClick}>
+      {icon && <I n={icon} s={14} />}<span>{label}</span>{kbd && <kbd>{kbd}</kbd>}
+    </button>
+  )
+  return (
+    <div className="pop rise chat-menu" role="menu" style={{ right: 4, top: 30 }}>
+      <div className="cm-sub" onMouseEnter={() => setSub('open')} onMouseLeave={() => setSub('')}>
+        <button type="button" role="menuitem" className="cm-item" aria-haspopup="menu" aria-expanded={sub === 'open'} onClick={() => setSub(sub === 'open' ? '' : 'open')}><I n="expand" s={14} /><span>Open in</span><I n="chevr" s={12} /></button>
+        {sub === 'open' && (
+          <div className="pop cm-flyout" role="menu">
+            {item('New window', () => { void api.call('openChatWindow', s.id); close() }, undefined, false, 'monitor')}
+            {item('Finder', () => { void api.call('revealChatFolder', s.id); close() }, undefined, false, 'folder')}
+          </div>
+        )}
+      </div>
+      <div className="cm-sep" />
+      {item(s.pinned ? 'Unpin' : 'Pin', act.pin, 'P', false, 'pin')}
+      {item('Mark as unread', act.unread, 'U', false, 'bell')}
+      {item('Rename', act.rename, 'R', false, 'edit')}
+      {item('Copy link', act.link, 'C', false, 'link')}
+      <div className="cm-sep" />
+      <div className="cm-sub" onMouseEnter={() => setSub('move')} onMouseLeave={() => setSub('')}>
+        <button type="button" role="menuitem" className="cm-item" aria-haspopup="menu" aria-expanded={sub === 'move'} onClick={() => setSub(sub === 'move' ? '' : 'move')}><I n="folder" s={14} /><span>Move</span><I n="chevr" s={12} /></button>
+        {sub === 'move' && (
+          <div className="pop cm-flyout" role="menu">
+            {s.projectId && item('No project', () => { void safe(api.call('updateSession', s.id, { projectId: null })).then((x) => x && set((st) => ({ sessions: st.sessions.map((y) => (y.id === s.id ? { ...y, projectId: null } : y)) }))); close() })}
+            {projects.filter((p) => p.id !== s.projectId).map((p) => item(p.name, () => { void safe(api.call('updateSession', s.id, { projectId: p.id })).then((x) => x && set((st) => ({ sessions: st.sessions.map((y) => (y.id === s.id ? { ...y, projectId: p.id } : y)) }))); close() }))}
+            {!projects.length && <div className="cm-empty">No projects yet</div>}
+          </div>
+        )}
+      </div>
+      <div className="cm-sep" />
+      {item('Fork', () => void act.fork(), 'F', false, 'reply')}
+      {item('Share', () => void act.share(), undefined, false, 'upload')}
+      {item('Copy session ID', act.copyId, undefined, false, 'copy')}
+      <div className="cm-sep" />
+      {item('Archive', act.archive, 'A', false, 'archive')}
+      {item('Delete', act.remove, '⌫', true, 'trash')}
     </div>
   )
 }
@@ -141,7 +202,6 @@ export function Sidebar() {
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const claude = engines.find((e) => e.engine === 'claude')
   const codex = engines.find((e) => e.engine === 'codex')
-  const pinnedProjects = projects.filter((p) => p.pinned)
   const theme = settings?.theme === 'system' ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : settings?.theme ?? 'dark'
   const plans = [claude?.signedIn && claude.plan, codex?.signedIn && codex.plan].filter(Boolean).map((p) => String(p).replace(/^ChatGPT /, '')).join(' + ')
   const loose = sessions.filter((s) => !s.projectId && !s.pinned)
@@ -192,7 +252,9 @@ export function Sidebar() {
                   <ProjectIcon projectId={p.id} size={18} />
                 <span className="tx">{p.name}</span>
                 {running && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}</button>
+                <button type="button" className="ib more si-add" style={{ width: 24, height: 24, minWidth: 24, padding: 0 }} title={`New chat in ${p.name}`} aria-label={`New chat in ${p.name}`} onClick={(e) => { e.stopPropagation(); setOpen({ ...open, [p.id]: true }); void newChat(p.id) }}><I n="plus" s={14} /></button>
               </div>
+              {isOpen && projSessions.filter((x) => !x.parentId).slice(0, 12).map((x) => <SessionRow key={x.id} s={x} depth={2} />)}
               {isOpen && threads.slice(0, 12).map(({ pl, sid }) => (
                 <button key={pl.id} type="button" className={`si ${openPlanId === pl.id ? 'on' : ''}`} style={{ paddingLeft: 40, minHeight: 28, fontSize: 13 }} title={pl.title} onClick={() => void openThread(sid, pl.id)}>
                   {pl.status === 'running' ? <span className="dot pulse" style={{ background: 'var(--ac)' }} /> : <span className="dot" style={{ background: pl.status === 'done' ? 'var(--ok)' : ['draft', 'paused'].includes(pl.status) ? 'var(--wn)' : 'var(--tx3)', opacity: 0.8 }} />}

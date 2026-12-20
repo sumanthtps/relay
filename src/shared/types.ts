@@ -154,6 +154,7 @@ export interface Plan {
   resolvedAt?: number | null
   remindAt?: number | null
   request?: string
+  requestMessageId?: string
   imagePaths?: string[]
   plannerModel?: string
   id: string
@@ -227,6 +228,8 @@ export interface ChatMessage {
   createdAt: number
 }
 
+export type AccentColor = 'indigo' | 'violet' | 'rose' | 'amber' | 'green' | 'teal' | 'graphite'
+
 export interface Settings {
   defaultMode: OrchestratorMode
   defaultModel: string
@@ -241,6 +244,7 @@ export interface Settings {
   maxWorkersPerEngine: number
   budgetPercentPerPlan: number
   theme: 'dark' | 'light' | 'system'
+  accentColor: AccentColor
   claudePathOverride: string | null
   codexPathOverride: string | null
   onboarded: boolean
@@ -281,6 +285,7 @@ export const DEFAULT_SETTINGS: Settings = {
   maxWorkersPerEngine: 2,
   budgetPercentPerPlan: 25,
   theme: 'dark',
+  accentColor: 'indigo',
   claudePathOverride: null,
   codexPathOverride: null,
   onboarded: false,

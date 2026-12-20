@@ -6,7 +6,7 @@ import { Sidebar } from './Sidebar'
 import { ProjectSettings } from './ProjectSettings'
 import { DiaPage } from './Dia'
 import { CodeReviewPage } from './CodeReview'
-import { orderedThreads, ThreadView } from './Thread'
+import { ThreadView } from './Thread'
 import { ChatView } from './Chat'
 import { Pane } from './Pane'
 import { TaxilaPage } from './Taxila'
@@ -15,7 +15,7 @@ import { Onboarding, Palette, ProjectsPage, UsagePage } from './Pages'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
 import { FileViewer } from './files'
-import { api, approveDraft, getState, goBack, goForward, handleEvent, isTaxilaTab, loadSessionData, loadState, newChat, openProject, set, toast as toastFn, useStore, syncMenuState } from './store'
+import { api, approveDraft, getState, goBack, goForward, handleEvent, isTaxilaTab, loadSessionData, loadState, newChat, openProject, orderedThreads, set, toast as toastFn, useStore, syncMenuState } from './store'
 import type { Settings } from '../../shared/types'
 
 function useSystem(query: string): boolean {
@@ -32,6 +32,7 @@ function useSystem(query: string): boolean {
 function appearance(s: Settings | null, sysDark: boolean, sysReduce: boolean, sysContrast: boolean): { cls: string; style: React.CSSProperties } {
   const dark = !s || s.theme === 'dark' || (s.theme === 'system' && sysDark)
   const cls = [dark ? 'dk' : 'lt']
+  if (s?.accentColor) cls.push(`accent-${s.accentColor}`)
   if (s?.motion === 'reduce' || (s?.motion !== 'full' && sysReduce)) cls.push('reduce-motion')
   if (s?.contrast === 'more' || (s?.contrast !== 'normal' && sysContrast)) cls.push('hc')
   const code = CODE_THEMES[dark ? (s?.codeThemeDark ?? 'relay-night') : (s?.codeThemeLight ?? 'relay-paper')] ?? CODE_THEMES['relay-night']
@@ -89,10 +90,11 @@ function ThreadWindow({ planId }: { planId: string }) {
 export function App() {
   const threadHash = /^#thread=([\w-]+)/.exec(window.location.hash)?.[1]
   if (threadHash) return <ThreadWindow planId={threadHash} />
-  return <MainApp />
+  const chatId = /^#chat=([\w-]+)$/.exec(window.location.hash)?.[1]
+  return <MainApp initialChatId={chatId} />
 }
 
-function MainApp() {
+function MainApp({ initialChatId }: { initialChatId?: string }) {
   const viewer = useStore((s) => s.viewer)
   const browsing = useStore((s) => s.browsing)
   const ready = useStore((s) => s.ready)
@@ -100,7 +102,6 @@ function MainApp() {
   const page = useStore((s) => s.page)
   const sidebarHidden = useStore((s) => s.sidebarHidden)
   const toastMsg = useStore((s) => s.toast)
-  const sessionId = useStore((s) => s.currentSessionId)
   const session = useStore((s) => s.sessions.find((x) => x.id === s.currentSessionId))
   const sysDark = useSystem('(prefers-color-scheme: dark)')
   const sysReduce = useSystem('(prefers-reduced-motion: reduce)')
@@ -109,7 +110,7 @@ function MainApp() {
 
   useEffect(() => {
     const off = window.relay.on(handleEvent)
-    void loadState()
+    void loadState(initialChatId)
     const onKey = (e: KeyboardEvent) => {
       const st = getState()
       if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open], .pop') || st.settingsOpen || st.palette || st.projectSettings) return

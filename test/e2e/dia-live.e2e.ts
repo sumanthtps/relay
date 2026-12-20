@@ -30,13 +30,14 @@ w.setDefaultTimeout(12000)
 const btn=(name:string)=>w.getByRole('button',{name,exact:true}).first()
 const title='Dia test '+Date.now()
 try{
+ await w.evaluate((processShare)=>{localStorage.setItem('dia:wake','off');localStorage.setItem('dia:share',processShare)}, process.env.DIA_FLOATING==='1'?'window':'screen')
  await btn('Dia').click()
  if(process.env.DIA_FLOATING==='1'){
    const opening=app.waitForEvent('window')
    await w.getByRole('button',{name:/Floating bar/}).click()
    w=await opening
    w.setDefaultTimeout(12000)
-   await btn('Choose a window').waitFor()
+   await btn('Start live').waitFor()
  }
  const permission=await app.evaluate(async({BrowserWindow,systemPreferences},title)=>{
   const target=new BrowserWindow({width:840,height:550,show:true,webPreferences:{sandbox:true,nodeIntegration:false}})
@@ -81,24 +82,31 @@ try{
      return play.call(this)
    }
  },readFileSync(wav).toString('base64'))
- await btn('Choose a window').click()
+ if(process.env.DIA_FLOATING==='1') await btn('Start live').click()
+ else {
+   await btn('Options').click()
+   await w.getByLabel('Share',{exact:true}).selectOption('window')
+ }
  const option=w.getByRole('radio',{name:title})
  await option.waitFor()
  const target=await w.evaluate(async(t)=>(await (window as any).relay.call('diaWindows')).find((x:any)=>x.name===t)?.id,title)
  assert(target)
  await w.evaluate(id=>{(window as any).testLive.allowed=id},target)
  await option.click()
- await btn('Share').click()
+ await btn(process.env.DIA_FLOATING==='1'?'Go live':'Share').click()
  await btn('Stop sharing').waitFor()
  await w.waitForFunction(()=>!!document.querySelector('video')?.videoWidth)
- if(process.env.DIA_FLOATING==='1') await w.keyboard.press('Meta+d')
- else await btn('Start live').click()
+ if(process.env.DIA_FLOATING!=='1') await btn('Start live').click()
  await btn('Mute mic').waitFor({timeout:40000})
- await w.waitForFunction(()=>/ [1-9]\d+ frames/.test(document.querySelector('.dia-call')?.textContent||''))
+ await w.waitForFunction(async()=>{
+   const stats=await (window as any).testLive.peers[0].getStats()
+   return Array.from(stats.values()).some((x:any)=>x.type==='outbound-rtp'&&x.kind==='video'&&x.framesEncoded>=10)
+ })
  await btn('Mute mic').click()
  assert.equal(await w.evaluate(()=>(window as any).testLive.mic.getAudioTracks()[0].enabled),false)
  await btn('Unmute').click()
  await w.evaluate(()=>(window as any).testLive.speak())
+ await btn('Transcript').click()
  await w.waitForFunction(()=>/524|five (hundred and )?twenty.four/i.test(document.querySelector('.dia-call')?.textContent||''),undefined,{timeout:60000})
  await w.waitForFunction(()=>(window as any).testLive.energy>0.001)
  console.log('Live captions:',await w.locator('.dia-call').innerText())
@@ -118,7 +126,7 @@ try{
  console.log('Updated captions:',await w.locator('.dia-call').innerText())
  await w.screenshot({path:join(home,'changed.png')})
  await w.evaluate(encoded=>(window as any).testLive.speak(encoded),end)
- await btn('Share').waitFor({timeout:20000})
+ await btn('Stop sharing').waitFor({state:'detached',timeout:20000})
  assert(await w.evaluate(()=>{const t=(window as any).testLive;return t.peers.length===1&&t.mic.getAudioTracks()[0].readyState==='ended'&&t.peers[0].connectionState==='closed'}))
 
  assert(await w.evaluate(()=>(window as any).testLive.streams[0].getTracks().every((t:any)=>t.readyState==='ended')))

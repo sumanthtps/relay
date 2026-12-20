@@ -16,7 +16,7 @@ export interface State {
   noteDialog?: { sessionId: string; text?: string }
   creator?: 'skill' | 'command' | 'record'
   browsing: boolean
-  browser: { url: string; loading: boolean; back: boolean; forward: boolean; error: string }
+  browser: { url: string; loading: boolean; back: boolean; forward: boolean; error: string; failedUrl?: string }
   ready: boolean
   settings: Settings | null
   projects: Project[]
@@ -50,11 +50,13 @@ export interface State {
   lanes: Record<string, LaneState>
   newThreadTick?: number
   crTick?: number
+  reviewId?: string | null
   extVersion?: number
   autoApprove: Record<string, number>
   toast: string | null
   login: { engine: string; url?: string; text?: string; done?: boolean; ok?: boolean; error?: string } | null
   palette: boolean
+  messageJump?: string
   profile: import('../../shared/types').Profile | null
   memories: import('../../shared/types').MemoryItem[]
   schedules: import('../../shared/types').ScheduledTask[]
@@ -109,6 +111,7 @@ export function getState(): State {
 }
 
 interface View {
+  reviewId?: string | null
   page: Page
   sessionId: string | null
   planId: string | null
@@ -116,13 +119,14 @@ interface View {
 const back: View[] = []
 const fwd: View[] = []
 let navigating = false
-const viewOf = (s: State): View => ({ page: s.page, sessionId: s.currentSessionId, planId: s.openPlanId })
-const same = (a: View, b: View) => a.page === b.page && a.sessionId === b.sessionId && a.planId === b.planId
+const viewOf = (s: State): View => ({ page: s.page, reviewId: s.reviewId, sessionId: s.currentSessionId, planId: s.openPlanId })
+const same = (a: View, b: View) => a.page === b.page && a.reviewId === b.reviewId && a.sessionId === b.sessionId && a.planId === b.planId
 
 export function set(patch: Partial<State> | ((s: State) => Partial<State>)): void {
   const p = typeof patch === 'function' ? patch(state) : patch
   const before = viewOf(state)
   state = { ...state, ...p }
+  if (state.page !== 'review') state.reviewId = undefined
   if (p.openPlanId || p.sideChat) state = { ...state, browsing: false }
   const after = viewOf(state)
   if (!navigating && state.ready && !same(before, after) && (before.sessionId || before.page !== 'chat')) {
@@ -141,7 +145,7 @@ function go(from: View[], to: View[]): void {
   navigating = true
   const exists = !v.sessionId || state.sessions.some((x) => x.id === v.sessionId)
   const sid = exists ? v.sessionId : state.currentSessionId
-  set({ page: v.page, currentSessionId: sid, currentProjectId: state.sessions.find((x) => x.id === sid)?.projectId ?? null, openPlanId: v.planId })
+  set({ page: v.page, reviewId: v.reviewId, currentSessionId: sid, currentProjectId: state.sessions.find((x) => x.id === sid)?.projectId ?? null, openPlanId: v.planId })
   navigating = false
   if (v.sessionId && exists && !state.messages[v.sessionId]) void loadSessionData(v.sessionId)
 }
@@ -191,7 +195,7 @@ export function laneKey(sessionId: string, subtaskId: string | null): string {
   return `${sessionId}:${subtaskId ?? 'main'}`
 }
 
-export async function loadState(): Promise<void> {
+export async function loadState(initialChatId?: string): Promise<void> {
   const s = await api.call('state')
   const firstProject = state.currentProjectId
   void api.call('profile').then((profile) => set({ profile }))
@@ -201,12 +205,14 @@ export async function loadState(): Promise<void> {
     set((st) => ({ plans: { ...by, ...st.plans } }))
   })
   void api.call('schedules').then((schedules) => set({ schedules }))
-  if (!state.currentSessionId) {
+  set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, currentProjectId: firstProject })
+  if (initialChatId && s.sessions.some((session) => session.id === initialChatId)) {
+    await openSession(initialChatId)
+  } else if (!state.currentSessionId) {
     void api.call('lastView').then((v) => {
       if (v?.sessionId && !getState().currentSessionId) void openSession(v.sessionId).then(() => v.planId && set({ openPlanId: v.planId }))
     })
   }
-  set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, currentProjectId: firstProject })
 }
 
 export async function openSession(id: string | null): Promise<void> {
@@ -436,6 +442,23 @@ export function addQuote(id: string, text: string): void {
   window.getSelection()?.removeAllRanges()
 }
 
+export async function askInSideChat(session: Session, text: string): Promise<void> {
+  let sideId = getState().sideChat[session.id] ?? null
+  if (!sideId) {
+    const side = await safe(api.call('createSideChat', session.id))
+    if (!side) return
+    sideId = side.id
+    set((s) => ({ sessions: [...s.sessions.filter((x) => x.id !== side.id), side] }))
+  }
+  set((s) => ({ sideChat: { ...s.sideChat, [session.id]: sideId }, pane: 'panel' }))
+  addQuote(sideId, text)
+}
+
+export function orderedThreads(plans: Plan[]): Plan[] {
+  const open = plans.filter((p) => !p.resolvedAt)
+  return [...open.filter((p) => p.pinned).reverse(), ...open.filter((p) => !p.pinned).reverse(), ...plans.filter((p) => p.resolvedAt).reverse()]
+}
+
 const closedStack: string[] = []
 let lastSession: string | null = null
 
@@ -450,8 +473,7 @@ export async function menuAction(d: string): Promise<void> {
     return
   }
   if (d === 'side-chat' && sess) {
-    const mod = await import('./Chat')
-    await mod.askInSideChat(sess, '')
+    await askInSideChat(sess, '')
     return
   }
   if (d === 'new-thread' && sess?.projectId) {
@@ -459,7 +481,6 @@ export async function menuAction(d: string): Promise<void> {
     return
   }
   if ((d === 'prev-thread' || d === 'next-thread' || d === 'resolve-thread') && plan) {
-    const { orderedThreads } = await import('./Thread')
     if (d === 'resolve-thread') { await api.call('updateThread', plan.id, { resolved: !plan.resolvedAt }); toast(plan.resolvedAt ? 'Thread reopened' : 'Thread resolved'); return }
     const list = orderedThreads(plans)
     const next = list[list.findIndex((p) => p.id === plan.id) + (d === 'prev-thread' ? -1 : 1)]

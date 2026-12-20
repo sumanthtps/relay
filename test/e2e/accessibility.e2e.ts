@@ -41,6 +41,16 @@ try {
   await scan('chat')
   const composer = w.locator('#composer')
   await composer.focus()
+  const outline = () => composer.evaluate((input) => {
+    const ring = getComputedStyle(input.closest('.composer-card')!, '::after')
+    return { background: ring.backgroundImage, animation: ring.animationName }
+  })
+  assert.match((await outline()).background, /linear-gradient/)
+  assert.equal((await outline()).animation, 'composer-heartbeat')
+  await w.screenshot({ path: join(shots, 'composer-focus.png'), animations: 'disabled' })
+  await w.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal((await outline()).animation, 'none')
+  await w.emulateMedia({ reducedMotion: 'no-preference' })
   await w.keyboard.press('Shift+Tab')
   assert(!await composer.evaluate(e => e === document.activeElement), 'Shift+Tab should leave the composer')
   await w.getByRole('radio', { checked: true }).first().press('ArrowRight')
@@ -60,6 +70,9 @@ try {
   await w.keyboard.press('Tab')
   assert(await w.locator('dialog :focus').count())
   await w.keyboard.press('Escape')
+  await click('Open browser')
+  await scan('browser')
+  await click('Close browser')
   await click('Settings')
   const settings = w.getByRole('dialog',{name:'Settings',exact:true})
   for (const item of await settings.locator('nav button').allTextContents()) {
@@ -78,6 +91,10 @@ try {
       assert.equal(await w.locator('dialog[open]').count(), 1)
     }
     if (item === 'Appearance') {
+      await settings.getByRole('button',{name:'Accent color: Indigo'}).click()
+      await w.getByRole('option',{name:'Teal',exact:true}).click()
+      await settings.getByRole('button',{name:'Accent color: Teal'}).waitFor()
+      assert.equal(await w.locator('.app').evaluate((el) => getComputedStyle(el).accentColor), 'rgb(129, 216, 214)')
       const font = settings.getByRole('button',{name:/Interface font/})
       await font.press('Enter')
       await w.keyboard.press('End')
@@ -109,9 +126,15 @@ try {
   for (const name of await w.getByRole('tab').allTextContents()) {
     await w.getByRole('tab',{name,exact:true}).first().click()
     await scan(name)
+    if (name === 'Artifacts') {
+      await click('Sort: Newest first')
+      await scan('artifact-sort')
+      await w.keyboard.press('Escape')
+    }
   }
   await click('Toggle dark and light mode')
   await w.locator('.lt').waitFor()
+  assert.equal(await w.locator('.app').evaluate((el) => getComputedStyle(el).accentColor), 'rgb(23, 108, 112)')
   await w.getByTitle('New chat ⌘N').click()
   await scan('light-chat')
   await click('Shared memory')

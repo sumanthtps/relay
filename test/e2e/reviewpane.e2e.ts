@@ -19,6 +19,14 @@ writeFileSync(join(repo, 'src/money.js'), 'export function toCents(amount) {\n  
 writeFileSync(join(repo, 'src/discount.js'), "export function discount(total, pct) {\n  return total - total * pct / 10\n}\n")
 const db = new RelayDb(join(data, 'relay.db'))
 db.saveSettings({ onboarded: true, theme: 'dark', ...(process.env.REAL ? {} : { claudePathOverride: 'x', codexPathOverride: 'y' }) })
+if (!process.env.REAL) {
+  db.kvSet('cr:index', ['snapshot'])
+  db.kvSet('cr:snapshot', {
+    id: 'snapshot', local: { cwd: g('rev-parse', '--show-toplevel').toString().trim() }, pr: { owner: '', repo: 'cartlib', number: 0, title: 'Last commit on main', url: '', additions: 1, deletions: 1, changedFiles: 1 },
+    mode: { scope: 'commit' }, status: 'done', createdAt: Date.now(), reviewers: [], comments: [], summary: 'Saved snapshot'
+  })
+  db.kvSet('cr:diff:snapshot', 'diff --git a/saved.js b/saved.js\n--- a/saved.js\n+++ b/saved.js\n@@ -1 +1 @@\n-old\n+new')
+}
 db.close()
 const env = { ...process.env, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud') }
 const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['.'], env })
@@ -42,6 +50,10 @@ if (process.env.REAL) {
   console.log('comments:', await win.locator('.rv-crow').count())
   await win.locator('.rv-crow').first().scrollIntoViewIfNeeded()
   await win.screenshot({ path: join(shots, 'rv-review.png') })
+} else {
+  await win.getByRole('button', { name: 'Open review', exact: true }).click({ timeout: 8000 })
+  await win.locator('.dv-file[data-path="saved.js"]').waitFor({ timeout: 6000 })
+  check(await win.locator('.dv-file').count() === 1, 'opens reviewed snapshot independently of working tree')
 }
 await app.close()
 console.log(process.exitCode ? 'reviewpane e2e FAILED' : 'reviewpane e2e passed')

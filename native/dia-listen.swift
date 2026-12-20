@@ -135,6 +135,7 @@ struct Action: Decodable {
     let x2, y2: Double?
     let value: String
     let allowSecret: Bool?
+    let ownerPID: Int32?
 }
 let keyCodes: [String:CGKeyCode] = [
     "a":0,"s":1,"d":2,"f":3,"h":4,"g":5,"z":6,"x":7,"c":8,"v":9,"b":11,"q":12,"w":13,"e":14,"r":15,"y":16,"t":17,
@@ -175,15 +176,17 @@ func snap(_ p: CGPoint, within frame: CGRect, pid: pid_t?) -> CGPoint {
     guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &hit) == .success, var el = hit else { return p }
     if let pid { var owner: pid_t = 0; if AXUIElementGetPid(el, &owner) != .success || owner != pid { return p } }
     let clickable: Set<String> = ["AXButton","AXLink","AXCheckBox","AXRadioButton","AXPopUpButton","AXMenuItem","AXMenuBarItem","AXTextField","AXTextArea","AXComboBox","AXTab","AXCell","AXImage","AXStaticText","AXDisclosureTriangle","AXSlider","AXSearchField"]
+    var matched = false
     for _ in 0..<3 {
         var role: CFTypeRef?
         AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &role)
-        if let r = role as? String, clickable.contains(r) { break }
+        if let r = role as? String, clickable.contains(r) { matched = true; break }
         var parent: CFTypeRef?
         guard AXUIElementCopyAttributeValue(el, kAXParentAttribute as CFString, &parent) == .success, let par = parent else { break }
         guard CFGetTypeID(par) == AXUIElementGetTypeID() else { break }
         el = par as! AXUIElement
     }
+    guard matched else { return p }
     var posRef: CFTypeRef?, sizeRef: CFTypeRef?
     guard AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &posRef) == .success,
           AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sizeRef) == .success else { return p }
@@ -193,7 +196,29 @@ func snap(_ p: CGPoint, within frame: CGRect, pid: pid_t?) -> CGPoint {
     AXValueGetValue(sr as! AXValue, .cgSize, &size)
     let box = CGRect(origin: pos, size: size)
     guard box.contains(p), size.width > 2, size.height > 2, size.width < frame.width * 0.5, size.height < frame.height * 0.3 else { return p }
-    return CGPoint(x: box.midX, y: box.midY)
+    let center = CGPoint(x: box.midX, y: box.midY)
+    return frame.contains(center) && hypot(center.x-p.x,center.y-p.y) < 24 ? center : p
+}
+func visibleWindows() -> [[String: Any]] {
+    (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+}
+func windowAt(_ p: CGPoint) -> [String: Any]? {
+    visibleWindows().first { w in
+        guard w["kCGWindowLayer"] as? Int == 0,
+              let bounds = w["kCGWindowBounds"] as? [String: Double],
+              let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"] else { return false }
+        return CGRect(x:x,y:y,width:width,height:height).contains(p)
+    }
+}
+func activate(_ app: NSRunningApplication) throws {
+    if !app.isActive {
+        app.activate(options: [])
+        for _ in 0..<25 {
+            if app.isActive { break }
+            Thread.sleep(forTimeInterval: 0.03)
+        }
+        guard app.isActive else { throw Failure("Bring the target app to the front and retry.") }
+    }
 }
 func control() throws {
     let a = try JSONDecoder().decode(Action.self, from: FileHandle.standardInput.readDataToEndOfFile())
@@ -209,25 +234,46 @@ func control() throws {
               let window = list.first(where: { $0["kCGWindowNumber"] as? UInt32 == a.window }),
               let owner = window["kCGWindowOwnerPID"] as? Int32, let running = NSRunningApplication(processIdentifier: owner),
               let b = window["kCGWindowBounds"] as? [String:Double], let x=b["X"],let y=b["Y"],let w=b["Width"],let h=b["Height"] else {throw Failure("Select a visible window again.")}
+        if a.kind == "owner" { emit(String(owner)); return }
+        if let expected = a.ownerPID, expected != owner { throw Failure("Window owner changed. Share it again.") }
         frame = CGRect(x: x, y: y, width: w, height: h)
         pid = owner
         app = running
     }
     let at = { (fx: Double, fy: Double) in CGPoint(x: frame.minX + frame.width * fx, y: frame.minY + frame.height * fy) }
     var point = at(a.x, a.y)
-    if AXIsProcessTrusted(), ["point","locate","move","click","double_click","right_click","drag","scroll"].contains(a.kind) {
-        point = snap(point, within: frame, pid: pid)
-    }
     if a.kind == "point" || a.kind == "locate" {
+        if AXIsProcessTrusted() { point = snap(point, within: frame, pid: pid) }
         emit("[\(point.x),\(point.y)]")
         return
     }
     guard AXIsProcessTrusted() else { throw Failure("Allow Accessibility for Thunder in System Settings.") }
+    let clicking = ["click", "double_click", "right_click"].contains(a.kind)
     if let app {
-        app.activate(options: [])
-        Thread.sleep(forTimeInterval: 0.25)
-        guard app.isActive else { throw Failure("Focus the selected window and try again.") }
+        try activate(app)
+        // Activating a process can raise a different document belonging to that process.
+        if clicking || a.kind == "drag" || a.kind == "scroll" {
+            guard windowAt(point)?["kCGWindowNumber"] as? UInt32 == a.window else {
+                throw Failure("The selected window is covered. Bring it forward and retry.")
+            }
+        } else if ["key","type"].contains(a.kind) {
+            let frontWindow = visibleWindows().first { $0["kCGWindowOwnerPID"] as? Int32 == pid && $0["kCGWindowLayer"] as? Int == 0 }
+            guard frontWindow?["kCGWindowNumber"] as? UInt32 == a.window else { throw Failure("Focus the shared window first.") }
+        }
+    } else if clicking, let w = windowAt(point), let owner = w["kCGWindowOwnerPID"] as? Int32,
+              owner != getppid(), let running = NSRunningApplication(processIdentifier:owner), running.activationPolicy == .regular {
+        // The first click on an inactive app can be consumed solely to activate it.
+        var hit: AXUIElement?
+        var hitPID: pid_t = 0
+        if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+           let hit, AXUIElementGetPid(hit, &hitPID) == .success, hitPID == owner {
+            try activate(running)
+            guard windowAt(point)?["kCGWindowNumber"] as? UInt32 == w["kCGWindowNumber"] as? UInt32 else {
+                throw Failure("The window moved. Retry with a fresh view.")
+            }
+        }
     }
+    if clicking { point = snap(point, within: frame, pid: pid) }
     let target: pid_t? = a.display == nil ? pid : nil
     let me = getppid()
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -247,10 +293,10 @@ func control() throws {
         mouse(.mouseMoved, point, pid: nil)
         Thread.sleep(forTimeInterval: 0.05)
         if a.kind == "right_click" {
-            mouse(.rightMouseDown, point, .right, pid: target); mouse(.rightMouseUp, point, .right, pid: target)
+            mouse(.rightMouseDown, point, .right, pid: target); Thread.sleep(forTimeInterval: 0.035); mouse(.rightMouseUp, point, .right, pid: target)
         } else {
             for n in 1...(a.kind == "double_click" ? 2 : 1) {
-                mouse(.leftMouseDown, point, clicks: Int64(n), pid: target); mouse(.leftMouseUp, point, clicks: Int64(n), pid: target)
+                mouse(.leftMouseDown, point, clicks: Int64(n), pid: target); Thread.sleep(forTimeInterval: 0.035); mouse(.leftMouseUp, point, clicks: Int64(n), pid: target)
                 Thread.sleep(forTimeInterval: 0.06)
             }
         }
@@ -289,14 +335,16 @@ func control() throws {
                 if (sub as? String) == "AXSecureTextField" { throw Failure("SECURE_FIELD") }
             }
         }
+        guard let front else { throw Failure("Focus the input first.") }
         let initial = NSEvent.mouseLocation
         for ch in a.value {
             let cursor = NSEvent.mouseLocation
             guard hypot(cursor.x-initial.x,cursor.y-initial.y) < 6 else {throw Failure("Typing stopped when the pointer moved.")}
-            if let app, !app.isActive { throw Failure("Focus changed") }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == front else { throw Failure("Typing stopped because focus changed.") }
             let units = Array(String(ch).utf16)
             for down in [true,false] {
                 let e = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:down)
+                e?.flags = []
                 e?.keyboardSetUnicodeString(stringLength:units.count,unicodeString:units)
                 post(e, target)
             }

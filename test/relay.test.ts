@@ -74,6 +74,66 @@ describe('Thunder backend with fake CLIs', () => {
     const reply = relay.sessionDetail(s.id).messages.find((m) => m.role === 'assistant')!
     expect(reply.content).toBe('codex[gpt-6.2-sol/high]: hi codex')
     expect((reply.meta as any).usage.inputTokens).toBe(1000)
+    expect(reply.meta?.contentTokenCount).toBe(7)
+  })
+
+  it('records one activity entry per Codex web action with the available details', async () => {
+    const s = relay.createSession({ projectId: null, mode: 'off', model: 'gpt-6.2-sol' })
+    await relay.send(s.id, 'WEB_SEARCH_ACTIVITY')
+
+    const events = relay.sessionDetail(s.id).events
+    expect(events.filter((e) => e.kind === 'tool_call').map((e) => e.payload.id)).toEqual(['search', 'open', 'find', 'legacy'])
+    expect(events.filter((e) => e.kind === 'tool_result').map((e) => e.payload.id)).toEqual(['search', 'open', 'find', 'legacy'])
+    expect(relay.logs(s.id).flatMap((group) => group.entries).filter((entry) => entry.kind === 'tool')).toMatchObject([
+      { title: 'Searched the web', detail: 'Thunder releases · Thunder changelog', result: 'ok' },
+      { title: 'Opened a web page', detail: 'https://example.com/releases', result: 'ok' },
+      { title: 'Looked for text on a web page', detail: 'Thunder · https://example.com/releases', result: 'ok' },
+      { title: 'Searched the web', detail: 'Thunder docs', result: 'ok' }
+    ])
+  })
+
+  it('applies reactions only in the chat that owns the message', () => {
+    const chat = relay.createSession({ projectId: null })
+    const other = relay.createSession({ projectId: null })
+    const message = relay.db.addMessage({ sessionId: chat.id, role: 'user', content: 'Hello', meta: {} })
+
+    relay.react(other.id, message.id, '👍')
+    expect(relay.db.getMessage(message.id)?.meta).toEqual({})
+
+    relay.react(chat.id, message.id, '👍')
+    expect(relay.db.getMessage(message.id)?.meta).toEqual({ reactions: { '👍': ['you'] } })
+  })
+
+  it('reacts to project messages according to their content and keeps a draft linked to its own request', async () => {
+    relay.saveSettings({ autoApprove: false })
+    const chat = relay.createSession({ projectId: relay.db.addProject(dir).id, mode: 'auto', model: 'sonnet' })
+    const task = 'Fix the login bug in auth.ts'
+    await relay.send(chat.id, task)
+    const [plan] = relay.db.listPlans(chat.id)
+    const reactionsFor = (content: string) => relay.db.listMessages(chat.id).find((message) => message.role === 'user' && message.content === content)?.meta?.reactions
+    expect(reactionsFor(task)).toBeUndefined()
+
+    const replies = [
+      ['Hi!', '👋'],
+      ['What is a race condition?', '👀'],
+      ['Thank you!', '🙏'],
+      ['It works!', '🎉'],
+      ['Haha!', '😂']
+    ]
+    for (const [message, emoji] of replies) {
+      await relay.send(chat.id, message)
+      expect(reactionsFor(message)).toEqual({ [emoji]: ['ai'] })
+    }
+
+    await relay.approvePlan(plan.id)
+    expect(reactionsFor(task)).toEqual({ '🛠️': ['ai'] })
+    expect(reactionsFor('Thank you!')).toEqual({ '🙏': ['ai'] })
+
+    const investigation = 'Investigate the crash on launch'
+    await relay.send(chat.id, investigation, { newThread: true })
+    const investigationPlan = relay.db.listPlans(chat.id).find((candidate) => candidate.request === investigation)!
+    await relay.approvePlan(investigationPlan.id)
+    expect(reactionsFor(investigation)).toEqual({ '🔍': ['ai'] })
   })
 
   it('asks before a destructive command and passes the decision back to Claude', async () => {
@@ -105,7 +165,7 @@ describe('Thunder backend with fake CLIs', () => {
     const plan = relay.db.listPlans(s.id)[0]
     expect(plan.rows.map((r) => [r.id, r.kind, r.assignment.model, r.assignment.effort, r.status])).toEqual([
       ['s1', 'connector_read', 'haiku', 'low', 'done'],
-      ['s2', 'edit_small', 'sonnet', 'medium', 'done']
+      ['s2', 'edit_small', 'gpt-6.2-sol', 'medium', 'done']
     ])
     expect(plan.rows[1].resultSummary).toContain('Results from earlier steps')
     const msgs = relay.sessionDetail(s.id).messages
@@ -163,6 +223,8 @@ describe('Thunder backend with fake CLIs', () => {
   })
 
   it('escalates a failed step one tier', async () => {
+    // Only the fake Sonnet worker simulates FAILSTEP.
+    relay.db.saveRule({ id: 'failstep', match: { kind: 'edit_small' }, engine: 'claude', modelId: 'sonnet', tier: 'mid', priority: 1 })
     const s = relay.createSession({ projectId: null, mode: 'on', model: 'opus' })
     await relay.send(s.id, 'FAILSTEP fix REL-1 and post')
     await waitFor(() => ['done', 'failed'].includes(relay.db.listPlans(s.id)[0]?.status ?? '') && relay.sessionDetail(s.id).session!.status === 'idle')

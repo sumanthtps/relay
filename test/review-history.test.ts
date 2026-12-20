@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { defaultConfig, reviewContext, reviewerPrompt, type CodeReview } from '../src/core/codereview'
-import { areaOf, lookupFeedback, previousFeedback, type Feedback } from '../src/core/reviewHistory'
-import { matchPath, parseDiff, reviewLinks, splitDiffByFile } from '../src/shared/reviewDiff'
+import { consolidatePrompt, defaultConfig, tagDiff, reviewContext, reviewerPrompt, type CodeReview } from '../src/core/codereview'
+import { areaOf, historyChecks, lookupFeedback, previousFeedback, type Feedback } from '../src/core/reviewHistory'
+import { matchPath, parseDiff, removeReviewLink, reviewLinks, splitDiffByFile } from '../src/shared/reviewDiff'
 
 const signal = new AbortController().signal
 const diff = `diff --git a/web/cart.tsx b/web/cart.tsx
@@ -49,6 +49,21 @@ describe('review history', () => {
     expect(result.rows.some((x) => ['backend only', 'automated note', 'general feedback for 63'].includes(x.text))).toBe(false)
   })
 
+  it('skips general discussion when ignored paths hide a mixed PR and drops generic approvals', async () => {
+    const query = async <T>(fields: string) => {
+      if (fields.startsWith('pullRequests(')) return { pullRequests: page([candidate(5, 'web/a.ts')]) } as T
+      expect(fields.split('pr5:')[0]).not.toContain('reviews(')
+      return {
+        pr6: { reviewThreads: page([]), comments: page([{ body: 'Backend-only comment' }]) },
+        pr5: { reviewThreads: page([]), reviews: page([{ body: 'Looks good to me!' }, { body: 'Check totals after discounts' }]) }
+      } as T
+    }
+    const full = diff + 'diff --git a/server/server.ts b/server/server.ts\n+++ b/server/server.ts'
+    const result = await lookupFeedback('team/app', 6, diff, [], signal, query, undefined, full)
+    expect(result.report.partial).toBe(false)
+    expect(result.rows.map((x) => x.text)).toEqual(['Check totals after discounts'])
+  })
+
   it('supports small repositories and filters frontend history out of backend work', async () => {
     const query = async <T>(fields: string) => (fields.startsWith('pullRequests(')
       ? { pullRequests: page([candidate(5, 'web/a.ts'), candidate(4, 'src/server/b.ts')]) }
@@ -75,6 +90,42 @@ describe('review history', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0].path).toBe('view.tsx')
     expect(previousFeedback([review], 'other/web')).toEqual([])
+  })
+
+  it('matches the repository and code area together, even for related reviews', () => {
+    const cfg = defaultConfig()
+    cfg.memories = [
+      { id: '1', scope: 'team/app', area: 'frontend', on: true, text: 'Use accessible components' },
+      { id: '2', scope: 'team/app', area: 'backend', on: true, text: 'Server rules' },
+      { id: '3', scope: 'team/api', area: 'backend', on: true, text: 'Service conventions' }
+    ]
+    const pr = { owner: 'team', repo: 'app', number: 1, url: '' }
+    const related = [{ owner: 'team', repo: 'api', number: 2, url: '' }]
+    const context = reviewContext(cfg, { pr, related }, [diff, '+++ b/backend/price.go'])
+    expect(context.text).toContain('Use accessible components')
+    expect(context.text).toContain('Service conventions')
+    expect(context.text).not.toContain('Server rules')
+    expect(reviewContext(cfg, { pr }, ['+++ b/readme.md']).memories).toBe(0)
+  })
+
+  it('accepts private checks only for known sources and changed files in the same repo and area', () => {
+    const pr = { owner: 'team', repo: 'app', number: 1, url: '' }
+    const related = [{ owner: 'team', repo: 'site', number: 2, url: '' }]
+    const sources = [{ source: 'GitHub' as const, number: 13, path: 'web/item.tsx', repo: 'team/app', area: 'frontend' as const }]
+    const changed = tagDiff(diff, 'app#1') + tagDiff(diff, 'site#2') + tagDiff(diff.replaceAll('web/cart.tsx', 'backend/main.go'), 'app#1')
+    const good = { sourceId: 1, file: 'app#1/web/cart.tsx', check: 'Check rounding with discounts' }
+    const candidates = [null, {}, good, good, { ...good, sourceId: 2, check: 'Unknown source' },
+      { ...good, file: 'site#2/web/cart.tsx', check: 'Wrong repo' }, { ...good, file: 'app#1/backend/main.go', check: 'Wrong area' },
+      { ...good, file: 'app#1/web/other.tsx', check: 'Missing file' }, { ...good, check: 'See https://example.com' }]
+    expect(historyChecks({ pr, related }, sources, changed, candidates)).toEqual([good])
+  })
+
+  it('gives the merge reviewer actual changed code near findings in large diffs', () => {
+    const large = diff + 'diff --git a/other.ts b/other.ts\n--- a/other.ts\n+++ b/other.ts\n@@ -1 +1 @@\n+' + 'unrelated'.repeat(3000)
+    const finding = { title: 'Check', file: 'web/cart.tsx', line: 13, detail: '', suggestion: null, severity: 'high' as const }
+    const prompt = consolidatePrompt({ title: 'Review' } as any, [{ label: 'Model', summary: '', findings: [finding, finding] }], '', large)
+    expect(prompt.match(/13 \+return total/g)).toHaveLength(1)
+    expect(prompt).not.toContain('unrelated')
   })
 
   it('keeps review instructions and enabled notes scoped to the matching project', () => {
@@ -104,6 +155,7 @@ describe('diff and review links', () => {
   })
   it('normalizes PR links and rejects partial or ambiguous selections', () => {
     const link = 'https://github.com/org/site/pull/13'
+    expect(removeReviewLink(link + '/files\n' + link + ' focus on totals', link)).toBe('focus on totals')
     expect(reviewLinks(link + '/files\n' + link).urls).toEqual([link])
     expect(reviewLinks(link + ' focus on the migration')).toMatchObject({ urls: [link], focus: 'the migration' })
     expect(reviewLinks('https://example.com/x ' + link).urls).toEqual([])

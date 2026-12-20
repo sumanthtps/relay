@@ -1,13 +1,13 @@
 import { Modal } from './Modal'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { DiaUsage } from './Dia'
 import { I } from './icons'
 import { ProviderCard } from './Providers'
 import { Dropdown } from './Dropdown'
+import { SearchField } from './SearchField'
 import { modelOptions, EFFORT_OPTIONS } from './Settings'
-import { api, getState, newChat, openProjectChat, openProject, openSession, safe, set, toast, useStore } from './store'
-import type { Effort, OrchestratorMode, Settings, SubtaskKind } from '../../shared/types'
-import type { RoutingRule } from '../../core/router'
+import { api, getState, newChat, openProjectChat, openProject, openSession, safe, set, useStore } from './store'
+import type { Effort, OrchestratorMode, Session } from '../../shared/types'
 
 function Page({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
@@ -34,21 +34,6 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
     </section>
   )
 }
-
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
-  return (
-    <div className="row" style={{ padding: '10px 2px' }}>
-      <div style={{ flexGrow: 1 }}>
-        <div style={{ fontSize: 13.5 }}>{label}</div>
-        {hint && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>{hint}</div>}
-      </div>
-      {children}
-    </div>
-  )
-}
-
-const KINDS: SubtaskKind[] = ['connector_read', 'connector_write', 'search_code', 'summarize', 'extract', 'edit_small', 'edit_multi', 'refactor', 'debug_hard', 'test_write', 'docs', 'review', 'answer']
-const EFFORTS: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
 export function UsagePage() {
   const [r, setR] = useState<Awaited<ReturnType<typeof api.call<'usage'>>> | null>(null)
@@ -140,23 +125,46 @@ export function ProjectsPage() {
   const projects = useStore((s) => s.projects)
   const sessions = useStore((s) => s.sessions)
   const [creating, setCreating] = useState(false)
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLowerCase()
+  const visible = projects.filter((p) => p.name.toLowerCase().includes(query) || p.path.toLowerCase().includes(query))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt)
+  const chatCounts = new Map<string, number>()
+  for (const session of sessions) {
+    if (session.projectId) chatCounts.set(session.projectId, (chatCounts.get(session.projectId) ?? 0) + 1)
+  }
   return (
     <Page title="Projects" action={<button type="button" className="btn pr" aria-label="New project" onClick={() => setCreating(true)}><I n="plus" />New</button>}>
       {creating && <NewProjectModal close={() => setCreating(false)} />}
       {projects.length === 0 && <div className="empty">No projects yet. Choose New to create one with its own instructions and context.</div>}
-      {projects.map((p) => (
-        <div key={p.id} className="row">
-          <span className="bi" style={{ background: 'var(--acb)', color: 'var(--ac)' }}>{p.name.slice(0, 2).toUpperCase()}</span>
-          <button type="button" style={{ all: 'unset', cursor: 'pointer', flexGrow: 1 }} onClick={() => { void openProjectChat(p.id) }}>
-            <div style={{ fontSize: 13.5 }}>{p.name}</div>
-            <div className="mono" style={{ color: 'var(--tx3)', fontSize: 11.5 }}>{p.path.replace(/^\/Users\/[^/]+/, '~')}</div>
-          </button>
-          <span style={{ color: 'var(--tx3)', fontSize: 12 }}>{sessions.filter((s) => s.projectId === p.id).length} chats</span>
-          <button type="button" className="ib" title={p.pinned ? 'Unpin' : 'Pin'} aria-label={p.pinned ? 'Unpin' : 'Pin'} onClick={() => void safe(api.call('updateProject', p.id, { pinned: !p.pinned })).then(() => set((st) => ({ projects: st.projects.map((x) => (x.id === p.id ? { ...x, pinned: !p.pinned } : x)) })))}><I n="pin" s={14} style={{ color: p.pinned ? 'var(--ac)' : undefined }} /></button>
-          <button type="button" className="ib" title="New chat" aria-label="New chat" onClick={() => void newChat(p.id)}><I n="plus" s={14} /></button>
-          <button type="button" className="ib" title="Remove from Thunder" aria-label="Remove from Thunder" onClick={() => { if (confirm(`Remove ${p.name} from Thunder? Files stay on disk.`)) void safe(api.call('removeProject', p.id)).then(() => set((st) => ({ projects: st.projects.filter((x) => x.id !== p.id) }))) }}><I n="trash" s={14} /></button>
+      {projects.length > 0 && <div className="project-catalog">
+        <div className="project-catalog-tools">
+          <SearchField label="Search projects" value={search} onChange={setSearch} />
+          <span role="status">{query ? `${visible.length} of ${projects.length}` : `${projects.length} project${projects.length === 1 ? '' : 's'}`}</span>
         </div>
-      ))}
+        {visible.length === 0 ? <div className="empty">No projects match your search.</div> : <div className="card project-list">
+          {visible.map((p) => (
+            <div key={p.id} className="project-list-row">
+              <button type="button" className="project-list-open" title={p.path} onClick={() => void openProjectChat(p.id)}>
+                <span className="bi" aria-hidden="true">{p.name.slice(0, 2).toUpperCase()}</span>
+                <span className="project-list-name"><strong>{p.name}</strong><span className="mono">{p.path.replace(/^\/Users\/[^/]+/, '~')}</span></span>
+              </button>
+              <span className="project-list-count">{chatCounts.get(p.id) ?? 0} {chatCounts.get(p.id) === 1 ? 'chat' : 'chats'}</span>
+              <div className="project-list-actions">
+                <button type="button" className="ib" title={p.pinned ? 'Unpin project' : 'Pin project'} aria-label={`Pin ${p.name}`} aria-pressed={p.pinned} onClick={async (e) => {
+                  const button = e.currentTarget
+                  if (await safe(api.call('updateProject', p.id, { pinned: !p.pinned })) === null) return
+                  const keepFocus = document.activeElement === button
+                  set((st) => ({ projects: st.projects.map((x) => x.id === p.id ? { ...x, pinned: !p.pinned } : x) }))
+                  if (keepFocus) requestAnimationFrame(() => { if (document.activeElement === document.body) button.focus() })
+                }}><I n="pin" s={14} /></button>
+                <button type="button" className="ib" title="New chat" aria-label="New chat" onClick={() => void newChat(p.id)}><I n="plus" s={14} /></button>
+                <button type="button" className="ib" title="Remove from Thunder" aria-label="Remove from Thunder" onClick={() => { if (confirm(`Remove ${p.name} from Thunder? Files stay on disk.`)) void safe(api.call('removeProject', p.id)).then((result) => { if (result !== null) set((st) => ({ projects: st.projects.filter((x) => x.id !== p.id) })) }) }}><I n="trash" s={14} /></button>
+              </div>
+            </div>
+          ))}
+        </div>}
+      </div>}
     </Page>
   )
 }
@@ -226,55 +234,94 @@ export function Onboarding() {
 
 export function Palette() {
   const open = useStore((s) => s.palette)
+  return open ? <ChatSearch /> : null
+}
+
+function ChatSearch() {
   const sessions = useStore((s) => s.sessions)
   const projects = useStore((s) => s.projects)
-  const currentId = useStore((s) => s.currentSessionId)
-  const msgs = useStore((s) => (s.currentSessionId ? s.messages[s.currentSessionId] : null)) ?? []
+  const currentId = useStore((s) => s.page === 'chat' ? s.currentSessionId : null)
+  const current = sessions.find((s) => s.id === currentId)
+  const messages = useStore((s) => currentId ? s.messages[currentId] : undefined)
   const [q, setQ] = useState('')
-  const outline = /^(outline|conversation outline)/i.test(q.trim()) && !!currentId
-  const userMsgs = msgs.filter((m) => m.role === 'user')
-  const [hits, setHits] = useState(sessions)
+  const [result, setResult] = useState<Session[] | 'error' | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const input = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const query = q.trim()
+  const outline = !!current && /^(outline|conversation outline)$/i.test(query)
+  const prompts = messages?.filter((m) => m.role === 'user' && !(current?.projectId && (m.meta?.steer || m.meta?.planId))) ?? []
+  const updateQuery = (value: string) => {
+    if (value.trim() !== query) setResult(null)
+    setQ(value)
+  }
+
   useEffect(() => {
-    if (!open) return
-    if (!q.trim()) {
-      setHits(sessions.filter((x) => !x.parentId).slice(0, 20))
+    if (!query || outline) return
+    let stale = false
+    const t = setTimeout(() => {
+      void api.call('sessions', { search: query }).then(
+        (matches) => { if (!stale) setResult(matches) },
+        () => { if (!stale) setResult('error') }
+      )
+    }, 120)
+    return () => { stale = true; clearTimeout(t) }
+  }, [query, outline, attempt])
+
+  const hits = query ? Array.isArray(result) ? result.slice(0, 30) : [] : sessions.filter((s) => !s.parentId).slice(0, 20)
+  const close = () => set({ palette: false })
+  const navigate = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing || e.altKey || e.metaKey || e.ctrlKey) return
+    const buttons = [...(list.current?.querySelectorAll<HTMLButtonElement>('[data-search-result]') ?? [])]
+    const fromInput = e.target === input.current
+    const index = buttons.findIndex((button) => button === e.target)
+    if (!fromInput && index < 0) return
+    if (e.key === 'Enter' && fromInput) {
+      const first = list.current?.querySelector<HTMLButtonElement>('[data-chat-result]') ?? buttons[0]
+      if (first) { e.preventDefault(); first.click() }
       return
     }
-    if (/^outline/i.test(q.trim())) return
-    let stale = false
-    setHits([])
-    const t = setTimeout(() => void api.call('sessions', { search: q }).then((r) => {
-      if (!stale) setHits(r.slice(0, 30))
-    }), 120)
-    return () => { stale = true; clearTimeout(t) }
-  }, [q, open, sessions])
-  if (!open) return null
-  const close = () => {
-    set({ palette: false })
-    setQ('')
+    let next: HTMLElement | null | undefined
+    if (e.key === 'ArrowDown') next = buttons[index + 1]
+    if (e.key === 'ArrowUp') next = fromInput ? buttons.at(-1) : buttons[index - 1] ?? input.current
+    if (!fromInput && e.key === 'Home') next = buttons[0]
+    if (!fromInput && e.key === 'End') next = buttons.at(-1)
+    if (next) { e.preventDefault(); next.focus() }
   }
+
+  const status = outline ? (prompts.length ? '' : 'No messages to outline yet.')
+    : !query ? (hits.length ? 'Recent chats' : 'No recent chats yet.')
+    : result === null ? 'Searching chats…'
+    : result === 'error' ? 'Couldn’t search chats.'
+    : hits.length === 0 ? 'No chats match your search.'
+    : `${result.length > hits.length ? `First ${hits.length} of ${result.length}` : hits.length} ${result.length === 1 ? 'result' : 'results'}`
+
   return (
     <Modal label="Search chats" close={close} search>
-      <div className="card rise" style={{ width: 560, maxWidth: "100%", maxHeight: '60vh', display: 'flex', flexDirection: 'column', boxShadow: 'var(--sh)' }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '1px solid var(--ln)' }}>
+      <div className="card rise chat-search" onKeyDown={navigate}>
+        <div className="chat-search-input">
           <I n="search" />
-          <input autoFocus aria-label="Search chats" placeholder="Search chats and messages" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !outline && hits[0]) { void openSession(hits[0].id); close() } }} style={{ flexGrow: 1, border: 0, outline: 'none', background: 'none', fontSize: 15 }} />
-          <span className="kbd">esc</span>
+          <input ref={input} autoFocus aria-label="Search chats" placeholder="Search chats and messages" value={q} onChange={(e) => updateQuery(e.target.value)} />
+          {q && <button type="button" className="ib sm" aria-label="Clear search" title="Clear search" onClick={() => { updateQuery(''); input.current?.focus() }}><I n="x" s={14} /></button>}
         </div>
-        <div className="scroll" style={{ padding: 6 }}>
-          {!q && currentId && <button type="button" className="si" onClick={() => setQ('outline')}><I n="threads" /><span className="tx">Conversation outline</span></button>}
-          {outline && userMsgs.map((m) => (
-            <button key={m.id} type="button" className="si" onClick={() => { set({ settings: { ...getState().settings!, virtualization: false } }); close(); setTimeout(() => document.getElementById(`msg-${m.id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 80) }}>
-              <I n="chevr" /><span className="tx">{m.content.slice(0, 90)}</span><span style={{ color: 'var(--tx3)', fontSize: 12 }}>{new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+        <div ref={list} className="scroll chat-search-results">
+          {!query && current && <button type="button" className="si" data-search-result onClick={() => { updateQuery('outline'); input.current?.focus() }}><I n="threads" /><span className="tx">Conversation outline</span><I n="chevr" s={14} /></button>}
+          <div className="chat-search-status" role="status">{status}</div>
+          {result === 'error' && !outline && <button type="button" className="btn gh" onClick={() => { setResult(null); setAttempt(attempt + 1); input.current?.focus() }}>Retry search</button>}
+          {outline ? prompts.map((m) => (
+            <button key={m.id} type="button" className="si" data-search-result onClick={() => set({ palette: false, messageJump: m.id })}>
+              <I n="chevr" /><span className="tx">{m.content.replace(/\s+/g, ' ').trim() || 'Message'}</span><time dateTime={new Date(m.createdAt).toISOString()}>{new Date(m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>
             </button>
-          ))}
-          {!outline && hits.map((s) => (
-            <button key={s.id} type="button" className="si" onClick={() => { void openSession(s.id); close() }}>
-              <span className="tx">{s.title}</span>
-              <span style={{ color: 'var(--tx3)', fontSize: 12 }}>{projects.find((p) => p.id === s.projectId)?.name ?? ''}</span>
+          )) : hits.map((s) => {
+            const project = projects.find((p) => p.id === s.projectId)
+            return <button key={s.id} type="button" className="si" data-search-result data-chat-result onClick={() => { void openSession(s.id); close() }}>
+              <I n={project ? 'folder' : 'threads'} /><span className="tx">{s.title}</span>{project && <span className="chat-search-project" title={project.name}>{project.name}</span>}
             </button>
-          ))}
-          {!outline && hits.length === 0 && <div className="empty">Nothing found</div>}
+          })}
+        </div>
+        <div className="chat-search-keys">
+          <span><kbd>↑</kbd> <kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Open</span>
+          <span className="chat-search-dismiss"><kbd>esc</kbd><button type="button" className="ib sm" onClick={close} aria-label="Close search" aria-keyshortcuts="Escape">Close</button></span>
         </div>
       </div>
     </Modal>
