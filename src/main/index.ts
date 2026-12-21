@@ -356,8 +356,10 @@ else app.whenReady().then(async () => {
       try {
         if (name === 'diaListen') args = [args[0], args[1], _e.sender.id]
         if (name === 'diaStopWake') args = [_e.sender.id]
-        if (name === 'diaShare') args = [args[0], _e.sender.id]
-        const localArgumentCount: Record<string, number> = { localModelPickSource: 0, localModelApply: 3, localModelCheckFile: 2, localModelPull: 2, localModelChat: 3, localModelStop: 1 }
+        if (name === 'diaShare' || name === 'diaApply') args = [args[0], _e.sender.id]
+        if (name === 'diaInterrupt' || name === 'diaPauseIfOwner') args = [_e.sender.id]
+        if (name === 'diaSuggest') args = [args[0], args[1], args[2], args[3], _e.sender.id]
+        const localArgumentCount: Record<string, number> = { localModelPickSource: 0, localModelPickContext: 0, localModelPreviewContext: 1, localModelApply: 3, localModelApplyBatch: 1, localModelUndo: 2, localModelCheckFile: 2, localModelPull: 2, localModelChat: 3, localModelStop: 1 }
         if (Object.hasOwn(localArgumentCount, name)) {
           const count = localArgumentCount[name]
           args = [...Array.from({ length: count }, (_, index) => args[index]), _e.sender.id]

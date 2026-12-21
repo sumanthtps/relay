@@ -134,7 +134,8 @@ struct Action: Decodable {
     let x, y: Double
     let x2, y2: Double?
     let value: String
-    let allowSecret: Bool?
+    let locateKind: String?
+    let expectedX, expectedY: Double?
     let ownerPID: Int32?
 }
 let keyCodes: [String:CGKeyCode] = [
@@ -243,7 +244,8 @@ func control() throws {
     let at = { (fx: Double, fy: Double) in CGPoint(x: frame.minX + frame.width * fx, y: frame.minY + frame.height * fy) }
     var point = at(a.x, a.y)
     if a.kind == "point" || a.kind == "locate" {
-        if AXIsProcessTrusted() { point = snap(point, within: frame, pid: pid) }
+        let useSnap = a.kind == "point" || (a.locateKind.map { ["click", "double_click", "right_click"].contains($0) } ?? true)
+        if useSnap && AXIsProcessTrusted() { point = snap(point, within: frame, pid: pid) }
         emit("[\(point.x),\(point.y)]")
         return
     }
@@ -274,6 +276,9 @@ func control() throws {
         }
     }
     if clicking { point = snap(point, within: frame, pid: pid) }
+    if let x = a.expectedX, let y = a.expectedY, hypot(point.x - x, point.y - y) > 6 {
+        throw Failure("The target moved after review. Ask Dia for a fresh suggestion.")
+    }
     let target: pid_t? = a.display == nil ? pid : nil
     let me = getppid()
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
@@ -327,7 +332,7 @@ func control() throws {
             post(e, target)
         }
     case "type":
-        if a.allowSecret != true {
+        do {
             var focused: CFTypeRef?
             if AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as CFString, &focused) == .success, let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() {
                 var sub: CFTypeRef?

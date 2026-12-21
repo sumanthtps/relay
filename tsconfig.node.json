@@ -15,5 +15,5 @@
     "noEmit": true,
     "tsBuildInfoFile": "node_modules/.cache/relay-node.tsbuildinfo"
   },
-  "include": ["src/main/**/*", "src/preload/**/*", "src/core/**/*", "src/shared/**/*", "test/**/*", "electron.vite.config.ts", "vitest.config.ts", "vitest.live.config.ts"]
+  "include": ["src/main/**/*", "src/preload/**/*", "src/core/**/*", "src/shared/**/*", "src/renderer/src/store.ts", "test/**/*", "electron.vite.config.ts", "vitest.config.ts", "vitest.live.config.ts"]
 }

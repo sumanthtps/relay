@@ -1,12 +1,14 @@
 import { constants } from 'node:fs'
 import { open, realpath, rename, rm } from 'node:fs/promises'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 
 const LIMIT = 12000
 const TYPES = new Set('ts tsx js jsx mjs cjs py java kt go rs swift rb c cpp h cs css html sql md'.split(' '))
-export type Source = { id: string; name: string; source: string; canCheck: boolean }
+export type WorkspaceEdit = { id: string; expected: string; replacement: string }
+export type BatchEditResult = { applied: Source[]; stopped: boolean }
+export type Source = { id: string; name: string; source: string; canCheck: boolean; canUndo: boolean }
 
 async function readSource(path: string) {
   if (await realpath(path) !== path) throw new Error('The selected file moved. Reattach it before continuing.')
@@ -34,16 +36,57 @@ function sameSnapshot(a: Awaited<ReturnType<typeof readSource>>, b: Awaited<Retu
 
 export function localWorkspace() {
   // A user-selected file is the entire write scope; no renderer-supplied paths.
-  const files = new Map<string, { path: string; snapshot: Awaited<ReturnType<typeof readSource>> }>()
+  type Attachment = { path: string; snapshot: Awaited<ReturnType<typeof readSource>>; previous?: string }
+  const files = new Map<string, Attachment>()
   const editing = new Set<string>()
+  let batchInProgress = false
   function find(id: string) {
     const file = files.get(id)
     if (!file) throw new Error('Choose the source file again.')
     return file
   }
-  function info(id: string): Source {
-    const file = find(id)
-    return { id, name: basename(file.path), source: file.snapshot.source, canCheck: /\.(?:js|mjs|cjs)$/i.test(file.path) }
+  function info(id: string, file = find(id)): Source {
+    return { id, name: basename(file.path), source: file.snapshot.source, canCheck: /\.(?:js|mjs|cjs)$/i.test(file.path), canUndo: file.previous !== undefined }
+  }
+  function validate(file: Attachment, expected: string, replacement: string) {
+    if (typeof expected !== 'string' || expected !== file.snapshot.source ||
+        typeof replacement !== 'string' || !replacement.trim() || replacement.includes('\u0000') ||
+        Buffer.byteLength(replacement) > LIMIT) throw new Error('Invalid or stale patch. Pick the file again if it changed.')
+  }
+  async function write(id: string, file: Attachment, replacement: string, undo = false) {
+    if (editing.has(file.path)) throw new Error('An edit for this file is in progress.')
+    editing.add(file.path)
+    const temp = join(dirname(file.path), '.relay-local-' + randomUUID())
+    let created = false
+    try {
+      const current = await readSource(file.path)
+      if (!sameSnapshot(current, file.snapshot)) {
+        throw new Error('The file changed on disk. Reattach it before applying the patch.')
+      }
+      const handle = await open(temp, 'wx', 0o600)
+      created = true
+      try {
+        await handle.writeFile(replacement, 'utf8')
+        await handle.chmod(current.mode)
+        await handle.sync()
+      } finally { await handle.close() }
+      const staged = await readSource(temp)
+      const latest = await readSource(file.path)
+      if (!sameSnapshot(latest, current)) throw new Error('The file changed on disk. Reattach it before applying the patch.')
+      await rename(temp, file.path)
+      created = false
+      const written = await readSource(file.path)
+      if (written.dev !== staged.dev || written.ino !== staged.ino ||
+          written.source !== replacement || written.mode !== staged.mode || written.mtime !== staged.mtime) {
+        throw new Error('The file changed during the write. Reattach it before continuing.')
+      }
+      file.snapshot = written
+      file.previous = undo ? undefined : current.source
+      return info(id, file)
+    } finally {
+      editing.delete(file.path)
+      if (created) await rm(temp, { force: true }).catch(() => undefined)
+    }
   }
   return {
     async add(selected: string): Promise<Source> {
@@ -56,37 +99,51 @@ export function localWorkspace() {
       return info(id)
     },
     async apply(id: string, expected: string, replacement: string) {
+      if (batchInProgress) throw new Error('Wait for the approved batch to finish.')
       const file = find(id)
-      if (editing.has(id)) throw new Error('An edit for this file is in progress.')
-      if (typeof expected !== 'string' || expected !== file.snapshot.source ||
-          typeof replacement !== 'string' || !replacement.trim() || replacement.includes('\u0000') ||
-          Buffer.byteLength(replacement) > LIMIT) throw new Error('Invalid or stale patch. Pick the file again if it changed.')
+      validate(file, expected, replacement)
       if (expected === replacement) return info(id)
-      editing.add(id)
-      const temp = join(dirname(file.path), '.relay-local-' + randomUUID())
-      let created = false
+      return write(id, file, replacement)
+    },
+    async applyBatch(root: string, edits: WorkspaceEdit[]): Promise<BatchEditResult> {
+      if (batchInProgress || editing.size) throw new Error('Wait for the current file edits to finish.')
+      if (!Array.isArray(edits) || edits.length < 2 || edits.length > 4) throw new Error('Choose two to four approved edits.')
+      batchInProgress = true
       try {
-        const current = await readSource(file.path)
-        if (!sameSnapshot(current, file.snapshot)) {
-          throw new Error('The file changed on disk. Reattach it before applying the patch.')
+        if (await realpath(root) !== root) throw new Error('Choose the project folder again.')
+        const paths = new Set<string>()
+        const batch = edits.map((edit) => {
+          if (!edit || typeof edit.id !== 'string') throw new Error('Invalid batch entry.')
+          const file = find(edit.id)
+          const rel = relative(root, file.path)
+          if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) throw new Error('Every edit must belong to the selected project folder.')
+          validate(file, edit.expected, edit.replacement)
+          if (edit.expected === edit.replacement || paths.has(file.path)) throw new Error('Each file needs one distinct edit.')
+          paths.add(file.path)
+          return { edit, file }
+        })
+        // Check every selected file before writing the first. The single-file
+        // writer rechecks each snapshot immediately before replacement.
+        for (const { file } of batch) {
+          if (!sameSnapshot(await readSource(file.path), file.snapshot)) {
+            throw new Error('A file changed on disk. No edits were written; reattach it and review again.')
+          }
         }
-        const handle = await open(temp, 'wx', 0o600)
-        created = true
-        try {
-          await handle.writeFile(replacement, 'utf8')
-          await handle.chmod(current.mode)
-          await handle.sync()
-        } finally { await handle.close() }
-        const latest = await readSource(file.path)
-        if (!sameSnapshot(latest, current)) throw new Error('The file changed on disk. Reattach it before applying the patch.')
-        await rename(temp, file.path)
-        created = false
-        file.snapshot = await readSource(file.path)
-        return info(id)
-      } finally {
-        editing.delete(id)
-        if (created) await rm(temp, { force: true }).catch(() => undefined)
+        const applied: Source[] = []
+        for (const { edit, file } of batch) {
+          try { applied.push(await write(edit.id, file, edit.replacement)) }
+          catch { return { applied, stopped: true } }
+        }
+        return { applied, stopped: false }
+      } finally { batchInProgress = false }
+    },
+    async undo(id: string, expected: string) {
+      if (batchInProgress) throw new Error('Wait for the approved batch to finish.')
+      const file = find(id)
+      if (typeof expected !== 'string' || expected !== file.snapshot.source || file.previous === undefined) {
+        throw new Error('There is no matching checkpoint to undo.')
       }
+      return write(id, file, file.previous, true)
     },
     async check(id: string, replacement: string) {
       const file = info(id)

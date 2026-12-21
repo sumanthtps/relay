@@ -3,7 +3,8 @@ import { dialog } from 'electron'
 import { arch, homedir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { chatLocal, installedModels, pullModel } from '../core/localModels'
-import { localWorkspace } from '../core/localWorkspace'
+import { localWorkspace, type WorkspaceEdit } from '../core/localWorkspace'
+import { repositoryContext } from '../core/repositoryContext'
 import type { LocalMessage } from '../shared/localModels'
 
 const sourceTypes = ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'java', 'kt', 'go', 'rs', 'swift', 'rb', 'c', 'cpp', 'h', 'cs', 'css', 'html', 'sql', 'md']
@@ -23,6 +24,7 @@ export function localModelsApi(emit: (sender: number, type: string, data: unknow
     }
   }
   const owners = new Map<string, number>()
+  const contexts = new Map<number, Awaited<ReturnType<typeof repositoryContext>>>()
   function assertOwner(id: string, sender: number) {
     if (owners.get(id) !== sender) throw new Error('Choose the source file again in this window.')
   }
@@ -34,6 +36,20 @@ export function localModelsApi(emit: (sender: number, type: string, data: unknow
       let error: string | null = null
       try { models = await installedModels() } catch (e) { error = e instanceof Error ? e.message : String(e) }
       return { models, error, ram: totalmem(), disk: fs ? fs.bsize * fs.bavail : null, arch: arch() }
+    },
+    localModelPickContext: async (sender?: number) => {
+      if (typeof sender !== 'number' || sender < 0) throw new Error('Unknown local model window.')
+      const choice = await dialog.showOpenDialog({ title: 'Choose a read-only project context folder', properties: ['openDirectory'] })
+      if (choice.canceled || !choice.filePaths[0]) return null
+      const selected = await repositoryContext(choice.filePaths[0])
+      if (!contexts.has(sender) && contexts.size >= 16) contexts.delete(contexts.keys().next().value!)
+      contexts.set(sender, selected)
+      return { name: selected.name, files: selected.files, limited: selected.limited }
+    },
+    localModelPreviewContext: (selection: string[], sender = -1) => {
+      const selected = contexts.get(sender)
+      if (!selected) throw new Error('Choose the context folder again in this window.')
+      return selected.preview(selection)
     },
     localModelPickSource: async (sender?: number) => {
       const choice = await dialog.showOpenDialog({ title: 'Attach one source file to local chat', properties: ['openFile'], filters: [{ name: 'Source code and Markdown', extensions: sourceTypes }] })
@@ -48,6 +64,20 @@ export function localModelsApi(emit: (sender: number, type: string, data: unknow
     localModelApply: (id: string, expected: string, replacement: string, sender = -1) => {
       assertOwner(id, sender)
       return workspace.apply(id, expected, replacement)
+    },
+    localModelApplyBatch: (edits: WorkspaceEdit[], sender = -1) => {
+      if (!Array.isArray(edits) || edits.length < 2 || edits.length > 4) throw new Error('Choose two to four approved edits.')
+      for (const edit of edits) {
+        if (!edit || typeof edit.id !== 'string') throw new Error('Invalid batch entry.')
+        assertOwner(edit.id, sender)
+      }
+      const context = contexts.get(sender)
+      if (!context) throw new Error('Choose a project context folder before applying a batch.')
+      return workspace.applyBatch(context.root, edits)
+    },
+    localModelUndo: (id: string, expected: string, sender = -1) => {
+      assertOwner(id, sender)
+      return workspace.undo(id, expected)
     },
     localModelCheckFile: (id: string, replacement: string, sender = -1) => {
       assertOwner(id, sender)

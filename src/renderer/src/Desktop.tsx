@@ -19,6 +19,7 @@ import {
   Ear
 } from 'lucide-react'
 import './dia-live.css'
+import './dia-motion.css'
 import { api, getState, openSession, quietSessions, safe, set, toast, useStore } from './store'
 import type { Api } from '../../preload/api'
 
@@ -156,6 +157,9 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   const [wakeReady, setWakeReady] = useState(false)
   const [wakeError, setWakeError] = useState('')
   const [starting, setStarting] = useState(false)
+  const [capturing, setCapturing] = useState(false)
+  const captureGeneration = useRef(0)
+  const captureInFlight = useRef(false)
   useEffect(() => {
     const focusInput = () => {
       if (!document.querySelector('dialog[open]') && document.activeElement === document.body) box.current?.focus()
@@ -189,12 +193,12 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   const [taskModel, setTaskModel] = useState(() => localStorage.getItem('dia:task-model') ?? '')
   const catalog = useStore((st) => st.catalog)
   const [shareMode, setShareMode] = useState<'screen' | 'window'>(() =>
-    localStorage.getItem('dia:share') === 'window' ? 'window' : 'screen'
+    localStorage.getItem('dia:share') === 'screen' ? 'screen' : 'window'
   )
   const [showLog, setShowLog] = useState(false)
   const [id, choose] = useState(''),
     [live, share] = useState(false),
-    [teach] = useState(false),
+    [teach, setTeach] = useState(true),
     [model, speed] = useState<'haiku' | 'sonnet' | 'gpt-6-luna'>('gpt-6-luna')
   const [step, show] = useState<Step>(),
     [busy, wait] = useState(false),
@@ -207,13 +211,33 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   const [phase, setPhase] = useState<'off' | 'connecting' | 'live'>('off')
   const [muted, mute] = useState(false)
   const [captions, caption] = useState<{ id: string; role: string; transcript: string }[]>([])
+  const spokenRequest = captions.findLast((turn) => turn.role === 'user' && turn.transcript.trim())?.transcript
   const [stats, metrics] = useState({ frames: 0, seconds: 0 })
   const [error, setError] = useState('')
+  const [lastAction, setLastAction] = useState('')
+  const review = step && 'review' in step ? step.review : undefined
+  const approvalInFlight = useRef(false)
+  const [reviewClock, setReviewClock] = useState<{ id: string; seconds: number }>()
+  useEffect(() => {
+    if (!review) return
+    let timer: ReturnType<typeof setTimeout>
+    function tick() {
+      if (!review) return
+      const remaining = review.expires - Date.now()
+      setReviewClock({ id: review.id, seconds: Math.max(0, Math.ceil(remaining / 1000)) })
+      if (remaining > 0) timer = setTimeout(tick, remaining % 1000 || 1000)
+    }
+    tick()
+    return () => clearTimeout(timer)
+  }, [review])
+  const reviewSeconds = review && reviewClock?.id === review.id ? reviewClock.seconds : undefined
+  const reviewExpired = !!review && (reviewSeconds === 0 || Date.now() >= review.expires)
   const latest = useRef(submit)
   latest.current = submit
   function interrupt() {
     generation.current++
     show(undefined)
+    setLastAction('')
     wait(false)
     void api.call('diaInterrupt')
   }
@@ -256,7 +280,9 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   function release() {
     endCall()
     generation.current++
+    captureGeneration.current++
     setNeedAx(false)
+    setLastAction('')
     stream.current?.getTracks().forEach((t) => t.stop())
     stream.current = null
     share(false)
@@ -276,6 +302,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
         void api.call('diaPause')
       }
       generation.current++
+      captureGeneration.current++
     },
     []
   )
@@ -294,7 +321,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   }, [wakeOn, wakeError, starting, requested, live, phase, busy, recording])
   useEffect(() => {
     const sync = (event: StorageEvent) => {
-      if (event.key === 'dia:share' && !stream.current) setShareMode(event.newValue === 'window' ? 'window' : 'screen')
+      if (event.key === 'dia:share' && !stream.current) setShareMode(event.newValue === 'screen' ? 'screen' : 'window')
       if (event.key === 'dia:wake') setWakeOn(event.newValue !== 'off')
     }
     window.addEventListener('storage', sync)
@@ -307,12 +334,8 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
     api.on((e) => {
       if (e.type === 'dia-panel-opening' && !floating && stream.current) {
         void api.call('diaHandoff', { share: id, voice: phase !== 'off' })
-        call.current?.close()
-        call.current = null
-        setPhase('off')
-        stream.current.getTracks().forEach((t) => t.stop())
-        stream.current = null
-        share(false)
+        void api.call('diaInterrupt').catch(() => {})
+        release()
       }
       if (e.type === 'dia-wake-off') toggleWake(false)
       if (e.type === 'dia-wake-error') setWakeError(String(e.data))
@@ -376,26 +399,33 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
     }
   }
   async function start(sourceId = id, withVoice = voiceIntent, input = text) {
-    if (!sourceId) return
+    if (!sourceId || captureInFlight.current || stream.current) return
+    captureInFlight.current = true
+    const attempt = ++captureGeneration.current
+    const current = () => attempt === captureGeneration.current
     const id = sourceId
+    setCapturing(true)
     try {
       await stopWake()
+      if (!current()) return
       await api.call('diaShare', id)
+      if (!current()) { void api.call('diaPauseIfOwner'); return }
       const media = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
           mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: id, maxFrameRate: 10, maxWidth: 1600 }
         } as MediaTrackConstraints
       })
-      if (!video.current) {
+      if (!current() || !video.current) {
         media.getTracks().forEach((t) => t.stop())
-        void api.call('diaPause')
+        void api.call('diaPauseIfOwner')
         return
       }
-      media.getVideoTracks()[0].onended = stop
+      media.getVideoTracks()[0].onended = () => { if (current()) stop() }
       stream.current = media
       video.current.srcObject = media
       await video.current.play()
+      if (!current()) return
       share(true)
       request(false)
       if (withVoice) {
@@ -405,15 +435,18 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
         box.current?.focus()
         if (input.trim()) void ask(input)
       }
-      show(undefined)
     } catch (e) {
+      if (!current()) return
       stop()
       toast((e as Error).message)
+    } finally {
+      captureInFlight.current = false
+      setCapturing(false)
     }
   }
   async function submit(input: string) {
     const name = requestedApp(input)
-    if (name && (!stream.current || id.startsWith('screen:'))) {
+    if (name && !stream.current) {
       interrupt()
       const token = generation.current
       setError('')
@@ -444,10 +477,11 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
     setError(message)
     return { kind: 'ask' as const, value: '', x: 0, y: 0, explanation: message }
   }
-  async function ask(instruction: string, history = log, count = 0): Promise<Step | undefined> {
+  async function ask(instruction: string, history = log): Promise<Step | undefined> {
     const v = video.current
     if (!v?.videoWidth || !instruction.trim() || !stream.current) return
     setError('')
+    setLastAction('')
     const token = ++generation.current
     wait(true)
     show(undefined)
@@ -475,7 +509,6 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
       ctx.fillText((i / 10).toFixed(1), 2, gy - 2)
     }
     const nextLog = [...history, 'You · ' + instruction].slice(-18)
-    if (count && history.length >= 18) nextLog[0] = history[0]
     add(nextLog)
     edit('')
     let next: Step
@@ -486,49 +519,71 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
       return
     }
     if (token !== generation.current) return
-    wait(false)
-    if (!next) return
-    show(next)
+    if (!next) { wait(false); return }
     const logged = [...nextLog, 'Dia · ' + next.explanation]
     add(logged)
-    if (teach || ['done', 'ask', 'point'].includes(next.kind)) return next
-    if (count >= 40) return failed('Paused after 40 steps. Ask Dia to continue.')
+    if (teach || ['done', 'ask', 'point'].includes(next.kind)) { show(next); wait(false); return next }
     if (next.kind !== 'open_app') {
       const allowed = await safe(api.call('diaAccessibility', true))
       if (token !== generation.current) return
       if (!allowed) {
         setAxOk(false)
         setNeedAx(true)
-        show(undefined)
-        return { ...next, kind: 'ask', explanation: 'Accessibility is off. I could not perform the action.' }
+        interrupt()
+        return { ...next, kind: 'ask', explanation: 'Accessibility is off. I could not prepare the action.' }
       }
       setNeedAx(false)
     }
+    show(next)
+    wait(false)
+    return next
+  }
+  async function approve(next: Step) {
+    if (!('review' in next) || !next.review || busy || approvalInFlight.current) return
+    if (Date.now() >= next.review.expires) {
+      interrupt()
+      failed('That preview expired. Ask Dia for a fresh suggestion.')
+      return
+    }
+    const token = generation.current
+    approvalInFlight.current = true
     wait(true)
     try {
-      const done = await api.call('diaApply')
+      const done = await api.call('diaApply', next.review.id)
       if (token !== generation.current) return
-      if (!done) return failed('Paused for manual input.')
+      if (!done) { failed('No action was applied.'); return }
+      const summary = describe(next)
+      add((prev) => [...prev, 'Dia · Applied: ' + summary].slice(-18))
       show(undefined)
-      // Allow the app to settle, then require a new frame before choosing the next action.
-      await new Promise((resolve) => setTimeout(resolve, next.kind === 'open_app' ? 1200 : 450))
-      if (token !== generation.current) return
-      const fresh = await new Promise<boolean>((resolve) => {
-        const frame = v.requestVideoFrameCallback(() => {
-          clearTimeout(timeout)
-          resolve(true)
-        })
-        const timeout = setTimeout(() => {
-          v.cancelVideoFrameCallback(frame)
-          resolve(false)
-        }, 2500)
-      })
-      if (token !== generation.current) return
-      if (!fresh) return failed('Screen sharing stalled. Share again to continue.')
-      return ask('Verify the result and continue the original task.', [...logged, 'Attempted: ' + describe(next)], count + 1)
+      setLastAction(summary)
     } catch (e) {
-      if (token === generation.current) return failed((e as Error).message)
+      if (token === generation.current) failed((e as Error).message)
+    } finally {
+      approvalInFlight.current = false
+      if (token === generation.current) wait(false)
     }
+  }
+  async function checkActionResult() {
+    const v = video.current
+    if (!v || !stream.current || busy) return
+    const active = generation.current
+    wait(true)
+    const fresh = await new Promise<boolean>((resolve) => {
+      let frame = 0
+      let seen = 0
+      const poll = () => {
+        frame = v.requestVideoFrameCallback(() => {
+          if (++seen < 2 && active === generation.current) poll()
+          else { clearTimeout(timeout); resolve(seen >= 2) }
+        })
+      }
+      const timeout = setTimeout(() => { v.cancelVideoFrameCallback(frame); resolve(false) }, 2500)
+      poll()
+    })
+    if (active !== generation.current) return
+    wait(false)
+    if (!fresh) { setError('No fresh screen frames arrived. Check sharing and try again.'); return }
+    return ask('Check whether the last action worked. Only suggest a new action if needed.')
   }
   const [access, setAccess] = useState('granted')
   async function refresh() {
@@ -576,10 +631,23 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
       {!floating && !live && (
         <div className={'dl-welcome' + (requested ? ' compact' : '')}>
           {orb}
-          <h1>How can I help?</h1>
+          <h1>Work with Dia on your screen</h1>
+          <p className="dl-composer-hint">Ask for a pointer, or review one action at a time.</p>
+          {!requested && <div className="dl-quick-start" aria-label="Suggested prompts">
+            {['Show me where to click', 'Explain this window', 'Help me with the next step'].map((idea) =>
+              <button type="button" key={idea} onClick={() => { edit(idea); box.current?.focus() }}>{idea}</button>)}
+          </div>}
         </div>
       )}
       <div className="dl-shell">
+        <div className="dl-studio-bar">
+          <div className="dl-mode-switch" role="group" aria-label="Text guidance mode">
+            <button type="button" aria-pressed={teach} disabled={active || busy} title="Show an on-screen marker without acting" onClick={() => { interrupt(); setTeach(true) }}><Eye size={13} /> Guide</button>
+            <button type="button" aria-pressed={!teach} disabled={active || busy} title="Review each suggested action before applying it" onClick={() => { interrupt(); setTeach(false) }}><MonitorUp size={13} /> Review actions</button>
+          </div>
+          {live && <span className="dl-live-chip">{active ? 'Screen shared · live call' : 'Screen shared'}</span>}
+          {!live && <span className="dl-composer-hint">Not sharing</span>}
+        </div>
         <div className="dl-controls">
           {floating && (
             <span title="Drag Dia" className="drag dl-grip">
@@ -712,7 +780,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
             {!teach && !axOk && windows.length > 0 && (
               <div className="dl-perm">
                 <p>
-                  Control mode moves the mouse and types for you, so it needs Accessibility permission. Turn on Thunder under Privacy &amp;
+                  Review actions needs Accessibility permission to apply approved clicks and typing. Turn on Thunder under Privacy &amp;
                   Security › Accessibility.
                 </p>
                 <div className="dl-step-actions">
@@ -750,6 +818,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
             <div className="dl-picker-foot">
               <button
                 onClick={() => {
+                  if (capturing) stop()
                   request(false)
                   voice(false)
                   box.current?.focus()
@@ -760,10 +829,10 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
               <button
                 className="dl-primary"
                 title={voiceIntent ? 'Share window and microphone' : text.trim() ? 'Share and send question' : 'Share window'}
-                disabled={!id}
+                disabled={!id || capturing}
                 onClick={() => void start()}
               >
-                {voiceIntent ? 'Go live' : text.trim() ? 'Share & send' : 'Share'}
+                {capturing ? 'Starting share…' : voiceIntent ? 'Go live' : text.trim() ? 'Share & send' : 'Share'}
               </button>
             </div>
           </div>
@@ -875,6 +944,9 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
               ))}
           </div>
         )}
+        {active && spokenRequest && <div className="dl-voice-handoff">
+          <button type="button" disabled={busy} onClick={() => { edit(spokenRequest); box.current?.focus() }}>Use last spoken request</button>
+        </div>}
         {busy && (
           <div className="dl-note" role="status">
             <span className="dl-thinking" aria-hidden="true">
@@ -886,8 +958,22 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
           </div>
         )}
         {step && !busy && (
-          <div className="dl-step">
+          <div className={'dl-step' + ('review' in step && step.review ? ' dl-approval' : '')}>
+            {'review' in step && step.review && <>
+              <span className="dl-next-badge">Review next action</span>
+              <strong className="dl-review-action">{describe(step)}</strong>
+              <p className="dl-composer-hint" role={reviewExpired ? 'status' : undefined}>
+                {reviewExpired ? 'Preview expired. Refresh to review a new suggestion.' : 'Only this action will run.'}
+                {!reviewExpired && reviewSeconds !== undefined && <> Expires in {reviewSeconds}s.</>}
+              </p>
+            </>}
             <p>{step.explanation}</p>
+            {'review' in step && step.review && <div className="dl-review-actions">
+              <button type="button" className="dl-primary" disabled={reviewExpired} onClick={() => void approve(step)}>Apply this action</button>
+              {reviewExpired && <button type="button" onClick={() => void ask('Suggest a fresh next action for the same task.')}>Refresh expired preview</button>}
+              <button type="button" onClick={interrupt}>Dismiss</button>
+              <button type="button" onClick={() => { interrupt(); box.current?.focus() }}>Refine</button>
+            </div>}
             {step.kind === 'point' && (
               <button className="dl-primary" onClick={() => void ask('I did that. What is next?')}>
                 Next
@@ -896,6 +982,10 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
             {step.kind === 'ask' && <button onClick={() => void ask('That did not work. Suggest another way.')}>Try again</button>}
           </div>
         )}
+        {lastAction && !busy && <div className="dl-step" role="status">
+          <p>Applied: {lastAction}</p>
+          <button type="button" className="dl-primary" onClick={() => void checkActionResult()}>Check result</button>
+        </div>}
         {dictating && !options && (
           <button onClick={() => api.call('diaStopAudio')}>
             <MicOff size={15} />
@@ -918,7 +1008,13 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
       </div>
       <div className="dia-video" hidden={!live || !preview}>
         <video muted ref={video} />
-        {step && !['done', 'ask'].includes(step.kind) && <i style={{ left: step.x * 100 + '%', top: step.y * 100 + '%' }} />}
+        {step && ['point', 'click', 'double_click', 'right_click', 'scroll', 'move', 'drag'].includes(step.kind) && <i style={{ left: step.x * 100 + '%', top: step.y * 100 + '%' }} />}
+        {step?.kind === 'drag' && 'x2' in step && 'y2' in step &&
+          typeof step.x2 === 'number' && typeof step.y2 === 'number' &&
+          <svg className="dl-drag-preview" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <line x1={step.x * 100} y1={step.y * 100} x2={step.x2 * 100} y2={step.y2 * 100} vectorEffect="non-scaling-stroke" />
+            <circle cx={step.x2 * 100} cy={step.y2 * 100} r="1" vectorEffect="non-scaling-stroke"/>
+          </svg>}
       </div>
     </div>
   )

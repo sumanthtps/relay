@@ -18,9 +18,13 @@ Thunder drives the official, unmodified `claude` CLI (headless stream-JSON, with
 
 ## Local Models
 
-Open **Local Models** from the sidebar (or onboarding) to use [Ollama](https://ollama.com/download/mac) without signing in to Claude or Codex. Start Ollama, then download a recommended coding model, or choose one already installed. The fit guide estimates memory and storage for an 8K context; its coding check measures one small example and speed on your Mac, not general model quality. Downloads require internet; chat goes only to the loopback Ollama service and does not fall back to a paid provider.
+Open **Local Models** from the sidebar (or onboarding) to use [Ollama](https://ollama.com/download/mac) without signing in to Claude or Codex. Start Ollama, then download a recommended coding model, or choose one already installed. The fit guide estimates memory and storage for an 8K context; its four coding checks measure small example accuracy and speed on your Mac, not general model quality. Downloads require internet; chat goes only to the loopback Ollama service and does not fall back to a paid provider.
 
 Ask a coding question or attach one UTF-8 source file (up to 12 KB). **Draft file edit** shows a proposed replacement and diff. Review or edit it, then use **Approve and write file** to update only that selected file. If the file changed meanwhile, reattach it. For JavaScript, **Run only node --check** parses the selected text or proposed replacement without executing it. Other suggested commands are text only; Relay flags some common risky patterns, but arbitrary shell execution is not available. Local chat is temporary and separate from project chats and the paid-provider orchestrator.
+
+For read-only context, choose a project folder in Local Models, select up to four source files, and preview them. Hidden and credential-like files, symlinks, binary content and oversized files are excluded, but review the text yourself. Nothing is included until you tick the checkbox and choose **Ask locally** or **Draft file edit**. For a question, those excerpts become part of the temporary local conversation. For an edit, attach the target file separately; the other files remain read-only. **Undo last Relay edit** restores the most recent approved write for the active attachment if it has not changed on disk.
+
+To group approved edits, choose a project context folder, draft and stage changes to two to four individually attached files, then review every diff before approving the batch. Relay checks all snapshots before writing; a late filesystem change can stop a batch after some files are saved. You can undo each confirmed write separately while this Local Models view is open, provided the file has not changed since Relay wrote it.
 
 ## Working in chat
 
@@ -38,7 +42,7 @@ Use **Dia** for live assistance. In **Dia Daily**, open Settings on the right to
 - **Today** combines the morning brief, editable priorities, pending work and upcoming meetings. Use **Plans** to draft or accept quarter, month, week and day goals. Friday’s weekly report replaces the evening summary by default.
 - **Meetings** uses Google Calendar through Claude Code. On macOS 26 or later, enable transcription and select the meeting app or microphone. Get consent before starting. App audio includes other sounds from that app. Speech runs on device. Text goes to the writing provider for recaps. Stop from the red menu bar indicator. No meeting audio is saved.
 - **Digest** ranks public news, research papers, YouTube channels and selected workplace updates. Edit interests, mute terms, vote or bookmark stories. Optional YouTube searches use Claude web search. Digest notifications require Eager mode.
-- **Dia** opens in a floating bar with ⌘⇧J. Press ⌘D to switch between typing and live voice. Live voice sends microphone audio and selected window video to Codex. Choose Teach for markers or Control to review each proposed action. Select a visible window, then share it. Frames and conversation go to the selected CLI provider. Optional ongoing teaching sends changed frames at most once every five seconds. Optional dictation uses local speech recognition. Switch windows by stopping sharing and selecting another window. Use Stop sharing or press Escape twice to stop. Leave passwords and sensitive actions to the person at the keyboard.
+- **Dia** opens in a floating bar with ⌘⇧J. Press ⌘D to switch between typing and live voice. Live voice sends microphone audio and selected window video to Codex. For text requests during sharing, Guide places an on-screen marker without acting. Review actions shows one proposed action, names what will happen, and waits for approval. Suggestions expire after 30 seconds. You can check the result before asking for another action. You can copy the last spoken request into the text box and review it before sending. The live voice transport is separate. Select a visible window, then share it. Frames and conversation go to the selected CLI provider. Optional ongoing teaching sends changed frames at most once every five seconds. Optional dictation uses local speech recognition. Switch windows by stopping sharing and selecting another window. Use Stop sharing or press Escape twice to stop. Leave passwords and sensitive actions to the person at the keyboard.
 
 The collapsible right sidebar opens **History** for saved reports.
 
@@ -79,6 +83,8 @@ npm run test:workflows
 ### Harness checks
 
 See [the Thunder 0.3 harness guide](HARNESS.md) for the 50 changes, test-first builds, wave approvals, evaluation and retries. Run `npm run test:build-flow` to exercise those paths in Electron with local fake providers.
+
+Run `npm run test:dia-browser` to exercise the built Dia renderer in Chromium with simulated capture and an in-memory Electron bridge. Use Playwright’s Chromium install or set `DIA_CHROMIUM` to an existing binary. It checks the review, stop, expiry and capture workflows without provider calls. It does not verify native macOS video capture or Accessibility actions.
 
 The fake-provider tests cover retry backoff, stalls, cancellation, token accounting, and failed prerequisites. Thunder retries transient failures up to twice and stalls once, with at most three attempts per turn. It avoids automatic replay of connector writes and turns where it observed a potentially mutating tool call.
 

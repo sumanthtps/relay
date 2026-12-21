@@ -16,7 +16,7 @@ import { Onboarding, Palette, ProjectsPage, UsagePage } from './Pages'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
 import { FileViewer } from './files'
-import { api, approveDraft, getState, goBack, goForward, handleEvent, isTaxilaTab, loadSessionData, loadState, newChat, openProject, orderedThreads, set, toast as toastFn, useStore, syncMenuState } from './store'
+import { api, approveDraft, getState, goBack, goForward, handleEvent, isTaxilaTab, loadDetachedThread, loadSessionData, loadState, newChat, openProject, orderedThreads, set, toast as toastFn, useStore, syncMenuState } from './store'
 import type { Settings } from '../../shared/types'
 
 function useSystem(query: string): boolean {
@@ -65,6 +65,7 @@ function ThreadWindow({ planId }: { planId: string }) {
   const ready = useStore((s) => s.ready)
   const settings = useStore((s) => s.settings)
   const [sessionId, setSessionId] = useState<string | null>(null)
+  const [threadError, setThreadError] = useState('')
   const plan = useStore((s) => (sessionId ? (s.plans[sessionId] ?? []).find((p) => p.id === planId) : undefined))
   const session = useStore((s) => s.sessions.find((x) => x.id === sessionId))
   const sysDark = useSystem('(prefers-color-scheme: dark)')
@@ -73,17 +74,32 @@ function ThreadWindow({ planId }: { planId: string }) {
   const { cls, style } = appearance(settings, sysDark, sysReduce, sysContrast)
   useEffect(() => { document.body.style.zoom = String((settings?.zoom ?? 100) / 100) }, [settings?.zoom])
   useEffect(() => {
-    const off = window.relay.on(handleEvent)
-    void loadState().then(async () => {
-      const p = await api.call('getPlan', planId)
-      if (p) { await loadSessionData(p.sessionId); setSessionId(p.sessionId); document.title = p.title }
+    const off = window.relay.on((event) => {
+      if (event.type !== 'open-session' && event.type !== 'open-thread') handleEvent(event)
     })
-    return off
+    let cancelled = false
+    setThreadError('')
+    setSessionId(null)
+    void (async () => {
+      try {
+        const p = await loadDetachedThread(planId)
+        if (cancelled) return
+        if (!p) {
+          setThreadError('This thread is no longer available.')
+          return
+        }
+        setSessionId(p.sessionId)
+        document.title = p.title
+      } catch {
+        if (!cancelled) setThreadError('Could not open this thread. Close this window and try again.')
+      }
+    })()
+    return () => { cancelled = true; off() }
   }, [planId])
   return (
     <div className={`app ${cls}`} style={{ ...style, flexDirection: 'column' }}>
       <div className="drag" style={{ height: 30, flexShrink: 0 }} />
-      {ready && session && plan ? <ThreadView session={session} plan={plan} inWindow /> : <div className="empty" style={{ margin: 'auto' }}>{ready && sessionId === null ? 'Loading…' : 'Loading…'}</div>}
+      {ready && session && plan ? <ThreadView session={session} plan={plan} inWindow /> : <div className="empty" role="status" style={{ margin: 'auto' }}>{threadError || (sessionId ? 'This thread is no longer available.' : 'Loading…')}</div>}
     </div>
   )
 }

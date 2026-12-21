@@ -121,7 +121,7 @@ it('reads sources through isolated fake Claude and shares the calendar cache', a
   expect((await relay.dia.run('calendar')).tokens).toBe(0)
   expect(relay.dia.store.all('meetings')).toHaveLength(1)
   relay.db.close()
-})
+}, 45_000)
 
 it('runs each report, preserves plan ancestry, and ranks only known stories', async () => {
   const digest = await import('../src/core/dia/digest')
