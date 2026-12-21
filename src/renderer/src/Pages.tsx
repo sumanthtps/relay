@@ -176,11 +176,12 @@ export function Onboarding() {
   const claude = engines.find((e) => e.engine === 'claude')
   const codex = engines.find((e) => e.engine === 'codex')
   const anyReady = !!(claude?.signedIn || codex?.signedIn)
-  const start = async () => {
+  const start = async (local = false) => {
     setPending('start')
     try {
-      if (!getState().currentSessionId) await safe(newChat(null))
-      await safe(api.call('saveSettings', { onboarded: true }))
+      if (!local && !getState().currentSessionId) await safe(newChat(null))
+      await api.call('saveSettings', { onboarded: true })
+      if (local) set({ page: 'local-models' })
     } finally {
       setPending(null)
     }
@@ -199,7 +200,7 @@ export function Onboarding() {
             <div className="welcome-section-heading">
               <div>
                 <h2 id="welcome-accounts-title">{anyReady ? 'Providers' : 'Connect a provider'}</h2>
-                {!anyReady && <p>Sign in to either provider to get started.</p>}
+                {!anyReady && <p>Sign in to either provider, or use local models without an account.</p>}
               </div>
               <button type="button" className="btn gh" disabled={!!pending} onClick={async () => {
                 setPending('check')
@@ -223,7 +224,8 @@ export function Onboarding() {
             }}>{project ? 'Change folder' : 'Choose folder'}</button>
           </div>
           <footer className="welcome-footer">
-            <p role="status">{anyReady ? 'Ready to start your first chat.' : 'Connect Claude Code or Codex to continue.'}</p>
+            <p role="status">{anyReady ? 'Ready to start your first chat.' : 'No subscription is required for local models.'}</p>
+            <button type="button" className="btn" disabled={!!pending} onClick={() => void safe(start(true))}>Use Local Models</button>
             <button type="button" className="btn pr" disabled={!anyReady || !!pending} onClick={() => void start()}>{pending === 'start' ? 'Starting…' : 'Start'}<I n="chevr" s={16} /></button>
           </footer>
         </div>

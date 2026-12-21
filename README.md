@@ -16,6 +16,12 @@ Thunder drives the official, unmodified `claude` CLI (headless stream-JSON, with
 - Connectors: reads MCP servers from `~/.claude.json`, `.mcp.json` and `~/.codex/config.toml`, and adds them to both tools through their own `mcp add` commands.
 - In-app sign-in through `claude auth login` and Codex `account/login/start`.
 
+## Local Models
+
+Open **Local Models** from the sidebar (or onboarding) to use [Ollama](https://ollama.com/download/mac) without signing in to Claude or Codex. Start Ollama, then download a recommended coding model, or choose one already installed. The fit guide estimates memory and storage for an 8K context; its coding check measures one small example and speed on your Mac, not general model quality. Downloads require internet; chat goes only to the loopback Ollama service and does not fall back to a paid provider.
+
+Ask a coding question or attach one UTF-8 source file (up to 12 KB). **Draft file edit** shows a proposed replacement and diff. Review or edit it, then use **Approve and write file** to update only that selected file. If the file changed meanwhile, reattach it. For JavaScript, **Run only node --check** parses the selected text or proposed replacement without executing it. Other suggested commands are text only; Relay flags some common risky patterns, but arbitrary shell execution is not available. Local chat is temporary and separate from project chats and the paid-provider orchestrator.
+
 ## Working in chat
 
 - Expand **Activity** to see the last five actions for a reply or plan. Click a row for details and any available output.

@@ -3,7 +3,7 @@ import type { ApprovalRequest, ChatMessage, EngineStatus, ModelInfo, Plan, Proje
 
 export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
 export type TaxilaTab = keyof typeof taxilaTabs
-export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | 'review' | 'dia' | 'dia-ai' | TaxilaTab
+export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | 'review' | 'local-models' | 'dia' | 'dia-ai' | TaxilaTab
 export const isTaxilaTab = (page: Page): page is TaxilaTab => Object.hasOwn(taxilaTabs, page)
 
 export interface LaneState {

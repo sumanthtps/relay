@@ -1,0 +1,43 @@
+export type LocalMessage = { role: 'user' | 'assistant'; content: string }
+export type InstalledModel = { name: string; size: number }
+export type LocalStats = { elapsedMs: number; tokensPerSecond: number | null }
+export const GiB = 1024 ** 3
+export const LOCAL_CONTEXT = 8192
+export const LOCAL_INPUT_CHARS = 14000
+
+// Conservative starting points at an 8K context, not exact runtime requirements.
+export const LOCAL_MODELS = [
+  { name: 'qwen2.5-coder:1.5b', label: 'Qwen 2.5 Coder 1.5B', bytes: 986e6, ram: 8, use: 'Quick explanations and short snippets' },
+  { name: 'qwen2.5-coder:3b', label: 'Qwen 2.5 Coder 3B', bytes: 1.9e9, ram: 8, use: 'Lightweight drafting and small tests' },
+  { name: 'qwen2.5-coder:7b', label: 'Qwen 2.5 Coder 7B', bytes: 4.7e9, ram: 16, use: 'Everyday code review, tests, and small fixes' },
+  { name: 'qwen2.5-coder:14b', label: 'Qwen 2.5 Coder 14B', bytes: 9e9, ram: 24, use: 'More involved code reasoning' },
+  { name: 'qwen2.5-coder:32b', label: 'Qwen 2.5 Coder 32B', bytes: 20e9, ram: 48, use: 'Larger local tasks when memory allows' }
+] as const
+
+export function modelFit(model: (typeof LOCAL_MODELS)[number], ramBytes: number, diskBytes: number | null, installed: boolean) {
+  if (ramBytes < model.ram * GiB) return 'Memory limited' as const
+  if (!installed && diskBytes !== null && diskBytes < model.bytes + 2 * GiB) return 'Disk limited' as const
+  if (!installed && diskBytes === null) return 'Check disk space' as const
+  return 'Fits' as const
+}
+
+export const LOCAL_CHECK_PROMPT = 'A JavaScript loop reads items[i] with for (let i = 0; i <= items.length; i++). Reply with only the corrected loop condition, without explanation.'
+
+export function commandWarnings(text: string): string[] {
+  const warnings: string[] = []
+  if (/\b(?:rm\s+-[^\n]*[rf]|git\s+(?:reset\s+--hard|clean\s+-|push\s+[^\n]*(?:--force|-f\b)))\b/i.test(text)) warnings.push('Possible destructive file or Git command')
+  if (/\b(?:sudo|doas)\s+/i.test(text)) warnings.push('Possible elevated-permission command')
+  if (/\b(?:curl|wget)\b[^\n]*\|\s*(?:sudo\s+)?(?:ba|z|fi)?sh\b/i.test(text)) warnings.push('Possible download-and-execute command')
+  return warnings
+}
+
+export function changedLines(original: string, replacement: string) {
+  const before = original.split('\n')
+  const after = replacement.split('\n')
+  let head = 0
+  let tail = 0
+  while (head < before.length && head < after.length && before[head] === after[head]) head++
+  while (tail < before.length - head && tail < after.length - head &&
+    before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++
+  return { start: head + 1, removed: before.slice(head, before.length - tail), added: after.slice(head, after.length - tail) }
+}
