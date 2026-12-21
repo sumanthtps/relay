@@ -105,6 +105,38 @@ describe('worker evidence', () => {
     expect(checkOutcome(b, [a, b], success).ok).toBe(true)
   })
 
+  it('keeps a passing Oracle rerun valid after later checks fill the command history', () => {
+    const oracle = step('oracle')
+    oracle.role = 'oracle'
+    oracle.status = 'done'
+    const implementer = step('implementation', oracle.id)
+    implementer.role = 'implementer'
+    const command = 'npx vitest run cart'
+    oracle.evidence = { checks: [{ command, passed: false }], files: [] }
+    const emit = captureEvidence(implementer, () => {})
+    const observe = (id: number, command: string, isError = false) => {
+      emit('tool_call', { id, tool: 'Bash', input: { command } })
+      emit('tool_result', { id, isError })
+    }
+
+    observe(0, command)
+    for (let id = 1; id <= 16; id++) observe(id, `npx vitest run suite-${id}`)
+    expect(implementer.evidence?.checks).toHaveLength(16)
+    expect(implementer.evidence?.checks.some((check) => check.command === command)).toBe(false)
+    expect(checkOutcome(implementer, [oracle, implementer], success).ok).toBe(true)
+
+    observe(17, command, true)
+    observe(18, 'npm test')
+    expect(checkOutcome(implementer, [oracle, implementer], success)).toMatchObject({ ok: false, retryBlocked: true })
+  })
+
+  it('rejects a failing Oracle run caused by test setup', () => {
+    const oracle = step('oracle')
+    oracle.role = 'oracle'
+    oracle.evidence = { checks: [{ command: 'npm test', passed: false, output: 'No tests found' }], files: [] }
+    expect(checkOutcome(oracle, [oracle], success)).toMatchObject({ ok: false, error: expect.stringContaining('failed on setup') })
+  })
+
   it.each([null, { verdict: 'pass' }, { verdict: 'pass', reason: ' ' }, { verdict: 'insufficient', reason: 'missing tests' }, { verdict: 'pass', reason: 'ok', extra: true }])('refuses ambiguous verdict %j', (structured) => {
     const r = step('judge')
     r.role = 'evaluator'

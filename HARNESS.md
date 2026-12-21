@@ -89,7 +89,7 @@ On failure, use **Review retry**. For a bad specification, select the completed 
 
 ## Evidence limits
 
-The harness records up to 16 command outcomes and 24 file paths per step. Test-first mode recognizes common standalone test runners such as `npm test`, `npx vitest run`, `pytest`, `go test` and `cargo test`. Use the same command for both runs. Compound shell commands, unsupported wrappers and missing results may block the handoff. Thunder never executes a captured command itself.
+The harness displays up to 16 recent command outcomes and 24 file paths per step. Test-first mode recognizes common standalone test runners such as `npm test`, `npx vitest run`, `pytest`, `go test` and `cargo test`. Use the same command for both runs. The implementer can run additional suites before or after the Oracle command. The latest result for that exact command must pass, even after it leaves the recent command history. Compound shell commands, unsupported wrappers and missing results may block the handoff. Thunder never executes a captured command itself.
 
 An exit status alone cannot prove why a test failed or whether a test was weakened. Review the tests and diff when that matters. The evaluator receives worker summaries, selected commands and paths, not a full repository diff. Its verdict is a model judgment. Thunder leaves spec changes, merges, deployments and cleanup under user control. Stopping or retrying does not roll back files or external effects.
 

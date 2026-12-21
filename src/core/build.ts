@@ -138,10 +138,13 @@ export function checkOutcome(row: PlanRow, rows: PlanRow[], res: TurnResult, cwd
     row.dispute = res.text.trim().replace(/^RELAY_DISPUTE[\s:.-]*/, '').slice(0, 1500) || 'Clarify the specification before retrying.'
     return reject(row.dispute)
   }
-  const run = testRun(row)
-  if (row.role === 'oracle' && (!run || run.passed)) return reject('No failing test run was observed. Check the test and the specification.')
-  if (row.role === 'oracle' && run && SETUP_ERROR.test(row.evidence?.latest?.[run.command]?.output ?? '')) return reject('The test run failed on setup, not on an assertion. Fix the test setup first.')
-  if (row.role !== 'oracle') {
+  if (row.role === 'oracle') {
+    const run = testRun(row)
+    if (!run || run.passed) return reject('No failing test run was observed. Check the test and the specification.')
+    if (SETUP_ERROR.test(run.output ?? row.evidence?.latest?.[run.command]?.output ?? '')) {
+      return reject('The test run failed on setup, not on an assertion. Fix the test setup first.')
+    }
+  } else {
     const failing = unresolvedTests(row)
     if (failing.length) return reject(`A test run still fails: ${failing[0]}`)
     if (cwd && exists) {
@@ -151,8 +154,10 @@ export function checkOutcome(row: PlanRow, rows: PlanRow[], res: TurnResult, cwd
   }
   if (row.role === 'implementer') {
     const oracle = rows.find((r) => r.role === 'oracle' && row.dependsOn.includes(r.id))
-    const red = oracle?.status === 'done' && testRun(oracle)
-    if (!red || red.passed || !run || !run.passed || run.command !== red.command) {
+    const red = oracle?.status === 'done' ? testRun(oracle) : undefined
+    // The latest result for this exact command can outlive the display history.
+    const rerun = red && (row.evidence?.latest?.[red.command] ?? row.evidence?.checks.findLast((check) => check.command === red.command))
+    if (!red || red.passed || !rerun?.passed) {
       return reject('The implementation needs a passing rerun of the same test command used by the Oracle.')
     }
   }
