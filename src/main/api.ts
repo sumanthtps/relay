@@ -1,4 +1,5 @@
 import { diaApi } from './dia'
+import { localModelsApi } from './localModels'
 import { createExtension, type ExtensionDraft } from '../core/authoring'
 import { app, shell, nativeImage, clipboard as clip } from 'electron'
 import { lstat } from 'node:fs/promises'
@@ -41,6 +42,7 @@ export interface Host {
   openExternal: (url: string) => void
   reveal: (path: string) => void
   emit: (type: string, data: unknown) => void
+  emitTo: (sender: number, type: string, data: unknown) => void
 }
 
 const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }
@@ -78,6 +80,7 @@ export function buildApi(relay: Relay, host: Host) {
   }
   return {
     ...dia,
+    ...localModelsApi(host.emitTo),
     browser: host.browser,
     state: () => ({
       settings: relay.getSettings(),

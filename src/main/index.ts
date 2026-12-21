@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, nativeTheme, Menu, Notification, screen } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, webContents, nativeTheme, Menu, Notification, screen } from 'electron'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
@@ -344,7 +344,11 @@ else app.whenReady().then(async () => {
       newMainWindow(sessionId)
     },
     setMenuState: (st) => { const next = { ...menuState, ...st }; if (JSON.stringify(next) !== JSON.stringify(menuState)) { menuState = next; buildMenu() } },
-    emit: send
+    emit: send,
+    emitTo: (sender, type, data) => {
+      const target = webContents.fromId(sender)
+      if (target && !target.isDestroyed()) target.send('relay:event', { type, data })
+    }
   })
   for (const [name, fn] of Object.entries(api)) {
     ipcMain.handle(`relay:${name}`, async (_e, ...args: unknown[]) => {
@@ -353,6 +357,11 @@ else app.whenReady().then(async () => {
         if (name === 'diaListen') args = [args[0], args[1], _e.sender.id]
         if (name === 'diaStopWake') args = [_e.sender.id]
         if (name === 'diaShare') args = [args[0], _e.sender.id]
+        const localArgumentCount: Record<string, number> = { localModelPickSource: 0, localModelApply: 3, localModelCheckFile: 2, localModelPull: 2, localModelChat: 3, localModelStop: 1 }
+        if (Object.hasOwn(localArgumentCount, name)) {
+          const count = localArgumentCount[name]
+          args = [...Array.from({ length: count }, (_, index) => args[index]), _e.sender.id]
+        }
         return { ok: true, value: await (fn as (...a: unknown[]) => unknown)(...args) }
       } catch (e) {
         return { ok: false, error: (e as Error).message }

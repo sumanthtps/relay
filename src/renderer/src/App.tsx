@@ -6,6 +6,7 @@ import { Sidebar } from './Sidebar'
 import { ProjectSettings } from './ProjectSettings'
 import { DiaPage } from './Dia'
 import { CodeReviewPage } from './CodeReview'
+import { LocalModelsPage } from './LocalModels'
 import { ThreadView } from './Thread'
 import { ChatView } from './Chat'
 import { Pane } from './Pane'
@@ -232,6 +233,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
           {page === 'projects' && <ProjectsPage />}
           {(page === 'dia' || page === 'dia-ai') && <DiaPage key={page} daily={page === 'dia-ai'} />}
           {page === 'review' && <CodeReviewPage />}
+          {page === 'local-models' && <LocalModelsPage />}
           {isTaxilaTab(page) && <TaxilaPage tab={page} />}
           {page === 'chat' && (session ? <ChatView key={session.id} session={session} /> : (
             <div className="chat-home">

@@ -23,6 +23,7 @@
     "src/shared/**/*",
     "src/preload/api.d.ts",
     "src/main/api.ts",
+    "src/main/localModels.ts",
     "src/main/dia.ts",
     "src/main/preview.ts",
     "src/main/sheets.ts",
