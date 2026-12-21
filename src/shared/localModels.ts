@@ -23,6 +23,22 @@ export function modelFit(model: (typeof LOCAL_MODELS)[number], ramBytes: number,
 
 export const LOCAL_CHECK_PROMPT = 'A JavaScript loop reads items[i] with for (let i = 0; i <= items.length; i++). Reply with only the corrected loop condition, without explanation.'
 
+export const LOCAL_CODING_CASES = [
+  { id: 'loop', label: 'Loop boundary', prompt: LOCAL_CHECK_PROMPT, answers: ['i<items.length'] },
+  { id: 'defaults', label: 'Preserve zero', prompt: 'In TypeScript, retries can be null, undefined or a number. Replace retries || 3 with a single expression that uses 3 only for null or undefined. Reply with only the expression.', answers: ['retries??3'] },
+  { id: 'updates', label: 'React state update', prompt: 'In React, replace setCount(count + 1) with a functional state update that increments the previous value. Reply with only the expression; name the updater parameter prev.', answers: ['setCount(prev=>prev+1)', 'setCount((prev)=>prev+1)'] },
+  { id: 'null', label: 'SQL NULL check', prompt: 'In SQL, replace the condition deleted_at = NULL with a matching NULL test. Return only the condition, without WHERE.', answers: ['deleted_atisnull'] }
+] as const
+
+export function matchesCodingCase(id: string, raw: string) {
+  const entry = LOCAL_CODING_CASES.find((item) => item.id === id)
+  if (!entry) return false
+  const oneLine = raw.trim().replace(/^```[^\n]*\n([\s\S]*?)\n```$/, '$1').trim().replace(/^`([^`]+)`$/, '$1').trim()
+  if (/\n/.test(oneLine)) return false
+  const normalized = oneLine.replace(/\s+/g, '').replace(/;$/, '')
+  return entry.answers.some((answer) => answer === (id === 'null' ? normalized.toLowerCase() : normalized))
+}
+
 export function commandWarnings(text: string): string[] {
   const warnings: string[] = []
   if (/\b(?:rm\s+-[^\n]*[rf]|git\s+(?:reset\s+--hard|clean\s+-|push\s+[^\n]*(?:--force|-f\b)))\b/i.test(text)) warnings.push('Possible destructive file or Git command')

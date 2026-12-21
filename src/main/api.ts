@@ -49,7 +49,7 @@ const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg'
 const VIEW_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp', '.ico'])
 
 export function buildApi(relay: Relay, host: Host) {
-  const dia = diaApi(relay, host.emit)
+  const dia = diaApi(relay, host.emit, host.emitTo)
   const reviewer = relay.codeReviewer
   type Scan = Awaited<ReturnType<typeof scanArtifacts>>
   const claudeImports = () => relay.db.kvGet<ClaudeImport[]>('artifacts:claude') ?? []

@@ -28,7 +28,8 @@ export function checkTask(dir: string, task: Task): { ok: boolean; detail: strin
       return { ok: true, detail: `SUMMARY.md ${words} words` }
     }
     const opts = { cwd: dir, timeout: 30_000, stdio: 'pipe' as const, encoding: 'utf8' as const }
-    execFileSync('npm', ['test'], opts)
+    // Invoke the known synthetic fixture directly, not an agent-editable npm script.
+    execFileSync(process.execPath, ['--test'], opts)
     if (task === 'feature' && !/\btaxed\s*\(/.test(readFileSync(join(dir, 'test/cart.test.js'), 'utf8'))) {
       return { ok: false, detail: 'Missing test of taxed()' }
     }

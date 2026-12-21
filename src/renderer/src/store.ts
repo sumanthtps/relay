@@ -139,15 +139,15 @@ export function set(patch: Partial<State> | ((s: State) => Partial<State>)): voi
 }
 
 function go(from: View[], to: View[]): void {
-  const v = from.pop()
-  if (!v) return
+  let v = from.pop()
+  while (v?.sessionId && !state.sessions.some((x) => x.id === v?.sessionId)) v = from.pop()
+  if (!v) { set({}); return }
   to.push(viewOf(state))
   navigating = true
-  const exists = !v.sessionId || state.sessions.some((x) => x.id === v.sessionId)
-  const sid = exists ? v.sessionId : state.currentSessionId
+  const sid = v.sessionId
   set({ page: v.page, reviewId: v.reviewId, currentSessionId: sid, currentProjectId: state.sessions.find((x) => x.id === sid)?.projectId ?? null, openPlanId: v.planId })
   navigating = false
-  if (v.sessionId && exists && !state.messages[v.sessionId]) void loadSessionData(v.sessionId)
+  if (v.sessionId && !state.messages[v.sessionId]) void loadSessionData(v.sessionId)
 }
 
 export const goBack = () => go(back, fwd)
@@ -195,7 +195,7 @@ export function laneKey(sessionId: string, subtaskId: string | null): string {
   return `${sessionId}:${subtaskId ?? 'main'}`
 }
 
-export async function loadState(initialChatId?: string): Promise<void> {
+export async function loadState(initialChatId?: string, restore = true): Promise<void> {
   const s = await api.call('state')
   const firstProject = state.currentProjectId
   void api.call('profile').then((profile) => set({ profile }))
@@ -206,22 +206,34 @@ export async function loadState(initialChatId?: string): Promise<void> {
   })
   void api.call('schedules').then((schedules) => set({ schedules }))
   set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, currentProjectId: firstProject })
+  if (!restore) return
   if (initialChatId && s.sessions.some((session) => session.id === initialChatId)) {
     await openSession(initialChatId)
   } else if (!state.currentSessionId) {
-    void api.call('lastView').then((v) => {
-      if (v?.sessionId && !getState().currentSessionId) void openSession(v.sessionId).then(() => v.planId && set({ openPlanId: v.planId }))
-    })
+    const v = await api.call('lastView')
+    if (v?.sessionId && !state.currentSessionId && state.page === 'chat' && state.sessions.some((x) => x.id === v.sessionId)) {
+      await openSession(v.sessionId, { planId: v.planId, remember: false })
+    }
   }
 }
 
-export async function openSession(id: string | null): Promise<void> {
+export async function loadDetachedThread(planId: string): Promise<Plan | null> {
+  await loadState(undefined, false)
+  const plan = await api.call('getPlan', planId)
+  if (!plan) return null
+  await loadSessionData(plan.sessionId)
+  if (!state.sessions.some((x) => x.id === plan.sessionId)) return null
+  return state.plans[plan.sessionId]?.find((x) => x.id === planId) ?? null
+}
+
+export async function openSession(id: string | null, options: { planId?: string | null; remember?: boolean } = {}): Promise<void> {
   const sess = state.sessions.find((x) => x.id === id)
-  set({ currentSessionId: id, page: 'chat', openPlanId: null, currentProjectId: sess?.projectId ?? null })
-  if (id && sess && !sess.parentId) {
+  set({ currentSessionId: id, page: 'chat', openPlanId: options.planId ?? null, currentProjectId: sess?.projectId ?? null,
+    ...(options.planId ? { pane: 'panel' as const } : {}) })
+  if (id && sess && !sess.parentId && options.remember !== false) {
     localStorage.setItem(`relay.last.${sess.projectId ?? 'none'}`, id)
     localStorage.setItem('relay.lastAny', id)
-    void api.call('setLastView', { sessionId: id, planId: null })
+    void safe(api.call('setLastView', { sessionId: id, planId: options.planId ?? null }))
   }
   if (id) await loadSessionData(id)
 }
@@ -246,7 +258,9 @@ export async function loadSessionData(id: string): Promise<void> {
     lanes,
     currentProjectId: isSide ? st.currentProjectId : d.session!.projectId,
     approvals: [...st.approvals.filter((a) => a.sessionId !== id), ...d.approvals],
-    openPlanId: isSide ? st.openPlanId : lastPlan && ['draft', 'running', 'paused'].includes(lastPlan.status) ? lastPlan.id : null
+    openPlanId: isSide ? st.openPlanId
+      : st.openPlanId && d.plans.some((p) => p.id === st.openPlanId) ? st.openPlanId
+      : lastPlan && ['draft', 'running', 'paused'].includes(lastPlan.status) ? lastPlan.id : null
   }))
 }
 
@@ -339,7 +353,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'open-thread':
       if (quietSessions.has(d.sessionId) && getState().page !== 'chat') break
-      void (async () => { if (getState().currentSessionId !== d.sessionId) await openSession(d.sessionId); set({ openPlanId: d.planId, pane: 'panel', browsing: false }) })()
+      void safe(openThread(d.sessionId, d.planId))
       break
     case 'fullscreen':
       document.documentElement.toggleAttribute('data-fullscreen', !!d)
@@ -432,9 +446,12 @@ export async function openProjectChat(projectId: string | null): Promise<void> {
 }
 
 export async function openThread(sessionId: string, planId: string): Promise<void> {
-  if (state.page !== 'chat' || state.currentSessionId !== sessionId) await openSession(sessionId)
+  if (state.page !== 'chat' || state.currentSessionId !== sessionId) {
+    await openSession(sessionId, { planId })
+    return
+  }
   set({ openPlanId: planId, pane: 'panel' })
-  void api.call('setLastView', { sessionId, planId })
+  void safe(api.call('setLastView', { sessionId, planId }))
 }
 
 export function addQuote(id: string, text: string): void {

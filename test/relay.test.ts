@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -6,6 +6,11 @@ import { folderFailure, isFolderError } from '../src/shared/folder'
 import { Relay } from '../src/core/relay'
 import { RelayDb } from '../src/core/db'
 import type { ApprovalRequest, Plan, RelayEvent } from '../src/shared/types'
+
+// These scenarios boot and run several subprocesses. Keep the runner budget
+// above the explicit per-operation waitFor bound, without relaxing that bound.
+vi.setConfig({ testTimeout: 45_000, hookTimeout: 30_000 })
+afterAll(() => vi.resetConfig())
 
 const FAKE_CLAUDE = resolve('test/fakes/fake-claude.mjs')
 const FAKE_CODEX = resolve('test/fakes/fake-codex.mjs')

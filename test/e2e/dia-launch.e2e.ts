@@ -61,19 +61,32 @@ try {
         x: 0.2,
         y: 0.1,
         value: 'Sample',
-        explanation: ['Focus', 'Fill', 'Form complete'][action]
+        explanation: ['Focus', 'Fill', 'Form complete'][action],
+        ...(action < 2 ? {review:{id:'test-' + action,expires:Date.now() + 30_000}} : {})
       }
     }))
-    ipcMain.handle('relay:diaApply', async () => {
+    ipcMain.handle('relay:diaApply', async (_event, id) => {
+      if (id !== 'test-' + action) return {ok:false,error:'Invalid test review'}
       if (action === 0) await target.webContents.executeJavaScript("document.querySelector('input').focus()")
       else await target.webContents.executeJavaScript("document.querySelector('input:focus').value='Sample'")
       action++
       return { ok: true, value: true }
     })
   }, title)
+  await w.getByRole('button', { name: 'Review actions', exact: true }).click()
   await input.fill('Fill in this form')
   await input.press('Enter')
   await w.getByRole('button', { name: 'Retry', exact: true }).click()
+  const apply = w.getByRole('button', { name: 'Apply this action', exact: true })
+  const check = w.getByRole('button', { name: 'Check result', exact: true })
+  await apply.waitFor()
+  assert.equal(await app.evaluate(({ BrowserWindow }, title) =>
+    BrowserWindow.getAllWindows().find((x) => x.getTitle() === title)!
+      .webContents.executeJavaScript("document.querySelector('input') === document.activeElement"), title), false)
+  await apply.click()
+  await check.click()
+  await apply.click()
+  await check.click()
   await w.getByText('Form complete', { exact: true }).waitFor()
   assert.equal(
     await app.evaluate(

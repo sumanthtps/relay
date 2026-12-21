@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chatLocal, installedModels, pullModel } from '../src/core/localModels'
 import { localWorkspace } from '../src/core/localWorkspace'
-import { changedLines, commandWarnings, GiB, LOCAL_MODELS, modelFit } from '../src/shared/localModels'
+import { changedLines, commandWarnings, GiB, LOCAL_MODELS, matchesCodingCase, modelFit } from '../src/shared/localModels'
 
 const name = 'qwen2.5-coder:7b'
 const local = { name, size: 4.7e9 }
@@ -57,6 +57,15 @@ describe('Ollama integration', () => {
     expect(report).toHaveBeenCalledWith('success')
   })
 
+  it('scores short local coding answers without executing model output', () => {
+    expect(matchesCodingCase('loop', '```js\ni < items.length;\n```')).toBe(true)
+    expect(matchesCodingCase('null', 'Deleted_at IS NULL')).toBe(true)
+    expect(matchesCodingCase('updates', 'setCount((prev) => prev + 1)')).toBe(true)
+    expect(matchesCodingCase('defaults', 'retries || 3')).toBe(false)
+    expect(matchesCodingCase('loop', 'i <= items.length')).toBe(false)
+    expect(matchesCodingCase('loop', 'i < items.length\nextra text')).toBe(false)
+  })
+
   it('flags model fit, risky command text, and the changed lines', () => {
     const model = LOCAL_MODELS.find((m) => m.name === name)!
     expect(modelFit(model, 8 * GiB, 100 * GiB, false)).toBe('Memory limited')
@@ -98,6 +107,37 @@ describe('approved local edits and checks', () => {
       await writeFile(join(folder, 'clone.js'), selected.source)
       await rename(join(folder, 'clone.js'), path)
       await expect(workspace.apply(selected.id, selected.source, 'const x = 2;\n')).rejects.toThrow('changed on disk')
+    } finally { await rm(folder, { force: true, recursive: true }) }
+  })
+
+  it('restores the last approved edit, including an initially empty file', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'relay-undo-test-'))
+    try {
+      const path = join(folder, 'one.js')
+      await writeFile(path, '')
+      const workspace = localWorkspace()
+      const selected = await workspace.add(path)
+      expect(selected.canUndo).toBe(false)
+      const updated = await workspace.apply(selected.id, selected.source, 'const x = 2;')
+      expect(updated.canUndo).toBe(true)
+      await expect(workspace.undo(updated.id, 'stale')).rejects.toThrow('checkpoint')
+      const restored = await workspace.undo(updated.id, updated.source)
+      expect(restored).toMatchObject({ source: '', canUndo: false })
+      expect(await readFile(path, 'utf8')).toBe('')
+    } finally { await rm(folder, { force: true, recursive: true }) }
+  })
+
+  it('leaves user edits intact when a checkpoint is stale', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'relay-stale-undo-'))
+    try {
+      const path = join(folder, 'one.js')
+      await writeFile(path, 'const x = 1;')
+      const workspace = localWorkspace()
+      const selected = await workspace.add(path)
+      const updated = await workspace.apply(selected.id, selected.source, 'const x = 2;')
+      await writeFile(path, 'const x = 3;')
+      await expect(workspace.undo(updated.id, updated.source)).rejects.toThrow('changed on disk')
+      expect(await readFile(path, 'utf8')).toBe('const x = 3;')
     } finally { await rm(folder, { force: true, recursive: true }) }
   })
 
