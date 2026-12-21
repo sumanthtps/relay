@@ -3,8 +3,7 @@ import { previewWaves } from '../../shared/waves'
 import { unwrapShell } from '../../shared/shell'
 import { describeWebSearch } from '../../shared/webSearch'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { I } from './icons'
-import { siClaude } from 'simple-icons'
+import { I, ProviderLogo } from './icons'
 import { openBrowser } from './Browser'
 import { Markdown } from './md'
 import { middleTruncate, openFile, fileIcon } from './files'
@@ -391,7 +390,7 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
       {threadPlan && <ThreadLink plan={threadPlan} />}
       {meta.model && <div className="answer-header" title={meta.reason}>
         <span className="provider-symbol" style={{ color: engineColor(meta.engine) }}>
-          {claude ? <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d={siClaude.path} fill="currentColor" /></svg> : <I n="terminal" s={18} />}
+          <ProviderLogo engine={claude ? 'claude' : 'codex'} size={20} />
         </span>
         <strong>{name}</strong>
         <span className="answer-model">{modelLabel(meta.model)}</span>

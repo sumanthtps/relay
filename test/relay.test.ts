@@ -181,13 +181,14 @@ describe('Thunder backend with fake CLIs', () => {
     const plan = relay.db.listPlans(s.id)[0]
     expect(plan.status).toBe('draft')
     expect(relay.sessionDetail(s.id).session!.status).toBe('awaiting_approval')
-    const edited = relay.editPlanRow(plan.id, 's1', { model: 'gpt-6-luna', effort: 'medium' })!
-    expect(edited.rows[0].assignment).toMatchObject({ engine: 'codex', model: 'gpt-6-luna', effort: 'medium', reason: 'your choice' })
-    expect(edited.rows[0].estimate.codex.high).toBeGreaterThan(0)
+    expect(() => relay.editPlanRow(plan.id, 's1', { model: 'gpt-6-luna' })).toThrow('assigned provider')
+    const edited = relay.editPlanRow(plan.id, 's2', { model: 'gpt-6-luna', effort: 'medium' })!
+    expect(edited.rows[1].assignment).toMatchObject({ engine: 'codex', model: 'gpt-6-luna', effort: 'medium', reason: 'your choice' })
+    expect(edited.rows[1].estimate.codex.high).toBeGreaterThan(0)
     await relay.approvePlan(plan.id)
     const done = relay.db.getPlan(plan.id)!
     expect(done.status).toBe('done')
-    expect(done.rows[0].resultSummary).toContain('codex[gpt-6-luna/medium]')
+    expect(done.rows[1].resultSummary).toContain('codex[gpt-6-luna/medium]')
     expect(relay.rememberPlanChoices(plan.id)).toHaveLength(1)
   })
 
@@ -388,9 +389,9 @@ describe('coordinator and chat regressions', () => {
     const project = join(dir, 'has-slack')
     mkdirSync(project)
     const state = async (cwd: string) => (await relay.connectorStatus(cwd)).find((r) => r.id === 'slack')?.claude.state
-    expect(await Promise.all([state(project), state(dir)])).toEqual(['connected', 'missing'])
+    expect(await Promise.all([state(project), state(dir)])).toEqual(['connected', undefined])
     expect(await state(project)).toBe('connected')
-    expect(await state(dir)).toBe('missing')
+    expect(await state(dir)).toBeUndefined()
   })
 
   it('routes skills before the menu loads and only resumes them in the same folder', async () => {

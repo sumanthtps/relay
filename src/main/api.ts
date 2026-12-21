@@ -10,8 +10,7 @@ import { promisify } from 'node:util'
 import { Worker } from 'node:worker_threads'
 import { mergeArtifacts, type ClaudeImport, type scanArtifacts } from '../core/artifacts'
 import type { Relay } from '../core/relay'
-import { readConnectors, addConnector, removeConnector, PRIORITY_CONNECTORS } from '../core/connectors'
-import { KNOWN, codexLogin } from '../core/connstatus'
+import type { ConnectorPreference } from '../core/connstatus'
 import { gitCommit, gitStage, gitRevert, gitPush, gitState, gitSwitch, openPr } from '../core/gitreview'
 import type { FindingDisposition, ReviewConfig, ReviewMode } from '../core/codereview'
 import type { GuidanceChange, GuidanceKind } from '../shared/reviewGuidance'
@@ -286,30 +285,9 @@ export function buildApi(relay: Relay, host: Host) {
     menuState: (st: Record<string, boolean>) => host.setMenuState(st),
     getPlan: (planId: string) => relay.db.getPlan(planId),
     connectorStatus: (projectId: string | null, refresh = false) => relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null, refresh),
-    connectAction: async (id: string) => {
-      const rows = await relay.connectorStatus(null)
-      const row = rows.find((r) => r.id === id)
-      if (!row) throw new Error('Unknown connector')
-      if (row.action === 'account') { host.openExternal('https://claude.ai/settings/connectors'); return 'account' }
-      if (row.action === 'codex_login' && relay.engines.codexCli.path && row.codex.name) { await codexLogin(relay.engines.codexCli.path, row.codex.name); await relay.connectorStatus(null, true); return 'logged_in' }
-      if (row.action === 'add') {
-        const k = KNOWN.find((x) => x.id === id)!
-        const r = await addConnector({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path }, { name: k.id, url: k.local?.url, command: k.local?.command }, { claude: true, codex: true })
-        await relay.connectorStatus(null, true)
-        if (r.claude?.startsWith('failed') && r.codex?.startsWith('failed')) throw new Error(r.claude)
-        return 'added'
-      }
-      return 'none'
-    },
-    disconnectConnector: async (id: string) => {
-      const rows = await relay.connectorStatus(null)
-      const row = rows.find((r) => r.id === id)
-      if (!row) return
-      const bins = { claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path }
-      if (row.claude.name && !row.claude.account) await removeConnector(bins, row.claude.name, { claude: true, codex: false })
-      if (row.codex.name) await removeConnector(bins, row.codex.name, { claude: false, codex: true })
-      await relay.connectorStatus(null, true)
-    },
+    connectorInventory: (projectId: string | null, refresh = false) => relay.connectorInventory(relay.db.getProject(projectId)?.path ?? null, refresh),
+    setConnectorPreference: (projectId: string | null, id: string, preference: ConnectorPreference | null) =>
+      relay.setConnectorPreference(relay.db.getProject(projectId)?.path ?? null, id, preference),
     outputFolder: (sessionId: string) => { const o = relay.outputFolder(sessionId); try { mkdirSync(o.path, { recursive: true }) } catch { } return o },
     setOutputFolder: async (sessionId: string, mode: 'pick' | 'reset') => {
       if (mode === 'reset') return relay.setOutputFolder(sessionId, null)
@@ -417,22 +395,6 @@ export function buildApi(relay: Relay, host: Host) {
     cancelCodexLogin: (id: string) => relay.engines.cancelCodexLogin(id),
     logout: (e: EngineId) => relay.engines.logout(e),
     installCommand: (e: EngineId) => INSTALL_COMMANDS[e],
-    connectors: (projectId: string | null) => ({
-      installed: readConnectors(relay.db.getProject(projectId)?.path ?? null),
-      catalog: PRIORITY_CONNECTORS
-    }),
-    addConnector: async (id: string, targets: { claude: boolean; codex: boolean }) => {
-      const c = PRIORITY_CONNECTORS.find((x) => x.id === id)
-      if (!c) throw new Error('unknown connector')
-      return addConnector({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path }, { name: c.id, url: c.url, command: c.command }, targets)
-    },
-    addCustomConnector: (name: string, url: string, targets: { claude: boolean; codex: boolean }) => {
-      const endpoint = new URL(url)
-      if (!/^[a-z0-9][a-z0-9_-]*$/i.test(name) || endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) throw new Error('Enter a server name and an HTTPS URL without credentials.')
-      if (!targets.claude && !targets.codex) throw new Error('Choose a provider.')
-      return addConnector({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path }, { name, url }, targets)
-    },
-    removeConnector: (name: string, targets: { claude: boolean; codex: boolean }) => removeConnector({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path }, name, targets),
     projectContext: async (projectId: string | null) => {
       const p = relay.db.getProject(projectId)
       if (!p || !existsSync(p.path)) return null

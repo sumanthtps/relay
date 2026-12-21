@@ -1,5 +1,6 @@
 import type { Assignment, EngineId, EngineState, ModelInfo, PlanSubtask, SubtaskKind, Tier } from '../shared/types'
 import { compareTier, effortForTier, preferredModel, supportedEffort, tierUp } from './catalog'
+import { connectorIdForTool } from './connstatus'
 
 export interface RoutingRule {
   id: string
@@ -23,6 +24,7 @@ export interface RouteContext {
   preferEngine: EngineId
   needsImages?: (s: PlanSubtask) => boolean
   pinnedEngine?: (s: PlanSubtask) => EngineId | null
+  connectorRoute?: (s: PlanSubtask) => { engine: EngineId; model?: string; label: string } | null
   writerEngine?: EngineId | null
 }
 
@@ -42,15 +44,11 @@ export const KIND_DEFAULT_TIER: Record<SubtaskKind, Tier> = {
   answer: 'mid'
 }
 
-const CONNECTOR_NAMES = ['github', 'slack', 'linear', 'notion', 'gmail', 'drive', 'calendar', 'chrome', 'google']
-
 export function connectorsOf(s: PlanSubtask): string[] {
-  const out = new Set<string>()
-  for (const t of s.toolsNeeded) {
-    const lower = t.toLowerCase()
-    for (const c of CONNECTOR_NAMES) if (lower.includes(c)) out.add(c)
-  }
-  return [...out]
+  return [...new Set(s.toolsNeeded.flatMap((tool) => {
+    const id = connectorIdForTool(tool)
+    return id ? [id] : []
+  }))]
 }
 
 export function baseTier(s: PlanSubtask): Tier {
@@ -88,7 +86,7 @@ export function pickEngine(ctx: RouteContext, tier: Tier, avoid: EngineId | null
 
 function ruleMatches(rule: RoutingRule, s: PlanSubtask): boolean {
   if (rule.match.kind && rule.match.kind !== s.kind) return false
-  if (rule.match.connector && !connectorsOf(s).includes(rule.match.connector.toLowerCase())) return false
+  if (rule.match.connector && !connectorsOf(s).includes(connectorIdForTool(`mcp__${rule.match.connector}__*`) ?? '')) return false
   if (rule.match.keyword && !`${s.title} ${s.goal}`.toLowerCase().includes(rule.match.keyword.toLowerCase())) return false
   return true
 }
@@ -102,12 +100,13 @@ export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
     reasons.push('your rule')
   } else reasons.push(reasonForKind(s, tier))
 
-  const pinned = ctx.pinnedEngine?.(s) ?? null
+  const route = ctx.connectorRoute?.(s)
+  const pinned = route?.engine ?? ctx.pinnedEngine?.(s) ?? null
   let engine: EngineId | null = null
   if (rule?.engine && usable(ctx.engines.find((e) => e.engine === rule.engine))) engine = rule.engine
   if (pinned) {
     engine = pinned
-    reasons.push(`needs ${pinned === 'claude' ? 'Claude Code' : 'Codex'}`)
+    reasons.push(route ? `${route.label} on ${pinned === 'claude' ? 'Claude Code' : 'Codex'}` : `needs ${pinned === 'claude' ? 'Claude Code' : 'Codex'}`)
   }
   if (!engine) {
     const avoid = s.kind === 'review' ? (ctx.writerEngine ?? null) : null
@@ -116,7 +115,10 @@ export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
   }
   if (!engine) engine = ctx.engines.find(usable)?.engine ?? ctx.preferEngine
 
-  let model =
+  const connectorModel = route?.model ? ctx.catalog.find((m) => m.id === route.model && m.engine === engine) : undefined
+  if (route?.model && !connectorModel) throw new Error(`The selected model for ${route.label} is unavailable. Update it in Connectors.`)
+  if (connectorModel && ctx.needsImages?.(s) && !connectorModel.images) throw new Error(`The selected model for ${route!.label} cannot read images. Choose another model in Connectors.`)
+  let model = connectorModel ??
     (rule?.modelId && rule.engine === engine ? ctx.catalog.find((m) => m.id === rule.modelId && m.engine === engine) : null) ?? preferredModel(ctx.catalog, engine, tier)
   if (!model) {
     let t: Tier | null = tier
@@ -139,7 +141,8 @@ export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
     effort: supportedEffort(model, effortForTier(tier, s.difficulty)),
     tier,
     reason: reasons.filter(Boolean).join(', '),
-    pinned: !!pinned
+    pinned: !!pinned,
+    ...(connectorModel ? { modelPinned: true } : {})
   }
 }
 
@@ -200,6 +203,7 @@ export function failoverAssignment(a: Assignment, ctx: RouteContext): Assignment
 }
 
 export function escalateAssignment(a: Assignment, ctx: RouteContext): Assignment | null {
+  if (a.modelPinned) return null
   const next = tierUp(a.tier)
   if (!next) return null
   const model = preferredModel(ctx.catalog, a.engine, next)

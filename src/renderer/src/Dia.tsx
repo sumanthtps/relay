@@ -317,7 +317,7 @@ function Connections({ s }: { s: DiaSettings }) {
   const [status, change] = useState<Record<string, string>>({})
   function check(refresh = false) {
     void safe(api.call('connectorStatus', null, refresh)).then((rows) =>
-      change((old) => ({ ...old, ...Object.fromEntries((rows || []).map((x) => [x.id, x.claude.state])) }))
+      change((old) => ({ github: old.github ?? 'missing', ...Object.fromEntries(sources.filter((id) => id !== 'github').map((id) => [id, rows?.find((row) => row.id === id)?.claude.state ?? 'missing'])) }))
     )
     void safe(api.call('githubStatus')).then((x) => change((old) => ({ ...old, github: x?.signedIn ? 'connected' : 'missing' })))
   }
@@ -330,7 +330,7 @@ function Connections({ s }: { s: DiaSettings }) {
           <RefreshCw size={15} />
         </button>
       </div>
-      <p>Reports use Thunder chat titles, activity and reminders. Enable other sources to share their results with the writing model.</p>
+      <p>Reports use Thunder activity and reminders. Dia reads imported sources through Claude Code and GitHub through the GitHub CLI.</p>
       {sources.map((x) => (
         <div className="dia-line" key={x}>
           <label>
@@ -341,19 +341,7 @@ function Connections({ s }: { s: DiaSettings }) {
             />{' '}
             {labels[x]}
           </label>
-          <small>{status[x] || 'Checking…'}</small>
-          {status[x] && status[x] !== 'connected' && (
-            <button
-              className="btn"
-              onClick={async () => {
-                if (x === 'github') await safe(api.call('githubLogin'))
-                else await safe(api.call('connectAction', x))
-                check(true)
-              }}
-            >
-              Connect
-            </button>
-          )}
+          <small>{({ connected: 'Connected', missing: 'Not connected', needs_auth: 'Sign-in needed', disabled: 'Disabled', failed: 'Check failed', unverified: 'Unverified' })[status[x] as 'connected' | 'missing' | 'needs_auth' | 'disabled' | 'failed' | 'unverified'] ?? 'Checking…'}</small>
         </div>
       ))}
     </section>

@@ -84,6 +84,7 @@ export function plannerInstructions(connectors: string[]): string {
     'Use depends_on with earlier subtask ids when a step needs another step\'s result. Independent steps have no dependencies.',
     'difficulty: 1 trivial, 3 routine engineering, 5 hard debugging or design.',
     'tools_needed: name connectors as mcp__<server>__* and built-in tools as Read, Edit, Bash, WebSearch.',
+    'Use the connector IDs listed below as <server>. Give each connector its own step so it can run on the selected provider and model.',
     'acceptance: one concrete check, such as "tests in auth.spec.ts pass" or "returns a list of issue ids".',
     'Use short unique IDs without spaces or slashes. Split independent reads into parallel steps when useful. Keep writes that touch the same files together. Make review and publication depend on the work being checked.',
     'For a short question that requires no tools, set needs_plan to false and give one subtask of kind answer. For a single action that uses tools, give a one-step plan.',

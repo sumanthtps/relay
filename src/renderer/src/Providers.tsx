@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ConnectorIcon, I } from './icons'
+import { ProviderLogo, I } from './icons'
 import { api, safe, set, toast, useStore } from './store'
 import type { EngineId, EngineStatus } from '../../shared/types'
 
@@ -43,11 +43,11 @@ export function ProviderCard({ e, setup = false }: { e: EngineStatus | undefined
   return (
     <div className="provider-card card" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        {e.engine === 'claude' ? <ConnectorIcon name="claude-docs" size={32} /> : <span className="surface-icon provider-icon"><I n="terminal" s={18} /></span>}
+        <ProviderLogo engine={e.engine} size={32} />
         <div style={{ flexGrow: 1, minWidth: 0 }}>
           <div className="provider-name">{name}</div>
           <div style={{ fontSize: 12, color: 'var(--tx3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {e.signedIn ? [e.account, e.plan].filter(Boolean).join(' · ') : e.cliPath ? `${e.cliVersion ?? ''} · ${e.cliSource === 'claude-desktop' ? 'from the Claude app' : e.cliPath.replace(/^\/Users\/[^/]+/, '~')}` : 'Not found on this Mac'}
+            {e.signedIn ? [e.account, e.plan].filter(Boolean).join(' · ') : e.cliPath ? `${e.cliVersion ?? ''} · ${e.cliSource.endsWith('-desktop') ? `from the ${name} app` : e.cliPath.replace(/^\/Users\/[^/]+/, '~')}` : 'Not found on this Mac'}
           </div>
         </div>
         <span style={{ fontSize: 12, color: e.state === 'available' ? 'var(--ok)' : e.state === 'near_limit' ? 'var(--wn)' : e.state === 'exhausted' ? 'var(--bd)' : 'var(--tx3)' }}>{state}</span>

@@ -367,14 +367,12 @@ try {
   await settingsSearch.press('Enter')
   await settings.getByRole('heading', { name: 'Plugins', exact: true }).waitFor()
   const connectorSearch = settings.getByRole('searchbox', { name: 'Find a connector' })
-  await connectorSearch.fill('Figma')
-  await settings.locator('.conn-row').filter({ hasText: 'Figma' }).waitFor()
+  await connectorSearch.fill('Google Drive')
+  await settings.getByRole('article', { name: 'Google Drive', exact: true }).waitFor()
   assert.equal(await settings.locator('.plugin-connector').count(), 1)
   await connectorSearch.clear()
-  await btn('Add MCP server').click()
-  await w.getByLabel('Server name').fill('demo')
-  await w.getByLabel('MCP URL').fill('https://example.com/mcp')
-  await w.getByText('Figma', { exact: true }).first().waitFor()
+  await settings.getByRole('article', { name: 'Linear', exact: true }).waitFor()
+  assert.equal(await settings.getByRole('button', { name: 'Add MCP server', exact: true }).count(), 0)
   const list = w.locator('.conn-list').first()
   const listRect = (await list.boundingBox())!
   const lastConnector = (await list.locator('.conn-row').last().boundingBox())!

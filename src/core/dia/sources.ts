@@ -4,8 +4,6 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { ClaudeProcess } from '../claude/engine'
-import { PRIORITY_CONNECTORS } from '../connectors'
-import { KNOWN } from '../connstatus'
 import { cleanEnv } from '../env'
 import type { Relay } from '../relay'
 import type { Entry, Meeting, Source } from '../../shared/dia'
@@ -118,29 +116,26 @@ export async function collect(
   if (!bin) throw Error('Claude unavailable')
   const cwd = join(relay.dataDir, 'dia')
   mkdirSync(cwd, { recursive: true })
-  let tools = ['WebSearch'],
-    config: string | undefined
+  let tools = ['WebSearch']
+  let model = 'haiku'
   if (source !== 'youtube') {
-    const row = (await relay.connectorStatus(null)).find((x) => x.id === source)?.claude
+    const connector = (await relay.connectorStatus(null)).find((x) => x.id === source)
+    const row = connector?.claude
     if (!row?.name || row.state !== 'connected') throw Error('Not connected')
-    if (!/^[a-zA-Z0-9 ._-]+$/.test(row.name)) throw Error('Invalid connector name')
     const name = row.name.replace(/[^a-zA-Z0-9_-]/g, '_')
     tools = reads[source].map((t) => 'mcp__' + name + '__' + t)
-    const url = KNOWN.find((x) => x.id === source)?.local?.url || PRIORITY_CONNECTORS.find((x) => x.id === source)?.url
-    if (!url) throw Error('No server')
-    if (!row.account) config = JSON.stringify({ mcpServers: { [row.name]: { type: 'http', url } } })
+    if (connector?.preference?.engine === 'claude') model = connector.preference.model
   }
   signal.throwIfAborted()
   const proc = new ClaudeProcess({
     bin,
     cwd,
-    model: 'haiku',
+    model,
     effort: 'low',
     tools,
     allowedTools: tools,
     permissionMode: 'dontAsk',
-    strictMcpConfig: !!config || source === 'youtube',
-    mcpConfigPath: config,
+    strictMcpConfig: source === 'youtube',
     settingSources: '',
     persistSession: false,
     disableSlashCommands: true,

@@ -11,8 +11,11 @@ if (args[0] === '--version') { console.log('2.1.345 (Claude Code)'); process.exi
 if (args[0] === 'auth' && args[1] === 'status') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: 'test@example.com', subscriptionType: 'max' })); process.exit(0) }
 if (args[0] === 'auth') process.exit(0)
 if (args[0] === 'mcp') {
-  if (process.env.FAKE_DIA && args[1] === 'list') {
-    for (const name of ['Google Calendar', 'Gmail', 'Slack', 'Linear', 'Notion']) console.log('claude.ai '+name+': https://example.org (HTTP) - ✔ Connected')
+  if (args[1] === 'list') {
+    console.log('claude.ai Linear: https://mcp.linear.app/mcp (HTTP) - ✔ Connected')
+    if (process.env.FAKE_DIA || process.env.FAKE_CONNECTORS) {
+      for (const name of ['Google Calendar', 'Gmail', 'Slack', 'Notion']) console.log('claude.ai '+name+': https://example.org (HTTP) - ✔ Connected')
+    }
   }
   if (args[1] === 'list' && process.cwd().endsWith('/has-slack')) console.log('slack: https://mcp.slack.com/mcp (HTTP) - ✔ Connected')
   process.exit(0)

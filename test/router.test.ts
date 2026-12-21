@@ -58,6 +58,13 @@ describe('router', () => {
     const a = routeSubtask(st({ kind: 'review' }), ctx({ pinnedEngine: () => 'codex' }))
     expect(a).toMatchObject({ engine: 'codex', pinned: true })
   })
+  it('keeps an explicitly selected connector model during fallback and escalation', () => {
+    const context = ctx({ connectorRoute: () => ({ engine: 'codex', model: 'gpt-6.2-sol', label: 'Slack' }) })
+    const assignment = routeSubtask(st({ kind: 'connector_read', toolsNeeded: ['mcp__slack__*'] }), context)
+    expect(assignment).toMatchObject({ engine: 'codex', model: 'gpt-6.2-sol', pinned: true, modelPinned: true })
+    expect(failoverAssignment(assignment, context)).toBeNull()
+    expect(escalateAssignment(assignment, context)).toBeNull()
+  })
   it('fails over to the same tier on the other tool', () => {
     const a = routeSubtask(st({ kind: 'edit_small' }), ctx())
     const moved = failoverAssignment(a, ctx())

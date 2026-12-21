@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('codex-cli 0.174.0'); process.exit(0) }
 if (args[0] === 'mcp') {
-  if (args[1] === 'list' && process.env.FAKE_DRIVE) console.log(JSON.stringify([{ name: 'google-drive', enabled: true, auth_status: 'oauth' }]))
+  if (args[1] === 'list') console.log(JSON.stringify(process.env.FAKE_DRIVE ? [{ name: 'google-drive', enabled: true, auth_status: 'oauth' }] : []))
   process.exit(0)
 }
 if (args[0] !== 'app-server') process.exit(2)
@@ -46,6 +46,7 @@ async function turn(threadId, turnId, params) {
   }
   if (text.includes('DISCONNECT')) process.exit(1)
   if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, images: params.input.length - 1, threadId })
+  if (process.env.FAKE_CONNECTORS && params.input.some((i) => i.type === 'mention' && i.path === 'app://slack-fixture')) reply += ' · Slack app selected'
   if (text === 'WEB_SEARCH_ACTIVITY') {
     const item = { type: 'webSearch', query: '', action: null }
     const notify = (method, fields) => out({ method, params: { threadId, turnId, item: { ...item, ...fields } } })
@@ -83,6 +84,9 @@ rl.on('line', (line) => {
     case 'account/read': return reply({ account: { type: 'chatgpt', email: 'cx@example.com', planType: 'plus', workspaceName: null }, userId: 'u', requiresOpenaiAuth: true })
     case 'skills/list': return reply({ data: [{ skills: ['inspect', 'sample'].map((name) => ({ name, enabled: true, description: 'Test skill' })) }] })
     case 'model/list': return reply({ data: models, nextCursor: null })
+    case 'mcpServerStatus/list': return reply({ data: [], nextCursor: null })
+    case 'app/list': return reply({ data: process.env.FAKE_CONNECTORS ? [{ id: 'slack-fixture', name: 'Slack', isAccessible: true, isEnabled: true }, { id: 'example-missing', name: 'Directory app', isAccessible: false, isEnabled: true }] : [], nextCursor: null })
+    case 'app/installed': return reply({ apps: process.env.FAKE_CONNECTORS ? [{ id: 'slack-fixture', runtimeName: 'Slack', enabled: true, callable: true }] : [] })
     case 'account/rateLimits/read': return reply({ ordinaryUsageAllowed: true, rateLimits: snapshot(), rateLimitsByLimitId: null, rateLimitResetCredits: null, accountId: null, rateLimitUpsell: null })
     case 'account/login/start': return reply({ type: 'chatgpt', loginId: 'L1', authUrl: 'https://auth.openai.com/fake' })
     case 'thread/start': { const id = randomUUID(); threads.set(id, { model: p.model, total: 0 }); return reply({ thread: { id, turns: [] }, model: p.model, reasoningEffort: null }) }

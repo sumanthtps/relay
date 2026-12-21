@@ -6,6 +6,7 @@ import { CodexAppServer } from './codex/engine'
 import { APPROVAL_TOOL, type ApprovalServer } from './approval-server'
 import { unwrapShell } from '../shared/shell'
 import { failed } from './turn-guard'
+import { classifyTool } from './policy'
 import type { Effort, EngineId, RelayEventKind, Usage } from '../shared/types'
 import type { WebSearchItem } from './codex/protocol/WebSearchItem'
 
@@ -30,6 +31,7 @@ export interface TurnRequest {
   effort: Effort
   cwd: string
   prompt: string
+  connectorApps?: { id: string; name: string }[]
   images?: { mediaType: string; base64: string; path?: string }[]
   resumeId?: string | null
   instructions?: string
@@ -103,7 +105,11 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     killTimer = setTimeout(() => proc.forceKill(), 2000)
   }
   req.signal?.addEventListener('abort', onAbort)
-  proc.on('event', (ev: ClaudeStreamEvent) => forwardClaudeEvent(ev, req))
+  let retryBlocked = false
+  proc.on('event', (ev: ClaudeStreamEvent) => {
+    if (ev.type === 'tool_use' && ev.name.startsWith('mcp__') && classifyTool(ev.name) !== 'read') retryBlocked = true
+    forwardClaudeEvent(ev, req)
+  })
   try {
     proc.send(req.prompt, (req.images ?? []).map((i) => ({ mediaType: i.mediaType, base64: i.base64 })))
     const result = await proc.waitForResult()
@@ -116,7 +122,8 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
       nativeId: result.sessionId ?? proc.sessionId,
       limitReached: result.limitReached,
       error: result.ok ? null : result.text || result.subtype,
-      cancelled: !!req.signal?.aborted
+      cancelled: !!req.signal?.aborted,
+      retryBlocked
     }
   } catch (e) {
     return {
@@ -127,7 +134,8 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
       nativeId: proc.sessionId,
       limitReached: null,
       error: (e as Error).message,
-      cancelled: !!req.signal?.aborted
+      cancelled: !!req.signal?.aborted,
+      retryBlocked
     }
   } finally {
     req.signal?.removeEventListener('abort', onAbort)
@@ -247,7 +255,9 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
           else if (['fileChange', 'dynamicToolCall', 'collabAgentToolCall', 'imageGeneration'].includes(it.type)) retryBlocked = true
           else if (it.type === 'mcpToolCall') {
             req.ctx.untrustedSeen = true
-            req.emit('tool_call', { id: it.id, tool: `mcp__${it.server}__${it.tool}`, input: it.arguments ?? {} })
+            const tool = `mcp__${it.server}__${it.tool}`
+            if (classifyTool(tool) !== 'read') retryBlocked = true
+            req.emit('tool_call', { id: it.id, tool, input: it.arguments ?? {} })
           } else if (it.type === 'webSearch') {
             req.ctx.untrustedSeen = true
             webSearches.add(it.id)
@@ -323,6 +333,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   try {
     if (req.signal?.aborted) return stopped
     const input: any[] = [{ type: 'text', text: req.prompt, text_elements: [] }]
+    for (const app of req.connectorApps ?? []) input.push({ type: 'mention', name: app.name, path: `app://${app.id}` })
     for (const img of req.images ?? []) {
       if (img.path) input.push({ type: 'localImage', path: img.path })
       else if (img.base64) input.push({ type: 'image', url: 'data:' + img.mediaType + ';base64,' + img.base64 })

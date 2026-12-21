@@ -1,38 +1,75 @@
 /// <reference lib="dom" />
+import assert from 'node:assert/strict'
 import { _electron as electron } from 'playwright'
-import { mkdtempSync, mkdirSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { RelayDb } from '../../src/core/db'
 
-const shots = process.env.SHOTS ?? join(tmpdir(), 'relay-conn-shots')
-mkdirSync(shots, { recursive: true })
-const data = mkdtempSync(join(tmpdir(), 'relay-conn-'))
+const data = mkdtempSync(join(tmpdir(), 'thunder-connectors-'))
 const db = new RelayDb(join(data, 'relay.db'))
-db.saveSettings({ onboarded: true, theme: (process.env.THEME as 'light' | 'dark') ?? 'dark' })
+db.saveSettings({
+  onboarded: true,
+  defaultModel: 'sonnet',
+  defaultEngine: 'claude',
+  claudePathOverride: resolve('test/fakes/fake-claude.mjs'),
+  codexPathOverride: resolve('test/fakes/fake-codex.mjs')
+})
 db.close()
-const env = { ...process.env, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud') }
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['.'], env })
-const win = await app.firstWindow()
-await win.setViewportSize({ width: 1440, height: 900 })
-const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
-const check = (ok: boolean, m: string) => (ok ? console.log('ok', m) : fail(m))
-await win.getByRole('button', { name: /^New/ }).first().click()
-await win.locator('.erow', { hasText: 'Connectors' }).click()
-await win.locator('.conn-row').first().waitFor({ timeout: 90000 })
-await win.locator('.conn-checking').waitFor({ state: 'detached', timeout: 90000 }).catch(() => {})
-const rows = await win.locator('.conn-row').allInnerTexts()
-console.log(rows.map((r) => r.replace(/\s+/g, ' ')).join('\n'))
-check(rows.some((r) => r.includes('Google Drive') && r.includes('Connected')), 'Google Drive shows connected through the Claude account')
-await win.screenshot({ path: join(shots, 'connectors-before.png') })
-if (process.env.CONNECT_CHROME) {
-  const chrome = win.locator('.conn-row', { hasText: 'Chrome' })
-  if ((await chrome.getByRole('button', { name: 'Connect' }).count()) > 0) {
-    await chrome.getByRole('button', { name: 'Connect' }).click()
-    await chrome.getByText('Connected').waitFor({ timeout: 180000 }).then(() => check(true, 'Chrome connects end to end'), () => fail('Chrome connect'))
-  } else check((await chrome.innerText()).includes('Connected'), 'Chrome already connected')
-  console.log('chrome row:', (await chrome.innerText()).replace(/\s+/g, ' '))
-  await win.screenshot({ path: join(shots, 'connectors-after.png') })
+const app = await electron.launch({
+  args: ['.'],
+  env: { ...process.env, HOME: data, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'profile'), FAKE_CONNECTORS: '1' }
+})
+try {
+  const win = await app.firstWindow()
+  win.setDefaultTimeout(10000)
+  await win.setViewportSize({ width: 1440, height: 900 })
+  const settings = win.getByRole('dialog', { name: 'Settings', exact: true })
+  const plugins = async () => {
+    await win.getByRole('button', { name: 'Settings', exact: true }).click()
+    await settings.getByRole('button', { name: 'Plugins', exact: true }).click()
+  }
+  await plugins()
+  const slack = settings.getByRole('article', { name: 'Slack', exact: true })
+  await slack.getByRole('img', { name: 'Codex · Connected', exact: true }).waitFor()
+  await slack.getByRole('img', { name: 'Claude Code · Connected', exact: true }).waitFor()
+  assert.equal(await slack.getByText('Connected', { exact: true }).count(), 0)
+  assert.equal(await slack.locator('.plugin-provider-chip img').count(), 1)
+  assert.equal(await slack.locator('.plugin-provider-chip svg').count(), 1)
+  assert.equal(await settings.getByRole('article', { name: 'Directory app' }).count(), 0)
+  assert.equal(await settings.getByRole('button', { name: /^(Add MCP server|Connect|Reconnect|Add to Codex|Remove Slack)$/ }).count(), 0)
+  const linear = settings.getByRole('article', { name: 'Linear', exact: true })
+  await linear.waitFor()
+  await linear.getByRole('img', { name: 'Codex · Not connected', exact: true }).waitFor()
+  assert.equal(await linear.getByRole('button', { name: /connector settings/i }).count(), 0)
+  await slack.getByRole('button', { name: /Slack connector settings.*Automatic/ }).click()
+  const routing = win.getByRole('dialog', { name: 'Slack connector settings', exact: true })
+  await routing.getByRole('radio', { name: 'Automatic', exact: true }).focus()
+  await win.keyboard.press('ArrowRight')
+  assert(await routing.getByRole('radio', { name: 'Claude Code', exact: true }).isChecked())
+  await routing.getByRole('radio', { name: 'Codex', exact: true }).check()
+  await routing.getByLabel('Model', { exact: true }).selectOption('gpt-6.2-sol')
+  await win.screenshot({ path: join(data, 'connector-settings.png'), animations: 'disabled' })
+  await routing.getByRole('button', { name: 'Save settings', exact: true }).click()
+  await routing.waitFor({ state: 'hidden' })
+  await settings.getByRole('button', { name: 'Refresh connectors', exact: true }).click()
+  await slack.getByRole('button', { name: /Slack connector settings.*Sol/i }).waitFor()
+  await win.keyboard.press('Escape')
+  await settings.waitFor({ state: 'hidden' })
+  await win.getByRole('button', { name: /^New/ }).first().click()
+  await win.getByRole('radio', { name: 'Direct', exact: true }).click()
+  const composer = win.locator('#composer')
+  await composer.fill('Search in Slack for the launch notes')
+  await composer.press('Enter')
+  await win.getByText(/codex\[gpt-6\.2-sol\/.*Slack app selected/).waitFor()
+  await plugins()
+  await slack.getByRole('button', { name: /Slack connector settings.*Sol/i }).click()
+  assert(await routing.getByRole('radio', { name: 'Codex', exact: true }).isChecked())
+  assert.equal(await routing.getByLabel('Model', { exact: true }).inputValue(), 'gpt-6.2-sol')
+  await routing.getByRole('radio', { name: 'Automatic', exact: true }).check()
+  await routing.getByRole('button', { name: 'Save settings', exact: true }).click()
+  await slack.getByRole('button', { name: /Slack connector settings.*Automatic/ }).waitFor()
+  console.log('Connector discovery, provider logos, saved routing, and native Codex app selection passed', data)
+} finally {
+  await app.close()
 }
-await app.close()
-console.log(process.exitCode ? 'connectors e2e FAILED' : 'connectors e2e passed')

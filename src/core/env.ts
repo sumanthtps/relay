@@ -78,7 +78,7 @@ export interface CliInfo {
   name: 'claude' | 'codex'
   path: string | null
   version: string | null
-  source: 'path' | 'claude-desktop' | 'override' | 'missing'
+  source: 'path' | 'claude-desktop' | 'codex-desktop' | 'override' | 'missing'
 }
 
 export async function versionOf(bin: string): Promise<string | null> {
@@ -99,6 +99,15 @@ export async function locateCli(name: 'claude' | 'codex', override?: string | nu
     for (const bin of claudeDesktopBundledBinaries()) {
       const version = await versionOf(bin)
       if (version) return { name, path: bin, version, source: 'claude-desktop' }
+    }
+  } else if (process.platform === 'darwin') {
+    for (const root of ['/Applications', join(homedir(), 'Applications')]) {
+      for (const app of ['ChatGPT.app', 'Codex.app']) {
+        const bin = join(root, app, 'Contents', 'Resources', 'codex-cli', 'bin', 'codex')
+        if (!existsSync(bin)) continue
+        const version = await versionOf(bin)
+        if (version) return { name, path: bin, version, source: 'codex-desktop' }
+      }
     }
   }
   return { name, path: null, version: null, source: 'missing' }

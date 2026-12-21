@@ -94,6 +94,7 @@ export interface Assignment {
   tier: Tier
   reason: string
   pinned: boolean
+  modelPinned?: boolean
 }
 
 export interface UsageRange {

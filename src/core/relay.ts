@@ -16,7 +16,7 @@ import { EngineManager } from './engines'
 import { ApprovalServer, type ApprovalAnswer, type ApprovalAsk } from './approval-server'
 import { buildLogs, type LogGroup } from './logs'
 import { discoverClaude, discoverCodex, expandPrompt, type Extension } from './extensions'
-import { buildRows, readClaudeList, readCodexList, type ClaudeServer, type ConnectorRow } from './connstatus'
+import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, readClaudeList, readCodexList, type ConnectorInventory, type ConnectorPreference, type ConnectorRow } from './connstatus'
 import { pathInside } from './policy'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand } from './policy'
 import { runClaudeTurn, runCodexTurn, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
@@ -24,7 +24,6 @@ import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePla
 import { routePlan, failoverAssignment, escalateAssignment, type RouteContext, type RoutingRule } from './router'
 import { estimateSubtask, heavyEquivalent, sumRanges } from './estimator'
 import { findModel, preferredModel, effortForTier, supportedEffort } from './catalog'
-import { readConnectors } from './connectors'
 import { RemoteControl } from './remote'
 import { CodeReviewer } from './codereview-runner'
 import { parsePrUrl, fetchPr, trimDiff, firstPassPrompt, verifyPrompt, FINDINGS_SCHEMA, parseFindings, postReview, type PrRef, type Finding } from './review'
@@ -110,7 +109,7 @@ export interface SendOptions {
   forceMode?: OrchestratorMode
   quote?: string | null
   files?: string[]
-  engineOverride?: { engine: EngineId; model: string; label: string } | null
+  engineOverride?: { engine: EngineId; model: string; label: string; connector?: string } | null
   threadId?: string | null
   newThread?: boolean
 }
@@ -570,10 +569,11 @@ export class Relay extends EventEmitter {
 
   private connectorOff(session: Session | null, tool: string): boolean {
     if (!session?.projectId || !tool.startsWith('mcp__')) return false
-    const off = this.projectMeta(session.projectId).disabledConnectors
+    const off = this.projectMeta(session.projectId).disabledConnectors.map(connectorIdentity)
     if (!off.length) return false
-    const server = tool.split('__')[1]?.toLowerCase().replace(/[^a-z0-9]/g, '') ?? ''
-    return off.some((id) => { const k = id.toLowerCase().replace(/^claude\.ai\s+/, '').replace(/[^a-z0-9]/g, ''); return !!k && server.includes(k) })
+    const rows = this.connCache.get(this.cwdFor(session))?.inventory.rows ?? []
+    const matches = connectorRowsForTools(rows, [tool])
+    return off.some((id) => connectorIdForTool(tool) === id || matches.some((row) => row.id === id))
   }
 
   projectInstructions(projectId: string | null): string {
@@ -689,30 +689,69 @@ export class Relay extends EventEmitter {
     for (const t of this.schedules()) if (t.enabled && t.nextRun && t.nextRun <= now) void this.runSchedule(t.id).catch(() => undefined)
   }
 
-  private connCache = new Map<string, { at: number; rows: ConnectorRow[] }>()
-  private connPending = new Map<string, Promise<ConnectorRow[]>>()
-  private accountServers: ClaudeServer[] = []
+  private connCache = new Map<string, { at: number; inventory: ConnectorInventory }>()
+  private connPending = new Map<string, Promise<ConnectorInventory>>()
 
   async connectorStatus(projectPath: string | null, refresh = false): Promise<ConnectorRow[]> {
-    const cwd = projectPath ?? homedir()
-    const hit = this.connCache.get(cwd)
-    if (!refresh && hit && Date.now() - hit.at < 120000) return hit.rows
-    const pending = this.connPending.get(cwd)
-    if (pending) return pending
-    if (refresh) this.connCache.clear()
-    const job = (async () => {
-      const [claude, codex] = await Promise.all([readClaudeList(this.engines.claudeCli.path, cwd), readCodexList(this.engines.codexCli.path)])
-      const rows = buildRows(claude, codex)
-      this.accountServers = claude.filter((c) => c.account && c.state === 'connected')
-      this.connCache.set(cwd, { at: Date.now(), rows })
-      return rows
-    })().finally(() => this.connPending.delete(cwd))
-    this.connPending.set(cwd, job)
-    return job
+    return (await this.connectorInventory(projectPath, refresh)).rows
   }
 
-  accountConnectors(): { name: string; inClaude: boolean; inCodex: boolean }[] {
-    return this.accountServers.map((c) => ({ name: c.name.replace(/[^A-Za-z0-9]+/g, '_'), inClaude: true, inCodex: false }))
+  async connectorInventory(projectPath: string | null, refresh = false): Promise<ConnectorInventory> {
+    const cwd = projectPath ?? homedir()
+    const hit = this.connCache.get(cwd)
+    let pending = this.connPending.get(cwd)
+    if (!pending && (refresh || !hit || Date.now() - hit.at > (hit.inventory.failures.length ? 15000 : 120000))) {
+      const request = this.engines.statusOf('codex').signedIn ? async <T>(method: string, params: unknown, timeout: number) =>
+        (await this.engines.ensureCodex()).request<T>(method, params, timeout) : null
+      pending = Promise.all([
+        readClaudeList(this.engines.claudeCli.path, cwd),
+        readCodexList(this.engines.codexCli.path, cwd, request, refresh)
+      ]).then(([claude, codex]) => {
+        const inventory = { rows: buildRows(claude.servers, codex.servers), failures: [...(claude.failed ? ['Claude Code'] : []), ...(codex.failed ? ['Codex'] : [])] }
+        this.connCache.set(cwd, { at: Date.now(), inventory })
+        return inventory
+      }).finally(() => this.connPending.delete(cwd))
+      this.connPending.set(cwd, pending)
+    }
+    const inventory = pending ? await pending : hit!.inventory
+    const preferences = this.connectorPreferences()
+    return { ...inventory, rows: inventory.rows.map((row) => ({ ...row, preference: Object.hasOwn(preferences, row.id) ? preferences[row.id] : undefined })) }
+  }
+
+  private connectorPreferences(): Record<string, ConnectorPreference> {
+    return this.db.kvGet<Record<string, ConnectorPreference>>('connector:preferences') ?? {}
+  }
+
+  async setConnectorPreference(projectPath: string | null, id: string, preference: ConnectorPreference | null): Promise<ConnectorPreference | null> {
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) throw new Error('Invalid connector')
+    if (preference) {
+      const model = this.catalog().find((model) => model.id === preference.model && model.engine === preference.engine)
+      const row = (await this.connectorStatus(projectPath)).find((row) => row.id === id)
+      if (!model || row?.claude.state !== 'connected' || row.codex.state !== 'connected') throw new Error('Select an available model for a connector connected in both providers.')
+    }
+    const preferences = this.connectorPreferences()
+    if (preference) preferences[id] = preference
+    else delete preferences[id]
+    this.db.kvSet('connector:preferences', preferences)
+    return preference
+  }
+
+  private async sessionConnectors(session: Session): Promise<ConnectorRow[]> {
+    return this.connectorStatus(this.cwdFor(session))
+  }
+
+  private connectorStepRoute(session: Session, rows: ConnectorRow[], step: PlanSubtask) {
+    const explicit = connectorRowsForTools(rows, step.toolsNeeded)
+    const missing = step.toolsNeeded.find((tool) => connectorIdForTool(tool) && !connectorRowsForTools(explicit, [tool]).length)
+    if (missing && (step.kind === 'connector_read' || step.kind === 'connector_write')) {
+      throw new Error(`The ${connectorIdForTool(missing)} connector was not imported. Check the original app and refresh Connectors.`)
+    }
+    const matched = !explicit.length && ['connector_read', 'connector_write'].includes(step.kind)
+      ? connectorRowsMentioned(rows, `${step.title}\n${step.goal}`) : explicit
+    const off = session.projectId ? this.projectMeta(session.projectId).disabledConnectors.map(connectorIdentity) : []
+    const disabled = matched.find((row) => off.includes(row.id))
+    if (disabled) throw new Error(`${disabled.label} is disabled for this project.`)
+    return connectorRoute(matched)
   }
 
   private extCache = new Map<string, { at: number; list: Extension[] }>()
@@ -1103,6 +1142,25 @@ export class Relay extends EventEmitter {
   private async runTurn(req: TurnRequest, session?: Session, imagePaths: string[] = [], worker?: PlanRow, progress?: () => void): Promise<TurnResult> {
     let release: (() => void) | null = null
     try {
+      if (session && worker && !req.noTools && worker.toolsNeeded.some((tool) => tool.startsWith('mcp__'))) {
+        const rows = await this.sessionConnectors(session)
+        let route: ReturnType<typeof this.connectorStepRoute>
+        try { route = this.connectorStepRoute(session, rows, worker) }
+        catch (error) { return { ...failed((error as Error).message), retryBlocked: true } }
+        if (route && (route.engine !== req.engine || (route.model && route.model !== req.model))) {
+          return { ...failed(`The settings for ${route.label} changed. Rebuild this step to use the current connector route.`), retryBlocked: true }
+        }
+        const matched = connectorRowsForTools(rows, worker.toolsNeeded)
+        if (req.engine === 'claude') {
+          req.ctx.allowedTools = req.ctx.allowedTools.flatMap((tool) => {
+            const row = connectorRowsForTools(matched, [tool])[0]
+            const server = row?.claude.name?.replace(/[^\w-]/g, '_')
+            return server ? [tool, `mcp__${server}__${tool.split('__').slice(2).join('__')}`] : [tool]
+          })
+        }
+        if (req.engine === 'codex') req.connectorApps = matched.flatMap((row) => row.codex.appId && row.codex.name ? [{ id: row.codex.appId, name: row.codex.name }] : [])
+        if (matched.length) req.prompt += `\n\nUse the configured ${engineName(req.engine)} connectors for this step: ${matched.map((row) => row[req.engine].name).filter(Boolean).join(', ')}.`
+      }
       if (worker && req.signal) {
         const writes = WRITE_KINDS.has(worker.kind) || worker.toolsNeeded.some((t) => /^(Write|Edit|MultiEdit|NotebookEdit|Bash)$/.test(t))
         worker.queuedAt ??= Date.now()
@@ -1452,13 +1510,36 @@ export class Relay extends EventEmitter {
     this.setStatus(session.id, 'running')
     const sink = { text: '' }
     this.acknowledgeMessage(session.id, requestMessageId)
-    const ov = opts.engineOverride ?? null
-    const extensionKey = ov ? `ext:${this.cwdFor(session)}` : null
+    let ov = opts.engineOverride ?? null
+    let connectorApps: TurnRequest['connectorApps']
+    try {
+      if (!ov && !handoff && /\bmcp__|\b(?:use|using|via|in|on|from|check|search|read|list|post to|send to|publish to|look up|connector)\b/i.test(text)) {
+        const rows = connectorRowsMentioned(await this.sessionConnectors(session), text.split(/\n\n(?:Attached files|Earlier|This is a side chat)/)[0]!)
+        const off = session.projectId ? this.projectMeta(session.projectId).disabledConnectors.map(connectorIdentity) : []
+        const disabled = rows.find((row) => off.includes(row.id))
+        if (disabled) throw new Error(`${disabled.label} is disabled for this project.`)
+        const route = connectorRoute(rows)
+        if (route) {
+          const catalog = this.catalog()
+          const model = route.model ? catalog.find((m) => m.id === route.model && m.engine === route.engine)
+            : preferredModel(catalog, route.engine, 'light') ?? catalog.find((m) => m.engine === route.engine && m.isDefault)
+          if (!model || !this.engineAvailable(route.engine)) throw new Error(`The provider or model for ${route.label} is unavailable. Check Connectors in Settings.`)
+          ov = { engine: route.engine, model: model.id, label: model.label, connector: rows.map((row) => row.id).sort().join(',') }
+          reason = `${route.label} on ${engineName(route.engine)}`
+        }
+        if ((route?.engine ?? session.engine) === 'codex') connectorApps = rows.flatMap((row) => row.codex.appId && row.codex.name ? [{ id: row.codex.appId, name: row.codex.name }] : [])
+      }
+    } catch (error) {
+      this.untrackRun(session.id, run)
+      if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
+      throw error
+    }
+    const extensionKey = ov ? `${ov.connector ? `connector:${ov.connector}` : 'ext'}:${this.cwdFor(session)}` : null
     if (ov) {
       const native = this.db.engineSessions(session.id).findLast((e) => e.subtaskId === extensionKey && e.engine === ov.engine)
       session = { ...session, engine: ov.engine, model: ov.model, effort: supportedEffort(findModel(this.catalog(), ov.model), session.effort), nativeSessionId: native?.nativeId ?? null }
     }
-    const prior = !session.nativeSessionId && !ov && !handoff ? this.db.listMessages(session.id).filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content && !(m.meta as any)?.streaming) : []
+    const prior = !session.nativeSessionId && (!ov || ov.connector) && !handoff ? this.db.listMessages(session.id).filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content && !(m.meta as any)?.streaming) : []
     const lastEngine = (prior.findLast((m) => m.role === 'assistant')?.meta as any)?.engine
     const history = lastEngine && lastEngine !== session.engine ? prior.slice(-13, -1) : []
     const assistant = this.addMessage({ sessionId: session.id, role: 'assistant', content: '', meta: { engine: session.engine, model: session.model, effort: session.effort, streaming: true, path: 'direct', reason, ...(history.length ? { carried: history.length } : {}) } })
@@ -1480,6 +1561,7 @@ export class Relay extends EventEmitter {
         effort: session.effort,
         cwd: ctx.cwd,
         prompt: [this.memoryPreamble(session, text), text].filter(Boolean).join('\n\n'),
+        connectorApps,
         images: opts.images,
         resumeId: session.nativeSessionId,
         instructions: this.allInstructions(session),
@@ -1542,8 +1624,9 @@ export class Relay extends EventEmitter {
     this.setStatus(session.id, 'planning')
     let plan: Plan | null = null
     try {
-      const available = [...readConnectors(this.cwdFor(session)), ...this.accountConnectors()]
-      const connectors = available.map((c) => c.name)
+      const available = await this.sessionConnectors(session)
+      const disabled = session.projectId ? this.projectMeta(session.projectId).disabledConnectors.map(connectorIdentity) : []
+      const connectors = available.filter((row) => !disabled.includes(row.id) && (row.claude.state === 'connected' || row.codex.state === 'connected')).map((row) => row.id)
       let ctx = this.makeContext(session, null, session.engine, [], false)
       let orchestratorId = this.db.orchestratorSessionId(session.id)
       let prompt = text
@@ -1622,12 +1705,7 @@ export class Relay extends EventEmitter {
       const subtasks = topoOrder(toSubtasks(parsed))
       const assignments = routePlan(subtasks, {
         ...this.routeContext(), preferEngine: session.engine, needsImages: () => !!opts.images?.length,
-        pinnedEngine: (step) => {
-          const needed = available.filter((c) => step.toolsNeeded.some((tool) => tool.startsWith(`mcp__${c.name}__`)))
-          const claude = needed.every((c) => c.inClaude)
-          const codex = needed.every((c) => c.inCodex)
-          return claude === codex ? null : claude ? 'claude' : 'codex'
-        }
+        connectorRoute: (step) => this.connectorStepRoute(session, available, step)
       })
       const history = this.db.history()
       const tpp = this.engines.tokensPerPercent()
@@ -1740,6 +1818,8 @@ export class Relay extends EventEmitter {
     if (patch.model) {
       const m = findModel(this.catalog(), patch.model)
       if (!m) throw new Error('That model is not available')
+      if (row.assignment.pinned && row.assignment.engine !== m.engine) throw new Error('This step needs a connector on its assigned provider.')
+      if (row.assignment.modelPinned && row.assignment.model !== m.id) throw new Error('Change the model for this connector in Settings.')
       row.assignment = { ...row.assignment, engine: m.engine, model: m.id, tier: m.tier, effort: supportedEffort(m, patch.effort ?? row.assignment.effort), reason: 'your choice', pinned: true }
     }
     if (patch.effort) row.assignment.effort = supportedEffort(findModel(this.catalog(), row.assignment.model), patch.effort)
@@ -1837,6 +1917,7 @@ export class Relay extends EventEmitter {
       const m = findModel(this.catalog(), patch.model)
       if (m) {
         if (row.assignment.pinned && row.assignment.engine !== m.engine) throw new Error('This step needs a connector on its assigned provider.')
+        if (row.assignment.modelPinned && row.assignment.model !== m.id) throw new Error('Change the model for this connector in Settings.')
         row.assignment = { ...row.assignment, engine: m.engine, model: m.id, tier: m.tier, effort: patch.effort ?? effortForTier(m.tier, row.difficulty), reason: 'your choice', pinned: row.assignment.pinned }
         const est = estimateSubtask({ kind: row.kind, model: m.id, tier: m.tier, engine: m.engine, projectId: this.db.getSession(fresh.sessionId)?.projectId ?? null, history: this.db.history(), tokensPerPercent: this.engines.tokensPerPercent() })
         row.estimate = { claude: m.engine === 'claude' ? est : zeroRange(), codex: m.engine === 'codex' ? est : zeroRange() }
