@@ -4,7 +4,6 @@ import { DiaUsage } from './Dia'
 import { I } from './icons'
 import { ProviderCard } from './Providers'
 import { Dropdown } from './Dropdown'
-import { SearchField } from './SearchField'
 import { modelOptions, EFFORT_OPTIONS } from './Settings'
 import { api, getState, newChat, openProjectChat, openProject, openSession, safe, set, useStore } from './store'
 import type { Effort, OrchestratorMode, Session } from '../../shared/types'
@@ -65,7 +64,7 @@ export function UsagePage() {
   )
 }
 
-function NewProjectModal({ close }: { close: () => void }) {
+export function NewProjectModal({ close }: { close: () => void }) {
   const [name, setName] = useState('')
   const [instructions, setInstructions] = useState('')
   const [paths, setPaths] = useState<string[]>([])
@@ -118,54 +117,6 @@ function NewProjectModal({ close }: { close: () => void }) {
         </div>
       </form>
     </Modal>
-  )
-}
-
-export function ProjectsPage() {
-  const projects = useStore((s) => s.projects)
-  const sessions = useStore((s) => s.sessions)
-  const [creating, setCreating] = useState(false)
-  const [search, setSearch] = useState('')
-  const query = search.trim().toLowerCase()
-  const visible = projects.filter((p) => p.name.toLowerCase().includes(query) || p.path.toLowerCase().includes(query))
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt)
-  const chatCounts = new Map<string, number>()
-  for (const session of sessions) {
-    if (session.projectId) chatCounts.set(session.projectId, (chatCounts.get(session.projectId) ?? 0) + 1)
-  }
-  return (
-    <Page title="Projects" action={<button type="button" className="btn pr" aria-label="New project" onClick={() => setCreating(true)}><I n="plus" />New</button>}>
-      {creating && <NewProjectModal close={() => setCreating(false)} />}
-      {projects.length === 0 && <div className="empty">No projects yet. Choose New to create one with its own instructions and context.</div>}
-      {projects.length > 0 && <div className="project-catalog">
-        <div className="project-catalog-tools">
-          <SearchField label="Search projects" value={search} onChange={setSearch} />
-          <span role="status">{query ? `${visible.length} of ${projects.length}` : `${projects.length} project${projects.length === 1 ? '' : 's'}`}</span>
-        </div>
-        {visible.length === 0 ? <div className="empty">No projects match your search.</div> : <div className="card project-list">
-          {visible.map((p) => (
-            <div key={p.id} className="project-list-row">
-              <button type="button" className="project-list-open" title={p.path} onClick={() => void openProjectChat(p.id)}>
-                <span className="bi" aria-hidden="true">{p.name.slice(0, 2).toUpperCase()}</span>
-                <span className="project-list-name"><strong>{p.name}</strong><span className="mono">{p.path.replace(/^\/Users\/[^/]+/, '~')}</span></span>
-              </button>
-              <span className="project-list-count">{chatCounts.get(p.id) ?? 0} {chatCounts.get(p.id) === 1 ? 'chat' : 'chats'}</span>
-              <div className="project-list-actions">
-                <button type="button" className="ib" title={p.pinned ? 'Unpin project' : 'Pin project'} aria-label={`Pin ${p.name}`} aria-pressed={p.pinned} onClick={async (e) => {
-                  const button = e.currentTarget
-                  if (await safe(api.call('updateProject', p.id, { pinned: !p.pinned })) === null) return
-                  const keepFocus = document.activeElement === button
-                  set((st) => ({ projects: st.projects.map((x) => x.id === p.id ? { ...x, pinned: !p.pinned } : x) }))
-                  if (keepFocus) requestAnimationFrame(() => { if (document.activeElement === document.body) button.focus() })
-                }}><I n="pin" s={14} /></button>
-                <button type="button" className="ib" title="New chat" aria-label="New chat" onClick={() => void newChat(p.id)}><I n="plus" s={14} /></button>
-                <button type="button" className="ib" title="Remove from Thunder" aria-label="Remove from Thunder" onClick={() => { if (confirm(`Remove ${p.name} from Thunder? Files stay on disk.`)) void safe(api.call('removeProject', p.id)).then((result) => { if (result !== null) set((st) => ({ projects: st.projects.filter((x) => x.id !== p.id) })) }) }}><I n="trash" s={14} /></button>
-              </div>
-            </div>
-          ))}
-        </div>}
-      </div>}
-    </Page>
   )
 }
 

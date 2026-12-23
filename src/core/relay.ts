@@ -30,7 +30,7 @@ import { findModel, preferredModel, effortForTier, supportedEffort } from './cat
 import { RemoteControl } from './remote'
 import { CodeReviewer } from './codereview-runner'
 import { parsePrUrl, fetchPr, trimDiff, firstPassPrompt, verifyPrompt, FINDINGS_SCHEMA, parseFindings, postReview, type PrRef, type Finding } from './review'
-import { catchUp, closeTree, mergeTree, MergeConflict, openTree, patchFile, refreshTree, threadDiff, treesDir, undoMerge } from './trees'
+import { catchUp, closeTree, mergeTree, MergeConflict, openTree, patchFile, refreshTree, repoOf, threadDiff, treesDir, undoMerge } from './trees'
 import { BRIEF_ASK, briefText, takeBrief, threadFiles, type BriefEntry, type BriefNote } from '../shared/brief'
 import { exportZip, keywords, memoryExtractionPrompt, newMemory, parseImport, searchHistory, syncGlobalInstructions, userLevelMemoryLines } from './memory'
 import type {
@@ -1183,10 +1183,23 @@ export class Relay extends EventEmitter {
     await this.approvePlan(planId)
   }
 
-  guessThread(projectId: string, text: string): string | null {
-    const threads = this.db.listSessions({ projectId }).flatMap((s) => this.db.listPlans(s.id))
+  projectPlans(projectId: string): Plan[] {
+    return this.db.listSessions({ projectId }).flatMap((s) => this.db.listPlans(s.id))
+  }
+
+  // Two tries need two copies of the folder and both providers.
+  async raceBlocked(projectId: string): Promise<string | null> {
+    const project = this.db.getProject(projectId)
+    if (!this.engineAvailable('claude') || !this.engineAvailable('codex')) return 'A race needs both Claude Code and Codex'
+    return project && await repoOf(project.path).catch(() => null) ? null : 'A race needs a Git folder'
+  }
+
+  // Where a message would go, so the text box can say it before you send.
+  guessThread(projectId: string, text: string): { threadId: string | null; fresh: boolean } {
+    const threads = this.projectPlans(projectId)
       .filter((p) => p.rows.length === 1 && ['done', 'failed', 'running'].includes(p.status) && !p.resolvedAt)
-    return matchThread(text, threads.map((p) => ({ id: p.id, title: p.title, goal: p.rows[0].goal, status: p.status, createdAt: p.createdAt })))?.id ?? null
+    const hit = matchThread(text, threads.map((p) => ({ id: p.id, title: p.title, goal: p.rows[0].goal, status: p.status, createdAt: p.createdAt })))?.id ?? null
+    return { threadId: hit, fresh: !hit && (autoDecide(text).plan || isWork(text)) }
   }
 
   private emitEvent(sessionId: string, subtaskId: string | null, kind: RelayEventKind, payload: Record<string, unknown>, persist = true): RelayEvent {

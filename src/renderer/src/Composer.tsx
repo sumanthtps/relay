@@ -208,7 +208,9 @@ function FolderRecovery({ session, onReady }: { session: Session; onReady: () =>
   </section>
 }
 
-export function Composer({ session, compact }: { session: Session; compact?: boolean }) {
+export interface Destination { chip: React.ReactNode; race: React.ReactNode; placeholder: string; mode: () => OrchestratorMode | undefined; extra: () => { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean }; text: (value: string) => string; onText: (value: string) => void; sent: () => void }
+
+export function Composer({ session, compact, to }: { session: Session; compact?: boolean; to?: Destination }) {
   const quotes = useStore((s) => s.quote[session.id])
   const cloudModel = useStore((s) => s.catalog.find((m) => m.id === session.model))
   const engines = useStore((s) => s.engines)
@@ -228,6 +230,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
       .filter((m) => m.role === 'user' && (!session.projectId || !m.meta?.planId) && m.content.trim())
       .map((m) => m.content)
   )
+  useEffect(() => { to?.onText(text) }, [text])
   const composerId = compact ? 'side-composer' : 'composer'
   const sending = useRef(false)
   const [images, setImages] = useState<string[]>([])
@@ -329,7 +332,8 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
     if (!message || busy || sending.current) return
     sending.current = true
     try {
-      await api.call('send', session.id, message, images, undefined, quotes?.join('\n\n…\n\n') || null, files)
+      await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), quotes?.join('\n\n…\n\n') || null, files, to?.extra())
+      to?.sent()
       setBlocked(false)
     } catch (error) {
       const message = (error as Error).message
@@ -347,7 +351,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   const setMode = (mode: OrchestratorMode) => void safe(api.call('updateSession', session.id, { mode }))
 
   return (
-    <div style={{ padding: compact ? '0 12px 12px' : '0 24px 18px', display: 'flex', justifyContent: 'center' }}>
+    <div style={{ padding: compact ? '0 12px 12px' : to ? '0 16px 8px' : '0 24px 18px', display: 'flex', justifyContent: 'center' }}>
       <div style={{ width: '100%', maxWidth: 'var(--tw)', minWidth: 0 }}>
         {(blocked || failed) && <FolderRecovery session={session} onReady={folderReady} />}
         {!compact && !local && <LimitBanner session={session} isProject={isProject} />}
@@ -397,7 +401,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             aria-autocomplete="list"
             aria-controls={activeSlashId ? slashId : undefined}
             aria-activedescendant={activeSlashId}
-            placeholder={compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Thunder a question or start a task…'}
+            placeholder={to ? to.placeholder : compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Thunder a question or start a task…'}
             onChange={(e) => { setText(e.target.value); setSlashIdx(0); setDismissedSlash(null) }}
             onPaste={(e) => void onPaste(e)}
             onKeyDown={(e) => {
@@ -442,7 +446,9 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
                 </div>
               )}
             </span>
-            {!compact && !local && <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Orchestrator">
+            {to?.chip}
+            {to?.race}
+            {!compact && !local && !to && <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Orchestrator">
               {(['off', 'auto', 'on'] as OrchestratorMode[]).map((m) => (
                 <button key={m} type="button" role="radio" aria-checked={session.mode === m} tabIndex={session.mode === m ? 0 : -1} className={session.mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'off' ? 'Direct: one model answers, no plan' : m === 'auto' ? 'Auto: plans only when splitting the work saves usage' : 'Plan: always split into steps and route each to the lightest model'}>
                   {m === 'off' ? 'Direct' : m === 'auto' ? 'Auto' : 'Plan'}
@@ -461,7 +467,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
             )}
           </div>
         </div>
-        <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--tx3)', marginTop: 6, minHeight: compact ? 0 : 16, display: compact ? 'none' : 'block' }}>
+        <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--tx3)', marginTop: 6, minHeight: compact || to ? 0 : 16, display: compact ? 'none' : 'block' }}>
           {local ? 'Runs on this Mac with text and attached source files.' : engines.every((e) => !e.signedIn) && !localModels.length ? 'Connect a provider or set up Ollama in Settings.' : session.status === 'planning' ? 'Planning…' : session.status === 'awaiting_approval' ? 'A plan is waiting for you.' : ''}
         </div>
       </div>

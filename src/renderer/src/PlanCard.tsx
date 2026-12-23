@@ -4,6 +4,7 @@ import { Markdown } from './md'
 import { ActivityLine, ApprovalCard, StepsRow, estLine, fmtPct } from './Chat'
 import { EffortPicker, EffortIcon } from './Composer'
 import { api, approveDraft, laneKey, safe, set, useStore } from './store'
+import { hideBrief } from '../../shared/brief'
 import { Dropdown } from './Dropdown'
 import { modelOptions } from './Settings'
 import { stepKey } from '../../shared/types'
@@ -87,7 +88,7 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
           </div>
           {lane && <StepsRow events={lane.events} live={r.status === 'running'} title={r.title} />}
           {lane && r.status === 'running' && <ActivityLine events={lane.events} engine={r.assignment.engine} />}
-          {r.status === 'running' && lane?.text ? <Markdown text={lane.text.slice(-6000)} /> : r.resultSummary ? <Markdown text={r.resultSummary} /> : null}
+          {r.status === 'running' && lane?.text ? <Markdown text={hideBrief(lane.text).slice(-6000)} /> : r.resultSummary ? <Markdown text={r.resultSummary} /> : null}
         </div>
       )}
     </div>

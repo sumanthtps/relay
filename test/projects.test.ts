@@ -207,7 +207,7 @@ describe('lining up, replying and racing', () => {
   it('sends a message to the thread the user picked', async () => {
     const a = await thread('Fix the cart page')
     await relay.approvePlan(a)
-    expect(relay.guessThread(project, 'the cart page is still slow')).toBe(a)
+    expect(relay.guessThread(project, 'the cart page is still slow').threadId).toBe(a)
     await relay.send(chat, 'and the footer', { threadId: a })
     expect(plans()).toHaveLength(1)
     expect(projectState(plans())).toBe('ready')

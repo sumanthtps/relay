@@ -7,11 +7,11 @@ import { I, ProviderLogo } from './icons'
 import { openBrowser } from './Browser'
 import { Markdown } from './md'
 import { middleTruncate, openFile, fileIcon } from './files'
-import { Composer, EffortIcon, engineColor } from './Composer'
+import { Composer, EffortIcon, engineColor, type Destination } from './Composer'
 import { threadColor } from './Thread'
 import { ProjectIcon } from './ProjectSettings'
 import { usePopover } from './popover'
-import { addQuote, api, approveDraft, askInSideChat, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, toast, useStore } from './store'
+import { addQuote, api, approveDraft, askInSideChat, getState, laneKey, loadSessionData, modelInfo, newChat, openRiver, openSession, safe, set, toast, useStore } from './store'
 
 import { folderFailure } from '../../shared/folder'
 import { stepKey } from '../../shared/types'
@@ -496,7 +496,7 @@ function ChatStarters({ sessionId, project }: { sessionId: string; project: bool
   )
 }
 
-export function ChatView({ session, compact }: { session: Session; compact?: boolean }) {
+export function ChatView({ session, compact, to }: { session: Session; compact?: boolean; to?: Destination }) {
   const sidebarHidden = useStore((s) => s.sidebarHidden)
   const loadedMessages = useStore((s) => s.messages[session.id])
   const messages = loadedMessages ?? []
@@ -512,7 +512,7 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
   const [showAll, setShowAll] = useState(false)
   const [away, setAway] = useState(false)
   const stick = useRef(true)
-  const showStart = !compact && loadedMessages?.length === 0 && session.status === 'idle' && approvals.length === 0
+  const showStart = !compact && !to && loadedMessages?.length === 0 && session.status === 'idle' && approvals.length === 0
   const virtual = settings?.virtualization !== false && !showAll && messages.length > 60
   const shown = virtual ? messages.slice(-60) : messages
   const lastLen = (mainLane?.text.length ?? 0) + messages.length + approvals.length + (mainLane?.events.length ?? 0)
@@ -567,7 +567,7 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
 
   return (
     <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-      {!compact && (
+      {!compact && !to && (
         <header className="drag" style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: `0 10px 0 ${sidebarHidden ? 190 : 20}px` }}>
           {project ? (
             <>
@@ -583,6 +583,7 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
             </>
           )}
           <div style={{ flexGrow: 1 }} />
+          {project && <button type="button" className="ib nodrag" title="River" aria-label="Open the river" onClick={() => void openRiver(project.id, getState().openPlanId)}><I n="river" s={17} /></button>}
           <button className="ib nodrag" title="Shared memory" aria-label="Shared memory" onClick={() => openMemory(session.id)}><I n="brain" s={17} /></button>
           {project && <button type="button" className="ib nodrag" title="Project settings" aria-label="Project settings" onClick={() => set({ projectSettings: project.id })}><I n="gear" s={16} /></button>}
           <button className={`ib nodrag ${browsing ? 'on' : ''}`} title="Open Chromium browser" aria-pressed={browsing} aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
@@ -602,6 +603,7 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
                   <p>{project ? 'Ask about this project or start a task in its own thread.' : 'Ask a question, start a task, or paste a pull request link to review it.'}</p>
                 </div>
               )}
+              {messages.length === 0 && to && <div className="empty">Type a task to start.</div>}
               {messages.length === 0 && compact && <div className="empty">Ask about the quoted text without adding to the main chat.</div>}
               {virtual && <button type="button" className="btn gh" style={{ alignSelf: 'center' }} onClick={() => setShowAll(true)}>Show {messages.length - 60} earlier messages</button>}
               {shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} /></div>)}
@@ -619,7 +621,7 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
             setAway(false)
           }}><I n="down" s={15} />Jump to latest</button>}
         </div>
-        <Composer key={session.id} session={session} compact={compact} />
+        <Composer key={session.id} session={session} compact={compact} to={to} />
         {showStart && <ChatStarters sessionId={session.id} project={!!project} />}
       </div>
     </div>

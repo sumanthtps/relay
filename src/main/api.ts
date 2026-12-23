@@ -393,6 +393,8 @@ export function buildApi(relay: Relay, host: Host) {
     mergeOrder: (planId: string, firstId: string | null) => relay.mergeOrder(planId, firstId),
     startLined: (planId: string) => { void relay.startLined(planId).catch((e) => host.emit('error', { message: (e as Error).message })); return true },
     guessThread: (projectId: string, text: string) => relay.guessThread(projectId, text),
+    projectPlans: (projectId: string) => relay.projectPlans(projectId),
+    raceBlocked: (projectId: string) => relay.raceBlocked(projectId),
     brief: (projectId: string) => relay.brief(projectId),
     editBrief: (projectId: string, planId: string, patch: { decided?: string[]; open?: string[] } | null) => relay.editBrief(projectId, planId, patch),
     rememberPlan: (planId: string) => relay.rememberPlanChoices(planId),

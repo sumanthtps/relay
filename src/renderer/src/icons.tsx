@@ -1,12 +1,13 @@
 import {
   Library, Globe, Plus, Search, Folder, FileText, Puzzle, MoreHorizontal, Clock, LayoutGrid, Settings, Sun, Moon, ChevronDown, ChevronRight, ChevronLeft,
   ArrowUp, Square, PanelRight, ListTree, LayoutPanelLeft, X, Check, Play, Image, File, Copy, Pin, RefreshCw, ShieldCheck, Zap, Link, SquareTerminal,
-  Hash, PanelLeft, Monitor, Bell, Code2, Laptop, StickyNote, Pencil, Trash2, Archive, Quote, Boxes, CalendarClock, GitPullRequest, Hand, FilePen, Map, Rocket, User, Brain, Keyboard, Palette, Cpu, ScrollText, Maximize2, Minimize2, Settings2, Upload, FolderPlus, ArrowUpDown, Smile, Reply, ArrowDown, type LucideIcon
+  Hash, PanelLeft, Monitor, Bell, Code2, Laptop, StickyNote, Pencil, Trash2, Archive, Quote, Boxes, CalendarClock, GitPullRequest, Hand, FilePen, Map, Rocket, User, Brain, Keyboard, Palette, Cpu, ScrollText, Maximize2, Minimize2, Settings2, Upload, FolderPlus, ArrowUpDown, Smile, Reply, ArrowDown, Waves, Flag, CornerDownRight, TriangleAlert, GitMerge, Undo2, History, Gauge, type LucideIcon
 } from 'lucide-react'
 import { siAtlassian, siFigma, siVercel, siClaude, siGithub, siGmail, siGooglechrome, siGooglecalendar, siGoogledocs, siGooglesheets, siGoogleslides, siGoogledrive, siLinear, siNotion } from 'simple-icons'
 import type { EngineId } from '../../shared/types'
 
 const MAP: Record<string, LucideIcon> = {
+  river: Waves, race: Flag, to: CornerDownRight, warn: TriangleAlert, merge: GitMerge, undo: Undo2, history: History, gauge: Gauge,
   library: Library, browser: Globe, plus: Plus, search: Search, folder: Folder, doc: FileText, plug: Puzzle, dots: MoreHorizontal, clock: Clock, grid: LayoutGrid, gear: Settings,
   sun: Sun, moon: Moon, chev: ChevronDown, chevr: ChevronRight, back: ChevronLeft, send: ArrowUp, stop: Square, pane: PanelRight, threads: ListTree,
   ctx: LayoutPanelLeft, close: X, check: Check, x: X, play: Play, image: Image, file: File, copy: Copy, pin: Pin, refresh: RefreshCw, shield: ShieldCheck,

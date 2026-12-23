@@ -11,7 +11,8 @@ import { ChatView } from './Chat'
 import { Pane } from './Pane'
 import { TaxilaPage } from './Taxila'
 import { PluginsPage } from './Plugins'
-import { Onboarding, Palette, ProjectsPage, UsagePage } from './Pages'
+import { Onboarding, Palette, UsagePage } from './Pages'
+import { RiverPage } from './river/RiverPage'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
 import { FileViewer } from './files'
@@ -245,7 +246,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
         <div style={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           {page === 'extensions' && <PluginsPage />}
           {page === 'usage' && <UsagePage />}
-          {page === 'projects' && <ProjectsPage />}
+          {page === 'projects' && <RiverPage />}
           {(page === 'dia' || page === 'dia-ai') && <DiaPage key={page} daily={page === 'dia-ai'} />}
           {page === 'review' && <CodeReviewPage />}
           {isTaxilaTab(page) && <TaxilaPage tab={page} />}

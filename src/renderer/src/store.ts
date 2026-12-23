@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { localModelInfo, localModelName, type ChatModelInfo, type InstalledModel } from '../../shared/localModels'
+import type { BriefEntry } from '../../shared/brief'
 import type { ApprovalRequest, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
 
 export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
@@ -29,6 +30,8 @@ export interface State {
   currentProjectId: string | null
   currentSessionId: string | null
   page: Page
+  river: string | null
+  briefs: Record<string, BriefEntry[]>
   diaTarget?: {job: string; id: string}
   pane: 'panel' | null
   contextVersion: number
@@ -78,6 +81,8 @@ let state: State = {
   currentProjectId: null,
   currentSessionId: null,
   page: 'chat',
+  river: null,
+  briefs: {},
   pane: window.innerWidth < 1180 ? null : 'panel',
   contextVersion: 0,
   drafts: {},
@@ -116,14 +121,15 @@ export function getState(): State {
 interface View {
   reviewId?: string | null
   page: Page
+  river: string | null
   sessionId: string | null
   planId: string | null
 }
 const back: View[] = []
 const fwd: View[] = []
 let navigating = false
-const viewOf = (s: State): View => ({ page: s.page, reviewId: s.reviewId, sessionId: s.currentSessionId, planId: s.openPlanId })
-const same = (a: View, b: View) => a.page === b.page && a.reviewId === b.reviewId && a.sessionId === b.sessionId && a.planId === b.planId
+const viewOf = (s: State): View => ({ page: s.page, river: s.river, reviewId: s.reviewId, sessionId: s.currentSessionId, planId: s.openPlanId })
+const same = (a: View, b: View) => a.page === b.page && a.river === b.river && a.reviewId === b.reviewId && a.sessionId === b.sessionId && a.planId === b.planId
 
 export function set(patch: Partial<State> | ((s: State) => Partial<State>)): void {
   const p = typeof patch === 'function' ? patch(state) : patch
@@ -148,7 +154,7 @@ function go(from: View[], to: View[]): void {
   to.push(viewOf(state))
   navigating = true
   const sid = v.sessionId
-  set({ page: v.page, reviewId: v.reviewId, currentSessionId: sid, currentProjectId: state.sessions.find((x) => x.id === sid)?.projectId ?? null, openPlanId: v.planId })
+  set({ page: v.page, river: v.river, reviewId: v.reviewId, currentSessionId: sid, currentProjectId: state.sessions.find((x) => x.id === sid)?.projectId ?? null, openPlanId: v.planId })
   navigating = false
   if (v.sessionId && !state.messages[v.sessionId]) void loadSessionData(v.sessionId)
 }
@@ -333,6 +339,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'browser':
       set({ browser: d })
       break
+    case 'brief':
+      set((s) => ({ briefs: { ...s.briefs, [d.projectId]: d.entries } }))
+      break
     case 'context-changed':
       set((s) => ({ contextVersion: s.contextVersion + 1 }))
       break
@@ -447,7 +456,33 @@ export function modelInfo(id: string | undefined): ChatModelInfo | undefined {
   return local ? localModelInfo(local) : state.catalog.find((m) => m.id === id)
 }
 
+// A project opens on its river, with its latest chat underneath.
+export async function openRiver(projectId: string, planId: string | null = null): Promise<void> {
+  const last = localStorage.getItem(`relay.last.${projectId}`)
+  const chats = state.sessions.filter((x) => !x.parentId && x.projectId === projectId)
+  let chat = chats.find((x) => x.id === last) ?? chats[0]
+  if (!chat) {
+    const made = await safe(api.call('createSession', { projectId }))
+    if (!made) return
+    set((st) => ({ sessions: upsert(st.sessions, made, true) }))
+    chat = made
+  }
+  set({ page: 'projects', river: projectId, currentProjectId: projectId, currentSessionId: chat.id, openPlanId: planId, browsing: false })
+  localStorage.setItem(`relay.last.${projectId}`, chat.id)
+  localStorage.setItem('relay.lastAny', chat.id)
+  void safe(api.call('setLastView', { sessionId: chat.id, planId }))
+  void api.call('projectPlans', projectId).then((list) => set((st) => {
+    const plans = { ...st.plans }
+    for (const id of new Set(list.map((p) => p.sessionId))) plans[id] = list.filter((p) => p.sessionId === id)
+    return { plans }
+  }))
+  void api.call('brief', projectId).then((entries) => set((st) => ({ briefs: { ...st.briefs, [projectId]: entries } })))
+  await loadSessionData(chat.id)
+  if (!planId) set({ openPlanId: null })
+}
+
 export async function openProjectChat(projectId: string | null): Promise<void> {
+  if (projectId) return openRiver(projectId)
   const last = localStorage.getItem(`relay.last.${projectId ?? 'none'}`)
   const candidates = state.sessions.filter((x) => !x.parentId && x.projectId === projectId)
   const pick = candidates.find((x) => x.id === last) ?? candidates[0]
