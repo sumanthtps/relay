@@ -1,3 +1,4 @@
+import { dollars, spendTip } from '../../shared/prices'
 import { navigateGroup } from './navigation'
 import { openMemory } from './SharedMemory'
 import { LogsPanel } from './Logs'
@@ -118,7 +119,7 @@ function UsageDetails({ session }: { session: Session }) {
     <>
       {stats?.usage.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)' }}>Nothing used in this chat yet.</div>}
       {stats?.usage.map((u) => (
-        <div key={u.engine} className="it" title={`${Math.round(u.tokens / 1000)}k tokens`}>
+        <div key={u.engine} className="it" title={stats.spend[u.engine] && `${dollars(stats.spend[u.engine])}\n${spendTip(stats.spend[u.engine])}`}>
           <span className="dot" style={{ background: engineColor(u.engine) }} />
           <span style={{ flexGrow: 1 }}>This chat on {u.engine === 'claude' ? 'Claude' : 'Codex'}</span>
           <span style={{ fontSize: 12, color: 'var(--tx2)' }}>{u.percent > 0 && u.percent < 0.1 ? '' : '≈'}{fmtPct(u.percent)}% of 5-hour</span>

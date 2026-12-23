@@ -37,6 +37,7 @@ for(const width of [300,380,546,720]){
   check(await pane.locator('.pane-tabs').evaluate(el=>el.scrollWidth<=el.clientWidth+1), 'Chat tabs fit at '+width)
   if(width===546)await pane.screenshot({path:join(shots,'chat-tabs.png')})
 }
+check(/\$\d|<\$0\.01/.test(await win.locator('.log-meta').nth(1).innerText()) && /tokens: /.test(await win.locator('.log-meta [title]').first().getAttribute('title') ?? ''), 'Logs show dollars, with tokens on hover')
 const titles = await win.locator('.log-gtitle').allTextContents()
 check(titles[0]?.startsWith('USE_BASH') === true && titles[1]?.startsWith('ACTIVITY_TEST') === true, `one group per task, newest first (${titles.join(' | ')})`)
 const rows = await win.locator('.log-group').first().locator('.log-row').allInnerTexts()

@@ -1,5 +1,6 @@
 import { useSteps, WorkDots, working } from './StepCard'
 import { openMemory } from './SharedMemory'
+import { dollars, spendOf, spendTip } from '../../shared/prices'
 import { previewWaves, totalTokens, usageTokens } from '../../shared/waves'
 import { unwrapShell } from '../../shared/shell'
 import { describeWebSearch } from '../../shared/webSearch'
@@ -21,8 +22,8 @@ import type { ApprovalRequest, ChatMessage, Plan, RelayEvent, Session, Usage } f
 const modelLabel = (id: string) => modelInfo(id)?.label ?? id
 
 export function ReplyModel({ model, usage }: { model: string; usage?: Usage }) {
-  const total = usageTokens(usage)
-  return <span className="answer-model" title={total > 0 ? `${total.toLocaleString()} total tokens consumed` : undefined}>{modelLabel(model)}</span>
+  const spend = usage && usageTokens(usage) > 0 ? spendOf(model, usage) : null
+  return <span className="answer-model" title={spend ? `${dollars(spend)}\n${spendTip(spend)}` : undefined}>{modelLabel(model)}</span>
 }
 
 export function fmtPct(n: number): string {
@@ -737,10 +738,10 @@ function ProgressCard({ plan }: { plan: Plan }) {
       </button>
       <ul className="pc-list">
         {shown.map((r) => {
-          const t = totalTokens(r)
+          const spend = totalTokens(r) ? spendOf(r.assignment.model, r.usage!) : null
           const model = modelInfo(r.assignment.model)
           return (
-            <li key={r.id} className={`pc-row ${r.status}`} title={`${r.title}\n${model?.label ?? r.assignment.model} · ${r.assignment.effort} effort${t ? ` · ${t.toLocaleString()} tokens` : ''}${r.assignment.reason ? `\n${r.assignment.reason}` : ''}`}>
+            <li key={r.id} className={`pc-row ${r.status}`} title={`${r.title}\n${model?.label ?? r.assignment.model} · ${r.assignment.effort} effort${spend ? ` · ${dollars(spend)}\n${spendTip(spend)}` : ''}${r.assignment.reason ? `\n${r.assignment.reason}` : ''}`}>
               <StepStatus status={r.waitReason ? 'pending' : r.status} />
               <span className="pc-text">{r.title}</span>
               <span className="pc-model"><span className="dot" style={{ background: engineColor(model?.engine ?? r.assignment.engine), width: 6, height: 6 }} />{model?.label.replace(/^GPT-/, '').replace(/ \d+(\.\d+)?$/, '') ?? r.assignment.model}</span>

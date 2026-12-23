@@ -1,3 +1,4 @@
+import { addSpend, noSpend, type Spend } from '../shared/prices'
 import { diaApi } from './dia'
 import { localModelsApi } from './localModels'
 import { installedModels } from '../core/localModels'
@@ -650,10 +651,12 @@ export function buildApi(relay: Relay, host: Host) {
     sessionStats: (id: string) => {
       const tpp = relay.engines.tokensPerPercent()
       const usage = relay.db.sessionUsage(id).map((u) => ({ ...u, percent: u.heavyEq / (tpp[u.engine as 'claude' | 'codex'] || 1) }))
+      const spend: Record<string, Spend> = {}
+      for (const r of relay.db.usageRows(0, { sessionId: id })) addSpend(spend[r.engine] ??= noSpend(), r.engine, r.model, r.tokens)
       const msgs = relay.db.listMessages(id).filter((m) => m.role === 'assistant' && (m.meta as any)?.usage)
       const last = msgs[msgs.length - 1]
       const lu = (last?.meta as any)?.usage
-      return { usage, lastContextTokens: lu ? lu.inputTokens + lu.cacheReadTokens + lu.cacheWriteTokens : null, lastModel: (last?.meta as any)?.model ?? null }
+      return { usage, spend, lastContextTokens: lu ? lu.inputTokens + lu.cacheReadTokens + lu.cacheWriteTokens : null, lastModel: (last?.meta as any)?.model ?? null }
     },
     openExternal: (url: string) => host.openExternal(url),
     reveal: (path: string) => host.reveal(path)

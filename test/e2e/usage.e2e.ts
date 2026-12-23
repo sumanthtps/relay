@@ -33,6 +33,13 @@ const add = async (text: string, title: string, model: string) => {
 }
 const receipt = await add('Tidy the receipt SLOW_25000', 'Receipt total', 'sonnet')
 const cart = await add('Tidy the cart', 'Cart page', 'gpt-6.2-sol')
+const old = await add('Rename the button', 'Button name', 'sonnet')
+{
+  const p = relay.db.listPlans(chat).find((x) => x.id === old)!
+  p.status = 'done'; p.rows[0].status = 'done'; p.rows[0].usage = { inputTokens: 500_000, outputTokens: 10_000, cacheReadTokens: 0, cacheWriteTokens: 0 }
+  p.rows.push({ ...structuredClone(p.rows[0]), id: 'r2', title: 'Check it', dependsOn: [] } as any)
+  relay.db.savePlan(p)
+}
 const use = (subtaskId: string | null, engine: string, model: string, input: number, cacheRead: number, cacheWrite: number, output: number, projectId: string | null = shop, sessionId = chat) => relay.db.addUsage({ sessionId, projectId, subtaskId, kind: null, engine, model, tier: 'mid', input, output, cacheRead, cacheWrite, heavyEq: 1, role: 'worker' })
 use(`${receipt}/r1`, 'claude', 'opus', 1_000_000, 10_000_000, 0, 100_000)
 use(`${cart}/r1`, 'codex', 'gpt-6.2-sol', 500_000, 0, 0, 100_000)
@@ -106,5 +113,10 @@ try {
   await pop.getByRole('button', { name: 'See all usage' }).click()
   await w.getByText('At public API prices, not a bill').waitFor(); assert.match(await w.locator('.dia-line').innerText(), /\$0\.07 this week · \$0\.07 today/); assert.match(await w.locator('.row', { hasText: 'Opus' }).innerText(), /\$8\.00\s+78%/); await shot('6-page')
   ok('a plain chat, and the Usage page in dollars')
+  await w.locator('aside, nav').getByText('Shop', { exact: true }).last().click(); await w.locator('.river-sheet').waitFor()
+  await w.locator('aside, nav').getByText('Button name').first().click()
+  const step = w.locator('.mono', { hasText: '$1.10' }).first(); await step.waitFor({ timeout: 8000 })
+  assert.match(await step.getAttribute('title') ?? '', /^510k tokens: 500k new, 10k written/); await shot('7-step')
+  ok('a finished step in dollars, tokens on hover')
   assert.deepEqual(errors, [])
 } finally { await app.close() }
