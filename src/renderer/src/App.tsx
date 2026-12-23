@@ -1,6 +1,7 @@
 import { SkillCreator } from './SkillCreator'
 import { SharedMemory } from './SharedMemory'
 import { useEffect, useState } from 'react'
+import { FilesPane } from './FilesPane'
 import { BrowserPane } from './Browser'
 import { openPage, PAGES, Sidebar } from './Sidebar'
 import { useNeeds } from './needs'
@@ -121,6 +122,7 @@ export function App() {
 function MainApp({ initialChatId }: { initialChatId?: string }) {
   const viewer = useStore((s) => s.viewer)
   const browsing = useStore((s) => s.browsing)
+  const filing = useStore((s) => s.filing)
   const ready = useStore((s) => s.ready)
   const settings = useStore((s) => s.settings)
   const page = useStore((s) => s.page)
@@ -283,7 +285,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
             </div>
           ))}
         </div>
-        {viewer ? <FileViewer /> : page === 'chat' && (browsing ? <BrowserPane /> : session && <Pane key={session.id} session={session} />)}
+        {viewer ? <FileViewer /> : page === 'chat' && (filing && session && !session.projectId ? <FilesPane key={session.id} session={session} /> : browsing ? <BrowserPane /> : session && <Pane key={session.id} session={session} />)}
       </main>
       <SharedMemory />
       <SkillCreator />

@@ -7,6 +7,8 @@ import { describeWebSearch } from '../../shared/webSearch'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { I, ProviderLogo } from './icons'
 import { openBrowser } from './Browser'
+import { SkillCards } from './Skills'
+import type { SkillHit } from '../../shared/types'
 import { Markdown } from './md'
 import { Countdown, EditBox, Folded, SecondOpinion, SideNote, VersionNav } from './ChatBits'
 import { middleTruncate, openFile, fileIcon } from './files'
@@ -79,11 +81,12 @@ function Questions({ a }: { a: ApprovalRequest }) {
 export function ApprovalCard({ a }: { a: ApprovalRequest }) {
   if (a.questions) return <Questions a={a} />
   const own = a.tool.startsWith('mcp__thunder__') ? a.tool.slice(14) : ''
-  const input = a.input as { host?: string; label?: string; filled?: string[]; signIn?: boolean } | undefined
+  const input = a.input as { host?: string; label?: string; filled?: string[]; signIn?: boolean; paths?: string[] } | undefined
+  const binned = input?.paths ?? []
   const name = a.engine === 'claude' ? 'Claude' : 'Codex'
-  const title = own === 'press' ? `Press “${input?.label || 'an unnamed button'}” on ${input?.host}?` : own === 'use_sign_in' ? `Let ${name} use your sign-in on ${input?.host}?` : own === 'your_turn' ? a.summary : ''
-  const detail = own === 'press' ? input?.filled?.join('\n') : own === 'use_sign_in' ? 'It sees that site as you do, from now on. You can turn this off beside the address.' : own === 'your_turn' ? `The page is yours. ${name} waits.${input?.signIn ? ' After you sign in, it can use that sign-in on this site.' : ''}` : ''
-  const danger = own === 'press' || a.sideEffect === 'exec' || a.sideEffect === 'write'
+  const title = own === 'press' ? `Press “${input?.label || 'an unnamed button'}” on ${input?.host}?` : own === 'use_sign_in' ? `Let ${name} use your sign-in on ${input?.host}?` : own === 'your_turn' ? a.summary : own === 'bin_files' ? `Move ${binned.length === 1 ? 'this' : `these ${binned.length}`} to the Bin?` : ''
+  const detail = own === 'bin_files' ? binned.join('\n') : own === 'press' ? input?.filled?.join('\n') : own === 'use_sign_in' ? 'It sees that site as you do, from now on. You can turn this off beside the address.' : own === 'your_turn' ? `The page is yours. ${name} waits.${input?.signIn ? ' After you sign in, it can use that sign-in on this site.' : ''}` : ''
+  const danger = own === 'press' || own === 'bin_files' || a.sideEffect === 'exec' || a.sideEffect === 'write'
   const decide = (d: 'allow_once' | 'allow_session' | 'always' | 'deny') => void safe(api.call('resolveApproval', a.id, d))
   return (
     <div className="card rise" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10, borderColor: danger ? 'var(--wn)' : 'var(--ln)' }} role="group" aria-label="Permission request">
@@ -91,7 +94,7 @@ export function ApprovalCard({ a }: { a: ApprovalRequest }) {
         <I n="shield" s={16} style={{ color: danger ? 'var(--wn)' : 'var(--ac)', marginTop: 2 }} />
         <div style={{ flexGrow: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 600, fontSize: 13.5 }}>{title || (`${a.engine === 'claude' ? 'Claude Code' : 'Codex'} wants to ${a.sideEffect === 'exec' ? 'run a command' : a.sideEffect === 'write' ? 'make a change' : 'use a tool'}`)}</div>
-          {own ? detail && <div style={{ color: 'var(--tx2)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginTop: 2 }}>{detail}</div> : <div className="mono" style={{ color: 'var(--tx2)', wordBreak: 'break-word', marginTop: 2 }}>{a.summary}</div>}
+          {own ? detail && <div style={{ color: 'var(--tx2)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginTop: 2, maxHeight: '24vh', overflowY: 'auto' }}>{detail}</div> : <div className="mono" style={{ color: 'var(--tx2)', wordBreak: 'break-word', marginTop: 2 }}>{a.summary}</div>}
           <Countdown a={a} />
         </div>
       </div>
@@ -99,7 +102,7 @@ export function ApprovalCard({ a }: { a: ApprovalRequest }) {
         <button type="button" className="btn dn" onClick={() => decide('deny')}>{own === 'your_turn' ? 'Not now' : own ? 'No' : 'Deny'}</button>
         {!a.onceOnly && <><button type="button" className="btn gh" onClick={() => decide('always')} title="Always allow this in this project">Always</button>
         <button type="button" className="btn gh" onClick={() => decide('allow_session')}>This chat</button></>}
-        <button type="button" className="btn pr" onClick={() => decide('allow_once')}>{own === 'press' ? 'Press it' : own === 'your_turn' ? 'Done' : 'Allow'}</button>
+        <button type="button" className="btn pr" onClick={() => decide('allow_once')}>{own === 'press' ? 'Press it' : own === 'your_turn' ? 'Done' : own === 'bin_files' ? 'Move to the Bin' : 'Allow'}</button>
       </div>
     </div>
   )
@@ -390,6 +393,7 @@ function MessageView({ m, session, plans, until, links, before }: { m: ChatMessa
       </button>
     )
   }
+  if (meta.kind === 'skills') return <SkillCards hits={meta.skills as SkillHit[]} session={session} />
   if (meta.kind === 'side') return <SideNote m={m} />
   if (m.role === 'system')
     return (
@@ -554,6 +558,8 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
   }, [canFold, folded, session.id])
   const scroller = useRef<HTMLDivElement>(null)
   const browsing = useStore((s) => s.browsing)
+  const filing = useStore((s) => s.filing) && !session.projectId
+  const isDiaChat = session.title.startsWith('Dia · ')
   const [showAll, setShowAll] = useState(false)
   const [away, setAway] = useState(false)
   const stick = useRef(true)
@@ -632,8 +638,9 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
           {canFold && <button type="button" className={`ib nodrag ${folded ? 'on' : ''}`} title={folded ? 'Show everything ⌘E' : 'Show only my questions ⌘E'} aria-label="Fold to questions" aria-pressed={folded} onClick={() => setFolded(!folded)}><I n="lines" s={16} /></button>}
           <button className="ib nodrag" title="Shared memory" aria-label="Shared memory" onClick={() => openMemory(session.id)}><I n="brain" s={17} /></button>
           {project && <button type="button" className="ib nodrag" title="Project settings" aria-label="Project settings" onClick={() => set({ projectSettings: project.id })}><I n="gear" s={16} /></button>}
-          <button className={`ib nodrag ${browsing ? 'on' : ''}`} title="Browser" aria-pressed={browsing} aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
-          <button type="button" className={`ib nodrag ${pane && !browsing ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-expanded={!!pane && !browsing} aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, pane: getState().browsing ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
+          {!project && !isDiaChat && <button type="button" className={`ib nodrag ${filing ? 'on' : ''}`} title="Files" aria-label="Files" aria-pressed={filing} onClick={() => set({ filing: !filing })}><I n="folder" s={16} /></button>}
+          <button className={`ib nodrag ${browsing && !filing ? 'on' : ''}`} title="Browser" aria-pressed={browsing && !filing} aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
+          <button type="button" className={`ib nodrag ${pane && !browsing && !filing ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-expanded={!!pane && !browsing && !filing} aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, filing: false, pane: getState().browsing || filing ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
         </header>
       )}
       <div className={`chat-body ${showStart ? 'chat-start scroll' : ''}`}>

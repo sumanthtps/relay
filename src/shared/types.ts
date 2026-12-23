@@ -443,3 +443,11 @@ export interface Chore {
   lastError: string | null
 }
 export interface WebState { tabs: WebTab[]; active: number | null; held: boolean; why: string; phone: boolean; shots: number; taught: WebStep[] | null }
+
+export interface FileRow { name: string; path: string; dir: boolean; size: number; at: number; read?: boolean }
+export interface TidyMove { from: string; to: string }
+export interface TidyPlan { root: string; moves: TidyMove[]; state: 'planned' | 'moved'; made: string[]; error: string | null }
+export interface SkillHit { source: string; id: string; name: string; installs: number; checks: { by: string; risk: string }[]; have?: boolean }
+export interface SkillText { sha: string; text: string; files: string[]; scripts: string[]; print: string }
+export interface AddedSkill { source: string; id: string; sha: string; print: string; at: number; update?: string | null; edited?: boolean }
+export interface Repeat { sessionId: string; texts: string[]; words: string[]; have: { name: string; invoke: string; description: string } | null }

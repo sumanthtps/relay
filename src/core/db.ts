@@ -198,7 +198,7 @@ export class RelayDb {
   deleteSession(id: string): void {
     const children = (this.db.prepare('SELECT id FROM session WHERE parent_id = ?').all(id) as any[]).map((r) => String(r.id))
     for (const sid of [id, ...children]) {
-      for (const k of [`notes:chat:${sid}`, `instructions:session:${sid}`, `cwd:session:${sid}`, `output:session:${sid}`, `queue:${sid}`, `handover:${sid}`, `fork:${sid}`]) this.kvDelete(k)
+      for (const k of [`notes:chat:${sid}`, `instructions:session:${sid}`, `cwd:session:${sid}`, `output:session:${sid}`, `queue:${sid}`, `handover:${sid}`, `fork:${sid}`, `tidy:${sid}`]) this.kvDelete(k)
       this.db.prepare('DELETE FROM kv WHERE key LIKE ?').run(`versions:${sid}:%`)
       for (const t of ['message', 'plan', 'event', 'engine_session']) this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid)
       this.db.prepare('DELETE FROM session WHERE id = ?').run(sid)
@@ -376,6 +376,11 @@ export class RelayDb {
 
   engineSessions(sessionId: string): { subtaskId: string | null; engine: string; nativeId: string; model: string | null }[] {
     return (this.db.prepare('SELECT * FROM engine_session WHERE session_id = ? ORDER BY at, rowid').all(sessionId) as any[]).map((r) => ({ subtaskId: r.subtask_id, engine: r.engine, nativeId: r.native_id, model: r.model }))
+  }
+
+  // What the person asked in ordinary chats, newest first.
+  userMessages(since: number, limit: number): { sessionId: string; text: string; at: number }[] {
+    return (this.db.prepare(`SELECT m.session_id, m.content, m.created_at FROM message m JOIN session s ON s.id = m.session_id WHERE m.role = 'user' AND s.project_id IS NULL AND m.created_at > ? AND length(m.content) <= 600 ORDER BY m.created_at DESC LIMIT ?`).all(since, limit) as any[]).map((r) => ({ sessionId: r.session_id, text: r.content, at: r.created_at }))
   }
 
   searchMessages(words: string[], excludeSession: string, limit: number): ChatMessage[] {

@@ -59,7 +59,7 @@ async function useWeb(name, args) {
 // Runs WEB[name {"json"}] in order. In the values, @Label becomes that item's number on the last page read.
 async function browse(text) {
   let page = ''
-  for (const [, name, json] of text.matchAll(/WEB\[(\w+) (\{.*?\})\]/g)) {
+  for (const [, name, json] of text.matchAll(/WEB\[(\w+) (\{.*?\})\](?![}\],])/g)) {
     const args = JSON.parse(json.replace(/"@(.+?)"/g, (_, l) => new RegExp(`\\[(\\d+) \\w+ "${l}"`).exec(page)?.[1] ?? '0'))
     const got = await useWeb(name, args)
     if (got.includes('<page>')) page = got

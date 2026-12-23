@@ -76,6 +76,26 @@ app.on('open-url', (e, url) => {
   else pendingLink = url
 })
 
+// Open With, and files dropped on the Dock icon. They go to a new chat, and wait there.
+let pendingFiles: string[] = []
+let askTimer: NodeJS.Timeout | undefined
+app.on('open-file', (e, path) => {
+  e.preventDefault()
+  pendingFiles.push(path)
+  if (relay) askAboutFiles()
+})
+function askAboutFiles(): void {
+  clearTimeout(askTimer)
+  askTimer = setTimeout(() => {
+    if (!win || win.isDestroyed()) createWindow()
+    win?.show()
+    win?.focus()
+    const go = () => { const paths = pendingFiles; pendingFiles = []; if (paths.length) send('ask-files', paths) }
+    if (win?.webContents.isLoading()) win.webContents.once('did-finish-load', () => setTimeout(go, 600))
+    else go()
+  }, 150)
+}
+
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1440,
@@ -282,11 +302,13 @@ else app.whenReady().then(async () => {
     setTimeout(() => void relay?.extensions(home).catch(() => {}), 6000)
   }
   // macOS registers both current and legacy thread links from the app bundle.
+  if (pendingFiles.length) setTimeout(askAboutFiles, 1500)
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['dia', 'code-review', 'extensions', 'project-meta', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  for (const ev of ['dia', 'code-review', 'extensions', 'project-meta', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   relay.setWebHost(browser?.host ?? null)
+  relay.trash = (path) => shell.trashItem(path)
   const api: RelayApi = buildApi(relay, {
     browser: async (action) => browser?.act(action),
     pickFolder: async () => {

@@ -115,6 +115,26 @@ export function buildApi(relay: Relay, host: Host) {
     installedLocalModels: () => installedModels().catch(() => []),
     pickLocalAttachments: host.pickAnyFiles,
     browser: host.browser,
+    files: (id: string, dir?: string) => relay.files(id, dir),
+    findFiles: (id: string, words: string, dir?: string) => relay.findFiles(id, words, dir),
+    filePlaces: () => {
+      const cloud = join(homedir(), 'Library', 'CloudStorage')
+      const drives = existsSync(cloud) ? readdirSync(cloud).filter((n) => n.startsWith('GoogleDrive-')).map((n, i, all) => ({ name: all.length > 1 ? `Google Drive (${n.slice(12)})` : 'Google Drive', path: join(cloud, n) })) : []
+      const icloud = join(homedir(), 'Library', 'Mobile Documents', 'com~apple~CloudDocs')
+      return [...(existsSync(icloud) ? [{ name: 'iCloud Drive', path: icloud }] : []), ...drives]
+    },
+    tidy: (id: string) => relay.tidy(id),
+    changeTidy: (id: string, what: 'move' | 'cancel' | 'undo', moves?: import('../shared/types').TidyMove[]) => relay.changeTidy(id, what, moves),
+    findSkills: (words: string) => relay.findSkills(words),
+    skillText: (source: string, id: string) => relay.skillText(source, id),
+    addSkill: (source: string, id: string, sha: string) => relay.addSkill(source, id, sha),
+    skillOnce: (source: string, id: string, sha: string) => relay.skillOnce(source, id, sha),
+    addedSkills: () => relay.addedSkills(),
+    skillUpdates: () => relay.skillUpdates(),
+    removeSkill: (id: string) => relay.removeSkill(id),
+    refuseRepeat: (words: string[]) => relay.refuseRepeat(words),
+    draftSkill: (texts: string[]) => relay.draftSkill(texts),
+    makeSkill: (d: { name: string; description: string; body: string }) => relay.makeSkill(d),
     chores: () => relay.chores(),
     saveChore: (c: Parameters<Relay['saveChore']>[0]) => relay.saveChore(c),
     deleteChore: (id: string) => relay.deleteChore(id),

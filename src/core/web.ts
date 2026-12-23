@@ -88,7 +88,7 @@ export function pageText(p: WebPage, o: { from?: number; find?: string; access?:
   ].filter(Boolean).join('\n\n')
 }
 
-export const WEB_NOTE = 'You can use web pages beside this chat with the thunder tools: open_page, read_page, press, fill, look, hand_over. Use them when a page must be seen, clicked or filled in, and your usual web search for plain lookups. When you state a fact from a page you opened there, link the fact to its place, as [₹799](https://site/page#:~:text=exact%20words%20from%20the%20page), with %20 for each space.'
+export const WEB_NOTE = 'You can use web pages beside this chat with the thunder tools: open_page, read_page, press, fill, look, hand_over. To sort files use plan_tidy, and to delete them bin_files. Use them when a page must be seen, clicked or filled in, and your usual web search for plain lookups. When you state a fact from a page you opened there, link the fact to its place, as [₹799](https://site/page#:~:text=exact%20words%20from%20the%20page), with %20 for each space.'
 
 export const WEB_TOOLS = ['open_page', 'read_page', 'press', 'fill', 'look', 'hand_over'] as const
 export type WebTool = (typeof WEB_TOOLS)[number]

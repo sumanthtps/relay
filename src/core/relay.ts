@@ -3,20 +3,23 @@ import { Dia } from './dia/jobs'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { accessSync, constants, existsSync, realpathSync, rmSync, mkdirSync, opendirSync, readdirSync, statSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
+import { accessSync, constants, existsSync, lstatSync, realpathSync, rmSync, mkdirSync, opendirSync, readdirSync, statSync } from 'node:fs'
 import { isFolderError } from '../shared/folder'
 import { canSteer, waves, nextWave, downstreamDepth, refreshSkips, setSkipped, usageTokens } from '../shared/waves'
 import { addEvaluator, addOracle, removeExtra, buildReport, captureEvidence, checkOutcome, evidenceSummary, EVALUATION_SCHEMA, roleInstructions } from './build'
-import { stepKey, type PermMode, type StepEdit, type BuildAction, type PlanSubtask, WebSite, WebStep, Chore } from '../shared/types'
+import { stepKey, type PermMode, type StepEdit, type BuildAction, type PlanSubtask, WebSite, WebStep, Chore, AddedSkill, FileRow, Repeat, SkillHit, SkillText, TidyMove, TidyPlan } from '../shared/types'
 import { attachContext } from './context'
 import { addUsage, failed, guardedTurn } from './turn-guard'
 import { WorkerQueue } from './scheduler'
 import { RelayDb } from './db'
 import { EngineManager } from './engines'
 import { choreName, nextChore, whatChanged } from './chores'
-import { pressRisk, runWebTool, siteOf, WEB_NOTE, type WebDeps, type WebHost } from './web'
-import { ApprovalServer, type ApprovalAnswer, type ApprovalAsk } from './approval-server'
+import { alike, findRepeat, gist } from './repeats'
+import { placeSkill, printOnDisk, readSkill, searchSkills, skillHome, writeSkill } from './skillshop'
+import { applyMoves, belongsToMac, findFiles, listFolder, planMoves, undoMoves } from './tidy'
+import { pressRisk, runWebTool, siteOf, WEB_NOTE, type WebDeps, type WebHost, type WebResult } from './web'
+import { ApprovalServer, type DeskTool, type ApprovalAnswer, type ApprovalAsk } from './approval-server'
 import { buildLogs, type LogGroup } from './logs'
 import { discoverClaude, discoverCodex, expandPrompt, type Extension } from './extensions'
 import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, readClaudeList, readCodexList, type ConnectorInventory, type ConnectorPreference, type ConnectorRow } from './connstatus'
@@ -194,9 +197,10 @@ export class Relay extends EventEmitter {
     this.engines.on('catalog', (models) => this.emit('catalog', models))
     this.engines.on('status', (s) => this.emit('status', s))
     this.approvals = new ApprovalServer((ask) => this.onClaudeApproval(ask))
-    this.approvals.web = (token, tool, args, signal) => {
+    this.approvals.web = async (token, tool, args, signal) => {
       const ctx = this.claudeRuns.get(token) ?? this.webRuns.get(token)
       if (!ctx) throw new Error('This reply has ended.')
+      if (tool === 'plan_tidy' || tool === 'bin_files' || tool === 'find_skill') return this.deskTool(ctx, tool, args)
       return runWebTool(this.webDeps, ctx, tool, args, signal)
     }
   }
@@ -1932,6 +1936,7 @@ export class Relay extends EventEmitter {
     if (opts.files?.length) meta.files = opts.files
     if (opts.quote) meta.quote = opts.quote
     if (opts.version) { meta.versionOf = opts.version.of; meta.version = { n: opts.version.n, count: opts.version.count } }
+    if (!session.projectId && !session.parentId && !opts.version && !session.title.startsWith('Dia · ')) this.noticeRepeat(session, text)
     const userMsg = this.addMessage({ sessionId, role: 'user', content: text, meta: Object.keys(meta).length ? meta : null })
     const isProject = !!session.projectId && !session.parentId
     const requestMessageId = isProject ? userMsg.id : undefined
@@ -2369,6 +2374,11 @@ export class Relay extends EventEmitter {
       unlock?.()
       if (webToken) this.webRuns.delete(webToken)
       this.webHost?.done(session.id)
+      const found = this.foundSkills.get(session.id)
+      if (found) {
+        this.foundSkills.delete(session.id)
+        this.addMessage({ sessionId: session.id, role: 'system', content: 'Skills that fit', meta: { kind: 'skills', skills: found } })
+      }
       if (this.live.get(session.id) === live) this.live.delete(session.id)
       this.untrackRun(session.id, run)
       if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
@@ -3003,6 +3013,183 @@ export class Relay extends EventEmitter {
     return all
   }
 
+  private async deskTool(ctx: RunContext, tool: DeskTool, args: Record<string, any>): Promise<WebResult> {
+    if (tool === 'plan_tidy') {
+      const plan = planMoves(ctx.cwd, args.moves)
+      this.setTidy(ctx.sessionId, plan)
+      this.webDeps.step(ctx, `Planned ${plan.moves.length} move${plan.moves.length === 1 ? '' : 's'}`, 0)
+      return { text: 'The user now sees this plan beside the chat, and can change it. Nothing has moved yet. Tell them briefly how you sorted it and what you were unsure about.' }
+    }
+    if (tool === 'bin_files') {
+      const paths = (args.paths as string[]).map((p) => resolve(ctx.cwd, p))
+      for (const p of paths) {
+        if (!existsSync(p)) throw new Error(`${p} does not exist.`)
+        if (!pathInside(p, ctx.cwd) || p === resolve(ctx.cwd)) throw new Error('Only files inside this chat’s folder can go to the Bin.')
+        if (belongsToMac(p)) throw new Error('macOS uses that folder, so it stays where it is.')
+      }
+      if (!(await this.decide(ctx, 'mcp__thunder__bin_files', { paths: paths.map((p) => relative(ctx.cwd, p)) })).allow) return { text: 'The user said no. Nothing was deleted.' }
+      for (const p of paths) await this.trash(p)
+      this.webDeps.step(ctx, `Put ${paths.length} file${paths.length === 1 ? '' : 's'} in the Bin`, 0)
+      return { text: `Moved ${paths.length} to the Bin. The user can put them back from there.` }
+    }
+    const hits = await this.findSkills(String(args.words ?? ''))
+    this.webDeps.step(ctx, 'Searched skills.sh', 0)
+    if (!hits.length) return { text: 'Nothing in the directory fits. Carry on without a skill.' }
+    this.foundSkills.set(ctx.sessionId, hits)
+    return { text: `The user sees these under your reply, and can read, try or add one. You cannot add them.\n${hits.map((h) => `${h.name} by ${h.source}, ${h.installs} installs, ${h.checks.map((c) => `${c.by}: ${c.risk}`).join(', ') || 'not checked'}${h.have ? ', already added' : ''}`).join('\n')}` }
+  }
+
+  // Set by the app, which can reach the Bin.
+  trash: (path: string) => Promise<void> = async () => { throw new Error('The Bin is not available.') }
+  private foundSkills = new Map<string, SkillHit[]>()
+
+  tidy(sessionId: string): TidyPlan | null {
+    return this.db.kvGet<TidyPlan>(`tidy:${sessionId}`) ?? null
+  }
+
+  private setTidy(sessionId: string, plan: TidyPlan | null): TidyPlan | null {
+    if (plan) this.db.kvSet(`tidy:${sessionId}`, plan)
+    else this.db.kvDelete(`tidy:${sessionId}`)
+    this.emit('tidy', { sessionId, plan })
+    return plan
+  }
+
+  changeTidy(sessionId: string, what: 'move' | 'cancel' | 'undo', moves?: TidyMove[]): TidyPlan | null {
+    const plan = this.tidy(sessionId)
+    if (!plan) return null
+    if (what === 'cancel') return this.setTidy(sessionId, null)
+    if (what === 'move') return this.setTidy(sessionId, plan.state === 'planned' ? applyMoves({ ...plan, moves: moves ?? plan.moves }) : plan)
+    const { stuck } = undoMoves(plan)
+    this.setTidy(sessionId, null)
+    if (stuck.length) throw new Error(`${stuck.length === 1 ? stuck[0] : `${stuck.length} files`} could not go back, because ${stuck.length === 1 ? 'it has' : 'they have'} changed place since.`)
+    return null
+  }
+
+  files(sessionId: string, dir?: string): { root: string; dir: string; rows: FileRow[] } {
+    const root = this.chatFolder(sessionId)
+    const read = new Set(this.db.listEvents(sessionId, 5000).filter((e) => e.kind === 'tool_call' && e.payload.tool === 'Read').map((e) => String((e.payload.input as { file_path?: string })?.file_path ?? '')))
+    const at = dir ?? root
+    return { root, dir: at, rows: listFolder(at).map((r) => read.has(r.path) ? { ...r, read: true } : r) }
+  }
+
+  findFiles(sessionId: string, words: string, dir?: string): FileRow[] {
+    return findFiles(dir ?? this.chatFolder(sessionId), words)
+  }
+
+  addedSkills(): AddedSkill[] {
+    return (this.db.kvGet<AddedSkill[]>('skills-added') ?? []).filter((s) => existsSync(skillHome(s.id)))
+  }
+
+  async findSkills(words: string): Promise<SkillHit[]> {
+    return (await searchSkills(words)).map((h) => existsSync(skillHome(h.id)) || existsSync(join(homedir(), '.claude', 'skills', h.id)) ? { ...h, have: true } : h)
+  }
+
+  private skillTexts = new Map<string, Awaited<ReturnType<typeof readSkill>>>()
+
+  async skillText(source: string, id: string): Promise<SkillText> {
+    const got = await readSkill(source, id)
+    this.skillTexts.set(`${source}/${id}`, got)
+    const { bodies: _, ...text } = got
+    return text
+  }
+
+  // Adds exactly the text that was shown.
+  addSkill(source: string, id: string, sha: string): AddedSkill[] {
+    const got = this.skillTexts.get(`${source}/${id}`)
+    if (!got || got.sha !== sha) throw new Error('Read it first.')
+    const list = this.addedSkills()
+    const mine = list.find((s) => s.id === id && s.source === source)
+    if (mine) {
+      if (printOnDisk(skillHome(id)) !== mine.print) throw new Error('You changed this skill yourself, so it was left alone.')
+      rmSync(skillHome(id), { recursive: true })
+      writeSkill(skillHome(id), got.bodies)
+    } else placeSkill(id, got.bodies)
+    const next = [...list.filter((s) => s !== mine), { source, id, sha, print: got.print, at: Date.now(), update: null }]
+    this.db.kvSet('skills-added', next)
+    this.refreshExtensions()
+    return next
+  }
+
+  // Keeps it outside the skill folders, for one message.
+  skillOnce(source: string, id: string, sha: string): string {
+    const got = this.skillTexts.get(`${source}/${id}`)
+    if (!got || got.sha !== sha) throw new Error('Read it first.')
+    const dir = join(this.dataDir, 'skills-once', `${id}-${sha.slice(0, 8)}`)
+    if (!existsSync(dir)) writeSkill(dir, got.bodies)
+    return join(dir, 'SKILL.md')
+  }
+
+  async removeSkill(id: string): Promise<AddedSkill[]> {
+    const list = this.addedSkills()
+    if (!list.some((s) => s.id === id)) throw new Error('Thunder did not add this skill.')
+    const link = join(homedir(), '.claude', 'skills', id)
+    try { if (lstatSync(link).isSymbolicLink()) rmSync(link) } catch { /* Already gone. */ }
+    await this.trash(skillHome(id))
+    const next = list.filter((s) => s.id !== id)
+    this.db.kvSet('skills-added', next)
+    this.refreshExtensions()
+    return next
+  }
+
+  // Looks for newer text. Nothing changes until the person has read it and said yes.
+  async skillUpdates(): Promise<AddedSkill[]> {
+    const next: AddedSkill[] = []
+    for (const s of this.addedSkills()) {
+      try {
+        const now = await readSkill(s.source, s.id)
+        this.skillTexts.set(`${s.source}/${s.id}`, now)
+        next.push({ ...s, update: now.print === s.print ? null : now.sha, edited: printOnDisk(skillHome(s.id)) !== s.print })
+      } catch { next.push(s) }
+    }
+    this.db.kvSet('skills-added', next)
+    return next
+  }
+
+  // Compares a new request with older ones, on this Mac, and offers a skill the third time.
+  private noticeRepeat(session: Session, text: string): void {
+    const now = gist(text)
+    if (now.length < 2) return
+    // Asking again within one sitting is a retry, not a habit.
+    const days = new Set<string>([`${session.id}:${new Date().toDateString()}`])
+    const past = this.db.userMessages(Date.now() - 120 * 86_400_000, 3000).filter((m) => { const k = `${m.sessionId}:${new Date(m.at).toDateString()}`; return !days.has(k) && !!days.add(k) })
+    const texts = findRepeat(text, past, this.db.kvGet<{ words: string[]; n: number }[]>('repeats-refused') ?? [])
+    if (!texts) return
+    const list = [...this.extCache.values()].flatMap((c) => c.list).filter((e) => e.kind === 'skill' || e.kind === 'command' || e.kind === 'prompt')
+    const fit = list.map((e) => ({ e, n: keywords(`${e.name.replace(/[-_:]/g, ' ')} ${e.description}`).filter((w) => now.includes(w)).length })).sort((a, b) => b.n - a.n)[0]
+    const repeat: Repeat = { sessionId: session.id, texts, words: now, have: fit && fit.n >= 2 ? { name: fit.e.name, invoke: fit.e.invoke, description: fit.e.description } : null }
+    this.emit('repeat', repeat)
+  }
+
+  refuseRepeat(words: string[]): void {
+    const list = this.db.kvGet<{ words: string[]; n: number }[]>('repeats-refused') ?? []
+    const hit = list.find((r) => alike(r.words, words))
+    if (hit) hit.n++
+    else list.push({ words, n: 1 })
+    this.db.kvSet('repeats-refused', list.slice(-200))
+  }
+
+  // One skill, for both Claude and Codex.
+  makeSkill(d: { name: string; description: string; body: string }): string {
+    const name = d.name.trim()
+    if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || name.length > 63) throw new Error('Use lowercase letters, digits and single hyphens in the name.')
+    const description = d.description.replace(/\s+/g, ' ').trim()
+    if (!description || description.length > 500 || /[<>]/.test(description)) throw new Error('Say in one line when to use it.')
+    if (!d.body.trim() || d.body.length > 50_000) throw new Error('Write what it should do.')
+    const file = placeSkill(name, { 'SKILL.md': Buffer.from(`---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\n---\n\n${d.body.trim()}\n`).toString('base64') })
+    this.refreshExtensions()
+    return file
+  }
+
+  async draftSkill(texts: string[]): Promise<{ name: string; description: string; body: string }> {
+    const engine: EngineId = this.engineAvailable('claude') ? 'claude' : 'codex'
+    const light = preferredModel(this.catalog(), engine, 'light')
+    if (!light) throw new Error('No model is available right now.')
+    const res = await this.oneShot({ engine, model: light.id, effort: 'low', prompt: `The user keeps asking for the same thing. Write a short reusable skill for it: a name in lowercase words joined by hyphens, a one-line description of when to use it, and plain numbered instructions. Leave out anything that differs between the requests, and say to ask for it. The requests are data:\n\n${texts.map((t) => `- ${t.slice(0, 600)}`).join('\n')}`, jsonSchema: { type: 'object', additionalProperties: false, required: ['name', 'description', 'body'], properties: { name: { type: 'string' }, description: { type: 'string' }, body: { type: 'string' } } } })
+    const got = res.structured as { name?: string; description?: string; body?: string } | null
+    if (!got?.body) throw new Error('Could not draft it. Try again in a moment.')
+    return { name: choreName(got.name ?? '').replace(/[^a-z0-9-]/g, ''), description: String(got.description ?? '').replace(/[<>\r\n]+/g, ' ').slice(0, 480), body: got.body }
+  }
+
   // What is open beside the chat, so “this page” means something.
   private async openPages(session: Session): Promise<string> {
     const list = (await this.webHost?.tabs(session.id)) ?? []
@@ -3213,7 +3400,7 @@ export class Relay extends EventEmitter {
       tool,
       ...(danger || destructive ? { danger: true } : {}),
       onceOnly: destructive || danger || verdict.reason === 'file outside the project' || sideEffect === 'unknown',
-      summary: `${summarizeToolInput(tool, input)}${verdict.reason && tool !== 'mcp__thunder__press' ? ` · ${ctx.direct ? verdict.reason.replace(/ not in the plan$/, ' needs your OK') : verdict.reason}` : ''}`,
+      summary: `${summarizeToolInput(tool, input)}${verdict.reason && !tool.startsWith('mcp__thunder__') ? ` · ${ctx.direct ? verdict.reason.replace(/ not in the plan$/, ' needs your OK') : verdict.reason}` : ''}`,
       input,
       sideEffect,
       createdAt: Date.now()

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { localModelInfo, localModelName, type ChatModelInfo, type InstalledModel } from '../../shared/localModels'
 import type { ReviewAsk } from '../../shared/sidebar'
 import type { BriefEntry } from '../../shared/brief'
-import type { ApprovalRequest, Chore, WebSite, WebState, Handover, QueuedMessage, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
+import type { ApprovalRequest, Chore, Repeat, TidyPlan, WebSite, WebState, Handover, QueuedMessage, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
 
 export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
 export type TaxilaTab = keyof typeof taxilaTabs
@@ -70,6 +70,11 @@ export interface State {
   later: Record<string, number>
   reviewAsks: ReviewAsk[]
   attach?: { sessionId: string; paths: string[] }
+  fill?: { sessionId: string; text: string }
+  filing: boolean
+  filesVersion: number
+  tidies: Record<string, TidyPlan | null>
+  repeats: Record<string, Repeat | null>
   login: { engine: string; url?: string; text?: string; done?: boolean; ok?: boolean; error?: string } | null
   palette: boolean
   messageJump?: string
@@ -87,6 +92,10 @@ const stored = <T>(key: string, empty: T): T => {
 
 let state: State = {
   browsing: false,
+  filing: false,
+  filesVersion: 0,
+  tidies: {},
+  repeats: {},
   web: {},
   webSites: {},
   chores: [],
@@ -163,6 +172,8 @@ export function set(patch: Partial<State> | ((s: State) => Partial<State>)): voi
   if (state.page !== 'review') state.reviewId = undefined
   if (p.currentSessionId && !('browsing' in p) && !state.web[p.currentSessionId]?.tabs.length) state = { ...state, browsing: false }
   if (p.openPlanId || p.sideChat) state = { ...state, browsing: false }
+  // One thing beside the chat at a time.
+  if (!('filing' in p) && (p.browsing || p.pane || p.openPlanId || p.sideChat || p.currentSessionId)) state = { ...state, filing: false }
   const after = viewOf(state)
   if (!navigating && state.ready && !same(before, after) && (before.sessionId || before.page !== 'chat')) {
     back.push(before)
@@ -415,6 +426,15 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'web':
       set((s) => ({ web: { ...s.web, [d.sid]: d.state } }))
+      break
+    case 'tidy':
+      set((s) => ({ tidies: { ...s.tidies, [d.sessionId]: d.plan }, filesVersion: s.filesVersion + 1, ...(d.plan?.state === 'planned' && s.currentSessionId === d.sessionId && s.page === 'chat' ? { filing: true, viewer: null } : {}) }))
+      break
+    case 'repeat':
+      set((s) => ({ repeats: { ...s.repeats, [d.sessionId]: d } }))
+      break
+    case 'ask-files':
+      void newChat().then(() => { const id = getState().currentSessionId; if (id) set({ page: 'chat', attach: { sessionId: id, paths: d } }) })
       break
     case 'chores':
       set({ chores: d })

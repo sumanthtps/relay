@@ -59,6 +59,7 @@ export function approvalAsk(a: ApprovalRequest): string {
   if (a.questions?.length) return a.questions[0]!.question
   const who = a.engine === 'claude' ? 'Claude' : 'Codex'
   if (a.tool === 'mcp__thunder__your_turn') return a.summary
+  if (a.tool === 'mcp__thunder__bin_files') { const p = (a.input as { paths?: string[] } | undefined)?.paths ?? []; return p.length === 1 ? `Move ${p[0]} to the Bin?` : `Move ${p.length} files to the Bin?` }
   if (a.tool === 'mcp__thunder__press') return a.summary.split('\n')[0]! + '?'
   if (a.tool === 'mcp__thunder__use_sign_in') return `Use your sign-in on ${a.summary}?`
   return a.sideEffect === 'exec' ? `Let ${who} run a command?` : a.sideEffect === 'write' ? `Let ${who} make a change?` : `Let ${who} use a tool?`

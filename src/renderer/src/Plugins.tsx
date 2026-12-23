@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { I, ConnectorIcon, ProviderLogo } from './icons'
 import { Modal } from './Modal'
+import { SkillDirectory } from './Skills'
 import type { ConnectorPreference, ConnectorRow } from '../../core/connstatus'
 import type { ConnectorAction, ConnectorSetup } from '../../core/connectors'
 import { api, safe, set, toast, useStore } from './store'
@@ -49,6 +50,7 @@ export function PluginsBody() {
         }}>Installed library<I n="down" s={14} /></button>
       </div>
       <Connectors />
+      <SkillDirectory />
       <ExtensionList headingRef={library} />
     </div>
   )

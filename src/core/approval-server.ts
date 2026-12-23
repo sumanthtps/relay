@@ -7,6 +7,9 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod'
 import { WEB_TOOLS, type WebResult, type WebTool } from './web'
 
+export const DESK_TOOLS = ['plan_tidy', 'bin_files', 'find_skill'] as const
+export type DeskTool = (typeof DESK_TOOLS)[number]
+
 export const APPROVAL_SERVER_NAME = 'relay'
 export const APPROVAL_TOOL = `mcp__${APPROVAL_SERVER_NAME}__approve`
 
@@ -27,7 +30,7 @@ export class ApprovalServer {
   port = 0
 
   // Set once the app has a browser to offer.
-  web: ((token: string, tool: WebTool, args: Record<string, unknown>, signal: AbortSignal) => Promise<WebResult>) | null = null
+  web: ((token: string, tool: WebTool | DeskTool, args: Record<string, unknown>, signal: AbortSignal) => Promise<WebResult>) | null = null
 
   constructor(private resolver: ApprovalResolver) {}
 
@@ -109,15 +112,18 @@ export class ApprovalServer {
     const mcp = new McpServer({ name: 'thunder', version: '0.1.0' })
     const tab = z.number().optional().describe('Tab number. The current tab if left out.')
     const ref = z.number().describe('The number in front of the item, from the page text.')
-    const about: Record<WebTool, [string, Record<string, z.ZodType>]> = {
+    const about: Record<WebTool | DeskTool, [string, Record<string, z.ZodType>]> = {
       open_page: ['Open a web page beside the chat and read it. Opens a new tab, or give tab to reuse one.', { url: z.string(), tab }],
       read_page: ['Read a tab again.', { tab, find: z.string().optional().describe('Only the lines around these words.'), from: z.number().optional().describe('Read on from this character.') }],
       press: ['Press a link or button. Thunder checks with the user before anything that sends, pays, posts, deletes or signs in.', { ref, tab }],
       fill: ['Type into a field, or choose from a list.', { ref, text: z.string(), enter: z.boolean().optional().describe('Press Enter after.'), tab }],
       look: ['See a picture of the page, and its errors. For checking a page being made.', { phone: z.boolean().optional().describe('In phone size.'), tab }],
-      hand_over: ['Let the user do a part themselves, such as signing in or paying. Waits until they are done.', { why: z.string().describe('What they should do, in a few words.'), tab }]
+      hand_over: ['Let the user do a part themselves, such as signing in or paying. Waits until they are done.', { why: z.string().describe('What they should do, in a few words.'), tab }],
+      plan_tidy: ['Show the user how you would sort or rename files in this chat’s folder. Nothing moves until they press Move, so use this and not shell commands. Put files you are unsure about in “Not sure”.', { moves: z.array(z.object({ from: z.string(), to: z.string() })).describe('Paths inside the chat’s folder, with the new folder and name in to.') }],
+      bin_files: ['Move files to the Bin, after the user agrees. Use this in place of rm.', { paths: z.array(z.string()).max(200) }],
+      find_skill: ['Search the public skills directory for a skill that fits a task. The user sees the results and decides. Send only a few general words, nothing about the user.', { words: z.string() }]
     }
-    for (const name of WEB_TOOLS) {
+    for (const name of [...WEB_TOOLS, ...DESK_TOOLS]) {
       const [description, inputSchema] = about[name]
       mcp.registerTool(name, { description, inputSchema, annotations: { readOnlyHint: name === 'read_page' || name === 'open_page' || name === 'look' } }, async (args: Record<string, unknown>) => {
         const r = await this.web!(token, name, args, signal).catch((e: Error): WebResult => ({ text: e.message, error: true }))

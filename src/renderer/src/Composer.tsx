@@ -2,6 +2,8 @@ import { UsageMenu } from './UsagePopover'
 import { HandoverCard, QueueList } from './ChatBits'
 import { ApprovalCard } from './Chat'
 import { TabPicker } from './Browser'
+import { FILE_DRAG } from './FilesPane'
+import { RepeatCard } from './Skills'
 import { navigateGroup } from './navigation'
 import { useEffect, useId, useRef, useState } from 'react'
 import { folderFailure, isFolderError } from '../../shared/folder'
@@ -275,6 +277,13 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     attach(given.paths)
     set({ attach: undefined })
   }, [given, session.id])
+  const fill = useStore((s) => compact ? undefined : s.fill)
+  useEffect(() => {
+    if (fill?.sessionId !== session.id) return
+    setText(fill.text + text)
+    set({ fill: undefined })
+    ta.current?.focus()
+  }, [fill, session.id])
   const onPaste = async (e: React.ClipboardEvent) => {
     const items = [...e.clipboardData.files]
     const withPath = items.map((f) => window.relay.pathForFile(f)).filter(Boolean)
@@ -369,6 +378,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
         {(blocked || failed) && <FolderRecovery session={session} onReady={folderReady} />}
         {!compact && !local && <LimitBanner session={session} isProject={isProject} />}
         {!compact && <TabPicker />}
+        {!compact && !isProject && !busy && <RepeatCard key={`repeat${session.id}`} session={session} />}
         <HandoverCard key={session.model} session={session} />
         <QueueList session={session} busy={busy} />
         <div className="scroll" style={{ maxHeight: '16vh' }}>{quotes?.map((quote, i) => (
@@ -392,8 +402,8 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
           onDrop={(e) => {
             e.preventDefault()
             setDropping(false)
-            const paths = [...e.dataTransfer.files].map((f) => window.relay.pathForFile(f)).filter(Boolean)
-            attach(paths)
+            const own = e.dataTransfer.getData(FILE_DRAG)
+            attach(own ? [own] : [...e.dataTransfer.files].map((f) => window.relay.pathForFile(f)).filter(Boolean))
           }}
         >
           {asks.length > 0 && <div className="asks">{asks.map((a) => <ApprovalCard key={a.id} a={a} />)}</div>}
