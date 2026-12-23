@@ -372,7 +372,7 @@ try {
   assert.equal(await settings.locator('.plugin-connector').count(), 1)
   await connectorSearch.clear()
   await settings.getByRole('article', { name: 'Linear', exact: true }).waitFor()
-  assert.equal(await settings.getByRole('button', { name: 'Add MCP server', exact: true }).count(), 0)
+  assert.equal(await settings.getByRole('button', { name: 'Add MCP server', exact: true }).count(), 1)
   const list = w.locator('.conn-list').first()
   const listRect = (await list.boundingBox())!
   const lastConnector = (await list.locator('.conn-row').last().boundingBox())!

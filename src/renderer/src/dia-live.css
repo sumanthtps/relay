@@ -546,8 +546,6 @@
 .dl-welcome .dl-orb{animation:dl-breathe 5.5s ease-in-out infinite}
 .dl-welcome .dl-orb:after{animation:dl-swirl 14s linear infinite}
 .dl-orb.pulsing:after{animation-duration:3s}
-.dl-ideas button{animation:dl-rise .5s ease-out both}
-.dl-ideas button:nth-child(2){animation-delay:.06s}.dl-ideas button:nth-child(3){animation-delay:.12s}.dl-ideas button:nth-child(4){animation-delay:.18s}
 .dl-share{display:inline-flex;align-items:center;gap:2px;padding:2px;border:1px solid var(--ln2);border-radius:99px;color:var(--tx2)}
 .dl-share>svg{margin:0 4px 0 6px}
 .dl-share button{border:0;background:none;color:var(--tx2);font-size:12.5px;padding:4px 10px;border-radius:99px;cursor:pointer}
@@ -568,7 +566,6 @@
 .dl-welcome .dl-orb-wrap{width:116px;height:116px;margin:0 auto}
 .dl-welcome.compact .dl-orb-wrap{width:44px;height:44px}
 .dl-mini .dl-orb-wrap{width:22px;height:22px}
-.dl-welcome h1{animation:dl-rise .5s ease-out .05s both}.dl-welcome p{animation:dl-rise .5s ease-out .12s both}
 .dl-mini .dl-talk{width:28px!important;height:28px!important}
 .dl-welcome { text-align: center; margin: clamp(24px, 9vh, 110px) auto 32px; }
 .dl-welcome.compact { margin: 8px auto 18px; }
@@ -580,4 +577,4 @@
 .dl-controls .dl-talk.on { background: var(--bd); color: #fff; }
 .dl-page .dl-controls .dl-talk { width: 38px; height: 38px; }
 .desktop-dia .dia-call { margin: 8px 0 3px; max-height: 190px; overflow: auto; }
-@media (prefers-reduced-motion:reduce){.dl-ring,.dl-orb-wrap .dl-orb,.dl-orb:after,.dl-ideas button,.dl-welcome h1,.dl-welcome p{animation:none!important}}
+@media (prefers-reduced-motion:reduce){.dl-ring,.dl-orb-wrap .dl-orb,.dl-orb:after{animation:none!important}}
