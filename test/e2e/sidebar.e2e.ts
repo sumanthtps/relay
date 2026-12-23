@@ -103,6 +103,17 @@ try {
     await gone(main('Explain the refund rules'))
     await main('Payments').click()
   })
+  await step('a project opens its river, also from its full chat, and pointing keeps its name whole', async () => {
+    await w.evaluate(() => localStorage.setItem('relay.lastAny', ''))
+    await emit('open-session', work.id)
+    await w.locator('.river-page, .river').first().waitFor({ state: 'detached' })
+    await main('Payments').click()
+    await w.locator('.river-page, .river').first().waitFor()
+    await main('Payments').click(); await gone(main('Explain the refund rules'))
+    await main('Payments').hover()
+    assert.equal(await row('Payments').locator('.sb-word').evaluate((e) => e.clientWidth), 1)
+    await main('Payments').click(); await main('Explain the refund rules').waitFor(); await away()
+  })
   await step('each state has its own moving mark, and its word on hover', async () => {
     await main('Explain the refund rules').waitFor(); await w.waitForTimeout(500)
     const detail = await call('sessionDetail', work.id)

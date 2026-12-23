@@ -43,7 +43,7 @@
 @keyframes sb-work{0%,60%,100%{opacity:.35;transform:none}30%{opacity:1;transform:translateY(-3px)}}
 @keyframes sb-need{0%{opacity:.8;transform:none}60%,100%{opacity:0;transform:scale(1.7)}}
 @keyframes sb-draw{from{stroke-dashoffset:1}}
-.sb-scroll .si:is(:hover,:has(:focus-visible),:has(.sb-act [aria-expanded=true])) .sb-is .sb-word{position:static;width:auto;height:auto;clip-path:none}
+.sb-scroll .si:not(.sb-project):is(:hover,:has(:focus-visible),:has(.sb-act [aria-expanded=true])) .sb-is .sb-word{position:static;width:auto;height:auto;clip-path:none}
 .sb-scroll .si:is(:hover,:has(:focus-visible),:has(.sb-act [aria-expanded=true])) .sb-is .sb-dot{display:none}
 .sb-scroll .si:is(:hover,:focus-within) .sb-pin,.sb-scroll .si:has(.sb-act [aria-expanded=true]) .sb-pin{display:none}
 .sb-scroll .sb-older .sb-state{display:block!important}
