@@ -14,13 +14,15 @@ export interface SourceRead { changed: boolean; stamp?: string; name?: string; n
 
 const clean = (rows: unknown): string[] => (Array.isArray(rows) ? rows : []).filter((row): row is string => typeof row === 'string' && !!row.trim()).map((row) => row.trim().replace(/\s+/g, ' ').slice(0, 240)).slice(0, 8)
 
+export const signIn = (error: string | null) => error && /oauth|failed to authenticate|not logged in|please run \/login/i.test(error) ? 'Sign in to Claude Code again in Settings.' : error
+
 function structured(result: { ok: boolean; structured: unknown; text: string; error: string | null }): any {
-  if (!result.ok) throw new Error(result.error ?? 'It could not be read.')
+  if (!result.ok) throw new Error(signIn(result.error) ?? 'It could not be read.')
   if (result.structured) return result.structured
   return JSON.parse(result.text.slice(result.text.indexOf('{'), result.text.lastIndexOf('}') + 1))
 }
 
-async function readRepo(relay: Relay, source: AppSource, signal: AbortSignal): Promise<SourceRead> {
+async function readRepo(relay: Relay, source: AppSource, signal: AbortSignal, spare?: { engine: 'claude' | 'codex'; model: string }): Promise<SourceRead> {
   type Entry = { name: string; sha: string; type: string; size: number }
   const root = await githubJson<Entry[]>(['api', `repos/${source.name}/contents`])
   const wanted = root.filter((entry) => entry.type === 'file' && /^(agents|claude|contributing|architecture|readme)\.md$|^(package\.json|pyproject\.toml|go\.mod|cargo\.toml)$/i.test(entry.name) && entry.size < 200_000)
@@ -31,12 +33,14 @@ async function readRepo(relay: Relay, source: AppSource, signal: AbortSignal): P
     const blob = await githubJson<{ content: string }>(['api', `repos/${source.name}/git/blobs/${entry.sha}`])
     return `${entry.name}:\n${Buffer.from(blob.content, 'base64').toString('utf8').slice(0, 9000)}`
   }))
-  const result = await relay.oneShot({ engine: 'claude', model: 'haiku', effort: 'low', signal, jsonSchema: object({ notes: NOTES }), prompt: `${WANTED}\n${DATA}\n\nFiles from ${source.name}:\n\n${files.join('\n\n').slice(0, 30000)}` })
+  const ask = { effort: 'low' as const, signal, jsonSchema: object({ notes: NOTES }), prompt: `${WANTED}\n${DATA}\n\nFiles from ${source.name}:\n\n${files.join('\n\n').slice(0, 30000)}` }
+  let result = await relay.oneShot({ engine: 'claude', model: 'haiku', ...ask })
+  if (!result.ok && spare && !signal.aborted) result = await relay.oneShot({ ...spare, ...ask })
   return { changed: true, stamp, notes: clean(structured(result).notes) }
 }
 
-export async function readSourceNotes(relay: Relay, source: AppSource, signal: AbortSignal): Promise<SourceRead> {
-  if (source.kind === 'repo') return readRepo(relay, source, signal)
+export async function readSourceNotes(relay: Relay, source: AppSource, signal: AbortSignal, spare?: { engine: 'claude' | 'codex'; model: string }): Promise<SourceRead> {
+  if (source.kind === 'repo') return readRepo(relay, source, signal, spare)
   const app = { notion: 'Notion', slack: 'Slack', linear: 'Linear' }[source.kind]
   const what = { notion: 'the page', slack: 'the channel or thread, with its latest 60 messages', linear: 'the project, view or issue, with its open issues' }[source.kind]
   const result = await relay.oneShot({ engine: 'claude', model: 'haiku', effort: 'low', tools: true, readOnly: true, signal, jsonSchema: LINKED, prompt: [

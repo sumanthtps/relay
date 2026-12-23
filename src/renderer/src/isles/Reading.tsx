@@ -40,6 +40,7 @@ function FileCode({ more, point, leaf, rows, marks, nid, pick, box, setBox, hide
   // Notes sit level with their lines and push each other down when they would touch.
   useLayoutEffect(() => {
     const el = side.current
+    if (el && narrow) el.style.minHeight = ''
     if (!el || narrow) return
     const lay = () => {
       let y = 6

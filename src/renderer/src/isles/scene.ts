@@ -170,7 +170,8 @@ export class Sea {
       this.shape(land, k)
     }
     this.grid()
-    if (this.mode === 'home' && !this.moving) this.fly()
+    const to = this.view()
+    if (this.mode === 'home' && !this.moving && (Math.abs(to.s - this.cam.s) > 1 || Math.hypot(to.c[0] - this.cam.c[0], to.c[1] - this.cam.c[1]) > 0.01)) this.fly()
   }
 
   private shape(land: Land, k: number) {

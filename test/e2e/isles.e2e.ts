@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
+import axe from 'axe-core'
 import { RelayDb } from '../../src/core/db'
 import { rateFiles } from '../../src/shared/reviewRisk'
 import { prefixDiffPaths } from '../../src/shared/reviewDiff'
@@ -82,6 +83,12 @@ try {
   }, queues)
   const calls = (name: string) => app.evaluate((_e, name) => ((globalThis as any).calls as unknown[][]).filter((c) => c[0] === name).map((c) => c.slice(1)), name)
   const shot = (name: string) => w.screenshot({ path: join(shots, `${name}.png`) })
+  const scan = async (name: string) => {
+    await w.evaluate(axe.source)
+    const found = await w.evaluate(async () => (await (window as any).axe.run(document.querySelector('.isles'), { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa'] })).violations.map((v: any) => `${v.id}: ${v.nodes.slice(0, 3).map((n: any) => n.target.join(' ') + ' ' + (n.any[0]?.message ?? '')).join(' | ')}`))
+    if (found.length) problems.push(...found.map((f: string) => `${name}: ${f}`))
+  }
+  const problems: string[] = []
   const step = async (name: string, work: () => Promise<void>) => { await work(); console.log('ok', name) }
 
   await w.getByRole('button', { name: 'Code review', exact: true }).first().click()
@@ -91,6 +98,7 @@ try {
     await w.waitForFunction(() => document.querySelectorAll('.isle-land:not(.isle-off)').length === 5)
     await w.waitForTimeout(700)
     await shot('1-sea')
+    await scan('1-sea')
     await w.getByRole('button', { name: /^Mine in review/ }).click()
     await w.waitForFunction(() => document.querySelectorAll('.isle-land:not(.isle-off)').length === 1)
     assert.match(await w.locator('.isle-land .isle-faces').getAttribute('aria-label') ?? '', /maya approved\. ben asked for changes\. noor has not reviewed yet/)
@@ -99,6 +107,7 @@ try {
     await w.getByRole('button', { name: 'Show as a list' }).click()
     assert.equal(await w.locator('.isle-row-pr').count(), 5)
     await shot('3-rows')
+    await scan('3-rows')
     await w.getByRole('button', { name: /^History/ }).click()
     assert.equal(await w.locator('.isle-row-pr').count(), 2)
     await w.getByRole('button', { name: /^Reviewed by me/ }).click()
@@ -119,7 +128,10 @@ try {
     await box.fill('')
   })
   await step('reviewers, local models and checks can be chosen', async () => {
+    await w.waitForTimeout(1500)
+    const steady = w.evaluate(async () => { const el = document.querySelector('.isle-land')!; let hidden = 0; for (let i = 0; i < 16; i++) { hidden += +el.classList.contains('isle-off'); await new Promise((ok) => setTimeout(ok, 40)) } return hidden })
     await w.getByRole('button', { name: 'Reviewers and checks', exact: true }).click()
+    assert.equal(await steady, 0, 'names must not blink when something else changes')
     const pane = w.getByRole('complementary', { name: 'Details' })
     await pane.getByRole('switch', { name: 'Qwen 2.5 Coder 14B' }).click()
     await w.waitForFunction(() => document.querySelector('[role=switch][aria-label="Qwen 2.5 Coder 14B"]')?.getAttribute('aria-checked') === 'true')
@@ -127,6 +139,7 @@ try {
     await pane.getByRole('textbox', { name: 'New check' }).fill('Money is always in cents')
     await pane.getByRole('combobox', { name: 'Where it applies' }).selectOption('acme/payments')
     await shot('4-setup')
+    await scan('4-setup')
     await pane.getByRole('button', { name: 'Add', exact: true }).click()
     await pane.getByText('Money is always in cents').waitFor()
     const cfg = await w.evaluate(() => (window as any).relay.call('crConfig')).then((r: any) => r.value ?? r)
@@ -140,6 +153,7 @@ try {
     await pane.getByRole('button', { name: 'Add this source' }).click()
     await pane.getByRole('switch').nth(1).waitFor()
     await shot('5-knows')
+    await scan('5-knows')
     await w.keyboard.press('Escape')
     await w.keyboard.press('Escape')
   })
@@ -151,6 +165,7 @@ try {
     await pane.getByText('1 of 2 hold').waitFor()
     await w.waitForTimeout(1300)
     await shot('6-over')
+    await scan('6-over')
   })
   await step('comments sit level with their lines', async () => {
     await w.getByRole('button', { name: 'Read it', exact: true }).click()
@@ -162,7 +177,9 @@ try {
     await w.keyboard.press('f')
     await w.locator('.isle-line.new').getByText('refund.id').waitFor()
     assert.equal(await w.locator('.isle-line.cut').count(), 1)
+    await w.waitForTimeout(500)
     await shot('7-read')
+    await scan('7-read')
     await w.getByRole('region', { name: 'src/jobs/queue.ts' }).getByRole('button', { name: 'Show more unchanged lines' }).first().click()
     await w.getByText('unchanged 9', { exact: true }).waitFor()
     const overlap = await w.evaluate(() => [...document.querySelectorAll('.isle-side')].some((s) => { const r = [...s.children].map((c) => c.getBoundingClientRect()).sort((a, b) => a.top - b.top); return r.some((x, i) => i && x.top < r[i - 1]!.bottom - 1) }))
@@ -196,6 +213,7 @@ try {
     assert.equal(await pane.getByRole('switch', { name: 'Include Sample is not defined' }).getAttribute('aria-checked'), 'false')
     await w.waitForTimeout(600)
     await shot('9-send')
+    await scan('9-send')
     await pane.getByRole('button', { name: 'Send as you' }).click()
     await w.waitForTimeout(150)
     const [sent] = await calls('crSendReview') as any[]
@@ -235,6 +253,7 @@ try {
     await shot('12-small-over')
   })
   assert.deepEqual(errors, [])
+  assert.deepEqual(problems, [])
   assert.equal((await calls('crSend')).length, 0)
   console.log('done, screenshots in', shots)
 } catch (e) {

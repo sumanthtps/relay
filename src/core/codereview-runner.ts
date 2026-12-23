@@ -12,7 +12,7 @@ import { byReadingOrder, mergeOrder, pickFiles, rateFiles } from '../shared/revi
 import { MAX_SOURCES, issueKeys, notesFor, readSource, repeatsNote, type AppContext, type AppNote } from '../shared/reviewApps'
 import { localModelInfo, localModelName } from '../shared/localModels'
 import { reviewLocally, tryLocal } from './reviewLocal'
-import { noteKey, readIssues, readSourceNotes } from './reviewSources'
+import { noteKey, readIssues, readSourceNotes, signIn } from './reviewSources'
 import { PROOF_SCHEMA, borrowPackages, checkPlan, copyAt, fromOutside, readVerdict, runProof } from './reviewProof'
 import { anchorRows, matchPath, parseDiff, splitDiffByFile, type DiffAnchor } from '../shared/reviewDiff'
 import { guidanceKey, instructionsFor, reviewLessons, validGuidanceScope, type GuidanceChange, type GuidanceKind } from '../shared/reviewGuidance'
@@ -571,7 +571,7 @@ export class CodeReviewer {
         const r = await this.relay.oneShot({ engine: model.engine, model: model.id, effort: rv.effort, prompt, jsonSchema, signal: ctrl.signal })
         if (ctrl.signal.aborted) return null
         runRow.usage = r.usage
-        if (!r.ok) return failed(r.error ?? 'failed')
+        if (!r.ok) return failed((model.engine === 'claude' ? signIn(r.error) : r.error) ?? 'failed')
         try {
           const parsed = parseReview(r.structured ?? r.text, d)
           if (Array.isArray(parsed.raw.historyChecks)) checks[i] = parsed.raw.historyChecks.slice(0, 3)
@@ -1001,9 +1001,9 @@ export class CodeReviewer {
   }
 
   async syncApp(repo: string): Promise<ReviewConfig> {
-    const sources = this.config().apps[repo]?.sources.filter((source) => source.on) ?? []
+    const cfg = this.config(), sources = cfg.apps[repo]?.sources.filter((source) => source.on) ?? [], merger = this.engineOf(cfg.consolidator.model)
     await Promise.all(sources.map(async (source) => {
-      const read = await readSourceNotes(this.relay, source, AbortSignal.timeout(300_000)).catch((error: Error) => error)
+      const read = await readSourceNotes(this.relay, source, AbortSignal.timeout(300_000), merger ? { engine: merger.engine, model: merger.id } : undefined).catch((error: Error) => error)
       this.setApp(repo, (app) => {
         const known = app.sources.find((x) => x.id === source.id)
         if (!known) return app
