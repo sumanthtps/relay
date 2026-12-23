@@ -209,6 +209,8 @@ export class DiaLight {
     this.emit()
     return true
   }
+  // Anything said while she works or waits joins that task, so separate work has to ask first.
+  get busy(): boolean { return !!this.run || !!this.reply }
   runs(): DiaRun[] { return this.host.relay.db.kvGet<DiaRun[]>(LOG) ?? [] }
   forget(id?: string): void { this.host.relay.db.kvSet(LOG, id ? this.runs().filter((r) => r.id !== id) : []) }
 

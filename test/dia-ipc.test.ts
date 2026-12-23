@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Relay } from '../src/core/relay'
 import { diaApi } from '../src/main/dia'
+import { DiaLight } from '../src/main/dia-light'
 
 const fake = vi.hoisted(() => ({
   open: vi.fn(async () => ''),
@@ -90,5 +91,32 @@ describe('Dia voice in the main process', () => {
     helper.emit('close', 0)
 
     expect(emitTo).toHaveBeenLastCalledWith(100, 'dia-voice-result', { token, text: '', error: '', cancelled: true })
+  })
+})
+
+describe('sending a draft from Dia daily', () => {
+  const setup = (held: boolean, busy = false) => {
+    const { api, relay } = controller()
+    let item: any = { id: 'a', title: 'Answer Leah', source: 'gmail', url: '', status: 'open' }
+    Object.assign(relay.dia.store, { get: () => item, put: (_: string, x: any) => { item = x } })
+    const runs: any[] = []
+    vi.spyOn(DiaLight.prototype, 'busy', 'get').mockReturnValue(busy)
+    vi.spyOn(DiaLight.prototype, 'runs').mockImplementation(() => runs)
+    const from = vi.spyOn(DiaLight.prototype, 'from').mockImplementation(async () => { runs.unshift({ id: 'r', ok: true, say: 'Sent.', steps: [{ app: 'Mail', say: 'Send', ...(held ? { held } : {}) }] }) })
+    return { api, from, item: () => item }
+  }
+  it('shows proof only after the user agreed to the send', async () => {
+    const agreed = setup(true)
+    await agreed.api.diaSendDraft('a', 'Tuesday works.')
+    expect(agreed.item()).toMatchObject({ status: 'open', proof: { text: 'Sent.' } })
+    const never = setup(false)
+    await never.api.diaSendDraft('a', 'Tuesday works.')
+    expect(never.item().proof).toBeUndefined()
+  })
+  it('never slips a draft into a task that is already running', async () => {
+    const { api, from, item } = setup(true, true)
+    await expect(api.diaSendDraft('a', 'Tuesday works.')).rejects.toThrow('Dia is busy')
+    expect(from).not.toHaveBeenCalled()
+    expect(item().draft).toBe('Tuesday works.')
   })
 })
