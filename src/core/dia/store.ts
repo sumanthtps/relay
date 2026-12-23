@@ -1,5 +1,6 @@
 import type { RelayDb } from '../db'
-import { dateKey, defaults, type DiaSettings, type DiaItem, type DiaPlan, type DiaRun, type Meeting, type DigestItem } from '../../shared/dia'
+import { dateKey, defaults, type DiaSettings, type DiaItem, type DiaPlan, type DiaRun, type Meeting, type DiaSpend, type DigestItem } from '../../shared/dia'
+import { joinSpend, noSpend, type Spend } from '../../shared/prices'
 import { at } from './scheduler'
 import { rmSync } from 'node:fs'
 
@@ -107,6 +108,13 @@ export class DiaStore {
     }
     const usage = (since: number) =>
       Number(this.db.db.prepare("SELECT sum(json_extract(body,'$.tokens')) AS total FROM dia_runs WHERE at>=?").get(since)?.total || 0)
+    const spend = (since: number) => {
+      const sum: DiaSpend = { ...noSpend(), unknown: 0 }
+      for (const row of this.db.db.prepare("SELECT json_extract(body,'$.spent') AS spent, json_extract(body,'$.tokens') AS tokens FROM dia_runs WHERE at>=?").all(since) as { spent: string | null; tokens: number | null }[])
+        if (row.spent) joinSpend(sum, JSON.parse(row.spent) as Spend)
+        else sum.unknown += row.tokens || 0
+      return sum
+    }
     const items = this.all('items')
     const days = { ...this.db.kvGet<Record<string, number>>('dia:days') }
     for (const [key, n] of Object.entries(this.finished(items))) days[key] = (days[key] ?? 0) + n
@@ -119,7 +127,8 @@ export class DiaStore {
       plans: this.all('plans'),
       digest: this.all('digest'),
       today: usage(at(now, '00:00')),
-      week: usage(+now - 7 * day)
+      week: usage(+now - 7 * day),
+      spend: { today: spend(at(now, '00:00')), week: spend(+now - 7 * day) }
     }
   }
   clear() {

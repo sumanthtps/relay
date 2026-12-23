@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { api, safe, set, toast } from './store'
-import { jobs, sources, type DiaSettings, type Job } from '../../shared/dia'
+import { jobs, sources, type DiaSettings, type DiaSpend, type Job } from '../../shared/dia'
+import { count, dollars, spendTip } from '../../shared/prices'
 import { DiaHome } from './DiaHome'
 import { DiaDay, useDia } from './DiaDay'
 import './dia.css'
@@ -24,11 +25,13 @@ function Run({ job }: { job: Job }) {
 }
 export function DiaUsage() {
   const state = useDia()
-  return state ? (
+  const show = (s: DiaSpend) => s.unknown ? (s.usd ? `${dollars({ ...s, unpriced: [] })}+` : 'No price') : dollars(s)
+  const spend = state?.spend
+  return spend ? (
     <div className="dia-line">
       <b>Dia and Dia Daily</b>
-      <span>
-        {state.week.toLocaleString()} tokens this week · {state.today.toLocaleString()} today
+      <span title={`This week, ${spendTip(spend.week)}${spend.week.unknown ? ` ${count(spend.week.unknown)} more tokens are from before Thunder recorded prices.` : ''}`}>
+        {show(spend.week)} this week · {show(spend.today)} today
       </span>
     </div>
   ) : null

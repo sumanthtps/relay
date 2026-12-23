@@ -1,3 +1,5 @@
+import type { Usage } from './types'
+
 // Published standard API prices in US dollars per million tokens, read on 23 December 2026:
 //   https://platform.claude.com/docs/en/about-claude/pricing
 //   https://developers.openai.com/api/docs/pricing.md
@@ -40,6 +42,14 @@ export function addSpend(to: Spend, engine: string, model: string, t: TokenCount
   for (const k of Object.keys(to.tokens) as (keyof TokenCount)[]) to.tokens[k] += t[k]
   const usd = usdFor(engine, model, t)
   if (usd === null) { if (!to.unpriced.includes(model)) to.unpriced.push(model) } else to.usd += usd
+  return to
+}
+
+export const countOf = (u: Usage): TokenCount => ({ input: u.inputTokens, cacheRead: u.cacheReadTokens, cacheWrite: u.cacheWriteTokens, cacheWriteLong: u.cacheWriteLongTokens ?? 0, output: u.outputTokens })
+export function joinSpend(to: Spend, from: Spend): Spend {
+  for (const k of Object.keys(to.tokens) as (keyof TokenCount)[]) to.tokens[k] += from.tokens[k]
+  to.usd += from.usd
+  for (const m of from.unpriced) if (!to.unpriced.includes(m)) to.unpriced.push(m)
   return to
 }
 

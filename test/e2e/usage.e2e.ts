@@ -41,6 +41,7 @@ use('gone/r1', 'claude', 'haiku', 1000, 0, 0, 100)
 const solo = relay.createSession({ projectId: null, mode: 'off', model: 'sonnet' }).id
 relay.db.updateSession(solo, { title: 'Plain question' } as any)
 use(null, 'claude', 'sonnet', 100_000, 0, 0, 1000, null, solo)
+relay.dia.store.put('runs', { id: 'd1', job: 'daily', at: Date.now(), status: 'done', late: false, links: [], text: '', tokens: 300_000, spent: { tokens: { input: 200_000, cacheRead: 0, cacheWrite: 0, cacheWriteLong: 0, output: 100_000 }, usd: 0.07, unpriced: [] } })
 relay.db.addLimitSnapshot('claude', '5-hour', 76, Date.now() + 3 * 3600_000, true)
 relay.db.addLimitSnapshot('claude', 'Weekly', 37, Date.now() + 70 * 3600_000, true)
 await relay.shutdown()
@@ -103,7 +104,7 @@ try {
   assert.match(await pop.locator('.up-list > button').innerText(), /\$0\.21 · 100%/)
   await inside(); await shot('5-chat')
   await pop.getByRole('button', { name: 'See all usage' }).click()
-  await w.getByText('At public API prices, not a bill').waitFor(); assert.match(await w.locator('.row', { hasText: 'Opus' }).innerText(), /\$8\.00\s+78%/); await shot('6-page')
+  await w.getByText('At public API prices, not a bill').waitFor(); assert.match(await w.locator('.dia-line').innerText(), /\$0\.07 this week · \$0\.07 today/); assert.match(await w.locator('.row', { hasText: 'Opus' }).innerText(), /\$8\.00\s+78%/); await shot('6-page')
   ok('a plain chat, and the Usage page in dollars')
   assert.deepEqual(errors, [])
 } finally { await app.close() }
