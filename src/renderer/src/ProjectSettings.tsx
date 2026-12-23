@@ -6,6 +6,7 @@ import { H, Row, Seg, Toggle, modelOptions } from './Settings'
 import { api, getState, safe, set, toast, useStore } from './store'
 import { openFile } from './files'
 import type { Effort, OrchestratorMode, PermMode } from '../../shared/types'
+import { localModelInfo } from '../../shared/localModels'
 
 type Meta = Awaited<ReturnType<typeof api.call<'projectMeta'>>>
 
@@ -36,6 +37,7 @@ export function ProjectSettings() {
   const projectId = useStore((s) => s.projectSettings)
   const project = useStore((s) => s.projects.find((p) => p.id === s.projectSettings))
   const catalog = useStore((s) => s.catalog)
+  const localModels = useStore((s) => s.localModels)
   const [tab, setTab] = useState<(typeof NAV)[number]['id']>('general')
   const [meta, setMeta] = useState<Meta | null>(null)
   const [name, setName] = useState('')
@@ -97,7 +99,7 @@ export function ProjectSettings() {
             {tab === 'defaults' && <>
               <H>New threads</H>
               <div className="srow-d" style={{ marginBottom: 4 }}>Used by this project's chat and the threads it starts. They override your global defaults here.</div>
-              <Row label="Model"><Dropdown label="Model" value={d.model ?? session?.model ?? ''} options={modelOptions(catalog)} onChange={(v) => void save({ defaults: { ...d, model: v } })} align="right" /></Row>
+              <Row label="Model"><Dropdown label="Model" value={d.model ?? session?.model ?? ''} options={modelOptions([...catalog, ...localModels.map((model) => localModelInfo(model.name))])} onChange={(v) => void save({ defaults: { ...d, model: v } })} align="right" /></Row>
               <Row label="Effort"><Seg<Effort> value={(d.effort ?? session?.effort ?? 'medium') as Effort} options={[{ v: 'low', l: 'Low' }, { v: 'medium', l: 'Medium' }, { v: 'high', l: 'High' }]} onChange={(v) => void save({ defaults: { ...d, effort: v } })} /></Row>
               <Row label="Routing" hint="Direct answers in one session, Auto plans when it helps, Plan always plans"><Seg<OrchestratorMode> value={(d.mode ?? session?.mode ?? 'auto') as OrchestratorMode} options={[{ v: 'off', l: 'Direct' }, { v: 'auto', l: 'Auto' }, { v: 'on', l: 'Plan' }]} onChange={(v) => void save({ defaults: { ...d, mode: v } })} /></Row>
               <Row label="Permissions"><Seg<PermMode> value={(d.permMode ?? session?.permMode ?? 'auto') as PermMode} options={[{ v: 'manual', l: 'Ask' }, { v: 'auto', l: 'Auto-run' }, { v: 'plan', l: 'Read-only' }, { v: 'full', l: 'Full access' }]} onChange={(v) => void save({ defaults: { ...d, permMode: v } })} /></Row>

@@ -181,7 +181,7 @@ export function Onboarding() {
     try {
       if (!local && !getState().currentSessionId) await safe(newChat(null))
       await api.call('saveSettings', { onboarded: true })
-      if (local) set({ page: 'local-models' })
+      if (local) set({ settingsOpen: true, settingsTab: 'local-models' })
     } finally {
       setPending(null)
     }

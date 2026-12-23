@@ -34,11 +34,13 @@ button,input,textarea,select{font:inherit;color:inherit}
 .ms{font-size:12.5px;border:0;background:none;color:var(--tx2);border-radius:6px;padding:3px 4px;cursor:pointer;max-width:150px}
 .ms:hover{background:var(--hv);color:var(--tx)}.ms:disabled{cursor:default;opacity:.8}
 .ms option{background:var(--rs);color:var(--tx)}
-.pop{position:absolute;z-index:40;padding:4px;border-radius:10px;background:var(--rs);box-shadow:0 6px 20px rgba(0,0,0,.28),0 0 0 1px var(--ln);display:flex;flex-direction:column;min-width:140px;width:max-content;max-width:320px;max-height:360px;overflow:auto}
-.pop button{display:flex;align-items:center;gap:8px;min-height:28px;padding:0 8px;border:0;border-radius:6px;background:none;color:var(--tx);font-size:13px;line-height:1.2;cursor:pointer;text-align:left;white-space:nowrap}
+.pop{position:absolute;z-index:40;padding:4px;border-radius:10px;background:var(--rs);box-shadow:0 6px 20px rgba(0,0,0,.28),0 0 0 1px var(--ln);display:flex;flex-direction:column;width:max-content;max-width:320px;max-height:360px;overflow:auto}
+.pop button{display:flex;align-items:center;gap:6px;min-height:26px;padding:3px 7px;border:0;border-radius:6px;background:none;color:var(--tx);font-size:13px;line-height:1.2;cursor:pointer;text-align:left;white-space:nowrap}
+.pop :is([role=option],[role=menuitemradio]){width:100%;min-width:0}
+.pop-check{display:inline-flex;flex:0 0 13px;justify-content:center;margin-inline-start:auto}
 .pop button:hover,.pop button.ck{background:var(--hv2)}
 .pop svg{flex-shrink:0}
-.ph{font-size:11px;font-weight:600;color:var(--tx3);padding:6px 8px 2px}
+.ph{font-size:11px;font-weight:600;color:var(--tx3);padding:4px 7px 2px}
 .seg{display:inline-flex;gap:2px;padding:2px;border-radius:9px;background:var(--hv)}
 .seg button{display:inline-flex;align-items:center;justify-content:center;height:26px;min-width:34px;padding:0 8px;border:0;border-radius:7px;background:none;color:var(--tx3);font-size:12.5px;cursor:pointer}
 .seg button:hover{color:var(--tx)}.seg button.on{background:var(--rs);color:var(--tx);box-shadow:0 1px 2px rgba(0,0,0,.25)}
@@ -131,6 +133,9 @@ button,input,textarea,select{font:inherit;color:inherit}
 .dd-sm{height:26px;font-size:12.5px;padding:0 6px;border-color:transparent;background:none;color:var(--tx2)}
 .dd-sm:hover{background:var(--hv)}
 .dd-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dd-menu .inp{width:100%;min-width:100px}
+.dd-option-icon{display:inline-flex;flex-shrink:0}
+.dd-option-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .sec{border-bottom:1px solid var(--ln);padding:4px 0}
 .sech{display:flex;align-items:center;gap:6px;flex-grow:1;height:32px;padding:0 4px;border:0;background:none;color:var(--tx2);font-size:12.5px;font-weight:600;cursor:pointer;text-align:left}
 .sech:hover{color:var(--tx)}
@@ -552,7 +557,7 @@ button.cx-row{width:100%;gap:10px}
 .app .inp:focus-visible{outline:1px solid var(--ac)!important;outline-offset:0}
 .app :is(.btn.pr,.seg button.on):focus-visible{outline-color:currentColor!important}
 .sr-only{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
-.pop[popover]{position:fixed;margin:0;border:0;color:inherit;max-width:calc(100% - 12px);overflow:auto}
+.pop[popover]{position:fixed;margin:0;border:0;color:inherit;max-width:min(320px,calc(100% - 12px));overflow:auto}
 .pop[popover]:not(:popover-open){display:none}
 .pop button{flex-shrink:0}
 .settings-body,.srow{overflow-wrap:anywhere}

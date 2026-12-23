@@ -235,7 +235,7 @@ export function TaxilaPage({ tab }: { tab: TaxilaTab }) {
         {tab === 'artifacts' && <div className="seg" role="group" aria-label="Source">{(['all', 'claude', 'codex'] as const).map((id) => <button key={id} className={source === id ? 'on' : ''} aria-pressed={source === id} onClick={() => setSource(id)}>{id === 'all' ? 'Both' : id === 'codex' ? 'Codex' : 'Claude'}</button>)}</div>}
       </div>
       {tab === 'artifacts' && <div className="txl-filters" role="group" aria-label="Artifact filters">
-        <Dropdown label="Spaces" compact width={180} value={space} onChange={setSpace} options={[{ value: '', label: 'All spaces' }, ...projects.map((p) => ({ value: p.id, label: p.name, hint: p.path })), { value: 'none', label: 'Outside projects' }]} trigger={<><span className="dd-label">{space === 'none' ? 'Outside projects' : projects.find((p) => p.id === space)?.name ?? 'Spaces'}</span><I n="chev" /></>} />
+        <Dropdown label="Spaces" compact value={space} onChange={setSpace} options={[{ value: '', label: 'All spaces' }, ...projects.map((p) => ({ value: p.id, label: p.name, hint: p.path })), { value: 'none', label: 'Outside projects' }]} trigger={<><span className="dd-label">{space === 'none' ? 'Outside projects' : projects.find((p) => p.id === space)?.name ?? 'Spaces'}</span><I n="chev" /></>} />
         <div className="txl-types">
           {artifactFilters.map((type) => <button key={type} aria-pressed={type === filter} onClick={() => setFilter(type)}>{type}</button>)}
         </div>
@@ -243,7 +243,7 @@ export function TaxilaPage({ tab }: { tab: TaxilaTab }) {
       {library && <div className="txl-results-bar">
         <div className="txl-status" role="status">{progress || [tab === 'artifacts' ? `${entries.length} file${entries.length === 1 ? '' : 's'}` : `${entries.length} item${entries.length === 1 ? '' : 's'}`, tab === 'artifacts' && status, warning].filter(Boolean).join(' · ')}</div>
         {hasFilters && <button type="button" className="ib" onClick={resetFilters}><I n="x" s={14} />Reset filters</button>}
-        <Dropdown label="Sort" compact align="right" width={160} value={sort} onChange={setSort} options={[...sortOptions]} />
+        <Dropdown label="Sort" compact align="right" value={sort} onChange={setSort} options={[...sortOptions]} />
       </div>}
       {library && scanError && <div className="txl-scan-error">
         <span role="alert">Couldn’t scan local history. {scanError}</span>

@@ -22,7 +22,6 @@ export function Dropdown<T extends string | number>({
   disabled,
   align = 'left',
   up,
-  width,
   compact
 }: {
   value: T
@@ -33,7 +32,6 @@ export function Dropdown<T extends string | number>({
   disabled?: boolean
   align?: 'left' | 'right'
   up?: boolean
-  width?: number
   compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
@@ -108,7 +106,7 @@ export function Dropdown<T extends string | number>({
         )}
       </button>
       {open && (
-        <div className="pop rise" style={{ [up ? 'bottom' : 'top']: 'calc(100% + 4px)', [align]: 0, minWidth: width ?? btn.current?.offsetWidth ?? 140 }}>
+        <div className="pop dd-menu rise" style={{ [up ? 'bottom' : 'top']: 'calc(100% + 4px)', [align]: 0 }}>
           {filterable && (
             <input role="combobox" aria-autocomplete="list" aria-controls={id} aria-expanded="true"
               aria-activedescendant={activeIndex < 0 ? undefined : id + '-' + activeIndex} className="inp" style={{ height: 28, marginBottom: 4, fontSize: 13 }} placeholder="Filter…" value={q} onChange={(e) => { setQ(e.target.value); setActive(0) }} aria-label="Filter options" />
@@ -132,10 +130,10 @@ export function Dropdown<T extends string | number>({
                   title={o.hint}
                   style={{ opacity: o.disabled ? 0.5 : 1 }}
                 >
-                  {o.icon && <span style={{ display: 'inline-flex' }}>{o.icon}</span>}
-                  <span style={{ flexGrow: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{o.label}</span>
+                  {o.icon && <span className="dd-option-icon">{o.icon}</span>}
+                  <span className="dd-option-label">{o.label}</span>
                   {o.right}
-                  <span style={{ width: 14, display: 'inline-flex', marginLeft: 8 }}>{o.value === value && <I n="check" s={14} />}</span>
+                  <span className="pop-check">{o.value === value && <I n="check" s={13} />}</span>
                 </button>
               </div>
             )

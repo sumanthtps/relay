@@ -383,14 +383,15 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
     : 0
   const tokenLabel = contentTokenCount ? 'Reply tokens' : 'Estimated reply tokens'
   const claude = meta.engine === 'claude'
-  const name = claude ? 'Claude' : 'Codex'
+  const local = meta.engine === 'ollama'
+  const name = local ? 'Ollama' : claude ? 'Claude' : 'Codex'
   const threadPlan = session.projectId && isFinal && meta.planId ? plans.find((p) => p.id === meta.planId) : undefined
   return (
     <div className="msg assistant-reply">
       {threadPlan && <ThreadLink plan={threadPlan} />}
       {meta.model && <div className="answer-header" title={meta.reason}>
         <span className="provider-symbol" style={{ color: engineColor(meta.engine) }}>
-          <ProviderLogo engine={claude ? 'claude' : 'codex'} size={20} />
+          {local ? <I n="cpu" s={18} /> : <ProviderLogo engine={claude ? 'claude' : 'codex'} size={20} />}
         </span>
         <strong>{name}</strong>
         <span className="answer-model">{modelLabel(meta.model)}</span>
@@ -734,7 +735,7 @@ function ProgressCard({ plan }: { plan: Plan }) {
             <li key={r.id} className={`pc-row ${r.status}`} title={`${r.title}\n${model?.label ?? r.assignment.model} · ${r.assignment.effort} effort${t ? ` · ${t.toLocaleString()} tokens` : ''}${r.assignment.reason ? `\n${r.assignment.reason}` : ''}`}>
               <StepStatus status={r.waitReason ? 'pending' : r.status} />
               <span className="pc-text">{r.title}</span>
-              <span className="pc-model"><span className="dot" style={{ background: engineColor(r.assignment.engine), width: 6, height: 6 }} />{model?.label.replace(/^GPT-/, '').replace(/ \d+(\.\d+)?$/, '') ?? r.assignment.model}</span>
+              <span className="pc-model"><span className="dot" style={{ background: engineColor(model?.engine ?? r.assignment.engine), width: 6, height: 6 }} />{model?.label.replace(/^GPT-/, '').replace(/ \d+(\.\d+)?$/, '') ?? r.assignment.model}</span>
               <EffortIcon effort={r.assignment.effort} size={12} />
             </li>
           )

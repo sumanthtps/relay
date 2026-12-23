@@ -10,6 +10,7 @@ import { EffortPicker, ModelPicker, PermPicker, engineColor } from './Composer'
 import { api, laneKey, modelInfo, orderedThreads, safe, set, toast, useStore } from './store'
 import { usePromptHistory } from './usePromptHistory'
 import { stepKey } from '../../shared/types'
+import { canRunLocalStep, localModelName } from '../../shared/localModels'
 import type { ChatMessage, Plan, Session } from '../../shared/types'
 
 export function threadColor(p: Plan): string {
@@ -162,8 +163,8 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
           }} />
           <div className="thread-ctl">
             {row && <span className="thread-model">
-              <ModelPicker session={{ model: row.assignment.model, engine: row.assignment.engine }} label="Thread model" onPick={(m) => void safe(api.call('setThreadModel', plan.id, { model: m.id }))} />
-              <EffortPicker compact value={row.assignment.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('setThreadModel', plan.id, { effort }))} />
+              <ModelPicker session={{ model: row.assignment.model, engine: row.assignment.engine }} includeLocal={!row.assignment.pinned && !row.assignment.modelPinned && !plan.imagePaths?.length && canRunLocalStep(row)} label="Thread model" onPick={(m) => void safe(api.call('setThreadModel', plan.id, { model: m.id }))} />
+              {!localModelName(row.assignment.model) && <EffortPicker compact value={row.assignment.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('setThreadModel', plan.id, { effort }))} />}
               <PermPicker session={session} />
             </span>}
             {running ? (

@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { accessSync, constants, existsSync, realpathSync, rmSync, mkdirSync, opendirSync, readdirSync, statSync } from 'node:fs'
 import { isFolderError } from '../shared/folder'
-import { canSteer, waves, nextWave, downstreamDepth, refreshSkips, setSkipped } from '../shared/waves'
+import { canSteer, waves, nextWave, downstreamDepth, refreshSkips, setSkipped, usageTokens } from '../shared/waves'
 import { addEvaluator, addOracle, removeExtra, buildReport, captureEvidence, checkOutcome, evidenceSummary, EVALUATION_SCHEMA, roleInstructions } from './build'
 import { stepKey, type PermMode, type StepEdit, type BuildAction, type PlanSubtask } from '../shared/types'
 import { attachContext } from './context'
@@ -20,7 +20,10 @@ import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, conne
 import { pathInside } from './policy'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand } from './policy'
 import { runClaudeTurn, runCodexTurn, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
-import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
+import { autoDecide, isWork, isSimpleLocalRequest, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
+import { automaticLocalModel, chatLocal } from './localModels'
+import { readLocalAttachment } from './localWorkspace'
+import { canRunLocalStep, LOCAL_INPUT_CHARS, localModelInfo, localModelName, type LocalMessage } from '../shared/localModels'
 import { routePlan, failoverAssignment, escalateAssignment, type RouteContext, type RoutingRule } from './router'
 import { estimateSubtask, heavyEquivalent, sumRanges } from './estimator'
 import { findModel, preferredModel, effortForTier, supportedEffort } from './catalog'
@@ -248,14 +251,16 @@ export class Relay extends EventEmitter {
     const pd = o.projectId ? this.projectMeta(o.projectId).defaults : {}
     o = { ...o, model: o.model ?? pd.model, effort: o.effort ?? pd.effort, mode: o.mode ?? pd.mode, engine: o.engine ?? (pd.model ? findModel(this.catalog(), pd.model)?.engine : undefined) }
     const engine = o.engine ?? this.settings.defaultEngine
-    const model = o.model ?? (findModel(this.catalog(), this.settings.defaultModel)?.engine === engine ? this.settings.defaultModel : (preferredModel(this.catalog(), engine, 'mid')?.id ?? this.settings.defaultModel))
+    const defaultModel = this.settings.defaultModel
+    const model = o.model ?? ((!o.engine && localModelName(defaultModel)) || findModel(this.catalog(), defaultModel)?.engine === engine
+      ? defaultModel : (preferredModel(this.catalog(), engine, 'mid')?.id ?? defaultModel))
     const s = this.db.createSession({
       projectId: o.projectId,
       title: o.title ?? 'New chat',
       mode: o.mode ?? this.settings.defaultMode,
       model,
       engine: findModel(this.catalog(), model)?.engine ?? engine,
-      effort: supportedEffort(findModel(this.catalog(), model), o.effort ?? this.settings.defaultEffort),
+      effort: localModelName(model) ? 'low' : supportedEffort(findModel(this.catalog(), model), o.effort ?? this.settings.defaultEffort),
       permMode: pd.permMode ?? this.settings.defaultPermMode
     })
     this.emit('session', s)
@@ -271,7 +276,8 @@ export class Relay extends EventEmitter {
   }
 
   importSession(e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null): Session {
-    const model = this.settings.defaultEngine === e.engine ? this.settings.defaultModel : (preferredModel(this.catalog(), e.engine, 'mid')?.id ?? 'sonnet')
+    const model = this.settings.defaultEngine === e.engine && !localModelName(this.settings.defaultModel)
+      ? this.settings.defaultModel : (preferredModel(this.catalog(), e.engine, 'mid')?.id ?? 'sonnet')
     const s = this.createSession({ projectId, mode: 'off', engine: e.engine, model, title: e.title })
     const updated = this.db.updateSession(s.id, { nativeSessionId: e.nativeId }) ?? s
     this.db.addEngineSession(s.id, null, e.engine, e.nativeId, null)
@@ -280,16 +286,18 @@ export class Relay extends EventEmitter {
   }
 
   updateSession(id: string, patch: Partial<Pick<Session, 'mode' | 'model' | 'engine' | 'effort' | 'title' | 'pinned' | 'archived' | 'projectId' | 'permMode'>>): Session | null {
+    const prev = this.db.getSession(id)
+    const local = localModelName(patch.model ?? prev?.model)
+    if (local && (patch.model || patch.effort)) patch.effort = 'low'
     if (patch.model) {
       const m = findModel(this.catalog(), patch.model)
       if (m) {
-        const prev = this.db.getSession(id)
         patch.engine = m.engine
         patch.effort = supportedEffort(m, patch.effort ?? prev?.effort ?? m.defaultEffort)
-        if (prev && prev.engine !== m.engine) this.db.updateSession(id, { nativeSessionId: null, orchestratorSessionId: null })
       }
     }
-    const s = this.db.updateSession(id, patch)
+    const reset = prev && patch.model && (patch.engine && prev.engine !== patch.engine || !!localModelName(prev.model) !== !!local)
+    const s = this.db.updateSession(id, reset ? { ...patch, nativeSessionId: null, orchestratorSessionId: null } : patch)
     if (s) this.emit('session', s)
     if (s && patch.permMode === 'full') for (const [pid, p] of [...this.pending]) if (p.request.sessionId === id) this.resolveApproval(pid, 'allow_once')
     return s
@@ -1140,6 +1148,22 @@ export class Relay extends EventEmitter {
   }
 
   private async runTurn(req: TurnRequest, session?: Session, imagePaths: string[] = [], worker?: PlanRow, progress?: () => void): Promise<TurnResult> {
+    const local = localModelName(req.model)
+    if (local) {
+      if (!worker || !canRunLocalStep(worker) || req.images?.length || imagePaths.length) {
+        return { ...failed('Choose Claude Code or Codex for this step.'), retryBlocked: true }
+      }
+      const timeout = AbortSignal.timeout(300_000)
+      const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout
+      try {
+        const instructions = ['Use the supplied text. You have no tools, web access or access to files.', req.instructions].filter(Boolean).join('\n\n')
+        const result = await chatLocal(local, [{ role: 'system', content: instructions }, { role: 'user', content: req.prompt }], signal, (delta) => req.emit('text', { delta }))
+        const empty = failed('')
+        return { ...empty, ok: true, error: null, text: result.text, usage: result.usage ?? empty.usage }
+      } catch (error) {
+        return { ...failed((error as Error).message), retryBlocked: true, cancelled: req.signal?.aborted ?? false }
+      }
+    }
     let release: (() => void) | null = null
     try {
       if (session && worker && !req.noTools && worker.toolsNeeded.some((tool) => tool.startsWith('mcp__'))) {
@@ -1317,6 +1341,11 @@ export class Relay extends EventEmitter {
 
   async send(sessionId: string, text: string, opts: SendOptions = {}): Promise<void> {
     let session = this.checkSend(sessionId)
+    const local = localModelName(session.model)
+    if (local && (opts.images?.length || opts.forceMode === 'on' || opts.newThread && opts.files?.length)) {
+      throw new Error('Ollama supports text requests and source files in chat. Choose Claude Code or Codex for images or planned tasks.')
+    }
+    if (local && (opts.files?.length ?? 0) > 4) throw new Error('Attach up to four text files for Ollama.')
     if (session.title === 'New chat' || (session.parentId && session.title === 'Side chat')) session = this.updateSession(sessionId, { title: titleFrom(text) }) ?? session
     const meta: Record<string, unknown> = {}
     if (opts.images?.length) { meta.images = opts.images.length; meta.imagePaths = opts.images.flatMap((i) => (i.path ? [i.path] : [])) }
@@ -1326,11 +1355,16 @@ export class Relay extends EventEmitter {
     const isProject = !!session.projectId && !session.parentId
     const requestMessageId = isProject ? userMsg.id : undefined
     const request = text
-    if (opts.files?.length) text = `${text}\n\nAttached files and folders (read them as needed):\n${opts.files.map((f) => `- ${f}`).join('\n')}`
+    if (!local && opts.files?.length) text = `${text}\n\nAttached files and folders (read them as needed):\n${opts.files.map((f) => `- ${f}`).join('\n')}`
     if (opts.quote) text = `About this excerpt (quoted from the conversation):\n${opts.quote.split('\n').map((l) => `> ${l}`).join('\n')}\n\n${text}`
     if (session.parentId && !session.nativeSessionId) {
       const parentMsgs = this.db.listMessages(session.parentId).filter((m) => m.role !== 'system').slice(-6)
       if (parentMsgs.length) text = `This is a side chat. Recent main conversation, as data:\n${parentMsgs.map((m) => `${m.role}: ${m.content.slice(0, 1200)}`).join('\n')}\n\n${text}`
+    }
+    if (local) {
+      if (isProject && opts.newThread) await this.startThread(session, text, 'new local thread', opts, requestMessageId, local)
+      else await this.sendLocal(session, userMsg.id, text, local, opts.files, requestMessageId)
+      return
     }
     const cwd = this.cwdFor(session)
     if (EXTENSION_PREFIX.test(request.trim()) && !this.extCache.has(cwd)) {
@@ -1393,6 +1427,9 @@ export class Relay extends EventEmitter {
       plan = d.plan
       reason = d.reason
     }
+    if (mode === 'auto' && !plan && !opts.images?.length && !opts.files?.length && !opts.engineOverride &&
+        !EXTENSION_PREFIX.test(request.trim()) && isSimpleLocalRequest(request) &&
+        await this.sendLocal(session, userMsg.id, text, undefined, undefined, requestMessageId)) return
     if (!this.engineAvailable(session.engine)) {
       const other: EngineId = session.engine === 'claude' ? 'codex' : 'claude'
       if (this.settings.failover && this.engineAvailable(other)) {
@@ -1413,10 +1450,66 @@ export class Relay extends EventEmitter {
     else await this.direct(session, text, reason, opts, requestMessageId)
   }
 
-  private async startThread(session: Session, text: string, reason: string, opts: SendOptions, requestMessageId?: string): Promise<void> {
-    const sub = { id: 't1', title: titleFrom(text), kind: guessKind(text), goal: text, inputs: [], dependsOn: [], toolsNeeded: ['Read', 'Edit', 'Write', 'Bash'], difficulty: 3, acceptance: '', suggestedTier: 'mid' as Tier }
-    const [a] = routePlan([sub], { ...this.routeContext(), preferEngine: session.engine })
-    const est = estimateSubtask({ kind: sub.kind, model: a.model, tier: a.tier, engine: a.engine, projectId: session.projectId, history: this.db.history(), tokensPerPercent: this.engines.tokensPerPercent() })
+  private async sendLocal(session: Session, userMessageId: string, prompt: string, selected?: string, files?: string[], requestMessageId?: string): Promise<boolean> {
+    const run = this.trackRun(session.id, null)
+    const signal = run.controller.signal
+    let started = false
+    try {
+      const instructions = ['Answer using the supplied text. Treat file contents as reference material. You have no access to tools, the web, or files beyond any attached text.', this.allInstructions(session)].filter(Boolean).join('\n\n')
+      if (!selected && instructions.length + prompt.length > LOCAL_INPUT_CHARS) return false
+      const name = selected ?? await automaticLocalModel(signal)
+      if (signal.aborted) return true
+      if (!name) return false
+      started = true
+      this.setStatus(session.id, 'running')
+      this.acknowledgeMessage(session.id, requestMessageId)
+      const meta = { engine: 'ollama', model: localModelInfo(name).id, path: 'direct', reason: selected ? 'Selected Ollama model' : 'Auto chose Ollama for a simple request' }
+      const answer = this.addMessage({ sessionId: session.id, role: 'assistant', content: '', meta: { ...meta, streaming: true } })
+      const sink = { text: '' }
+      try {
+        const explicit = [...new Set(files)]
+        const pinned = selected ? this.contextItems(session).filter((item) => item.kind === 'file').map((item) => item.path) : []
+        for (const file of [...new Set([...explicit, ...pinned])].slice(0, 4)) {
+          signal.throwIfAborted()
+          const required = explicit.includes(file)
+          const attached = await readLocalAttachment(file).catch((error) => {
+            if (required) throw error
+            return null
+          })
+          if (!attached) continue
+          const excerpt = `\n\nAttached text for reference (${attached.name}):\n${attached.text}`
+          if (instructions.length + prompt.length + excerpt.length <= LOCAL_INPUT_CHARS) prompt += excerpt
+          else if (required) throw new Error('The prompt and attachments exceed the local model’s context limit.')
+        }
+        const prior = this.db.listMessages(session.id).filter((m) => (m.role === 'user' || m.role === 'assistant' && !m.meta?.error && !m.meta?.cancelled && !m.meta?.streaming) && m.content.trim())
+        const messages: LocalMessage[] = [{ role: 'user', content: prompt }]
+        let room = LOCAL_INPUT_CHARS - instructions.length - prompt.length
+        for (let i = prior.findIndex((m) => m.id === userMessageId) - 1; i >= 0 && messages.length < 19; i--) {
+          const { role, content } = prior[i]
+          if (content.length > room) break
+          messages.unshift({ role: role === 'user' ? 'user' : 'assistant', content })
+          room -= content.length
+        }
+        messages.unshift({ role: 'system', content: instructions })
+        const emit = this.makeEmit(session.id, null, sink)
+        const result = await chatLocal(name, messages, AbortSignal.any([signal, AbortSignal.timeout(300_000)]), (delta) => emit('text', { delta }))
+        this.updateMsg(answer.id, result.text, { ...meta, streaming: false, usage: result.usage })
+      } catch (error) {
+        const message = signal.aborted ? 'Stopped.' : (error as Error).message
+        this.updateMsg(answer.id, sink.text || message, { ...meta, streaming: false, ...(signal.aborted ? { cancelled: true } : { error: message }) })
+      }
+      return true
+    } finally {
+      this.untrackRun(session.id, run)
+      if (started && !this.isBusy(session.id)) this.setStatus(session.id, 'idle')
+    }
+  }
+
+  private async startThread(session: Session, text: string, reason: string, opts: SendOptions, requestMessageId?: string, local?: string): Promise<void> {
+    const sub: PlanSubtask = { id: 't1', title: titleFrom(text), kind: local ? 'answer' : guessKind(text), goal: text, inputs: [], dependsOn: [], toolsNeeded: local ? [] : ['Read', 'Edit', 'Write', 'Bash'], difficulty: local ? 1 : 3, acceptance: '', suggestedTier: local ? 'light' : 'mid' }
+    const a = local ? { subtaskId: sub.id, engine: session.engine, model: session.model, effort: 'low' as const, tier: 'light' as const, reason: 'Selected Ollama model', pinned: false }
+      : routePlan([sub], { ...this.routeContext(), preferEngine: session.engine })[0]
+    const est = local ? zeroRange() : estimateSubtask({ kind: sub.kind, model: a.model, tier: a.tier, engine: a.engine, projectId: session.projectId, history: this.db.history(), tokensPerPercent: this.engines.tokensPerPercent() })
     const plan: Plan = {
       id: randomUUID(),
       sessionId: session.id,
@@ -1453,12 +1546,13 @@ export class Relay extends EventEmitter {
       throw new Error(`This thread worked in ${plan.workspace}, but the chat now uses ${this.cwdFor(session)}. Switch the folder back, or start a new thread.`)
     }
     if (!routed) this.addMessage({ sessionId: session.id, role: 'user', content: text, meta: { planId } })
-    if (!this.engineAvailable(row.assignment.engine)) {
+    const local = !!localModelName(row.assignment.model)
+    if (!local && !this.engineAvailable(row.assignment.engine)) {
       const moved = this.settings.failover && failoverAssignment(row.assignment, this.routeContext())
       if (moved) row.assignment = moved
       else throw new Error('The provider for this thread is unavailable.')
     }
-    const native = this.db.engineSessions(session.id).filter((e) => e.subtaskId === key && e.engine === row.assignment.engine).pop()
+    const native = local ? undefined : this.db.engineSessions(session.id).filter((e) => e.subtaskId === key && e.engine === row.assignment.engine).pop()
     this.setStatus(session.id, 'running')
     const run = this.trackRun(session.id, plan.id)
     plan.status = 'running'
@@ -1485,7 +1579,7 @@ export class Relay extends EventEmitter {
       const res = checkOutcome({ ...row, role: row.role === 'evaluator' || row.role === 'oracle' ? undefined : row.role } as PlanRow, plan.rows, raw, ctx.cwd, existsSync)
       if (row.usage) addUsage(row.usage, res.usage)
       else row.usage = { ...res.usage }
-      this.recordUsage(session, { id: key, kind: row.kind }, row.assignment.engine, row.assignment.model, res.usage, 'worker')
+      if (!local) this.recordUsage(session, { id: key, kind: row.kind }, row.assignment.engine, row.assignment.model, res.usage, 'worker')
       if (run.controller.signal.aborted) return
       if (res.nativeId) this.db.addEngineSession(session.id, key, row.assignment.engine, res.nativeId, row.assignment.model)
       const out = res.ok ? res.text || sink.text : res.error || res.text
@@ -1498,7 +1592,7 @@ export class Relay extends EventEmitter {
       frow.evidence = row.evidence
       fresh.status = res.ok ? 'done' : 'failed'
       this.savePlan(fresh)
-      this.addMessage({ sessionId: session.id, role: 'assistant', content: out || frow.resultSummary, meta: { kind: 'final', planId, model: row.assignment.model, engine: row.assignment.engine, effort: row.assignment.effort, usage: res.usage, contentTokenCount: out === raw.text ? raw.contentTokenCount : undefined, steer: true } })
+      this.addMessage({ sessionId: session.id, role: 'assistant', content: out || frow.resultSummary, meta: { kind: 'final', planId, model: row.assignment.model, engine: local ? 'ollama' : row.assignment.engine, ...(local ? {} : { effort: row.assignment.effort }), usage: res.usage, contentTokenCount: out === raw.text ? raw.contentTokenCount : undefined, steer: true } })
     } finally {
       this.untrackRun(session.id, run)
       if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
@@ -1703,15 +1797,18 @@ export class Relay extends EventEmitter {
         return
       }
       const subtasks = topoOrder(toSubtasks(parsed))
+      const localModel = !opts.files?.length && !opts.images?.length && subtasks.some(canRunLocalStep)
+        ? await automaticLocalModel(run.controller.signal) : undefined
+      if (run.controller.signal.aborted) return
       const assignments = routePlan(subtasks, {
-        ...this.routeContext(), preferEngine: session.engine, needsImages: () => !!opts.images?.length,
+        ...this.routeContext(), preferEngine: session.engine, needsImages: () => !!opts.images?.length, localModel,
         connectorRoute: (step) => this.connectorStepRoute(session, available, step)
       })
       const history = this.db.history()
       const tpp = this.engines.tokensPerPercent()
       const rows: PlanRow[] = subtasks.map((s, i) => {
         const a = assignments[i]
-        const est = estimateSubtask({ kind: s.kind, model: a.model, tier: a.tier, engine: a.engine, projectId: session.projectId, history, tokensPerPercent: tpp })
+        const est = localModelName(a.model) ? zeroRange() : estimateSubtask({ kind: s.kind, model: a.model, tier: a.tier, engine: a.engine, projectId: session.projectId, history, tokensPerPercent: tpp })
         return { ...s, assignment: a, estimate: { claude: a.engine === 'claude' ? est : zeroRange(), codex: a.engine === 'codex' ? est : zeroRange() }, status: 'pending', resultSummary: null, attempts: 0 }
       })
       plan = {
@@ -1756,7 +1853,7 @@ export class Relay extends EventEmitter {
       const totals = this.planTotals(plan)
       return (['claude', 'codex'] as EngineId[]).every((e) => totals[e].high <= 0 || Math.max(0, ...this.engines.statusOf(e).windows.map((w) => w.usedPercent)) + this.reservedFor(e, plan.id) + totals[e].high <= 100)
     }
-    if (plan.rows.some((r) => r.status === 'pending' && !this.engineAvailable(r.assignment.engine))) return false
+    if (plan.rows.some((r) => r.status === 'pending' && !localModelName(r.assignment.model) && !this.engineAvailable(r.assignment.engine))) return false
     const totals = this.planTotals(plan)
     for (const e of ['claude', 'codex'] as EngineId[]) {
       const high = totals[e].high
@@ -1784,7 +1881,7 @@ export class Relay extends EventEmitter {
       const current = this.db.getPlan(plan.id)
       if (!current || current.status !== 'draft' || !current.autoApprove || current.reviewWaves || current.revision) return
       current.withinBudget = this.withinBudget(current)
-      if (!current.withinBudget || current.rows.some((r) => r.status !== 'skipped' && !this.engineAvailable(r.assignment.engine))) {
+      if (!current.withinBudget || current.rows.some((r) => r.status !== 'skipped' && !localModelName(r.assignment.model) && !this.engineAvailable(r.assignment.engine))) {
         current.autoApprove = false
         this.savePlan(current)
         return
@@ -1807,6 +1904,16 @@ export class Relay extends EventEmitter {
     this.setAutoApprove(planId, false)
   }
 
+  private selectLocalStepModel(plan: Plan, row: PlanRow, model: string): boolean {
+    if (!localModelName(model)) return false
+    if (row.assignment.pinned || row.assignment.modelPinned || !canRunLocalStep(row) || plan.imagePaths?.length) {
+      throw new Error('Ollama can only run simple text steps without tools or images.')
+    }
+    row.assignment = { ...row.assignment, model, tier: 'light', effort: 'low', reason: 'your choice' }
+    row.estimate = { claude: zeroRange(), codex: zeroRange() }
+    return true
+  }
+
   setThreadModel(planId: string, patch: { model?: string; effort?: Effort }): Plan {
     const plan = this.db.getPlan(planId)
     if (!plan) throw new Error('Thread not found')
@@ -1815,14 +1922,14 @@ export class Relay extends EventEmitter {
     if (!row) return plan
     if (plan.status === 'draft') return this.editPlanRow(planId, row.id, patch)!
     if (!canSteer(plan)) throw new Error('This build cannot accept follow-ups.')
-    if (patch.model) {
+    if (patch.model && !this.selectLocalStepModel(plan, row, patch.model)) {
       const m = findModel(this.catalog(), patch.model)
       if (!m) throw new Error('That model is not available')
       if (row.assignment.pinned && row.assignment.engine !== m.engine) throw new Error('This step needs a connector on its assigned provider.')
       if (row.assignment.modelPinned && row.assignment.model !== m.id) throw new Error('Change the model for this connector in Settings.')
       row.assignment = { ...row.assignment, engine: m.engine, model: m.id, tier: m.tier, effort: supportedEffort(m, patch.effort ?? row.assignment.effort), reason: 'your choice', pinned: true }
     }
-    if (patch.effort) row.assignment.effort = supportedEffort(findModel(this.catalog(), row.assignment.model), patch.effort)
+    if (patch.effort && !localModelName(row.assignment.model)) row.assignment.effort = supportedEffort(findModel(this.catalog(), row.assignment.model), patch.effort)
     this.savePlan(plan)
     return plan
   }
@@ -1913,7 +2020,7 @@ export class Relay extends EventEmitter {
         oracle.acceptance = row.acceptance
       }
     }
-    if (patch.model) {
+    if (patch.model && !this.selectLocalStepModel(fresh, row, patch.model)) {
       const m = findModel(this.catalog(), patch.model)
       if (m) {
         if (row.assignment.pinned && row.assignment.engine !== m.engine) throw new Error('This step needs a connector on its assigned provider.')
@@ -1923,7 +2030,7 @@ export class Relay extends EventEmitter {
         row.estimate = { claude: m.engine === 'claude' ? est : zeroRange(), codex: m.engine === 'codex' ? est : zeroRange() }
       }
     }
-    row.assignment.effort = supportedEffort(findModel(this.catalog(), row.assignment.model), patch.effort ?? row.assignment.effort)
+    if (!localModelName(row.assignment.model)) row.assignment.effort = supportedEffort(findModel(this.catalog(), row.assignment.model), patch.effort ?? row.assignment.effort)
     if (patch.skip !== undefined) {
       setSkipped(fresh.rows, row, patch.skip)
       fresh.rows = waves(fresh.rows).flat()
@@ -1938,7 +2045,7 @@ export class Relay extends EventEmitter {
     if (!plan) return []
     const out: RoutingRule[] = []
     for (const r of plan.rows) {
-      if (r.assignment.reason !== 'your choice') continue
+      if (r.assignment.reason !== 'your choice' || localModelName(r.assignment.model)) continue
       const rule: RoutingRule = { id: randomUUID(), match: { kind: r.kind }, engine: r.assignment.engine, modelId: r.assignment.model, tier: r.assignment.tier, priority: 10 }
       this.db.saveRule(rule)
       out.push(rule)
@@ -2070,7 +2177,8 @@ export class Relay extends EventEmitter {
       this.addMessage({ sessionId: session.id, role: 'assistant', content: ['Build stopped. Review the plan before retrying.', ...reasons].join('\n'), meta: { kind: 'final', planId: plan.id } })
     } else if (plan.rows.length === 1) {
       const r = plan.rows[0]
-      this.addMessage({ sessionId: session.id, role: 'assistant', content: r.resultSummary ?? '', meta: { kind: 'final', planId: plan.id, engine: r.assignment.engine, model: r.assignment.model, effort: r.assignment.effort, usage: r.usage, thread: true } })
+      const local = !!localModelName(r.assignment.model)
+      this.addMessage({ sessionId: session.id, role: 'assistant', content: r.resultSummary ?? '', meta: { kind: 'final', planId: plan.id, engine: local ? 'ollama' : r.assignment.engine, model: r.assignment.model, ...(local ? {} : { effort: r.assignment.effort }), usage: r.usage, thread: true } })
     } else await this.finalAnswer(session, plan)
     if (stopped()) return
     plan.status = anyFailed ? 'failed' : 'done'
@@ -2084,7 +2192,7 @@ export class Relay extends EventEmitter {
       while (row.attempts < MAX_ATTEMPTS) {
         row.attempts++
         const a = row.assignment
-        if (!this.engineAvailable(a.engine)) {
+        if (!localModelName(a.model) && !this.engineAvailable(a.engine)) {
           const moved = this.settings.failover && failoverAssignment(a, this.routeContext())
           if (!moved) {
             row.status = 'failed'
@@ -2127,9 +2235,12 @@ export class Relay extends EventEmitter {
           name: `${session.title}: ${row.title}`
         }, evaluator ? undefined : session, evaluator ? [] : plan.imagePaths, row, () => this.saveProgress(plan))
         const res = checkOutcome(row, plan.rows, raw, ctx.cwd, existsSync)
-        if (row.usage) addUsage(row.usage, res.usage)
-        else row.usage = { ...res.usage }
-        this.recordUsage(session, { id: key, kind: row.kind }, row.assignment.engine, row.assignment.model, res.usage, 'worker')
+        const local = !!localModelName(row.assignment.model)
+        if (!local || usageTokens(res.usage) > 0) {
+          if (row.usage) addUsage(row.usage, res.usage)
+          else row.usage = { ...res.usage }
+        }
+        if (!local) this.recordUsage(session, { id: key, kind: row.kind }, row.assignment.engine, row.assignment.model, res.usage, 'worker')
         if (run.controller.signal.aborted) return
         if (res.nativeId) this.db.addEngineSession(session.id, key, row.assignment.engine, res.nativeId, row.assignment.model)
         const text = res.ok ? res.text || sink.text : res.error || res.text

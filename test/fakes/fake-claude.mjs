@@ -47,6 +47,9 @@ async function askApproval(toolName, input) {
 }
 
 function plan(text) {
+  if (text.includes('LOCAL_TEXT_PLAN')) return { title: 'Explain a closure', needs_plan: true, subtasks: [
+    { id: 'answer', title: 'Explain a closure', kind: 'answer', goal: 'Explain a closure.', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }
+  ] }
   if (text.includes('WAVE_TEST')) {
     const p = plan('')
     const first = { ...p.subtasks[0], kind: 'search_code', tools_needed: ['Read'] }

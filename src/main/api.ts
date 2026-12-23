@@ -1,5 +1,6 @@
 import { diaApi } from './dia'
 import { localModelsApi } from './localModels'
+import { installedModels } from '../core/localModels'
 import { createExtension, type ExtensionDraft } from '../core/authoring'
 import { app, shell, nativeImage, clipboard as clip } from 'electron'
 import { lstat } from 'node:fs/promises'
@@ -81,6 +82,8 @@ export function buildApi(relay: Relay, host: Host) {
   return {
     ...dia,
     ...localModelsApi(host.emitTo),
+    installedLocalModels: () => installedModels().catch(() => []),
+    pickLocalAttachments: host.pickAnyFiles,
     browser: host.browser,
     state: () => ({
       settings: relay.getSettings(),

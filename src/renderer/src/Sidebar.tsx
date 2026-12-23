@@ -226,7 +226,6 @@ export function Sidebar() {
       {nav('dia', 'brain', 'Dia', () => set({ page: 'dia' }), page === 'dia')}
       {nav('dia-ai', 'sun', 'Dia Daily', () => set({ page: 'dia-ai' }), page === 'dia-ai')}
       {nav('review', 'pr', 'Code review', () => set({ page: 'review' }), page === 'review')}
-      {nav('local-models', 'cpu', 'Local Models', () => set({ page: 'local-models' }), page === 'local-models')}
       <button type="button" className="si" aria-expanded={more} onClick={() => setMore(!more)}><I n="dots" /><span className="tx">More</span><I n="chev" s={11} style={{ transform: more ? 'none' : 'rotate(-90deg)' }} /></button>
       {more && (
         <>

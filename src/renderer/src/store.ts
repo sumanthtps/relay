@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from 'react'
+import { localModelInfo, localModelName, type ChatModelInfo, type InstalledModel } from '../../shared/localModels'
 import type { ApprovalRequest, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
 
 export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
 export type TaxilaTab = keyof typeof taxilaTabs
-export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | 'review' | 'local-models' | 'dia' | 'dia-ai' | TaxilaTab
+export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | 'review' | 'dia' | 'dia-ai' | TaxilaTab
 export const isTaxilaTab = (page: Page): page is TaxilaTab => Object.hasOwn(taxilaTabs, page)
 
 export interface LaneState {
@@ -23,6 +24,7 @@ export interface State {
   sessions: Session[]
   engines: EngineStatus[]
   catalog: ModelInfo[]
+  localModels: InstalledModel[]
   approvals: ApprovalRequest[]
   currentProjectId: string | null
   currentSessionId: string | null
@@ -71,6 +73,7 @@ let state: State = {
   sessions: [],
   engines: [],
   catalog: [],
+  localModels: [],
   approvals: [],
   currentProjectId: null,
   currentSessionId: null,
@@ -206,6 +209,7 @@ export async function loadState(initialChatId?: string, restore = true): Promise
   })
   void api.call('schedules').then((schedules) => set({ schedules }))
   set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, currentProjectId: firstProject })
+  void refreshLocalModels()
   if (!restore) return
   if (initialChatId && s.sessions.some((session) => session.id === initialChatId)) {
     await openSession(initialChatId)
@@ -432,8 +436,14 @@ export async function openProject(): Promise<void> {
   }
 }
 
-export function modelInfo(id: string | undefined): ModelInfo | undefined {
-  return state.catalog.find((m) => m.id === id)
+export async function refreshLocalModels(): Promise<void> {
+  const models = await api.call('installedLocalModels').catch(() => undefined)
+  if (models) set({ localModels: models })
+}
+
+export function modelInfo(id: string | undefined): ChatModelInfo | undefined {
+  const local = localModelName(id)
+  return local ? localModelInfo(local) : state.catalog.find((m) => m.id === id)
 }
 
 export async function openProjectChat(projectId: string | null): Promise<void> {

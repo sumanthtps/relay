@@ -1,6 +1,7 @@
 import type { Assignment, EngineId, EngineState, ModelInfo, PlanSubtask, SubtaskKind, Tier } from '../shared/types'
 import { compareTier, effortForTier, preferredModel, supportedEffort, tierUp } from './catalog'
 import { connectorIdForTool } from './connstatus'
+import { canRunLocalStep, localModelInfo } from '../shared/localModels'
 
 export interface RoutingRule {
   id: string
@@ -26,6 +27,7 @@ export interface RouteContext {
   pinnedEngine?: (s: PlanSubtask) => EngineId | null
   connectorRoute?: (s: PlanSubtask) => { engine: EngineId; model?: string; label: string } | null
   writerEngine?: EngineId | null
+  localModel?: string
 }
 
 export const KIND_DEFAULT_TIER: Record<SubtaskKind, Tier> = {
@@ -102,6 +104,10 @@ export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
 
   const route = ctx.connectorRoute?.(s)
   const pinned = route?.engine ?? ctx.pinnedEngine?.(s) ?? null
+  if (ctx.localModel && !rule && !pinned && !ctx.needsImages?.(s) && canRunLocalStep(s)) {
+    return { subtaskId: s.id, engine: ctx.preferEngine, model: localModelInfo(ctx.localModel).id,
+      tier: 'light', effort: 'low', reason: 'Ollama for a simple text step', pinned: false }
+  }
   let engine: EngineId | null = null
   if (rule?.engine && usable(ctx.engines.find((e) => e.engine === rule.engine))) engine = rule.engine
   if (pinned) {
