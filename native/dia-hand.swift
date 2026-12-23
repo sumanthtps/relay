@@ -411,8 +411,6 @@ func menu(_ path: String) throws -> [String: Any] {
 func pick(_ e: AXUIElement, _ wanted: String) throws -> [String: Any] {
     func same(_ s: String) -> Bool { clean(s, 200).lowercased() == clean(wanted, 200).lowercased() }
     if same(string(copy(e, kAXValueAttribute))) { return ["ok": true, "how": "already", "value": wanted] }
-    let result = AXUIElementPerformAction(e, kAXPressAction as CFString)
-    guard result == .success || result == .cannotComplete else { throw Failure("menu", "That menu did not open.") }
     let app = AXUIElementCreateApplication(current)
     var seen: [String] = []
     func item(_ root: AXUIElement, _ depth: Int) -> AXUIElement? {
@@ -427,8 +425,13 @@ func pick(_ e: AXUIElement, _ wanted: String) throws -> [String: Any] {
         }
         return nil
     }
-    for _ in 0..<12 {
-        try pause(0.06)
+    for tries in 0..<14 {
+        // It may be open already, and a press would close it.
+        if tries == 1 {
+            let result = AXUIElementPerformAction(e, kAXPressAction as CFString)
+            guard result == .success || result == .cannotComplete else { throw Failure("menu", "That menu did not open.") }
+        }
+        if tries > 0 { try pause(0.06) }
         seen = []
         let menus = (copy(app, kAXChildrenAttribute) as? [AXUIElement] ?? []).filter { string(copy($0, kAXRoleAttribute)) == kAXMenuRole }
         for root in [e] + menus {

@@ -1,4 +1,4 @@
-import { changes, describeView, holdReason, holdWords, parseSteps, type DiaHoldReason, type DiaStep, type DiaView } from '../../shared/dia-guard'
+import { changes, describeView, holdReason, holdWords, parseSteps, type DiaControl, type DiaHoldReason, type DiaStep, type DiaView } from '../../shared/dia-guard'
 import { HandError, type Hand } from './hand'
 import type { Pilot } from './pilot'
 
@@ -62,6 +62,7 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
   let taken = 0
   let lastShot: string | null = null
   let clicked = false
+  let pressed: DiaControl | undefined
   let typed = new Set<number>()
   let rest: { plan: DiaStep[]; view: DiaView; touched: Set<number> } | undefined
   let seen: DiaView | undefined
@@ -135,7 +136,12 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
       pictures = false
       const nothing = acted && idle(view) && !(thin && shot !== lastShot)
       if (thin) lastShot = shot
-      if (seen && acted && now !== before) notes.push(changes(seen, view))
+      if (seen && acted && now !== before) {
+        const same = pressed && view.controls[pressed.id - 1]
+        const renamed = pressed && same && same.role === pressed.role && same.name !== pressed.name && Math.abs(same.y - pressed.y) < 6 && Math.abs(same.x - pressed.x) < 6
+        const effect = pressed && !nothing ? (renamed ? `"${pressed.name}" worked: it now reads "${same.name}".` : `"${pressed.name}" had an effect.`) : ''
+        notes.push(effect, changes(seen, view))
+      }
       if (nothing) {
         const count = (tried.get(lastDid) ?? 0) + 1
         tried.set(lastDid, count)
@@ -169,6 +175,7 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
       }
       acted = false
       clicked = false
+      pressed = undefined
       typed = new Set()
       const touched = new Set<number>()
       const resting = await hand.pointer()
@@ -236,16 +243,28 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
             return whole
           }
           let found = shows(view), now = view
+          let heading = 'down'
           for (const way of ['down', 'up']) {
+            if (!found) heading = way
             let still = 0
             for (let i = 0; !found && still < 2 && i < 60; i++) {
               const was = signature(now)
-              await hand.act({ kind: 'scroll', ...spot, text: `${way} ${way === 'down' ? 12 : 30}` })
+              await hand.act({ kind: 'scroll', ...spot, text: `${way} ${way === 'down' ? 12 : 14}` })
               signal.throwIfAborted()
               now = await look(view.pid)
               found = shows(now)
               still = signature(now) === was ? still + 1 : 0
             }
+          }
+          // Lists glide on for a moment after a scroll. Wait for them to rest, and go back if the words slipped past.
+          for (let i = 0; found && i < 12; i++) {
+            const was = signature(now)
+            await sleep(150, signal)
+            now = await look(view.pid)
+            if (signature(now) !== was) continue
+            if (shows(now)) break
+            await hand.act({ kind: 'scroll', ...spot, text: `${heading === 'down' ? 'up' : 'down'} 4` })
+            if (i === 11) found = false
           }
           at++
           steps.push({ app: view.app, say: step.say || `Looked for ${words}` })
@@ -326,24 +345,29 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
           deps.onState({ phase: 'acting', say, app: view.app, x: place.x, y: place.y, box: control && { x: control.x, y: control.y, w: control.w, h: control.h } })
           if (place.x !== undefined && deps.glide) await sleep(deps.glide, signal)
           const key = `${control?.role}:${control?.name}:${step.do}`
-          const did = await hand.act({
+          const move = {
             kind: step.do, ...spot, text: step.text, replace: step.replace,
             ...(step.do === 'drag' ? ((end) => ({ x2: end.x, y2: end.y }))(at2(step.x2, step.y2)) : {}),
             real: key === lastClick
-          })
+          }
+          let did = await hand.act(move)
+          const missed = () => step.do === 'type' && did.value !== undefined && !!step.text && !flat(did.value).includes(flat(step.text).slice(0, 400))
+          // A window that has just changed can swallow the first keys. An empty field is safe to fill again.
+          if (missed() && !did.value) { await sleep(200, signal); did = await hand.act({ ...move, replace: true }) }
           deps.trace?.('did', `${key} ${did.how ?? ''}`)
           lastDid = `${key}:${step.text ?? ''}`
           at++
           if (control) touched.add(control.id)
           clicked = step.do !== 'type'
+          pressed = clicked && control ? control : undefined
           if (control && step.do === 'type') typed.add(control.id)
           if (step.do === 'click') lastClick = key
           else lastClick = ''
           typedInto = step.do === 'type' ? `${control?.role ?? ''} ${control?.name ?? step.name ?? ''}` : step.do === 'key' ? typedInto : undefined
           steps.push({ app: view.app, say, ...(held ? { held } : {}) })
           acted = true
-          if (step.do === 'type' && did.value !== undefined && step.text && !flat(did.value).includes(flat(step.text).slice(0, 400))) {
-            notes.push(`The field did not take that as typed. It now shows ${JSON.stringify(did.value.slice(0, 200))}.`)
+          if (missed()) {
+            notes.push(`The field did not take that as typed. It now shows ${JSON.stringify(did.value!.slice(0, 200))}.`)
             break
           }
           await sleep(step.do === 'type' ? 40 : 110, signal)
