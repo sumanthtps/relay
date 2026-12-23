@@ -1,3 +1,4 @@
+import type { Spend } from './prices'
 export const levels = ['quarter', 'month', 'week', 'day'] as const
 export type Level = (typeof levels)[number]
 export const jobs = {
@@ -184,6 +185,8 @@ export interface DiaRun {
   ended?: number
   status: 'running' | 'done' | 'failed'
   tokens: number
+  // What each kind of token would cost. Older runs did not record it.
+  spent?: Spend
   text: string
   late: boolean
   meeting?: string
@@ -192,6 +195,8 @@ export interface DiaRun {
   skipped?: string[]
   pinned?: boolean
 }
+// unknown: tokens from older runs, which cannot be priced.
+export type DiaSpend = Spend & { unknown: number }
 export interface DiaState {
   settings: DiaSettings
   runs: DiaRun[]
@@ -201,6 +206,7 @@ export interface DiaState {
   digest: DigestItem[]
   today: number
   week: number
+  spend?: { today: DiaSpend; week: DiaSpend }
   // Finished work by day, kept after the items themselves expire.
   days: Record<string, number>
 }

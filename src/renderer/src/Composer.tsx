@@ -1,3 +1,4 @@
+import { UsageMenu } from './UsagePopover'
 import { navigateGroup } from './navigation'
 import { useEffect, useId, useRef, useState } from 'react'
 import { folderFailure, isFolderError } from '../../shared/folder'
@@ -22,10 +23,10 @@ export function engineColor(engine: string): string {
   return engine === 'ollama' ? 'var(--ok)' : engine === 'claude' ? 'var(--cl)' : 'var(--cx)'
 }
 
-function Ring({ tip, used = 0, danger }: { fraction?: number; danger: boolean; tip: string; used?: number }) {
+function Ring({ used = 0, danger }: { danger: boolean; used?: number }) {
   const color = danger || used >= 90 ? 'var(--bd)' : used >= 75 ? 'var(--wn)' : 'var(--ok)'
   return (
-    <span className="meter" title={tip} role="img" aria-label={tip}>
+    <span className="meter" aria-hidden="true">
       <span className="meter-bar"><i style={{ width: `${Math.max(3, Math.min(100, used))}%`, background: color }} /></span>
       <span style={{ color: used >= 75 ? color : 'var(--tx3)' }}>{Math.round(used)}%</span>
     </span>
@@ -465,7 +466,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             <ModelPicker session={session} includeLocal label={isProject ? 'Coordinator model' : local || session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
             {!local && <EffortPicker value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />}
             <div style={{ flexGrow: 1 }} />
-            {windowLimit && <Ring used={used} fraction={used / 100} danger={est[1] > left || st?.state === 'exhausted'} tip={ringTip} />}
+            {windowLimit && <UsageMenu projectId={session.projectId} sessionId={session.id} label={ringTip}><Ring used={used} danger={est[1] > left || st?.state === 'exhausted'} /></UsageMenu>}
             {busy ? (
               <button type="button" className="ib" style={{ width: 32, height: 32, background: 'var(--sendb)', color: 'var(--sendf)', borderRadius: 9 }} title="Stop" aria-label="Stop" onClick={() => void safe(api.call('stop', session.id))}><I n="stop" s={13} /></button>
             ) : (

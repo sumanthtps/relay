@@ -1,3 +1,4 @@
+import type { TokenCount } from '../shared/prices'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -44,6 +45,7 @@ export class RelayDb {
     const cols = (this.db.prepare('PRAGMA table_info(session)').all() as any[]).map((c) => c.name)
     if (!cols.includes('parent_id')) this.db.exec('ALTER TABLE session ADD COLUMN parent_id TEXT')
     if (!cols.includes('perm_mode')) this.db.exec("ALTER TABLE session ADD COLUMN perm_mode TEXT NOT NULL DEFAULT 'manual'")
+    if (!(this.db.prepare('PRAGMA table_info(usage)').all() as any[]).some((c) => c.name === 'cache_write_long')) this.db.exec('ALTER TABLE usage ADD COLUMN cache_write_long INTEGER NOT NULL DEFAULT 0')
   }
 
   recoverInterrupted(): void {
@@ -305,12 +307,13 @@ export class RelayDb {
     output: number
     cacheRead: number
     cacheWrite: number
+    cacheWriteLong?: number
     heavyEq: number
     role: 'orchestrator' | 'worker' | 'direct'
   }): void {
     this.db
-      .prepare('INSERT INTO usage(id, session_id, project_id, subtask_id, kind, engine, model, tier, input, output, cache_read, cache_write, heavy_eq, role, at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(randomUUID(), u.sessionId, u.projectId, u.subtaskId, u.kind, u.engine, u.model, u.tier, u.input, u.output, u.cacheRead, u.cacheWrite, u.heavyEq, u.role, Date.now())
+      .prepare('INSERT INTO usage(id, session_id, project_id, subtask_id, kind, engine, model, tier, input, output, cache_read, cache_write, cache_write_long, heavy_eq, role, at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(randomUUID(), u.sessionId, u.projectId, u.subtaskId, u.kind, u.engine, u.model, u.tier, u.input, u.output, u.cacheRead, u.cacheWrite, u.cacheWriteLong ?? 0, u.heavyEq, u.role, Date.now())
   }
 
   history(): HistorySample[] {
@@ -320,6 +323,16 @@ export class RelayDb {
       projectId: r.project_id,
       heavyEq: r.h
     }))
+  }
+
+  // Tokens by thread, chat and model. A step's id starts with its thread's id, then a slash.
+  usageRows(sinceMs: number, where: { projectId?: string | null; sessionId?: string } = {}): { sessionId: string; planId: string | null; engine: string; model: string; tokens: TokenCount }[] {
+    const by = where.projectId ? ['AND project_id = ?', where.projectId] : where.sessionId ? ['AND session_id = ?', where.sessionId] : ['']
+    return (this.db
+      .prepare(`SELECT session_id, CASE WHEN instr(subtask_id, '/') > 1 THEN substr(subtask_id, 1, instr(subtask_id, '/') - 1) END AS plan, engine, model,
+        SUM(input) AS i, SUM(cache_read) AS r, SUM(cache_write) AS w, SUM(cache_write_long) AS wl, SUM(output) AS o
+        FROM usage WHERE at >= ? ${by[0]} GROUP BY session_id, plan, engine, model`)
+      .all(sinceMs, ...by.slice(1)) as any[]).map((r) => ({ sessionId: r.session_id, planId: r.plan ?? null, engine: r.engine, model: r.model, tokens: { input: r.i, cacheRead: r.r, cacheWrite: r.w, cacheWriteLong: r.wl, output: r.o } }))
   }
 
   usageSummary(sinceMs: number): { engine: string; model: string; tier: string; heavyEq: number; tokens: number; runs: number }[] {

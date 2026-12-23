@@ -12,6 +12,7 @@ import { entry, web } from './digest'
 import { z } from 'zod'
 
 export const hash = (s: string) => createHash('sha256').update(s).digest('hex')
+export type Spent = (u: Usage, engine: string, model: string) => void
 export const tokens = (u: Usage) => u.inputTokens + u.outputTokens + u.cacheWriteTokens
 export function json(text: string) {
   return JSON.parse(
@@ -85,7 +86,7 @@ export async function collect(
   source: Source | 'youtube',
   since: number,
   signal: AbortSignal,
-  usage: (n: number) => void,
+  usage: Spent,
   topic = ''
 ): Promise<Entry[]> {
   if (source === 'github') {
@@ -161,7 +162,7 @@ export async function collect(
     )
     proc.endInput()
     const r = await result
-    usage(tokens(r.usage))
+    usage(r.usage, 'claude', model)
     if (!r.ok) throw Error('Read failed')
     return parseItems(source, r.text)
   } finally {

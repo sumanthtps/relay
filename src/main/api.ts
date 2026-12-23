@@ -411,6 +411,7 @@ export function buildApi(relay: Relay, host: Host) {
     allowRules: () => [...relay.db.allowRules()],
     removeAllowRule: (k: string) => relay.db.removeAllowRule(k),
     usage: () => relay.usageReport(),
+    spend: (where: { projectId?: string | null; sessionId: string }) => relay.spendReport(where),
     sessionUsage: (id: string) => {
       const tpp = relay.engines.tokensPerPercent()
       return relay.db.sessionUsage(id).map((u) => ({ ...u, percent: u.heavyEq / (tpp[u.engine as 'claude' | 'codex'] || 1) }))

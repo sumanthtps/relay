@@ -302,3 +302,15 @@ it('remembers how much was finished after the work itself expires, and moves the
   expect(store.settings.count).toBe(15)
   relay.db.close()
 })
+
+it('says what a run would cost, and never prices older runs', async () => {
+  const relay = new Relay(mkdtempSync(join(tmpdir(), 'dia-')))
+  const d = relay.dia
+  vi.spyOn(relay, 'oneShot').mockResolvedValue({ ...answer({ text: 'Done' }), usage: { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 0 } })
+  const run = await d.run('daily')
+  expect(run.spent?.usd).toBeCloseTo(0.61)
+  expect(d.store.state().spend?.week).toMatchObject({ usd: expect.closeTo(0.61), unknown: 0 })
+  d.store.put('runs', { id: 'old', job: 'daily', at: Date.now(), status: 'done', late: false, links: [], text: '', tokens: 500 })
+  expect(d.store.state().spend?.today).toMatchObject({ usd: expect.closeTo(0.61), unknown: 500 })
+  relay.db.close()
+})

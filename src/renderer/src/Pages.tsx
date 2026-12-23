@@ -1,4 +1,6 @@
 import { Modal } from './Modal'
+import { dollars, spendTip } from '../../shared/prices'
+import { share } from './UsagePopover'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { DiaUsage } from './Dia'
 import { reviewLinks } from '../../shared/reviewDiff'
@@ -38,7 +40,7 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 export function UsagePage() {
   const [r, setR] = useState<Awaited<ReturnType<typeof api.call<'usage'>>> | null>(null)
   useEffect(() => void api.call('usage').then(setR), [])
-  const total = r?.rows.reduce((a, x) => a + x.heavyEq, 0) ?? 0
+  const total = Object.values(r?.spend ?? {}).reduce((a, x) => a + x.usd, 0)
   const catalog = useStore((s) => s.catalog)
   return (
     <Page title="Usage, last 7 days">
@@ -49,15 +51,15 @@ export function UsagePage() {
           <div style={{ color: 'var(--tx3)', fontSize: 13 }}>than running the same steps on the heaviest model, in heavy-model token equivalents. An estimate from API price ratios, not a measurement of your plan limits.</div>
         </div>
       )}
-      <Section title="By model">
+      <Section title="By model" hint="At public API prices, not a bill">
         {!r?.rows.length && <div style={{ color: 'var(--tx3)', fontSize: 13 }}>No runs yet.</div>}
         {r?.rows.map((x) => (
           <div key={`${x.engine}-${x.model}`} className="row">
             <span className="dot" style={{ background: x.engine === 'claude' ? 'var(--cl)' : 'var(--cx)' }} />
             <span style={{ flexGrow: 1 }}>{catalog.find((m) => m.id === x.model)?.label ?? x.model} <span style={{ color: 'var(--tx3)', fontSize: 12 }}>· {x.tier}</span></span>
             <span style={{ fontSize: 12.5, color: 'var(--tx2)', width: 90, textAlign: 'right' }}>{x.runs} runs</span>
-            <span style={{ fontSize: 12.5, color: 'var(--tx2)', width: 120, textAlign: 'right' }}>{Math.round(x.tokens / 1000)}k tokens</span>
-            <span style={{ fontSize: 12.5, width: 80, textAlign: 'right' }}>{total ? Math.round((x.heavyEq / total) * 100) : 0}%</span>
+            <span style={{ fontSize: 12.5, color: 'var(--tx2)', width: 120, textAlign: 'right' }} title={r.spend[`${x.engine}-${x.model}`] && spendTip(r.spend[`${x.engine}-${x.model}`])}>{r.spend[`${x.engine}-${x.model}`] && dollars(r.spend[`${x.engine}-${x.model}`])}</span>
+            <span style={{ fontSize: 12.5, width: 80, textAlign: 'right' }}>{share(r.spend[`${x.engine}-${x.model}`]?.usd ?? 0, total)}</span>
           </div>
         ))}
       </Section>

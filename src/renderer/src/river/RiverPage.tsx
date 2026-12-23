@@ -18,6 +18,7 @@ import { canSteer } from '../../../shared/waves'
 import type { OrchestratorMode, Plan, Project } from '../../../shared/types'
 import { clock, mergeWaits, momentsSince, projectRiver, type Moment } from './model'
 import { RiverScene } from './scene'
+import { OPEN_PROJECT_USAGE, UsageMenu } from '../UsagePopover'
 import { CrossView, HomeView, openPlan, PlanView, planLeft, QuietView, RaceView, SourceView, useEngines } from './views'
 import './river.css'
 
@@ -220,6 +221,11 @@ export function RiverPage() {
     return () => { mark(); window.removeEventListener('blur', mark); window.removeEventListener('focus', back) }
   }, [river])
   useEffect(() => { if (openId) setView('home') }, [openId])
+  useEffect(() => {
+    const show = () => { openPlan(null); setView('plan') }
+    window.addEventListener(OPEN_PROJECT_USAGE, show)
+    return () => window.removeEventListener(OPEN_PROJECT_USAGE, show)
+  }, [])
   useEffect(() => { if (selected && !getState().messages[selected.sessionId]) void safe(loadSessionData(selected.sessionId)) }, [selected?.id])
   const moments = useMemo(() => seen ? momentsSince(plans, seen) : [], [plans, seen])
   const since = () => {
@@ -348,7 +354,7 @@ export function RiverPage() {
           {session && <ChatMenu projectId={project.id} sessionId={session.id} />}
           <span className="river-gap" />
           {moments.length > 0 && <button type="button" className="btn nodrag river-since" title="Replay what happened while you were away" onClick={since}><I n="history" />Since you left</button>}
-          {gauges.length > 0 && <button type="button" className={`ib nodrag river-gauge${view === 'plan' && !openId ? ' on' : ''}`} aria-pressed={view === 'plan' && !openId} title={gauges.map((g) => `${g.e === 'claude' ? 'Claude' : 'Codex'} ${g.left}% left`).join(', ')} aria-label={`Plan left: ${gauges.map((g) => `${g.e === 'claude' ? 'Claude' : 'Codex'} ${g.left}%`).join(', ')}`} onClick={() => toggleView('plan')}>{gauges.map((g) => <span key={g.e}><i style={{ height: `${g.left}%`, background: g.left! <= 10 ? 'var(--bd)' : g.left! <= 25 ? 'var(--wn)' : undefined }} /></span>)}</button>}
+          {gauges.length > 0 && session && <UsageMenu projectId={project.id} sessionId={session.id} className={`ib nodrag river-gauge${view === 'plan' && !openId ? ' on' : ''}`} label={gauges.map((g) => `${g.e === 'claude' ? 'Claude' : 'Codex'} ${g.left}% left`).join(', ')}>{gauges.map((g) => <span key={g.e}><i style={{ height: `${g.left}%`, background: g.left! <= 10 ? 'var(--bd)' : g.left! <= 25 ? 'var(--wn)' : undefined }} /></span>)}</UsageMenu>}
           <button type="button" className={`ib nodrag${view === 'source' && !openId ? ' on' : ''}`} aria-pressed={view === 'source' && !openId} title="Brief, files and instructions" aria-label="Brief, files and instructions" onClick={() => toggleView('source')}><I n="library" s={17} /></button>
           {session && <button type="button" className="ib nodrag" title="Shared memory" aria-label="Shared memory" onClick={() => openMemory(session.id)}><I n="brain" s={17} /></button>}
           <button type="button" className="ib nodrag" title="Project settings" aria-label="Project settings" onClick={() => set({ projectSettings: project.id })}><I n="gear" s={16} /></button>
@@ -410,7 +416,7 @@ export function RiverPage() {
               </div>
               : sched ? <div className="rv2-view scroll"><header className="rv2-head"><button type="button" className="ib" aria-label="Back to overview" onClick={home}><I n="back" s={16} /></button><h2>{sched.title}</h2></header><p className="rv2-quote">{sched.prompt}</p><div className="rv2-row"><button type="button" className="btn pr" onClick={() => void safe(api.call('runSchedule', sched.id))}>Run now</button><button type="button" className="btn gh" onClick={() => set({ page: 'scheduled' })}>Edit</button></div></div>
               : view === 'quiet' ? <QuietView plans={plans.filter((p) => !p.resolvedAt && !data?.streams.some((x) => x.id === p.id))} back={home} />
-              : view === 'plan' ? <PlanView back={home} />
+              : view === 'plan' ? <PlanView back={home} projectId={project!.id} sessionId={session!.id} />
               : view === 'source' ? <SourceView session={session} plans={plans} back={home} hot={hot} />
               : view === 'cross' && pair ? <CrossView pair={pair} back={home} hot={hot} leave={() => { setLeft([...left, pair.a.id + pair.b.id]); home() }} />
               : <HomeView plans={plans} approvals={approvals} now={now} hot={hot} onQuiet={() => setView('quiet')} />}

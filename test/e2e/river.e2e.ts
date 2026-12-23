@@ -97,7 +97,8 @@ try {
   await w.locator('.river-cross').waitFor({ state: 'detached' })
   ok('shared file is flagged and ordered')
 
-  for (const [name, file] of [['Brief, files and instructions', '5-source'], [/^Plan left/, '6-plan']] as const) {
+  for (const [name, file] of [['Brief, files and instructions', '5-source'], ['See full project usage', '6-plan']] as const) {
+    if (file === '6-plan') await w.locator('.river-gauge').click()
     const b = w.getByRole('button', { name })
     if (await b.count()) { await b.click(); await shot(file) } else console.log('missing', String(name))
   }
