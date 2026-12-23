@@ -121,6 +121,13 @@ try {
   await win.getByRole('button', { name: 'Not now' }).click()
   await win.locator('.repeat-card').waitFor({ state: 'detached' })
   check(await app.evaluate(() => (globalThis as any).asked.length as number) === before, 'nothing was sent to notice it')
+  check(await win.getByRole('button', { name: 'Speak', exact: true }).count() === 1, 'the microphone is on the message box')
+  await box.fill('SLOW what does the heater cost')
+  await win.getByRole('button', { name: 'Ask in the background' }).click()
+  await sees(win.locator('.behind').getByText('what does the heater cost'), 'runs in the background')
+  await shot('07-background')
+  check(await box.inputValue() === '' && await box.isEnabled(), 'the box is free')
+  await win.locator('.side-note').waitFor({ timeout: 15000 }).then(() => check(true, 'its answer comes back here'), () => check(false, 'its answer comes back here'))
   await app.evaluate(({ app }, p) => { app.emit('open-file', { preventDefault() {} }, p) }, join(papers, 'bills.csv'))
   await sees(win.getByText('bills.csv'), 'a file opened from Finder starts a chat')
 } catch (e) {

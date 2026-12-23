@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { I, ProviderLogo } from './icons'
 import { Markdown } from './md'
-import { api, getState, modelInfo, safe, set, useStore } from './store'
+import { api, getState, modelInfo, safe, set, toast, useStore } from './store'
 import type { ApprovalRequest, ChatMessage, Session } from '../../shared/types'
 
 const label = (id: unknown) => modelInfo(String(id))?.label ?? String(id ?? '')
@@ -27,6 +27,46 @@ export function QueueList({ session, busy }: { session: Session; busy: boolean }
       <button type="button" className="ib sm" title="Remove" aria-label="Remove" onClick={() => change(m.id, 'remove')}><I n="x" s={14} /></button>
     </li>)}
   </ol>
+}
+
+// Questions running beside this chat.
+export function Behind({ session }: { session: Session }) {
+  const list = useStore((s) => s.behind[session.id])
+  if (!list?.length) return null
+  return <ul className="queue behind" aria-label="In the background">{list.map((b) => <li key={b.id}>
+    <span className="dot pulse" style={{ background: 'var(--ac)' }} />
+    <span title={b.text}>{b.text}</span><small>In the background</small>
+    <button type="button" className="ib sm" title="Open" aria-label="Open it beside the chat" onClick={() => set((s) => ({ sideChat: { ...s.sideChat, [session.id]: b.id }, pane: 'panel' }))}><I n="pane" s={14} /></button>
+    <button type="button" className="ib sm" title="Stop" aria-label="Stop the background question" onClick={() => void safe(api.call('stop', b.id))}><I n="x" s={14} /></button>
+  </li>)}</ul>
+}
+
+// Words spoken on this Mac go in the message box, to read before sending.
+export function Speak({ onText }: { onText: (text: string) => void }) {
+  const [state, setState] = useState<'off' | 'starting' | 'on'>('off')
+  const token = useRef('')
+  const put = useRef(onText)
+  put.current = onText
+  useEffect(() => {
+    const off = api.on(({ type, data }) => {
+      if (!token.current || data?.token !== token.current) return
+      if (type === 'dia-voice-ready') setState('on')
+      if (type === 'dia-voice-result') {
+        token.current = ''
+        setState('off')
+        if (data.error) toast(data.error)
+        else if (data.text) put.current(data.text)
+      }
+    })
+    return () => { off(); if (token.current) void api.call('diaStopVoice', token.current, false).catch(() => undefined) }
+  }, [])
+  const on = state !== 'off'
+  return <button type="button" className={`ib speak ${on ? 'on' : ''} ${state}`} title={state === 'on' ? 'Listening. Press to finish' : state === 'starting' ? 'Starting the microphone' : 'Speak'} aria-label={on ? 'Stop listening' : 'Speak'} aria-pressed={on} onClick={() => {
+    if (token.current) return void api.call('diaStopVoice', token.current, true)
+    token.current = crypto.randomUUID()
+    setState('starting')
+    api.call('diaListen', 'voice', '0', token.current).catch((e: Error) => { token.current = ''; setState('off'); toast(e.message) })
+  }}><I n="mic" s={16} /></button>
 }
 
 // What the next model is told about the chat so far.

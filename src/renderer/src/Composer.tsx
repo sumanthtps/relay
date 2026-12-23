@@ -1,5 +1,5 @@
 import { UsageMenu } from './UsagePopover'
-import { HandoverCard, QueueList } from './ChatBits'
+import { HandoverCard, QueueList, Behind, Speak } from './ChatBits'
 import { ApprovalCard } from './Chat'
 import { TabPicker } from './Browser'
 import { FILE_DRAG } from './FilesPane'
@@ -370,6 +370,16 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     if (getState().quote[session.id] === quotes) set((s) => ({ quote: { ...s.quote, [session.id]: [] } }))
   }
 
+  const canAside = !isProject && !local && !compact && !to && !session.parentId && !session.title.startsWith('Dia · ')
+  const aside = async () => {
+    if (!message) return
+    const sent = await safe(api.call('askBehind', session.id, message, { images, files }).then(() => true))
+    if (!sent) return
+    setText('')
+    setImages([])
+    setFiles([])
+  }
+
   const setMode = (mode: OrchestratorMode) => void safe(api.call('updateSession', session.id, { mode }))
 
   return (
@@ -380,6 +390,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
         {!compact && <TabPicker />}
         {!compact && !isProject && !busy && <RepeatCard key={`repeat${session.id}`} session={session} />}
         <HandoverCard key={session.model} session={session} />
+        <Behind session={session} />
         <QueueList session={session} busy={busy} />
         <div className="scroll" style={{ maxHeight: '16vh' }}>{quotes?.map((quote, i) => (
           <div key={i} title={quote} className="rise" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', marginBottom: 6, borderRadius: 10, background: 'var(--hv)', fontSize: 12.5, color: 'var(--tx2)' }}>
@@ -453,6 +464,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
                 toast(`${next.label}: ${next.hint}`)
                 return
               }
+              if (e.key === 'Enter' && e.metaKey && !e.shiftKey && !e.nativeEvent.isComposing && canAside) { e.preventDefault(); void aside(); return }
               if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
                 void send(e.altKey ? 'after' : 'now')
@@ -484,10 +496,14 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
               ))}
             </div>}
             {!local && <PermPicker session={session} />}
+            <span className="model-effort">
             <ModelPicker session={session} includeLocal label={isProject ? 'Coordinator model' : local || session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
             {!local && <EffortPicker value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />}
+            </span>
             <div style={{ flexGrow: 1 }} />
             {windowLimit && <UsageMenu projectId={session.projectId} sessionId={session.id} label={ringTip}><Ring used={used} danger={est[1] > left || st?.state === 'exhausted'} /></UsageMenu>}
+            {canAside && !message && !busy && <Speak onText={(t) => { setText(t); ta.current?.focus() }} />}
+            {canAside && message && <button type="button" className="ib" title="Ask in the background ⌘↵" aria-label="Ask in the background" onClick={() => void aside()}><I n="threads" s={16} /></button>}
             {busy && message && !local && <button type="button" className="btn gh later" title="Send when this is done ⌥↵" onClick={() => void send('after')}>After</button>}
             {busy && <button type="button" className="ib" style={{ width: 32, height: 32, ...(message ? {} : { background: 'var(--sendb)', color: 'var(--sendf)' }), borderRadius: 9 }} title="Stop" aria-label="Stop" onClick={() => void safe(api.call('stop', session.id))}><I n="stop" s={13} /></button>}
             {(!busy || message && !local) && <button type="button" className="ib" style={{ width: 32, height: 32, background: message ? 'var(--sendb)' : 'var(--hv2)', color: message ? 'var(--sendf)' : 'var(--tx3)', borderRadius: 9 }} title={busy ? 'Say it now ↵' : 'Send ↵'} aria-label={busy ? 'Say it now' : 'Send'} disabled={!message} onClick={() => void send('now')}><I n="send" s={16} w={2.2} /></button>}

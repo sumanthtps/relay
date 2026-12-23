@@ -75,6 +75,7 @@ export interface State {
   filesVersion: number
   tidies: Record<string, TidyPlan | null>
   repeats: Record<string, Repeat | null>
+  behind: Record<string, { id: string; text: string }[]>
   login: { engine: string; url?: string; text?: string; done?: boolean; ok?: boolean; error?: string } | null
   palette: boolean
   messageJump?: string
@@ -96,6 +97,7 @@ let state: State = {
   filesVersion: 0,
   tidies: {},
   repeats: {},
+  behind: {},
   web: {},
   webSites: {},
   chores: [],
@@ -429,6 +431,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'tidy':
       set((s) => ({ tidies: { ...s.tidies, [d.sessionId]: d.plan }, filesVersion: s.filesVersion + 1, ...(d.plan?.state === 'planned' && s.currentSessionId === d.sessionId && s.page === 'chat' ? { filing: true, viewer: null } : {}) }))
+      break
+    case 'behind':
+      set((s) => ({ behind: { ...s.behind, [d.sessionId]: d.list } }))
       break
     case 'repeat':
       set((s) => ({ repeats: { ...s.repeats, [d.sessionId]: d } }))

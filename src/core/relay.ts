@@ -662,6 +662,31 @@ export class Relay extends EventEmitter {
     return s
   }
 
+  // A question that runs beside this chat and leaves its answer here. It reads only, like any side chat.
+  private behind = new Map<string, { id: string; text: string }[]>()
+
+  askBehind(parentId: string, text: string, m: { images?: string[]; files?: string[] } = {}): void {
+    const parent = this.db.getSession(parentId)
+    if (!parent || parent.projectId || parent.parentId) throw new Error('This works in ordinary chats.')
+    if (localModelName(parent.model)) throw new Error('Choose Claude Code or Codex to ask in the background.')
+    if (this.behindList(parentId).length >= 3) throw new Error('Three are running already. Wait for one to finish.')
+    const images = loadImages(m.images ?? [])
+    const side = this.createSideChat(parentId)
+    const tell = (list: { id: string; text: string }[]) => { this.behind.set(parentId, list); this.emit('behind', { sessionId: parentId, list }) }
+    tell([...this.behindList(parentId), { id: side.id, text: text.slice(0, 200) }])
+    void this.send(side.id, text, { images, files: m.files ?? [] }).catch((e: Error) => {
+      this.addMessage({ sessionId: parentId, role: 'system', content: `The background question did not finish. ${e.message}`, meta: { kind: 'error' } })
+    }).finally(() => {
+      tell(this.behindList(parentId).filter((b) => b.id !== side.id))
+      const answer = this.db.getSession(parentId) && this.db.listMessages(side.id).filter((x) => x.role === 'assistant').at(-1)
+      if (answer) this.bringBack(side.id, answer.id)
+    })
+  }
+
+  behindList(sessionId: string): { id: string; text: string }[] {
+    return this.behind.get(sessionId) ?? []
+  }
+
   listSideChats(parentId: string): Session[] {
     return this.db.listSessions({ parentId })
   }

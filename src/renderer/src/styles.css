@@ -754,3 +754,7 @@ button.cx-row{width:100%;gap:10px}
 .skill-directory{margin:26px 0}.skill-directory form{display:flex;gap:8px}.skill-directory form .inp{flex:1}.skill-directory h3{display:flex;align-items:center;justify-content:space-between;font-size:13px;margin:18px 0 4px}
 @media(max-width:1150px){.files-pane{position:fixed;top:0;right:0;bottom:0;box-shadow:var(--sh);z-index:50}}
 @media(prefers-reduced-motion:reduce){.repeat-strand path,.repeat-strand>div span{animation:none}}
+.model-effort{display:inline-flex;align-items:center;min-width:0;border-radius:10px;transition:background .15s}.model-effort:hover,.model-effort:focus-within{background:var(--hv)}.model-effort .ib:hover{background:none}
+.speak{width:32px;height:32px;color:var(--tx3)}.speak.on{color:var(--ac);background:color-mix(in srgb,var(--ac) 16%,transparent)}.speak.on:not(.starting){animation:hear 1.6s ease-in-out infinite}@keyframes hear{50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--ac) 14%,transparent)}}
+@media(prefers-reduced-motion:reduce){.speak{animation:none!important}}
+.queue .dot{flex:none}

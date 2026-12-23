@@ -625,6 +625,7 @@ export function buildApi(relay: Relay, host: Host) {
     },
     instructions: (projectId: string | null) => relay.projectInstructions(projectId),
     setInstructions: (projectId: string | null, text: string) => relay.setProjectInstructions(projectId, text),
+    askBehind: (id: string, text: string, m: { images?: string[]; files?: string[] }) => relay.askBehind(id, text, m),
     createSideChat: (parentId: string) => relay.createSideChat(parentId),
     sideChats: (parentId: string) => relay.listSideChats(parentId),
     schedules: () => relay.schedules(),

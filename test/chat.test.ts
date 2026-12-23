@@ -233,3 +233,51 @@ describe('dangerous steps in ordinary chats', () => {
     expect(isDangerous('mcp__linear__list_issues', {})).toBe(false)
   })
 })
+
+describe('files and background questions', () => {
+  const paper = () => { const f = join(dir, 'papers'); mkdirSync(f, { recursive: true }); writeFileSync(join(f, 'old.txt'), 'x'); return f }
+  const bin = `WEB[bin_files ${JSON.stringify({ paths: ['old.txt'] })}]`
+  const host = { open: async () => {}, act: async () => null, find: async () => 1, tabs: () => [], note: async () => {}, done: () => {} } as never
+
+  it('asks before the Bin in every mode but Full, and goes on by itself only in Auto', async () => {
+    const f = paper()
+    const binned: string[] = []
+    const asked: ApprovalRequest[] = []
+    relay.setWebHost(host)
+    relay.trash = async (p) => { binned.push(p) }
+    relay.on('approval', (a) => asked.push(a))
+    const manual = chat('haiku', 'manual')
+    relay.setChatFolder(manual.id, f)
+    const run = relay.send(manual.id, bin)
+    await until(() => asked.length)
+    expect(asked[0]).toMatchObject({ tool: 'mcp__thunder__bin_files', onceOnly: true, summary: 'Move to the Bin:\nold.txt' })
+    await new Promise((r) => setTimeout(r, 700))
+    expect(binned).toEqual([])
+    relay.resolveApproval(asked[0]!.id, 'deny')
+    await run
+    expect(binned).toEqual([])
+    const auto = chat('haiku', 'auto')
+    relay.setChatFolder(auto.id, f)
+    await relay.send(auto.id, bin)
+    expect(asked).toHaveLength(2)
+    expect(binned).toHaveLength(1)
+    const full = chat('haiku', 'full')
+    relay.setChatFolder(full.id, f)
+    await relay.send(full.id, bin)
+    expect(asked).toHaveLength(2)
+    expect(binned).toHaveLength(2)
+  })
+
+  it('answers in the background while the chat works, and leaves the answer here', async () => {
+    const s = chat()
+    await relay.send(s.id, 'hello')
+    const lists: number[] = []
+    relay.on('behind', (b) => lists.push(b.list.length))
+    relay.askBehind(s.id, 'REPLY[Peru uses the sol.]END WEB[none]')
+    expect(relay.behindList(s.id)).toHaveLength(1)
+    await until(() => said(s.id).some((m) => m.meta?.kind === 'side'))
+    expect(said(s.id).at(-1)!.content).toContain('Peru uses the sol.')
+    expect(lists).toEqual([1, 0])
+    expect(relay.db.getSession(relay.listSideChats(s.id)[0]!.id)!.permMode).toBe('plan')
+  })
+})
