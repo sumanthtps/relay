@@ -1,7 +1,7 @@
 import { splitDiffByFile } from './reviewDiff'
 
 export type FileKind = 'risky' | 'normal' | 'test' | 'quiet'
-export interface FileRisk { path: string; kind: FileKind; score: number; why: string; order: number }
+export interface FileRisk { path: string; kind: FileKind; score: number; why: string; order: number; added?: number; removed?: number }
 
 const QUIET = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|[^/]+\.lock|[^/]+\.min\.(js|css)|[^/]+\.snap|[^/]+\.map)$|(^|\/)(dist|vendor|node_modules|__snapshots__|generated)\//i
 const DOCS = /\.(md|mdx|txt|rst|png|jpe?g|gif|svg|ico|webp|pdf)$/i
@@ -25,15 +25,15 @@ const CODE: [RegExp, number, string][] = [
 
 export function rateFiles(diff: string): FileRisk[] {
   const files = splitDiffByFile(diff).map(({ path, diff, added, removed, status }) => {
-    if (QUIET.test(path)) return { path, kind: 'quiet' as const, score: 0, why: 'Generated.' }
-    if (DOCS.test(path)) return { path, kind: 'quiet' as const, score: 0, why: 'Words and pictures.' }
-    if (TEST.test(path)) return { path, kind: 'test' as const, score: 1, why: 'The tests.' }
+    if (QUIET.test(path)) return { path, kind: 'quiet' as const, score: 0, why: 'Generated.', added, removed }
+    if (DOCS.test(path)) return { path, kind: 'quiet' as const, score: 0, why: 'Words and pictures.', added, removed }
+    if (TEST.test(path)) return { path, kind: 'test' as const, score: 1, why: 'The tests.', added, removed }
     const changed = diff.split('\n').filter((line) => /^[+-](?![+-]{2} )/.test(line)).join('\n')
     const hits = [...PATHS.filter(([re]) => re.test(path)), ...CODE.filter(([re]) => re.test(changed))].sort((a, b) => b[1] - a[1])
     const size = added + removed
     const score = hits.slice(0, 3).reduce((sum, [, points]) => sum + points, 0) + (size > 200 ? 3 : size > 60 ? 2 : size > 15 ? 1 : 0) + (status === 'deleted' ? 1 : 0)
     const why = hits[0]?.[2] ?? (status === 'added' ? 'A new file.' : status === 'deleted' ? 'Removed.' : size > 60 ? 'A large change.' : size < 4 ? 'A small change.' : 'Uses the change.')
-    return { path, kind: score >= 3 ? 'risky' as const : 'normal' as const, score, why }
+    return { path, kind: score >= 3 ? 'risky' as const : 'normal' as const, score, why, added, removed }
   })
   const rank = { risky: 0, normal: 1, test: 2, quiet: 3 }
   const sorted = [...files].sort((a, b) => rank[a.kind] - rank[b.kind] || b.score - a.score || a.path.localeCompare(b.path))

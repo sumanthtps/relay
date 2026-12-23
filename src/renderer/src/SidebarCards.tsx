@@ -45,7 +45,8 @@ function Evidence({ n }: { n: Need }) {
     const r = n.review
     const send = async () => {
       setBusy(true)
-      const sent = await safe(api.call('crPublishAll', r.id, 'COMMENT', r.comments.map((c) => c.id)))
+      toast('Sending as you', () => void safe(api.call('crUndo', r.id)).then((back) => { if (!back) toast('It is already on GitHub') }))
+      const sent = await safe(api.call('crSendReview', r.id, 'COMMENT', r.comments.map((c) => c.id)))
       setBusy(false)
       if (sent) { toast(`Sent to #${r.number}`); refreshReviewAsks() }
     }

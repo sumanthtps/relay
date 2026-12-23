@@ -78,7 +78,7 @@ export function Comment({ r, c, selected, onSelect, files, inline, onResolved, m
   const publish = async () => {
     if (!target || !confirm(`Post this comment on ${target.owner}/${target.repo}#${target.number} as you?`)) return
     setBusy(true)
-    const url = await safe(api.call('crPublishOne', r.id, c.id))
+    const url = await safe(api.call('crSend', r.id, c.id))
     setBusy(false)
     if (url) toast('Comment posted')
   }
