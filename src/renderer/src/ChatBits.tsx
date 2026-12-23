@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { I, ProviderLogo } from './icons'
 import { Markdown } from './md'
+import { joinQuote, splitQuote, splitQuotes } from '../../shared/quotes'
 import { api, getState, modelInfo, safe, set, toast, useStore } from './store'
 import type { ApprovalRequest, ChatMessage, Session } from '../../shared/types'
 
@@ -27,6 +28,52 @@ export function QueueList({ session, busy }: { session: Session; busy: boolean }
       <button type="button" className="ib sm" title="Remove" aria-label="Remove" onClick={() => change(m.id, 'remove')}><I n="x" s={14} /></button>
     </li>)}
   </ol>
+}
+
+// Goes to where the words were said, and lights them up for a moment.
+function findQuote(text: string) {
+  const want = text.replace(/\s+/g, ' ').trim().slice(0, 60).toLowerCase()
+  const plain = (e: Element) => (e.textContent ?? '').replace(/\s+/g, ' ').toLowerCase()
+  const hit = [...document.querySelectorAll('.chat-history .assistant-reply, .chat-history .msg')].find((e) => plain(e).includes(want))
+  if (!hit) return
+  const spot = [...hit.querySelectorAll('p,li,pre,td,h1,h2,h3,h4')].find((e) => plain(e).includes(want.slice(0, 40))) ?? hit
+  spot.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+  spot.classList.remove('quoted')
+  void (spot as HTMLElement).offsetWidth
+  spot.classList.add('quoted')
+  setTimeout(() => spot.classList.remove('quoted'), 1800)
+}
+
+// The parts of the chat this message is about. With two or more, each can have its own question.
+export function QuoteList({ session, onDone }: { session: Session; onDone: () => void }) {
+  const quotes = useStore((s) => s.quote[session.id])
+  const box = useRef<HTMLOListElement>(null)
+  if (!quotes?.length) return null
+  const put = (list: string[]) => set((s) => ({ quote: { ...s.quote, [session.id]: list } }))
+  const many = quotes.length > 1
+  return <ol className="quotes scroll" aria-label="Quotes" ref={box}>{quotes.map((q, i) => {
+    const { text, ask } = splitQuote(q)
+    return <li key={text} className="rise">
+      {many ? <b aria-hidden="true">{i + 1}</b> : <I n="quote" s={13} />}
+      <div><button type="button" title={text} onClick={() => findQuote(text)}>{text}</button>
+        {many && <input aria-label={`Question about quote ${i + 1}`} placeholder="Ask about this" value={ask} onChange={(e) => put(quotes.map((x, j) => j === i ? joinQuote({ text, ask: e.target.value }) : x))} onKeyDown={(e) => {
+          if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+          e.preventDefault()
+          const next = box.current?.querySelectorAll('input')[i + 1]
+          if (next) next.focus()
+          else onDone()
+        }} />}</div>
+      <button type="button" className="ib sm" title="Remove quote" aria-label="Remove quote" onClick={() => put(quotes.filter((_, j) => i !== j))}><I n="x" s={12} /></button>
+    </li>
+  })}</ol>
+}
+
+export function SentQuotes({ quote }: { quote: string }) {
+  const list = splitQuotes(quote)
+  return <ol className="quotes sent" aria-label="Quotes">{list.map((q, i) => <li key={i}>
+    {list.length > 1 && <b aria-hidden="true">{i + 1}</b>}
+    <div><button type="button" title={q.text} onClick={() => findQuote(q.text)}>{q.text}</button>{q.ask && <p>{q.ask}</p>}</div>
+  </li>)}</ol>
 }
 
 // Questions running beside this chat.

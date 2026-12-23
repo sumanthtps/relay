@@ -216,9 +216,49 @@
     addEventListener('click', taught, true)
     addEventListener('change', taught, true)
   }
+  const pageOf = (el) => { try { return el.contentDocument } catch { return null } }
+  function active() {
+    let el = document.activeElement
+    for (;;) {
+      if (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement
+      else if (el?.tagName === 'IFRAME' && pageOf(el)?.activeElement) el = pageOf(el).activeElement
+      else break
+    }
+    if (!el || el === document.body || el.tagName === 'BODY' && !el.isContentEditable) return null
+    if (el.tagName === 'IFRAME') return { frame: true, ref: 0 }
+    return { frame: false, ref: ref(el), text: kind(el) === 'text' }
+  }
+  // What is under a point. Drawings and embedded pages cannot be read, so they come back without a name.
+  function at(x, y) {
+    let el = document.elementFromPoint(x, y)
+    while (el?.shadowRoot?.elementFromPoint(x, y) && el.shadowRoot.elementFromPoint(x, y) !== el) el = el.shadowRoot.elementFromPoint(x, y)
+    if (!el) return null
+    if (/^(IFRAME|CANVAS|EMBED|OBJECT|VIDEO)$/i.test(el.tagName)) return { ref: 0, unseen: el.tagName === 'CANVAS' ? 'a drawing' : 'an embedded page', blank: false }
+    const hit = el.closest(press)
+    return { ref: ref(hit ?? el), unseen: '', blank: !hit && getComputedStyle(el).cursor !== 'pointer' }
+  }
+  function middle(n) {
+    const el = get(n)
+    if (!el) return null
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+    const r = el.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }
+  const spot = (x, y, warm) => shine({ left: x - 8, right: x + 14, top: y - 8, width: 16, height: 16 }, true, warm)
+  function scroll(n, way, pages) {
+    let el = n ? get(n) : null
+    const side = way === 'left' || way === 'right'
+    while (el && !(side ? el.scrollWidth > el.clientWidth + 4 : el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement
+    el ??= document.scrollingElement
+    if (way === 'top' || way === 'bottom') el.scrollTo({ top: way === 'top' ? 0 : el.scrollHeight, behavior: 'instant' })
+    else { const by = (side ? el.clientWidth : el.clientHeight) * 0.85 * pages * (way === 'up' || way === 'left' ? -1 : 1); el.scrollBy({ [side ? 'left' : 'top']: by, behavior: 'instant' }) }
+    return Math.round(100 * (el.scrollTop + el.clientHeight) / Math.max(1, el.scrollHeight))
+  }
+  const tag = (n, on) => { const el = get(n); if (!el || el.tagName !== 'INPUT' || el.type !== 'file') return false; if (on) el.setAttribute('data-thunder-file', ''); else el.removeAttribute('data-thunder-file'); return true }
+  const has = (words) => clean(document.body?.innerText).toLowerCase().includes(clean(words).toLowerCase())
   function named(k, name) {
     const hits = [...document.querySelectorAll(press)].filter((e) => !hidden(e) && e.getClientRects().length && kind(e) === k && label(e) === name)
     return hits.length ? ref(hits[0]) : 0
   }
-  Object.defineProperty(globalThis, '__thunder', { value: { read, about, glow, glowText, off, click, fill, pick, unpick, teach, named } })
+  Object.defineProperty(globalThis, '__thunder', { value: { read, about, glow, glowText, off, click, fill, pick, unpick, teach, named, active, at, middle, spot, scroll, tag, has } })
 })()

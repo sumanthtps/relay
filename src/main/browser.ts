@@ -1,4 +1,4 @@
-import { Menu, WebContentsView, session, type BrowserWindow, type Session } from 'electron'
+import { Menu, nativeImage, WebContentsView, session, type BrowserWindow, type Session } from 'electron'
 import { existsSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import type { BrowserAction, WebState, WebStep, WebTab } from '../shared/types'
@@ -28,6 +28,7 @@ export function splitWords(url: string): { url: string; words: string } {
 }
 
 const WORLD = 7
+const KEYS: Record<string, number> = { Enter: 13, Tab: 9, Escape: 27, Space: 32, Backspace: 8, Delete: 46, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, PageUp: 33, PageDown: 34, Home: 36, End: 35 }
 const KEEP = 'persist:thunder-web'
 const GUEST = 'thunder-web-guest'
 const MAX_TABS = 8
@@ -35,7 +36,7 @@ const MAX_SHOTS = 40
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const within = <T>(p: Promise<T>, ms: number, otherwise: T) => Promise.race([p, wait(ms).then(() => otherwise)])
 
-interface Tab extends WebTab { view: WebContentsView; working: boolean; errors: string[]; saved: string[]; words: string }
+interface Tab extends WebTab { view: WebContentsView; working: boolean; mine: number; errors: string[]; saved: string[]; words: string }
 interface Chat { tabs: Tab[]; active: number | null; held: boolean; lent: boolean; why: string; phone: boolean; shots: { image: string; text: string; tab: number; title: string }[]; taught: WebStep[] | null; busy: boolean; waiting: (() => void)[] }
 type Bounds = { x: number; y: number; width: number; height: number }
 
@@ -119,7 +120,7 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
     const s = session.fromPartition(guest ? GUEST : KEEP)
     prepare(s)
     const view = new WebContentsView({ webPreferences: { session: s, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: false } })
-    const t: Tab = { id: ++last, url: '', title: '', loading: false, back: false, forward: false, error: '', failedUrl: '', lamp: '', guest, view, working: false, errors: [], saved: [], words: '' }
+    const t: Tab = { id: ++last, url: '', title: '', loading: false, back: false, forward: false, error: '', failedUrl: '', lamp: '', guest, view, working: false, mine: 0, errors: [], saved: [], words: '' }
     c.tabs.push(t)
     c.active = t.id
     win.contentView.addChildView(view)
@@ -169,7 +170,7 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
     // Touching the page while it is being used takes it over.
     wc.on('input-event', (_e, input) => {
       const cc = chat(sid)
-      if (!t.working || !cc.busy || cc.held || !['mouseDown', 'rawKeyDown', 'keyDown'].includes(input.type)) return
+      if (t.mine > Date.now() || !t.working || !cc.busy || cc.held || !['mouseDown', 'rawKeyDown', 'keyDown'].includes(input.type)) return
       cc.held = true
       void run(t, 'off()').catch(() => {})
       tell()
@@ -264,6 +265,23 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
     return data
   }
 
+  // Real mouse and key events, for pages that ignore made-up ones.
+  async function input(t: Tab, events: [string, Record<string, unknown>][]) {
+    const d = t.view.webContents.debugger
+    if (!d.isAttached()) d.attach('1.3')
+    t.mine = Date.now() + 5000
+    try {
+      for (const [method, params] of events) {
+        await within(d.sendCommand(method, params), 3000, undefined)
+        if (events.length > 3) await wait(16)
+      }
+    } finally {
+      t.mine = Date.now() + 150
+      try { d.detach() } catch { /* The page went away. */ }
+    }
+  }
+  const mouse = (type: string, x: number, y: number, down = false): [string, Record<string, unknown>] => ['Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' && !down ? 'none' : 'left', buttons: down ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1 }]
+
   const need = (sid: string, id: number): Tab => {
     const t = tabOf(sid, id)
     if (!t || !live(t)) throw new Error('That tab is closed.')
@@ -352,9 +370,89 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
       notify(sid)
       await run(t, 'off()')
       await wait(350)
-      const png = await picture(t)
+      const big = nativeImage.createFromBuffer(Buffer.from(await picture(t), 'base64'))
+      const { width } = t.view.getBounds()
+      // One dot in the picture is one dot on the page, so a place in it can be pressed.
+      const png = big.isEmpty() ? '' : (big.getSize().width > width ? big.resize({ width }) : big).toPNG().toString('base64')
       if (was !== phone) setTimeout(() => { c.phone = was; place(); notify(sid) }, 900)
       return { png, errors: [...t.errors] }
+    },
+    async move(sid, id, way) {
+      const t = need(sid, id)
+      work(sid, t)
+      const { navigationHistory: h } = t.view.webContents
+      if (way === 'back') { if (!h.canGoBack()) return false; h.goBack() }
+      else if (way === 'forward') { if (!h.canGoForward()) return false; h.goForward() }
+      else t.view.webContents.reload()
+      await settle(t)
+      return true
+    },
+    show(sid, id) { work(sid, need(sid, id)) },
+    close(sid, id) { shut(sid, id) },
+    scroll: (sid, id, ref, way, pages) => run<number>(need(sid, id), `scroll(${Number(ref) || 0},${js(way)},${Number(pages) || 1})`),
+    active: (sid, id) => run(need(sid, id), 'active()'),
+    under: (sid, id, x, y) => run(need(sid, id), `at(${Number(x)},${Number(y)})`),
+    async point(sid, id, how, from, to) {
+      const t = need(sid, id)
+      const place = async (p: { ref?: number; x?: number; y?: number }) => p.ref ? run<{ x: number; y: number } | null>(t, `middle(${Number(p.ref)})`) : { x: Number(p.x), y: Number(p.y) }
+      const a = await place(from)
+      const b = to && await place(to)
+      if (!a || to && !b) return 'The page changed. Read it again.'
+      const size = t.view.getBounds()
+      for (const p of [a, b]) if (p && !(p.x >= 0 && p.y >= 0 && p.x <= size.width && p.y <= size.height)) return 'That place is outside the page. Scroll first, or look again.'
+      await run(t, `spot(${a.x},${a.y})`)
+      await wait(420)
+      if (chat(sid).held) return 'The user has just taken the page. Read it again.'
+      if (how === 'hover') await input(t, [mouse('mouseMoved', a.x, a.y)])
+      else if (how === 'click') await input(t, [mouse('mouseMoved', a.x, a.y), mouse('mousePressed', a.x, a.y, true), mouse('mouseReleased', a.x, a.y)])
+      else await input(t, [mouse('mouseMoved', a.x, a.y), mouse('mousePressed', a.x, a.y, true), ...Array.from({ length: 12 }, (_, i) => mouse('mouseMoved', a.x + (b!.x - a.x) * (i + 1) / 12, a.y + (b!.y - a.y) * (i + 1) / 12, true)), mouse('mouseReleased', b!.x, b!.y)])
+      await settle(t)
+      return ''
+    },
+    async keys(sid, id, key, times) {
+      const t = need(sid, id)
+      const parts = key.split('+')
+      const name = parts.pop()!
+      const modifiers = parts.reduce((n, m) => n | ({ alt: 1, ctrl: 2, cmd: 4, shift: 8 }[m.toLowerCase()] ?? 0), 0)
+      const code = KEYS[name]
+      const base = code ? { key: name === 'Space' ? ' ' : name, code: name, windowsVirtualKeyCode: code } : { key: name, code: `Key${name.toUpperCase()}`, windowsVirtualKeyCode: name.toUpperCase().charCodeAt(0) }
+      const text = modifiers & 7 ? undefined : name === 'Enter' ? '\r' : name === 'Space' ? ' ' : undefined
+      const commands = modifiers === 4 ? { a: ['selectAll'], z: ['undo'] }[name.toLowerCase()] : undefined
+      await input(t, Array.from({ length: times }, (): [string, Record<string, unknown>][] => [['Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...base, modifiers, text, commands }], ['Input.dispatchKeyEvent', { type: 'keyUp', ...base, modifiers }]]).flat())
+      await settle(t)
+    },
+    async type(sid, id, text) { await input(need(sid, id), [['Input.insertText', { text }]]) },
+    async upload(sid, id, ref, files) {
+      const t = need(sid, id)
+      if (!(await run<boolean>(t, `tag(${Number(ref)},true)`))) return 'That is not a place to add a file.'
+      const d = t.view.webContents.debugger
+      try {
+        if (!d.isAttached()) d.attach('1.3')
+        const { root } = await d.sendCommand('DOM.getDocument', { depth: 0 })
+        const { nodeId } = await d.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-thunder-file]' })
+        if (!nodeId) return 'That place is out of reach. Use hand_over.'
+        await d.sendCommand('DOM.setFileInputFiles', { nodeId, files })
+      } finally {
+        try { d.detach() } catch { /* The page went away. */ }
+        await run(t, `tag(${Number(ref)},false)`).catch(() => {})
+      }
+      await settle(t)
+      return ''
+    },
+    async script(sid, id, code) {
+      const t = need(sid, id)
+      const out = await within(t.view.webContents.executeJavaScript(`(async()=>{try{const v=await(async()=>{${code}\n})();return typeof v==='string'?v:JSON.stringify(v)??'Done, and it returned nothing.'}catch(e){return 'Error: '+e.message}})()`).catch((e: Error) => `Error: ${e.message}`), 15_000, 'Error: it took too long.')
+      await settle(t)
+      return String(out).slice(0, 9000)
+    },
+    async until(sid, id, words, seconds, signal) {
+      const end = Date.now() + seconds * 1000
+      while (Date.now() < end && !signal.aborted) {
+        const t = need(sid, id)
+        if (words && !t.view.webContents.isLoadingMainFrame() && await run<boolean>(t, `has(${js(words)})`).catch(() => false)) return true
+        await wait(300)
+      }
+      return !words
     },
     async lend(sid, id, why) {
       const t = need(sid, id)

@@ -1,3 +1,4 @@
+import { aboutQuotes } from '../shared/quotes'
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import type { TurnImage } from './workers'
@@ -16,7 +17,7 @@ export function loadImages(paths: string[]): TurnImage[] {
 
 export function withContext(text: string, quote?: string | null, files: string[] = []): string {
   if (files.length) text = `${text}\n\nAttached files and folders (read them as needed):\n${files.map((f) => `- ${f}`).join('\n')}`
-  if (quote) text = `About this excerpt (quoted from the conversation):\n${quote.split('\n').map((l) => `> ${l}`).join('\n')}\n\n${text}`
+  if (quote) text = `${aboutQuotes(quote)}\n\n${text}`
   return text
 }
 

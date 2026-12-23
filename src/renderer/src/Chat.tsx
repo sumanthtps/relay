@@ -7,6 +7,7 @@ import { describeWebSearch } from '../../shared/webSearch'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { I, ProviderLogo } from './icons'
 import { openBrowser } from './Browser'
+import { SentQuotes } from './ChatBits'
 import { SkillCards } from './Skills'
 import type { SkillHit } from '../../shared/types'
 import { Markdown } from './md'
@@ -81,12 +82,12 @@ function Questions({ a }: { a: ApprovalRequest }) {
 export function ApprovalCard({ a }: { a: ApprovalRequest }) {
   if (a.questions) return <Questions a={a} />
   const own = a.tool.startsWith('mcp__thunder__') ? a.tool.slice(14) : ''
-  const input = a.input as { host?: string; label?: string; filled?: string[]; signIn?: boolean; paths?: string[] } | undefined
+  const input = a.input as { host?: string; label?: string; filled?: string[]; signIn?: boolean; paths?: string[]; files?: string[]; script?: string } | undefined
   const binned = input?.paths ?? []
   const name = a.engine === 'claude' ? 'Claude' : 'Codex'
-  const title = own === 'press' ? `Press “${input?.label || 'an unnamed button'}” on ${input?.host}?` : own === 'use_sign_in' ? `Let ${name} use your sign-in on ${input?.host}?` : own === 'your_turn' ? a.summary : own === 'bin_files' ? `Move ${binned.length === 1 ? 'this' : `these ${binned.length}`} to the Bin?` : ''
-  const detail = own === 'bin_files' ? binned.join('\n') : own === 'press' ? input?.filled?.join('\n') : own === 'use_sign_in' ? 'It sees that site as you do, from now on. You can turn this off beside the address.' : own === 'your_turn' ? `The page is yours. ${name} waits.${input?.signIn ? ' After you sign in, it can use that sign-in on this site.' : ''}` : ''
-  const danger = own === 'press' || own === 'bin_files' || a.sideEffect === 'exec' || a.sideEffect === 'write'
+  const title = own === 'press' ? `Press “${input?.label || 'an unnamed button'}” on ${input?.host}?` : own === 'use_sign_in' ? `Let ${name} use your sign-in on ${input?.host}?` : own === 'your_turn' ? a.summary : own === 'attach_file' ? `Give ${input?.files?.length === 1 ? 'this file' : 'these files'} to ${input?.host}?` : own === 'run_script' ? `Run this script on ${input?.host}?` : own === 'bin_files' ? `Move ${binned.length === 1 ? 'this' : `these ${binned.length}`} to the Bin?` : ''
+  const detail = own === 'attach_file' ? input?.files?.join('\n') : own === 'run_script' ? input?.script : own === 'bin_files' ? binned.join('\n') : own === 'press' ? input?.filled?.join('\n') : own === 'use_sign_in' ? 'It sees that site as you do, from now on. You can turn this off beside the address.' : own === 'your_turn' ? `The page is yours. ${name} waits.${input?.signIn ? ' After you sign in, it can use that sign-in on this site.' : ''}` : ''
+  const danger = own === 'attach_file' || own === 'run_script' || own === 'press' || own === 'bin_files' || a.sideEffect === 'exec' || a.sideEffect === 'write'
   const decide = (d: 'allow_once' | 'allow_session' | 'always' | 'deny') => void safe(api.call('resolveApproval', a.id, d))
   return (
     <div className="card rise" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10, borderColor: danger ? 'var(--wn)' : 'var(--ln)' }} role="group" aria-label="Permission request">
@@ -114,7 +115,11 @@ export function StepsRow({ events, title = 'Activity', live = false, answered = 
   // Thunder's browser writes its own steps, in plain words.
   const actions = events.filter((e) => ['tool_call', 'diff', 'error'].includes(e.kind) && !String(e.payload.tool ?? '').startsWith('mcp__thunder__') ||
     (e.kind === 'status' && ['web', 'escalated', 'rerouted', 'failed'].includes(String(e.payload.state))))
-  const open = chosen ?? (live && !answered)
+  const working = live && !answered
+  // Opening or closing it by hand lasts until the answer arrives. Then it folds.
+  const [was, setWas] = useState(working)
+  if (was !== working) { setWas(working); if (!working) setChosen(null) }
+  const open = chosen ?? working
   useLayoutEffect(() => {
     if (live && list.current) list.current.scrollTop = list.current.scrollHeight
   }, [live, open, actions.length])
@@ -372,7 +377,7 @@ function MessageView({ m, session, plans, until, links, before }: { m: ChatMessa
   if (m.role === 'user')
     return (
       <div className="msg" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
-        {(m.meta as any)?.quote && <div style={{ fontSize: 12, color: 'var(--tx3)', borderLeft: '2px solid var(--ln2)', paddingLeft: 8, maxWidth: '80%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{String(meta.quote).split('\n\n…\n\n').map((q, i) => <div key={i} title={q} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{q}</div>)}</div>}
+        {typeof meta.quote === 'string' && <SentQuotes quote={meta.quote} />}
         {(Array.isArray(meta.imagePaths) || Array.isArray(meta.files)) && <div className="attachments" style={{ justifyContent: 'flex-end', marginBottom: 2 }}>
           {((meta.imagePaths as string[]) ?? []).map((p) => <SentImage key={p} path={p} />)}
           {((meta.files as string[]) ?? []).map((p) => <button key={p} type="button" className="attach-file" title={p} onClick={() => openFile(p)}>{fileIcon(p, !/\.[a-z0-9]{1,8}$/i.test(p), 16)}<span>{middleTruncate(p.split('/').pop() ?? p, 26)}</span></button>)}

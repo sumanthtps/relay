@@ -291,7 +291,7 @@ export function Sidebar() {
       {openedNeed && need && <NeedCard n={openedNeed} at={need.at} close={shut} />}
       {peeked && peek && <Peek key={peeked.key} row={peeked} at={peek.at} close={shut} onEnter={() => clearTimeout(timer.current)} onLeave={leave} />}
       {creating && <NewProjectModal close={() => setCreating(false)} />}
-      <Resizer side="right" label="Resize sidebar" width={width} setWidth={setWidth} min={260} max={() => Math.max(260, Math.min(380, window.innerWidth * 0.4))} def={280} />
+      <Resizer side="right" label="Resize sidebar" width={width} setWidth={setWidth} min={260} max={() => Math.max(260, Math.min(520, window.innerWidth * 0.4))} def={280} />
     </aside>
   )
 }

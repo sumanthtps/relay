@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { localModelInfo, localModelName, type ChatModelInfo, type InstalledModel } from '../../shared/localModels'
 import type { ReviewAsk } from '../../shared/sidebar'
 import type { BriefEntry } from '../../shared/brief'
+import { splitQuote } from '../../shared/quotes'
 import type { ApprovalRequest, Chore, Repeat, TidyPlan, WebSite, WebState, Handover, QueuedMessage, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
 
 export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
@@ -619,7 +620,7 @@ export async function openThread(sessionId: string, planId: string): Promise<voi
 }
 
 export function addQuote(id: string, text: string): void {
-  set((s) => ({ quote: { ...s.quote, [id]: [...new Set([...(s.quote[id] ?? []), text])] } }))
+  set((s) => ({ quote: { ...s.quote, [id]: (s.quote[id] ?? []).some((q) => splitQuote(q).text === text) ? s.quote[id]! : [...(s.quote[id] ?? []), text] } }))
   window.getSelection()?.removeAllRanges()
 }
 

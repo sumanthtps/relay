@@ -1,6 +1,8 @@
 import { UsageMenu } from './UsagePopover'
 import { HandoverCard, QueueList, Behind, Speak } from './ChatBits'
 import { ApprovalCard } from './Chat'
+import { joinQuotes, splitQuote } from '../../shared/quotes'
+import { QuoteList } from './ChatBits'
 import { TabPicker } from './Browser'
 import { FILE_DRAG } from './FilesPane'
 import { RepeatCard } from './Skills'
@@ -318,7 +320,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
 
   useEffect(() => {
     ta.current?.focus()
-  }, [session.id, quotes])
+  }, [session.id, quotes?.length])
 
   useEffect(() => {
     const el = ta.current
@@ -347,13 +349,14 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     ta.current?.focus()
   }
 
-  const message = text.trim() || (images.length || files.length ? 'See the attached files.' : '')
+  const asking = !!quotes?.some((q) => splitQuote(q).ask.trim())
+  const message = text.trim() || (asking ? 'Answer my question on each quote.' : images.length || files.length ? 'See the attached files.' : '')
   const asks = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id && !a.subtaskId)
   const send = async (when: 'now' | 'after' = 'now') => {
     if (!message || (busy && isProject) || sending.current) return
     sending.current = true
     try {
-      const how = await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), quotes?.join('\n\n…\n\n') || null, files, { ...to?.extra(), ...(isProject || local ? {} : { when }) })
+      const how = await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), joinQuotes(quotes), files, { ...to?.extra(), ...(isProject || local ? {} : { when }) })
       if (how === 'lined' && when === 'now') toast('It goes next, right after this step.')
       to?.sent()
       setBlocked(false)
@@ -373,11 +376,12 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
   const canAside = !isProject && !local && !compact && !to && !session.parentId && !session.title.startsWith('Dia · ')
   const aside = async () => {
     if (!message) return
-    const sent = await safe(api.call('askBehind', session.id, message, { images, files }).then(() => true))
+    const sent = await safe(api.call('askBehind', session.id, message, { images, files, quote: joinQuotes(quotes) }).then(() => true))
     if (!sent) return
     setText('')
     setImages([])
     setFiles([])
+    if (getState().quote[session.id] === quotes) set((s) => ({ quote: { ...s.quote, [session.id]: [] } }))
   }
 
   const setMode = (mode: OrchestratorMode) => void safe(api.call('updateSession', session.id, { mode }))
@@ -392,13 +396,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
         <HandoverCard key={session.model} session={session} />
         <Behind session={session} />
         <QueueList session={session} busy={busy} />
-        <div className="scroll" style={{ maxHeight: '16vh' }}>{quotes?.map((quote, i) => (
-          <div key={i} title={quote} className="rise" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', marginBottom: 6, borderRadius: 10, background: 'var(--hv)', fontSize: 12.5, color: 'var(--tx2)' }}>
-            <I n="quote" s={13} />
-            <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{quote}</span>
-            <button type="button" className="ib" style={{ width: 22, height: 22, minWidth: 22, padding: 0 }} title="Remove quote" aria-label="Remove quote" onClick={() => set((s) => ({ quote: { ...s.quote, [session.id]: quotes.filter((_, j) => i !== j) } }))}><I n="x" s={11} /></button>
-          </div>
-        ))}</div>
+        <QuoteList session={session} onDone={() => ta.current?.focus()} />
         {(images.length > 0 || files.length > 0) && (
           <div className="attachments" aria-label="Attachments">
             {images.map((p) => <AttachmentChip key={p} path={p} image onRemove={() => setImages(images.filter((x) => x !== p))} />)}

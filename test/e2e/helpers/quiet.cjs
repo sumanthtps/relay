@@ -1,5 +1,5 @@
 // electron -r quiet.cjs: windows are real but invisible, and never take focus from whoever is working on this Mac.
-const { app, BrowserWindow, Notification, dialog } = require('electron')
+const { app, BrowserWindow, Notification, clipboard, dialog } = require('electron')
 if (process.platform === 'darwin') app.setActivationPolicy('accessory')
 BrowserWindow.prototype.show = function () { this.setOpacity(0); this.setIgnoreMouseEvents(true); this.showInactive() }
 BrowserWindow.prototype.focus = function () {}
@@ -11,3 +11,12 @@ dialog.showMessageBox = async (...args) => ({ response: args.at(-1).cancelId ?? 
 dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] })
 dialog.showSaveDialog = async () => ({ canceled: true, filePath: '' })
 dialog.showErrorBox = (title, content) => console.error(title, content)
+// Tests copy to their own text, never to this Mac's clipboard. attach.e2e.ts needs the real one, so run it only when nobody minds.
+if (!process.env.RELAY_REAL_CLIPBOARD) {
+  let copied = ''
+  clipboard.writeText = async (text) => { copied = text }
+  clipboard.readText = async () => copied
+  clipboard.write = async () => {}
+  clipboard.read = async () => []
+  clipboard.clear = () => { copied = '' }
+}

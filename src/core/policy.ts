@@ -238,6 +238,8 @@ export function summarizeToolInput(tool: string, input: any): string {
   if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') return `${tool === 'Write' ? 'Write' : 'Edit'} ${input.file_path ?? ''}`
   if (tool === 'WebFetch') return `Fetch ${input.url ?? ''}`
   if (tool === 'mcp__thunder__bin_files') return `Move to the Bin:\n${(input.paths ?? []).slice(0, 12).join('\n')}${input.paths?.length > 12 ? `\nand ${input.paths.length - 12} more` : ''}`
+  if (tool === 'mcp__thunder__attach_file') return `Give ${(input.files ?? []).join(', ')} to ${input.host}`
+  if (tool === 'mcp__thunder__run_script') return `Run a script on ${input.host}:\n${String(input.script ?? '').slice(0, 2000)}`
   if (tool === 'mcp__thunder__press') return `Press “${input.label || 'an unnamed button'}” on ${input.host}${input.filled?.length ? `\n${input.filled.join('\n')}` : ''}`
   if (tool.startsWith('mcp__')) {
     const [, server, name] = tool.split('__')

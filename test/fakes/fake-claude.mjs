@@ -197,6 +197,7 @@ rl.on('line', async (line) => {
       out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't' + i, name: 'Bash', input: { command: commands[i - 1] } }] } })
       out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't' + i, content: i === 4 ? 'Expected an empty chart when no date is selected.' : 'Passed', is_error: i === 4 }] } })
     }
+    await new Promise((r) => setTimeout(r, Number(/HOLD_(\d+)/.exec(text)?.[1] ?? 0)))
   }
   if (text.includes('USE_BASH')) {
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'rm -rf build' } }] }, session_id: sessionId, parent_tool_use_id: null })

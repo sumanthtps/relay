@@ -152,7 +152,7 @@ export function ThreadView({ session, plan, inWindow, river }: { session: Sessio
                 {typeof meta?.model === 'string' && <ReplyModel model={meta.model} usage={meta.streaming ? undefined : meta.usage as Usage | undefined} />}
                 <span>{new Date(it.m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
               </div>
-              {meta?.streaming ? <><StepsRow live title="Working" events={(lane?.events ?? []).filter((e) => e.at >= it.m.createdAt)} /><ActivityLine events={lane?.events ?? []} engine={engine} /></> : <Markdown text={it.m.content} reply />}
+              {meta?.streaming ? <><StepsRow live answered={!!lane?.text} title="Working" events={(lane?.events ?? []).filter((e) => e.at >= it.m.createdAt)} /><ActivityLine events={lane?.events ?? []} engine={engine} /></> : <Markdown text={it.m.content} reply />}
             </div>
           )
         })}
@@ -160,7 +160,7 @@ export function ThreadView({ session, plan, inWindow, river }: { session: Sessio
         {!showPlan && running && !items.some((x) => x.kind === 'reply' && (x.m.meta as any)?.streaming) && (
           <div className="thread-reply">
             <div className="thread-meta"><span className="dot pulse" style={{ background: 'var(--ac)', width: 6, height: 6 }} />{model?.label ?? row?.assignment.model}<span>working</span></div>
-            {lane && <StepsRow live title="Working" events={lane.events} />}
+            {lane && <StepsRow live answered={!!lane.text} title="Working" events={lane.events} />}
             {lane?.text && <Markdown text={hideBrief(lane.text)} reply />}
             <ActivityLine events={lane?.events ?? []} engine={row?.assignment.engine} />
           </div>

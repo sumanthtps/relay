@@ -665,7 +665,7 @@ export class Relay extends EventEmitter {
   // A question that runs beside this chat and leaves its answer here. It reads only, like any side chat.
   private behind = new Map<string, { id: string; text: string }[]>()
 
-  askBehind(parentId: string, text: string, m: { images?: string[]; files?: string[] } = {}): void {
+  askBehind(parentId: string, text: string, m: { images?: string[]; files?: string[]; quote?: string | null } = {}): void {
     const parent = this.db.getSession(parentId)
     if (!parent || parent.projectId || parent.parentId) throw new Error('This works in ordinary chats.')
     if (localModelName(parent.model)) throw new Error('Choose Claude Code or Codex to ask in the background.')
@@ -674,7 +674,7 @@ export class Relay extends EventEmitter {
     const side = this.createSideChat(parentId)
     const tell = (list: { id: string; text: string }[]) => { this.behind.set(parentId, list); this.emit('behind', { sessionId: parentId, list }) }
     tell([...this.behindList(parentId), { id: side.id, text: text.slice(0, 200) }])
-    void this.send(side.id, text, { images, files: m.files ?? [] }).catch((e: Error) => {
+    void this.send(side.id, text, { images, files: m.files ?? [], quote: m.quote }).catch((e: Error) => {
       this.addMessage({ sessionId: parentId, role: 'system', content: `The background question did not finish. ${e.message}`, meta: { kind: 'error' } })
     }).finally(() => {
       tell(this.behindList(parentId).filter((b) => b.id !== side.id))
@@ -3064,6 +3064,15 @@ export class Relay extends EventEmitter {
     return { text: `The user sees these under your reply, and can read, try or add one. You cannot add them.\n${hits.map((h) => `${h.name} by ${h.source}, ${h.installs} installs, ${h.checks.map((c) => `${c.by}: ${c.risk}`).join(', ') || 'not checked'}${h.have ? ', already added' : ''}`).join('\n')}` }
   }
 
+  private fileForPage(ctx: RunContext, path: string): string {
+    const root = [ctx.cwd, this.outputFolder(ctx.sessionId).path].find((r) => r && pathInside(resolve(ctx.cwd, path), r))
+    const file = resolve(ctx.cwd, path)
+    if (!root) throw new Error('Only files from this chat’s folder can be given to a page.')
+    if (!existsSync(file) || !statSync(file).isFile()) throw new Error(`${path} is not a file.`)
+    if (relative(realpathSync(root), realpathSync(file)).split('/').some((p) => p.startsWith('.')) || belongsToMac(file) && pathInside(file, join(homedir(), 'Library'))) throw new Error('Hidden files stay on this Mac.')
+    return file
+  }
+
   // Set by the app, which can reach the Bin.
   trash: (path: string) => Promise<void> = async () => { throw new Error('The Bin is not available.') }
   private foundSkills = new Map<string, SkillHit[]>()
@@ -3348,7 +3357,8 @@ export class Relay extends EventEmitter {
     ask: async (ctx, a) => (await this.askPerson(ctx, {
       id: randomUUID(), sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool: a.tool, summary: a.summary, input: a.input, sideEffect: 'unknown', onceOnly: true, createdAt: Date.now()
     })) !== 'deny',
-    step: (ctx, text, tab) => this.emitEvent(ctx.sessionId, ctx.subtaskId, 'status', { state: 'web', message: text, tab })
+    step: (ctx, text, tab) => this.emitEvent(ctx.sessionId, ctx.subtaskId, 'status', { state: 'web', message: text, tab }),
+    file: (ctx, path) => this.fileForPage(ctx, path)
   }
 
   private async askPerson(ctx: RunContext, request: ApprovalRequest): Promise<ApprovalDecision> {

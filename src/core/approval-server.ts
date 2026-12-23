@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
-import { WEB_TOOLS, type WebResult, type WebTool } from './web'
+import { CONTROLS, WEB_TOOLS, type WebResult, type WebTool } from './web'
 
 export const DESK_TOOLS = ['plan_tidy', 'bin_files', 'find_skill'] as const
 export type DeskTool = (typeof DESK_TOOLS)[number]
@@ -119,6 +119,10 @@ export class ApprovalServer {
       fill: ['Type into a field, or choose from a list.', { ref, text: z.string(), enter: z.boolean().optional().describe('Press Enter after.'), tab }],
       look: ['See a picture of the page, and its errors. For checking a page being made.', { phone: z.boolean().optional().describe('In phone size.'), tab }],
       hand_over: ['Let the user do a part themselves, such as signing in or paying. Waits until they are done.', { why: z.string().describe('What they should do, in a few words.'), tab }],
+      control: ['Everything else in the browser. back, forward, reload, tabs (list), switch, close, scroll (way, times = screens, ref to scroll inside something), wait (text to appear, times = seconds), hover (ref), keys (key such as Enter or cmd+a, times), type (text at the cursor), click_at (x, y in the last look picture, for drawings and embedded pages), drag (ref or x, y to to_ref or to_x, to_y), upload (ref, files), script (JavaScript in text, with return). Prefer press and fill where they work.', {
+        do: z.enum(CONTROLS), tab, ref: z.number().optional(), x: z.number().optional(), y: z.number().optional(), to_ref: z.number().optional(), to_x: z.number().optional(), to_y: z.number().optional(),
+        way: z.enum(['up', 'down', 'left', 'right', 'top', 'bottom']).optional(), times: z.number().optional(), key: z.string().optional(), text: z.string().optional(), files: z.array(z.string()).max(10).optional()
+      }],
       plan_tidy: ['Show the user how you would sort or rename files in this chat’s folder. Nothing moves until they press Move, so use this and not shell commands. Put files you are unsure about in “Not sure”.', { moves: z.array(z.object({ from: z.string(), to: z.string() })).describe('Paths inside the chat’s folder, with the new folder and name in to.') }],
       bin_files: ['Move files to the Bin, after the user agrees. Use this in place of rm.', { paths: z.array(z.string()).max(200) }],
       find_skill: ['Search the public skills directory for a skill that fits a task. The user sees the results and decides. Send only a few general words, nothing about the user.', { words: z.string() }]
