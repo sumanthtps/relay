@@ -13,6 +13,7 @@ const say = $<HTMLInputElement>('say')
 const label = $('label')
 const hold = $('hold')
 const mic = $<HTMLButtonElement>('mic')
+const speaker = $<HTMLButtonElement>('voice')
 const canvas = $<HTMLCanvasElement>('gl')
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 const dark = matchMedia('(prefers-color-scheme: dark)')
@@ -260,6 +261,7 @@ function render(event: DiaLightEvent) {
   const { state } = event
   origin = event.origin
   live = event.live
+  loud(event.voice)
   hang(event.drops, state.phase === 'resting')
   const same = JSON.stringify([state, event.task])
   // A background task changed, not Dia herself.
@@ -320,11 +322,19 @@ function render(event: DiaLightEvent) {
   }
 }
 
-let shown = '', talk: Talk | undefined, byVoice = false
+let shown = '', talk: Talk | undefined, byVoice = false, voice = false
+function loud(on: boolean) {
+  voice = on
+  talk?.mute(!on)
+  if (!on) speechSynthesis.cancel()
+  speaker.setAttribute('aria-pressed', String(on))
+  speaker.title = on ? 'Mute her voice' : 'Turn her voice on'
+}
+speaker.onclick = () => { loud(!voice); void bridge.call('diaSetPrefs', { voice }) }
 // Her live voice when a call is on. Otherwise the Mac's own, and only if the user spoke first.
 function aloud(text: string) {
   if (talk) { talk.say(text); return }
-  if (!byVoice) return
+  if (!byVoice || !voice) return
   speechSynthesis.cancel()
   const words = new SpeechSynthesisUtterance(text)
   const voices = speechSynthesis.getVoices()
@@ -361,13 +371,14 @@ function chat() {
       if (spokenAnswer(text) !== undefined && phase !== 'ask' && !/^(stop|cancel)/i.test(text)) return
       void bridge.call('diaLightAsk', text)
     },
+    reply: (text) => { if (phase === 'idle') { clearTimeout(settle); show(text); settle = setTimeout(type, Math.min(14000, 3500 + text.length * 45)) } },
     phase: () => phase,
     ended: (reason) => {
       if (talk !== call) return
       hush()
       if (phase === 'idle' || tag.classList.contains('typing')) say.placeholder = reason
     }
-  }))
+  }, !voice))
   void call.start()
 }
 let token = ''

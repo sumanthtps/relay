@@ -45,7 +45,7 @@ describe('drive', () => {
     await drive('Go', t.deps, new AbortController().signal)
     expect(t.act).toHaveBeenCalledTimes(1)
     expect(t.states.some((s) => s.phase === 'taken')).toBe(true)
-    expect(t.turns[1]).toContain('The user used the mouse')
+    expect(t.turns[1]).toContain('The user used the Mac')
   })
   it('finds a control again after the app rebuilds it', async () => {
     const t = setup([{ steps: [{ do: 'click', id: 1 }] }, done], [view(button(1, 'Reply')), view(button(5, 'Reply'))])
@@ -86,6 +86,72 @@ describe('drive', () => {
     expect(t.act).not.toHaveBeenCalled()
     expect(t.turns[1]).toContain('Friday first')
     expect(r.ok).toBe(true)
+  })
+  it('picks up where it stopped after the user borrows the mouse, without asking the model again', async () => {
+    const same = view(button(1, 'One'), button(2, 'Two'), button(3, 'Three'), button(4, 'Four'))
+    const t = setup([{ steps: [{ do: 'click', id: 1 }, { do: 'click', id: 2 }] }, done], [same])
+    t.act.mockImplementationOnce(async () => { t.move(200); return { how: 'press' } })
+    await drive('Go', t.deps, new AbortController().signal)
+    expect(t.act.mock.calls.map(([a]: any) => a.target)).toEqual([1, 2])
+    expect(t.turns).toHaveLength(2)
+  })
+  it('stops when a button has turned into Send since the plan was made', async () => {
+    const approve = vi.fn(async () => false)
+    const t = setup([{ steps: [{ do: 'click', id: 1 }] }], [view(button(1, 'Next'))], { approve })
+    t.deps.hand.locate = async () => ({ x: 1, y: 1, target: { role: 'button', name: 'Send' } })
+    await drive('Go on', t.deps, new AbortController().signal)
+    expect(approve).toHaveBeenCalledOnce()
+    expect(t.act).not.toHaveBeenCalled()
+  })
+  it('stops before dragging something onto the Bin', async () => {
+    const approve = vi.fn(async () => false)
+    const t = setup([{ steps: [{ do: 'drag', id: 1, x2: 0.9, y2: 0.9 }] }], [view(button(1, 'report.pdf'))], { approve })
+    t.deps.hand.locate = async (a) => (a.target ? { x: 1, y: 1, target: { name: 'report.pdf' } } : { x: 90, y: 90, at: { name: 'Bin' } })
+    await drive('Tidy up', t.deps, new AbortController().signal)
+    expect(approve).toHaveBeenCalledOnce()
+    expect(t.act).not.toHaveBeenCalled()
+  })
+  it('looks at the result before it says done', async () => {
+    const t = setup([{ steps: [{ do: 'click', id: 1 }, { do: 'done', say: 'Saved' }] }, { steps: [{ do: 'done', say: 'It would not save' }] }], [view(button(1, 'Save')), { ...view(button(1, 'Save')), text: ['Not saved'] }])
+    expect((await drive('Save', t.deps, new AbortController().signal)).say).toBe('It would not save')
+    expect(t.turns[1]).toContain('Not saved')
+  })
+  it('tells the model which steps a correction left undone', async () => {
+    let words: string[] = []
+    const t = setup([{ steps: [{ do: 'click', id: 1, say: 'First' }, { do: 'click', id: 2, say: 'Second' }] }, done], [view(button(1, 'One'), button(2, 'Two'))], { heard: () => words.splice(0) })
+    t.act.mockImplementationOnce(async () => { words = ['Not Two, Three']; return { how: 'press' } })
+    await drive('Go', t.deps, new AbortController().signal)
+    expect(t.turns[1]).toContain('the first 1 were done. Not done yet: Second')
+  })
+  it('notices when a field did not take the text', async () => {
+    const field: DiaControl = { ...button(1, 'Title'), role: 'text field' }
+    const t = setup([{ steps: [{ do: 'type', id: 1, text: 'Review' }, { do: 'click', id: 2 }] }, done], [view(field, button(2, 'Save'))])
+    t.act.mockResolvedValueOnce({ how: 'keys', value: 'Draft' } as any)
+    await drive('Rename', t.deps, new AbortController().signal)
+    expect(t.act).toHaveBeenCalledOnce()
+    expect(t.turns[1]).toContain('It now shows "Draft"')
+  })
+  it('scrolls to words by itself', async () => {
+    const page = (n: number) => ({ ...view(button(1, 'Back'), button(2, `Invoice ${n}`)), text: [`Page ${n}`] })
+    const t = setup([{ steps: [{ do: 'find', text: 'Invoice 31' }] }, done], [page(317), page(20), page(31)])
+    await drive('Find it', t.deps, new AbortController().signal)
+    expect(t.act).toHaveBeenCalledTimes(2)
+    expect(t.turns[1]).toContain('"Invoice 31" is showing now')
+  })
+  it('stays in its own app when the user goes to another', async () => {
+    const mail = view(button(1, 'Reply')), other = { ...view(button(1, 'Play')), app: 'Music', pid: 9 }
+    let calls = 0
+    const t = setup([{ steps: [{ do: 'wait' }] }, done], [mail])
+    t.deps.hand.look = async (pid) => (pid === 7 ? mail : calls++ ? other : mail)
+    await drive('Reply', t.deps, new AbortController().signal)
+    expect(t.turns[1]).toContain('Your task is still in Mail')
+    expect(t.turns[1]).not.toContain('Play')
+  }, 20_000)
+  it('gives up on a model that does not answer', async () => {
+    const t = setup([], [view(button(1, 'One'))], { patience: 20 })
+    t.deps.pilot.turn = vi.fn(({ signal }) => new Promise<string>((_, no) => signal.addEventListener('abort', () => no(Error('Stopped.')))))
+    expect((await drive('Go', t.deps, new AbortController().signal)).say).toContain('not answering')
+    expect(t.deps.pilot.turn).toHaveBeenCalledTimes(2)
   })
   it('pins notes, marks controls and hands jobs over without touching the app', async () => {
     const onNote = vi.fn(), onDraw = vi.fn(), background = vi.fn(() => true)

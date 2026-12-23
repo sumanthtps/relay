@@ -106,6 +106,25 @@ func label(_ n: Node) -> String {
     return clean(parts.joined(separator: " · "), 120)
 }
 
+// What an editor holds, so the answer to a question about a document is not cut off. Only very long ones are shortened.
+func document(_ e: AXUIElement, _ whole: String) -> String {
+    let limit = 16000
+    let total = whole.count
+    // Chromium itself stops at 10,000.
+    if total == 10000 { return whole + "\n[The app gives only the first 10,000 characters. There may be more.]" }
+    if total <= limit { return whole }
+    if let r = copy(e, kAXVisibleCharacterRangeAttribute), CFGetTypeID(r) == AXValueGetTypeID() {
+        var range = CFRange(), out: CFTypeRef?
+        if AXValueGetValue(r as! AXValue, .cfRange, &range), range.length > 0, range.length < total {
+            range.length = min(range.length, limit)
+            if let v = AXValueCreate(.cfRange, &range), AXUIElementCopyParameterizedAttributeValue(e, kAXStringForRangeParameterizedAttribute as CFString, v, &out) == .success, let part = out as? String, !part.isEmpty {
+                return part + "\n[This is the part on show, \(part.count) of \(total) characters. Scroll in it for the rest.]"
+            }
+        }
+    }
+    return whole.prefix(11000) + "\n[\(total - 15000) characters left out here.]\n" + whole.suffix(4000)
+}
+
 func windowOf(_ app: AXUIElement) -> AXUIElement? {
     if let w = element(copy(app, kAXFocusedWindowAttribute)) ?? element(copy(app, kAXMainWindowAttribute)) { return w }
     return (copy(app, kAXWindowsAttribute) as? [AXUIElement])?.first
@@ -119,7 +138,7 @@ func onScreen(_ pid: pid_t) -> (UInt32, CGRect)? {
     return nil
 }
 
-struct View { var controls: [[String: Any]] = []; var off = 0; var text: [String] = []; var chars = 0; var visited = 0 }
+struct View { var near: [String] = []; var fresh = false; var controls: [[String: Any]] = []; var off = 0; var text: [String] = []; var chars = 0; var visited = 0 }
 func walk(_ root: AXUIElement, clip: CGRect, into view: inout View, deadline: Date) {
     var stack: [(AXUIElement, Bool)] = [(root, false)]
     while let (e, inside) = stack.popLast() {
@@ -145,18 +164,28 @@ func walk(_ root: AXUIElement, clip: CGRect, into view: inout View, deadline: Da
                 var c: [String: Any] = ["id": id, "role": secure ? "password field" : kind, "name": name, "x": shown.minX, "y": shown.minY, "w": shown.width, "h": shown.height]
                 if away { c["off"] = true; view.off += 1 }
                 if !secure, let raw = n.v[6] {
-                    let value = clean(string(raw), 160)
+                    let value = role == "AXTextArea" ? document(e, string(raw)) : clean(string(raw), 160)
                     if !value.isEmpty, value != name { c["value"] = value }
                 }
                 if (n.v[8] as? Bool) == false { c["disabled"] = true }
                 if (n.v[9] as? Bool) == true { c["selected"] = true }
                 if (n.v[10] as? Bool) == true { c["focused"] = true }
+                if !view.near.isEmpty { c["near"] = clean(view.near.suffix(2).joined(separator: " "), 80) }
+                view.fresh = true
                 view.controls.append(c)
                 if role != "AXTextArea" { covered = true }
             }
         } else if role == kAXStaticTextRole || role == "AXHeading", !inside, !away, view.chars < 5000 {
             let t = clean(string(n.v[6]).isEmpty ? string(n.v[4]) : string(n.v[6]), 500)
             if !t.isEmpty, view.text.last != t { view.text.append(t); view.chars += t.count }
+        }
+        // The words just before a control tell it apart from others with the same name.
+        if role == kAXStaticTextRole, !away {
+            let t = clean(string(n.v[6]).isEmpty ? string(n.v[4]) : string(n.v[6]), 50)
+            if t.count > 1, view.controls.last?["name"] as? String != t {
+                if view.fresh { view.near = []; view.fresh = false }
+                view.near.append(t)
+            }
         }
         if role == "AXRow" || role == "AXCell" || role == "AXLink" || role == "AXButton" { covered = true }
         for k in n.children.reversed() { stack.append((k, covered)) }
@@ -206,11 +235,15 @@ func look(_ r: Request) throws -> [String: Any] {
                 Thread.sleep(forTimeInterval: 0.2)
                 once()
                 if view.controls.count > before + 4 { woken[pid] = 3; break }
-                // A covered window does not build its list until it is in front.
-                if tries == 3, !app.isActive { app.activate(options: []) }
+                // A covered window does not build its list until it is in front. When an app was named, the user is busy in another one.
+                if tries == 3, !app.isActive, r.pid == nil { app.activate(options: []) }
             }
         }
     }
+    var count: [String: Int] = [:]
+    func key(_ c: [String: Any]) -> String { "\(c["role"] ?? "")|\(c["name"] ?? "")" }
+    for c in view.controls { count[key(c), default: 0] += 1 }
+    for i in view.controls.indices where count[key(view.controls[i]), default: 0] < 2 { view.controls[i]["near"] = nil }
     var out: [String: Any] = ["ok": true, "app": app.localizedName ?? "App", "bundle": app.bundleIdentifier ?? "", "pid": pid, "active": app.isActive,
         "title": windowOf(ax).map { clean(string(copy($0, kAXTitleAttribute)), 120) } ?? "", "controls": view.controls, "text": view.text,
         "frame": ["x": windowFrame.minX, "y": windowFrame.minY, "w": windowFrame.width, "h": windowFrame.height]]
@@ -374,6 +407,43 @@ func menu(_ path: String) throws -> [String: Any] {
     return ["ok": true, "how": "menu"]
 }
 
+// Choose from a pop-up menu in one go: open it, find the item, press it.
+func pick(_ e: AXUIElement, _ wanted: String) throws -> [String: Any] {
+    func same(_ s: String) -> Bool { clean(s, 200).lowercased() == clean(wanted, 200).lowercased() }
+    if same(string(copy(e, kAXValueAttribute))) { return ["ok": true, "how": "already", "value": wanted] }
+    let result = AXUIElementPerformAction(e, kAXPressAction as CFString)
+    guard result == .success || result == .cannotComplete else { throw Failure("menu", "That menu did not open.") }
+    let app = AXUIElementCreateApplication(current)
+    var seen: [String] = []
+    func item(_ root: AXUIElement, _ depth: Int) -> AXUIElement? {
+        guard depth < 6 else { return nil }
+        for k in copy(root, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+            if ["AXMenuItem", "AXMenuItemRadio", "AXMenuItemCheckbox", "AXRadioButton", "AXStaticText", "AXOption"].contains(string(copy(k, kAXRoleAttribute))) {
+                let title = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].map { string(copy(k, $0)) }.first { !$0.isEmpty } ?? ""
+                if same(title) { return k }
+                if !title.isEmpty, seen.count < 40 { seen.append(clean(title, 60)) }
+            }
+            if let hit = item(k, depth + 1) { return hit }
+        }
+        return nil
+    }
+    for _ in 0..<12 {
+        try pause(0.06)
+        seen = []
+        let menus = (copy(app, kAXChildrenAttribute) as? [AXUIElement] ?? []).filter { string(copy($0, kAXRoleAttribute)) == kAXMenuRole }
+        for root in [e] + menus {
+            guard let hit = item(root, 0) else { continue }
+            if (copy(hit, kAXEnabledAttribute) as? Bool) == false { try front(current); try press("escape"); throw Failure("disabled", "\(wanted) is greyed out.") }
+            let r = AXUIElementPerformAction(hit, kAXPressAction as CFString)
+            guard r == .success || r == .cannotComplete else { throw Failure("menu", "\(wanted) did not respond.") }
+            try pause(0.1)
+            return ["ok": true, "how": "pick"]
+        }
+    }
+    try front(current); try press("escape")
+    throw Failure("menu", seen.isEmpty ? "That did not open a menu Dia can read. Click it and look." : "No item called \(wanted). There is: \(seen.joined(separator: ", "))")
+}
+
 func verb(_ r: Request) -> String { r.kind == "name" ? "click" : r.kind ?? "" }
 func act(_ r: Request) throws -> [String: Any] {
     guard AXIsProcessTrusted() else { throw Failure("access", "Allow Accessibility for Thunder in System Settings.") }
@@ -406,6 +476,9 @@ func act(_ r: Request) throws -> [String: Any] {
     }
     if kind == "menu" { try front(current); return try menu(r.text ?? "") }
     switch kind {
+    case "pick":
+        guard let e, let text = r.text, !text.isEmpty else { throw Failure("target", "Give the menu and the item to choose.") }
+        return try pick(e, text)
     case "click":
         if let e, r.real != true, let n = read(e), !editable.contains(n.role) {
             var actions: CFArray?
@@ -497,7 +570,7 @@ func act(_ r: Request) throws -> [String: Any] {
             return ["ok": true, "how": "lines"]
         }
         try write(text)
-        return ["ok": true, "how": "keys"]
+        return ["ok": true, "how": "keys"].merging(typed(text)) { a, _ in a }
     default: throw Failure("kind", "Unknown action \(kind)")
     }
 }
@@ -511,6 +584,23 @@ func behind() throws -> [String: Any] {
         return ["ok": true, "app": app.localizedName ?? ""]
     }
     return ["ok": true]
+}
+
+// What the field shows after typing, once the app has caught up. Nothing when the app does not say.
+func typed(_ text: String) -> [String: Any] {
+    func flat(_ s: String) -> String { String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }) }
+    guard let f = focused(), !secure(f), let role = copy(f, kAXRoleAttribute) as? String, ["AXTextField", "AXSearchField", "AXComboBox", "AXTextArea"].contains(role) else { return [:] }
+    let want = flat(String(text.prefix(400)))
+    var now = ""
+    for _ in 0..<8 {
+        guard let v = copy(f, kAXValueAttribute) as? String else { return [:] }
+        now = v
+        if flat(now).contains(want) { return ["value": String(now.prefix(20000))] }
+        Thread.sleep(forTimeInterval: 0.05)
+    }
+    // Code editors and terminals keep an empty or partial stand-in for the real text.
+    if role == "AXTextArea" || now.isEmpty && (copy(f, kAXPlaceholderValueAttribute) as? String ?? "").isEmpty && role != "AXTextField" { return [:] }
+    return ["value": now]
 }
 
 let work = DispatchQueue(label: "dia.hand")

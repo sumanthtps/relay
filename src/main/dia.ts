@@ -230,7 +230,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     diaForgetRun: (id?: string) => { light.forget(id); dia.changed() },
     diaPrefs: () => ({ ...light.prefs(), listening: wakeReady, error: wakeError }),
     diaSetPrefs: (patch: Partial<DiaPrefs>) => {
-      light.setPrefs(z.object({ wake: z.boolean(), talk: z.boolean(), engine: z.enum(['auto', 'codex', 'claude']) }).partial().parse(patch))
+      light.setPrefs(z.object({ wake: z.boolean(), talk: z.boolean(), voice: z.boolean(), engine: z.enum(['auto', 'codex', 'claude']) }).partial().parse(patch))
       if (patch.wake !== undefined) {
         wakeError = ''
         if (patch.wake) wakeSoon(0)

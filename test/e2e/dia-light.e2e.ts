@@ -35,7 +35,7 @@ try {
   const calls = () => app.evaluate(() => (globalThis as any).calls as unknown[][])
   const show = (state: object, task = 'Tell Leah yes and ask which weekend', drops: object[] = []) => app.evaluate(({ BrowserWindow }, data) => {
     BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('light.html'))!.webContents.send('relay:event', { type: 'dia-light', data })
-  }, { state, task, origin: { x: 0, y: 0 }, drops, talk: false, live: false })
+  }, { state, task, origin: { x: 0, y: 0 }, drops, talk: false, live: false, voice: false })
   const mark = (data: object) => app.evaluate(({ BrowserWindow }, data) => {
     BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('light.html'))!.webContents.send('relay:event', { type: 'dia-mark', data })
   }, data)
@@ -46,6 +46,18 @@ try {
   }
   if (shots) await light.addStyleTag({ content: 'body{background:linear-gradient(160deg,#5c86a8,#c7a58f)!important}' })
   await snap('1-ready')
+
+  // She starts muted, and the button is remembered.
+  const speaker = light.getByRole('button', { name: 'Dia’s voice' })
+  const prefs = () => light.evaluate(() => (window as any).relay.call('diaPrefs'))
+  assert.equal((await prefs()).voice, false)
+  assert.equal(await speaker.getAttribute('aria-pressed'), 'false')
+  await speaker.click()
+  assert.equal((await prefs()).voice, true)
+  assert.equal(await speaker.getAttribute('aria-pressed'), 'true')
+  await snap('1-voice-on')
+  await speaker.click()
+  assert.equal((await prefs()).voice, false)
 
   await light.locator('#say').fill('Tell Leah yes')
   await light.keyboard.press('Enter')

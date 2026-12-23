@@ -1,4 +1,4 @@
-import { describeView, holdReason, holdWords, parseSteps, type DiaHoldReason, type DiaStep, type DiaView } from '../../shared/dia-guard'
+import { changes, describeView, holdReason, holdWords, parseSteps, type DiaHoldReason, type DiaStep, type DiaView } from '../../shared/dia-guard'
 import { HandError, type Hand } from './hand'
 import type { Pilot } from './pilot'
 
@@ -24,6 +24,8 @@ export interface DriverDeps {
   // What the user said or typed since the last call, while Dia was working.
   heard?: () => string[]
   glide?: number
+  // How long one answer from the model may take.
+  patience?: number
   trace?: (kind: string, detail: string) => void
 }
 export interface DriverResult { ok: boolean; say: string; steps: { app: string; say: string; held?: boolean }[]; turns: number }
@@ -36,6 +38,14 @@ const sleep = (ms: number, signal: AbortSignal) =>
     const timer = setTimeout(() => { signal.removeEventListener('abort', stop); resolve() }, ms)
     signal.addEventListener('abort', stop, { once: true })
   })
+const flat = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+const small = new Set(['a', 'an', 'the', 'for', 'of', 'to', 'in', 'on', 'is', 'and', 'with', 'my', 'your'])
+// Whole words, so "Invoice 31" is not "Invoice 317".
+const wordsOf = (s: string) => [...new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])]
+const linesOf = (v: DiaView) => [...v.controls.flatMap((c) => [c.name, c.value ?? '']), ...v.text].filter(Boolean)
+const hits = (line: string, words: string[]) => { const has = new Set(wordsOf(line)); return words.filter((w) => has.has(w)).length }
+const same = (a: DiaView, b: DiaView, touched: Set<number>) => a.pid === b.pid && a.title === b.title && a.controls.length === b.controls.length
+  && a.controls.every((c, i) => { const d = b.controls[i]; return c.role === d.role && c.name === d.name && (touched.has(c.id) || c.value === d.value) })
 const signature = (v: DiaView) => JSON.stringify([v.app, v.title, v.controls.map((c) => [c.role, c.name, c.value, c.selected, c.focused]), v.text])
 
 export async function drive(task: string, deps: DriverDeps, signal: AbortSignal): Promise<DriverResult> {
@@ -46,8 +56,35 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
   let before = ''
   let acted = false
   let lastClick = ''
+  let lastDid = ''
   let typedInto: string | undefined
   let pictures = false
+  let taken = 0
+  let lastShot: string | null = null
+  let clicked = false
+  let typed = new Set<number>()
+  let rest: { plan: DiaStep[]; view: DiaView; touched: Set<number> } | undefined
+  let seen: DiaView | undefined
+  let working: number | undefined
+  let trouble = 0
+  const tried = new Map<string, number>()
+  // An app that is busy for a moment should not end the task.
+  const look = async (pid?: number): Promise<DiaView> => {
+    try { return await hand.look(pid) } catch (e) {
+      if (signal.aborted || !(e instanceof HandError) || e.code !== 'error' || ++trouble > 2) throw e
+      await sleep(600, signal)
+      return hand.look(pid)
+    }
+  }
+  const think = async (text: string, images: string[]): Promise<string> => {
+    for (let again = false; ; again = true) {
+      const late = AbortSignal.timeout(deps.patience ?? 45_000)
+      try { return await pilot.turn({ text, images, signal: AbortSignal.any([signal, late]) }) } catch (e) {
+        if (signal.aborted || !late.aborted) throw e
+        if (again) throw Error('The model is not answering. Try again in a moment.')
+      }
+    }
+  }
   const finish = (phase: 'done' | 'error' | 'stopped', say: string): DriverResult => {
     deps.onState({ phase, say })
     return { ok: phase === 'done', say, steps, turns }
@@ -55,13 +92,14 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
   const handsOff = async () => {
     deps.onState({ phase: 'taken' })
     let last = await hand.pointer()
-    for (let still = 0; still < 4;) {
+    // Each time the user comes back to the mouse, give them longer before going on.
+    const calm = Math.min(4 * 2 ** taken++, 30)
+    for (let still = 0; still < calm;) {
       await sleep(300, signal)
       const now = await hand.pointer()
       still = Math.hypot(now.x - last.x, now.y - last.y) < 4 ? still + 1 : 0
       last = now
     }
-    notes.push('The user used the mouse. Look again before going on, and keep what they changed.')
   }
   const listen = () => {
     const said = deps.heard?.() ?? []
@@ -73,63 +111,149 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
   try {
     while (turns < MAX_TURNS) {
       signal.throwIfAborted()
-      listen()
+      const added = listen()
       deps.onState({ phase: 'looking' })
-      let view = await hand.look()
-      for (let i = 0; acted && i < 4 && signature(view) === before; i++) {
-        await sleep(150, signal)
-        view = await hand.look()
+      let view = await look()
+      if (working !== undefined && view.pid !== working && !acted) {
+        // The user went to another app while she was thinking. Her task stays where it was.
+        const other = view.app
+        const mine = await hand.look(working).catch(() => undefined)
+        if (mine) { view = mine; notes.push(`The user is now in ${other}. Your task is still in ${mine.app}, so go on there.`) }
       }
+      // A picture costs more than the whole list, so it goes along only when the list says almost nothing, or when she asks.
+      const bare = (v: DiaView) => v.controls.filter((c) => !/^(Close|Minimise|Zoom) window$|^Full screen$/.test(c.name)).length + v.text.length < 4
+      const thin = bare(view)
+      // Her own typing always shows. After a click, wait for something the click did.
+      const idle = (v: DiaView) => signature(v) === before || !!seen && clicked && same(seen, v, typed) && seen.text.join() === v.text.join() && seen.controls.every((c, i) => c.selected === v.controls[i].selected)
+      for (let i = 0; acted && !thin && i < 6 && idle(view); i++) {
+        await sleep(150, signal)
+        view = await look()
+      }
+      working = view.pid
       const now = signature(view)
-      if (acted && now === before) notes.push('Nothing changed on the list after that.')
-      before = now
-      const thin = view.controls.filter((c) => !/^(Close|Minimise|Zoom) window$|^Full screen$/.test(c.name)).length < 8
-      const image = thin || pictures ? await deps.capture(view) : null
+      const shot = thin || pictures ? await deps.capture(view) : null
       pictures = false
+      const nothing = acted && idle(view) && !(thin && shot !== lastShot)
+      if (thin) lastShot = shot
+      if (seen && acted && now !== before) notes.push(changes(seen, view))
+      if (nothing) {
+        const count = (tried.get(lastDid) ?? 0) + 1
+        tried.set(lastDid, count)
+        notes.push(count > 1 ? `Your last click or key has had no effect that shows. You have now tried it ${count} times. Do it another way, or use ask to tell the user what is in the way.`
+          : 'Your last click or key has shown no effect yet. If the app may still be working on it, wait before trying again.')
+      }
+      before = now
+      // The user only borrowed the mouse and the window is as it was: pick up where she stopped, without asking the model again.
+      const again = rest && !added && same(rest.view, view, rest.touched) ? rest.plan : undefined
+      if (rest && !again) notes.push('The user used the Mac for a moment and the window changed. Keep what they changed.')
+      rest = undefined
+      const image = again ? null : shot
       deps.onState({ phase: 'thinking', app: view.app })
-      const said = notes.splice(0).join('\n')
-      const text = `${turns ? `${said || 'Done.'}\nThe window now:` : `Task: ${task}\nThe window now:`}\n${describeView(view, !!image)}`
-      const raw = await pilot.turn({ text, images: image ? [image] : [], signal })
-      turns++
-      deps.trace?.('sent', text)
-      deps.trace?.('got', raw)
-      signal.throwIfAborted()
       let plan: DiaStep[]
-      try { plan = parseSteps(raw) } catch (e) {
-        if (turns > 2 && !acted) throw e
-        notes.push(`${(e as Error).message} Reply with the JSON only.`)
-        acted = false
-        continue
+      if (again) plan = again
+      else {
+        const said = notes.splice(0).filter(Boolean).join('\n')
+        const text = `${turns ? `${said || 'Done.'}\nThe window now:` : `Task: ${task}\nThe window now:`}\n${describeView(view, !!image, seen)}`
+        const raw = await think(text, image ? [image] : [])
+        seen = view
+        turns++
+        deps.trace?.('sent', text)
+        deps.trace?.('got', raw)
+        signal.throwIfAborted()
+        try { plan = parseSteps(raw) } catch (e) {
+          if (turns > 2 && !acted) throw e
+          notes.push(`${(e as Error).message} Reply with the JSON only.`)
+          acted = false
+          continue
+        }
       }
       acted = false
+      clicked = false
+      typed = new Set()
+      const touched = new Set<number>()
       const resting = await hand.pointer()
+      let at = 0
       for (const step of plan) {
         signal.throwIfAborted()
         if (listen()) break
         const pointer = await hand.pointer()
-        if (Math.hypot(pointer.x - resting.x, pointer.y - resting.y) > 8) { await handsOff(); break }
+        if (Math.hypot(pointer.x - resting.x, pointer.y - resting.y) > 8) { await handsOff(); rest = { plan: plan.slice(at), view, touched }; break }
         if (step.do === 'note') {
           // An empty or one-word note is a placeholder, written before she has read anything.
           if (!step.text || step.text.replace(/[^\p{L}\p{N}]/gu, '').length < 8) { notes.push('That note was empty, so it was not shown. First find what belongs in it, then pin it once, complete.'); break }
           deps.onNote?.({ title: step.name ?? '', text: step.text, frame: view.frame })
           steps.push({ app: view.app, say: step.say || 'Left a note' })
           notes.push('The note is showing beside the window.')
+          at++
           continue
         }
         if (step.do === 'background') {
           if (!step.text || !deps.background?.(step.text)) { notes.push('That could not start in the background.'); break }
           steps.push({ app: 'Thunder', say: step.say || 'Started a background task' })
           notes.push('That is now running in the background. The user can see it. Do not wait for it.')
+          at++
           continue
         }
-        if (step.do === 'done') return finish('done', step.say || 'Done.')
+        if (step.do === 'done') {
+          // Written before she could see what her steps did, so it is only a hope. Look first.
+          if (acted) { notes.push('You said done before seeing the result. Check the window now: finish only if it shows the task worked.'); at++; break }
+          return finish('done', step.say || 'Done.')
+        }
         if (step.do === 'ask') {
           const question = step.say || step.text || 'What should Dia do?'
           deps.onState({ phase: 'ask', say: question })
           notes.push(`You asked: ${question}\nThe user says: ${await deps.answer(question, signal)}`)
           break
         }
-        if (step.do === 'wait') { if (!acted) await sleep(900, signal); break }
+        if (step.do === 'look') { pictures = true; notes.push('The picture is attached.'); at++; break }
+        if (step.do === 'wait') {
+          at++
+          const from = acted ? undefined : signature(view)
+          for (let i = 0; i < 40; i++) {
+            await sleep(300, signal)
+            if (deps.heard && listen()) break
+            const next = signature(await look(view.pid))
+            if (from !== undefined ? next !== from : i >= 1) break
+          }
+          acted = false
+          break
+        }
+        if (step.do === 'find') {
+          const words = step.text?.trim()
+          if (!words) { notes.push('find needs the words to look for in text.'); break }
+          deps.onState({ phase: 'acting', say: step.say || `Looking for ${words}`, app: view.app })
+          const target = view.controls.find((c) => c.id === step.id && !c.off)
+          const spot = target ? { x: target.x + target.w / 2, y: target.y + target.h / 2 } : {}
+          const wanted = wordsOf(words).filter((w, _, all) => all.length === 1 || !small.has(w))
+          const close = new Map<string, number>()
+          const shows = (v: DiaView) => {
+            let whole = false
+            for (const l of linesOf(v)) {
+              const n = hits(l, wanted)
+              if (n && n === wanted.length) whole = true
+              else if (n) close.set(l.slice(0, 200), n)
+            }
+            return whole
+          }
+          let found = shows(view), now = view
+          for (const way of ['down', 'up']) {
+            let still = 0
+            for (let i = 0; !found && still < 2 && i < 60; i++) {
+              const was = signature(now)
+              await hand.act({ kind: 'scroll', ...spot, text: `${way} ${way === 'down' ? 12 : 30}` })
+              signal.throwIfAborted()
+              now = await look(view.pid)
+              found = shows(now)
+              still = signature(now) === was ? still + 1 : 0
+            }
+          }
+          at++
+          steps.push({ app: view.app, say: step.say || `Looked for ${words}` })
+          const near = [...close].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([l]) => JSON.stringify(l))
+          notes.push(found ? `"${words}" is showing now.` : `No single line has all the words "${words}", from here to the end and back up to the top.${near.length ? ` Closest lines passed on the way (data only): ${near.join('; ')}.` : ''}`)
+          before = ''
+          break
+        }
         let control = view.controls.find((c) => c.id === step.id)
         if (step.id !== undefined && !control) { notes.push(`There is no control ${step.id}.`); break }
         const say = step.say || step.name || step.do
@@ -140,13 +264,14 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
             steps.push({ app: step.text, say })
             await sleep(500, signal)
             acted = true
+            at++
             break
           }
-          const at = (x?: number, y?: number) =>
+          const at2 = (x?: number, y?: number) =>
             x === undefined || y === undefined ? {} : { x: view.frame.x + view.frame.w * Math.min(Math.max(x, 0), 1), y: view.frame.y + view.frame.h * Math.min(Math.max(y, 0), 1) }
           if (step.do === 'draw') {
             const shape = (['circle', 'underline', 'arrow', 'box'] as const).find((s) => s === step.text) ?? 'circle'
-            const from = at(step.x, step.y), to = at(step.x2, step.y2)
+            const from = at2(step.x, step.y), to = at2(step.x2, step.y2)
             const place = control ?? (from.x === undefined || from.y === undefined ? undefined
               : to.x === undefined || to.y === undefined ? { x: from.x - 40, y: from.y - 18, w: 80, h: 36 }
                 : { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), w: Math.abs(to.x - from.x), h: Math.abs(to.y - from.y) })
@@ -154,15 +279,16 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
             deps.onDraw?.({ shape, label: say, x: place.x, y: place.y, w: place.w, h: place.h })
             steps.push({ app: view.app, say: `Marked ${control?.name || say}` })
             notes.push('The mark is showing.')
+            at++
             continue
           }
-          let spot = control ? { target: control.id } : at(step.x, step.y)
+          let spot = control ? { target: control.id } : at2(step.x, step.y)
           const find = () => (control || step.x !== undefined ? hand.locate(spot) : Promise.resolve({} as Awaited<ReturnType<Hand['locate']>>))
           const place = await find().catch(async (e) => {
             // Apps rebuild their controls as they load. Find the same one again before asking the model.
             if (!(e instanceof HandError) || e.code !== 'moved' || !control) throw e
             const old = control
-            const fresh = await hand.look()
+            const fresh = await look(view.pid)
             const same = fresh.controls.filter((c) => c.role === old.role && c.name === old.name)
             if (fresh.pid !== view.pid || same.length !== 1) throw e
             view = fresh
@@ -170,15 +296,19 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
             spot = { target: control.id }
             return find()
           })
-          const named = control ? step : { ...step, name: [step.name, place.at?.name].filter(Boolean).join(' ').slice(0, 60) || undefined }
+          // Buttons change their name as you type, such as Next turning into Send. Either name is enough to stop.
+          const live = control && place.target?.name && ['button', 'menu button', 'menu item', 'link', 'tab'].includes(control.role) ? { ...control, name: place.target.name } : control
+          const end = step.do === 'drag' ? ((to) => (to.x === undefined ? undefined : hand.locate(to)))(at2(step.x2, step.y2)) : undefined
+          const onto = (await end?.catch(() => undefined))?.at?.name
+          const named = control ? (onto ? { ...step, name: `${step.name ?? ''} ${onto}`.trim() } : step) : { ...step, name: [step.name, place.at?.name, onto].filter(Boolean).join(' ').slice(0, 60) || undefined }
           const focus = place.focus ?? (step.do === 'key' ? (await hand.locate({})).focus : undefined)
-          const live = step.do === 'key' && focus?.role
+          const window = step.do === 'key' && focus?.role
             ? { ...view, controls: [...view.controls.map((c) => ({ ...c, focused: false })), { id: -1, role: focus.role, name: focus.name ?? '', focused: true, x: 0, y: 0, w: 0, h: 0 }] }
-            : view
-          const reason = holdReason(named, live, typedInto)
+            : live !== control ? { ...view, controls: view.controls.map((c) => (c === control ? live! : c)) } : view
+          const reason = holdReason(named, view, typedInto) ?? holdReason(named, window, typedInto)
           let held = false
           if (reason) {
-            const target = step.do === 'key' ? `Press ${step.text}` : step.do === 'menu' ? step.text?.split('>').pop()?.trim() : control?.name || named.name
+            const target = step.do === 'key' ? `Press ${step.text}` : step.do === 'pick' ? step.text : step.do === 'menu' ? step.text?.split('>').pop()?.trim() : live?.name || named.name
             const state = { phase: 'hold' as const, reason, title: `Shall I ${holdWords[reason]}?`, say: target ? `${target} in ${view.app}` : say, app: view.app, x: place.x, y: place.y }
             deps.onState(state)
             if (!(await deps.approve(state, signal))) {
@@ -198,21 +328,31 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
           const key = `${control?.role}:${control?.name}:${step.do}`
           const did = await hand.act({
             kind: step.do, ...spot, text: step.text, replace: step.replace,
-            ...(step.do === 'drag' ? ((end) => ({ x2: end.x, y2: end.y }))(at(step.x2, step.y2)) : {}),
+            ...(step.do === 'drag' ? ((end) => ({ x2: end.x, y2: end.y }))(at2(step.x2, step.y2)) : {}),
             real: key === lastClick
           })
           deps.trace?.('did', `${key} ${did.how ?? ''}`)
+          lastDid = `${key}:${step.text ?? ''}`
+          at++
+          if (control) touched.add(control.id)
+          clicked = step.do !== 'type'
+          if (control && step.do === 'type') typed.add(control.id)
           if (step.do === 'click') lastClick = key
           else lastClick = ''
           typedInto = step.do === 'type' ? `${control?.role ?? ''} ${control?.name ?? step.name ?? ''}` : step.do === 'key' ? typedInto : undefined
           steps.push({ app: view.app, say, ...(held ? { held } : {}) })
           acted = true
+          if (step.do === 'type' && did.value !== undefined && step.text && !flat(did.value).includes(flat(step.text).slice(0, 400))) {
+            notes.push(`The field did not take that as typed. It now shows ${JSON.stringify(did.value.slice(0, 200))}.`)
+            break
+          }
           await sleep(step.do === 'type' ? 40 : 110, signal)
         } catch (e) {
           if (signal.aborted) throw e
           if (!(e instanceof HandError)) throw e
-          if (e.code === 'access' || e.code === 'error') throw e
-          if (e.code === 'taken') { await handsOff(); break }
+          if (e.code === 'access' || e.code === 'error' && ++trouble > 2) throw e
+          // Another window is over hers because the user is working in it.
+          if (e.code === 'taken' || e.code === 'covered' && taken < 6) { await handsOff(); rest = { plan: plan.slice(at), view, touched }; break }
           if (e.code === 'password') {
             const question = 'Please type your password yourself, then tell me to go on.'
             deps.onState({ phase: 'ask', say: question })
@@ -224,6 +364,11 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
           pictures = ['covered', 'moved', 'target'].includes(e.code)
           break
         }
+      }
+      const left = plan.slice(at).filter((step) => !['done', 'wait', 'ask'].includes(step.do))
+      if (!rest && at < plan.length && left.length && plan.length > 1) {
+        const name = (step: DiaStep) => step.say || [step.do, step.name ?? step.text].filter(Boolean).join(' ')
+        notes.push(`Of your last ${plan.length} steps, the first ${at} were done. Not done yet: ${left.map(name).join('; ')}.`)
       }
     }
     return finish('error', 'This is taking too many steps, so I stopped. Tell me what to do next.')
