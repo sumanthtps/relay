@@ -27,15 +27,18 @@ try {
   // Replace the assistant, keep the real window, bridge and buttons.
   await app.evaluate(({ ipcMain }) => {
     const calls: unknown[][] = ((globalThis as any).calls = [])
-    for (const name of ['diaLightAsk', 'diaLightApprove', 'diaLightStop']) {
+    for (const name of ['diaLightAsk', 'diaLightApprove', 'diaLightStop', 'diaLightTask', 'diaLightNotes']) {
       ipcMain.removeHandler('relay:' + name)
       ipcMain.handle('relay:' + name, (_e, ...args) => { calls.push([name, ...args]); return { ok: true } })
     }
   })
   const calls = () => app.evaluate(() => (globalThis as any).calls as unknown[][])
-  const show = (state: object, task = 'Tell Leah yes and ask which weekend') => app.evaluate(({ BrowserWindow }, data) => {
+  const show = (state: object, task = 'Tell Leah yes and ask which weekend', drops: object[] = []) => app.evaluate(({ BrowserWindow }, data) => {
     BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('light.html'))!.webContents.send('relay:event', { type: 'dia-light', data })
-  }, { state, task, origin: { x: 0, y: 0 } })
+  }, { state, task, origin: { x: 0, y: 0 }, drops, talk: false, live: false })
+  const mark = (data: object) => app.evaluate(({ BrowserWindow }, data) => {
+    BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('light.html'))!.webContents.send('relay:event', { type: 'dia-mark', data })
+  }, data)
   const snap = async (name: string) => {
     if (!shots) return
     await light.waitForTimeout(700)
@@ -81,11 +84,42 @@ try {
   await light.getByRole('button', { name: 'Stop Dia' }).click()
   assert.deepEqual((await calls()).at(-1), ['diaLightStop'])
 
+  // Notes, drawings and background tasks.
+  const frame = { x: 60, y: 150, w: 700, h: 500 }
+  await show({ phase: 'thinking' }, 'What needs me today?', [{ id: 'a', title: 'Compare headphones', state: 'working' }, { id: 'b', title: 'Draft the notes', state: 'needs' }, { id: 'c', title: 'Find a dentist', state: 'done' }])
+  await mark({ kind: 'note', id: '1', note: { title: 'Needs you', text: '- Leah wants a yes for June\n- Ravi needs an owner for **launch notes**\n\nThe library book is due on Friday.', frame } })
+  await mark({ kind: 'note', id: '2', note: { title: 'Later', text: 'Dentist <b>form</b>', frame } })
+  await mark({ kind: 'ink', ink: { shape: 'circle', label: 'Change it here', x: 300, y: 420, w: 130, h: 34 } })
+  await light.waitForTimeout(1100)
+  await snap('7-notes')
+  assert.equal(await light.locator('#notes li').count(), 2)
+  assert.equal(await light.locator('#notes article').nth(1).locator('div').textContent(), 'Dentist <b>form</b>', 'text from the screen stays text')
+  const [one, two] = await light.locator('#notes article').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON()))
+  assert(one.left >= frame.x + frame.w && two.top >= one.bottom, 'notes sit beside the window and do not overlap')
+  await light.getByRole('button', { name: 'Draft the notes · Needs you' }).click()
+  assert.deepEqual((await calls()).at(-1), ['diaLightTask', 'b'])
+  const grip = (await light.locator('#notes article').first().locator('header b').boundingBox())!
+  await light.mouse.move(grip.x + 20, grip.y + 8)
+  await light.mouse.down()
+  await light.mouse.move(grip.x - 280, grip.y + 160, { steps: 5 })
+  await light.mouse.up()
+  const moved = (await light.locator('#notes article').first().boundingBox())!
+  assert(Math.abs(moved.x - (one.left - 300)) < 3, 'a note can be dragged')
+  await show({ phase: 'resting' })
+  assert(await light.locator('#tag.off').count(), 'the light goes away')
+  assert.equal(await light.locator('#notes article').count(), 2, 'notes stay')
+  assert.equal(await light.locator('#ink g').count(), 0)
+  await snap('8-resting')
+  for (let n = 2; n; n--) await light.locator('#notes article').first().getByRole('button', { name: 'Close note' }).click()
+  assert.deepEqual((await calls()).at(-1), ['diaLightNotes', 0])
+  for (const shape of ['underline', 'arrow', 'box']) await mark({ kind: 'ink', ink: { shape, label: shape, x: size.w - 90, y: size.h - 40, w: 80, h: 24 } })
+  assert(await light.locator('#ink .words').evaluateAll((els) => els.every((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight })), 'labels fit in a corner')
+
   const closed = light.waitForEvent('close')
   await main.evaluate(() => (window as any).relay.call('diaLightClose'))
   await closed
   assert.deepEqual(errors, [])
-  console.log('Dia light: every state shows, answers reach Dia, questions stay on screen')
+  console.log('Dia light: states, answers, notes, drawings and background tasks work')
 } finally {
   await app.close()
 }

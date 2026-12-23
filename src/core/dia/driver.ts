@@ -8,6 +8,8 @@ export type DriverState =
   | { phase: 'hold'; reason: DiaHoldReason; title: string; say: string; app: string; x?: number; y?: number }
   | { phase: 'ask' | 'done' | 'error' | 'stopped'; say: string }
 
+export interface DiaNote { title: string; text: string; frame: { x: number; y: number; w: number; h: number } }
+export interface DiaInk { shape: 'circle' | 'underline' | 'arrow' | 'box'; label: string; x: number; y: number; w: number; h: number }
 export interface DriverDeps {
   hand: Hand
   pilot: Pilot
@@ -16,6 +18,11 @@ export interface DriverDeps {
   approve: (state: Extract<DriverState, { phase: 'hold' }>, signal: AbortSignal) => Promise<boolean>
   answer: (question: string, signal: AbortSignal) => Promise<string>
   onState: (state: DriverState) => void
+  onNote?: (note: DiaNote) => void
+  onDraw?: (ink: DiaInk) => void
+  background?: (task: string) => boolean
+  // What the user said or typed since the last call, while Dia was working.
+  heard?: () => string[]
   glide?: number
   trace?: (kind: string, detail: string) => void
 }
@@ -56,11 +63,17 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
     }
     notes.push('The user used the mouse. Look again before going on, and keep what they changed.')
   }
+  const listen = () => {
+    const said = deps.heard?.() ?? []
+    for (const text of said) notes.push(`The user now says: ${text}\nThat adds to or corrects the task. It wins over what came before.`)
+    return said.length > 0
+  }
   const stop = () => hand.stop()
   signal.addEventListener('abort', stop, { once: true })
   try {
     while (turns < MAX_TURNS) {
       signal.throwIfAborted()
+      listen()
       deps.onState({ phase: 'looking' })
       let view = await hand.look()
       for (let i = 0; acted && i < 4 && signature(view) === before; i++) {
@@ -92,8 +105,22 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
       const resting = await hand.pointer()
       for (const step of plan) {
         signal.throwIfAborted()
+        if (listen()) break
         const pointer = await hand.pointer()
         if (Math.hypot(pointer.x - resting.x, pointer.y - resting.y) > 8) { await handsOff(); break }
+        if (step.do === 'note') {
+          if (!step.text) { notes.push('A note needs text.'); break }
+          deps.onNote?.({ title: step.name ?? '', text: step.text, frame: view.frame })
+          steps.push({ app: view.app, say: step.say || 'Left a note' })
+          notes.push('The note is showing beside the window.')
+          continue
+        }
+        if (step.do === 'background') {
+          if (!step.text || !deps.background?.(step.text)) { notes.push('That could not start in the background.'); break }
+          steps.push({ app: 'Thunder', say: step.say || 'Started a background task' })
+          notes.push('That is now running in the background. The user can see it. Do not wait for it.')
+          continue
+        }
         if (step.do === 'done') return finish('done', step.say || 'Done.')
         if (step.do === 'ask') {
           const question = step.say || step.text || 'What should Dia do?'
@@ -116,6 +143,18 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
           }
           const at = (x?: number, y?: number) =>
             x === undefined || y === undefined ? {} : { x: view.frame.x + view.frame.w * Math.min(Math.max(x, 0), 1), y: view.frame.y + view.frame.h * Math.min(Math.max(y, 0), 1) }
+          if (step.do === 'draw') {
+            const shape = (['circle', 'underline', 'arrow', 'box'] as const).find((s) => s === step.text) ?? 'circle'
+            const from = at(step.x, step.y), to = at(step.x2, step.y2)
+            const place = control ?? (from.x === undefined || from.y === undefined ? undefined
+              : to.x === undefined || to.y === undefined ? { x: from.x - 40, y: from.y - 18, w: 80, h: 36 }
+                : { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), w: Math.abs(to.x - from.x), h: Math.abs(to.y - from.y) })
+            if (!place || place.w < 1) { notes.push('That is not on screen, so it cannot be marked. Scroll to it first.'); break }
+            deps.onDraw?.({ shape, label: say, x: place.x, y: place.y, w: place.w, h: place.h })
+            steps.push({ app: view.app, say: `Marked ${control?.name || say}` })
+            notes.push('The mark is showing.')
+            continue
+          }
           let spot = control ? { target: control.id } : at(step.x, step.y)
           const find = () => (control || step.x !== undefined ? hand.locate(spot) : Promise.resolve({} as Awaited<ReturnType<Hand['locate']>>))
           const place = await find().catch(async (e) => {
@@ -141,7 +180,11 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
             const target = step.do === 'key' ? `Press ${step.text}` : step.do === 'menu' ? step.text?.split('>').pop()?.trim() : control?.name || named.name
             const state = { phase: 'hold' as const, reason, title: `Shall I ${holdWords[reason]}?`, say: target ? `${target} in ${view.app}` : say, app: view.app, x: place.x, y: place.y }
             deps.onState(state)
-            if (!(await deps.approve(state, signal))) return finish('stopped', 'Not done. Everything before that step stays as it is.')
+            if (!(await deps.approve(state, signal))) {
+              signal.throwIfAborted()
+              if (listen()) { notes.push(`The user did not agree to "${target ?? say}" yet.`); break }
+              return finish('stopped', 'Not done. Everything before that step stays as it is.')
+            }
             held = true
             signal.throwIfAborted()
             if (control) {

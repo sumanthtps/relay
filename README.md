@@ -31,14 +31,14 @@ Open **Settings → Local Models** to use [Ollama](https://ollama.com/download/m
 
 ## Dia and Dia Daily
 
-Use **Dia** for live assistance. In **Dia Daily**, open Settings on the right to choose sources, local times, quiet hours, notifications and the daily model allowance. Background runs and external connectors start off. Manual runs work with the schedule off and bypass the daily allowance. The allowance counts reported input, output and cache writes. It can be exceeded by a call in flight. Leave Thunder running for scheduled work. It does not wake the Mac.
+In **Dia Daily**, open Settings on the right to choose sources, local times, quiet hours, notifications and the daily model allowance. Background runs and external connectors start off. Manual runs work with the schedule off and bypass the daily allowance. The allowance counts reported input, output and cache writes. It can be exceeded by a call in flight. Leave Thunder running for scheduled work. It does not wake the Mac.
 
 - **Today** shows deadlines, open work, meeting prep, saved stories, and model usage. Open a count to see its matching items. Capture a brief priority as a task or start a 15-, 25-, or 50-minute focus session. Friday’s weekly report replaces the evening summary by default.
 - **Work** supports notes, due dates, priorities, tags, time estimates, and pins. Search, filter, sort, or group tasks. Select multiple tasks to complete, reopen, snooze, or archive them. Undo restores the last status change.
 - **Plans** supports checklists and progress for quarter, month, week, and day goals. Carry forward unfinished goals, add a goal to Work, or search past plans.
 - **Meetings** includes local meetings and Google Calendar through Claude Code. Find overlaps, pending prep, or meetings with transcripts. Pin meetings, use a notes template, or export notes and reports as Markdown. On macOS 26 or later, enable transcription and select the meeting app or microphone. Get consent before starting. App audio includes other sounds from that app. Speech runs on device. Text goes to the writing provider for recaps. Stop from the red menu bar indicator. No meeting audio is saved.
 - **Digest** ranks public news, research papers, YouTube channels and selected workplace updates. Filter by source, topic, or reading status. Save, hide, restore, or turn a story into a task. Copy or export your reading list. Optional YouTube searches use Claude web search. Digest notifications require Eager mode.
-- **Dia** opens in a floating bar with ⌘⇧J. **Ask** answers questions and follow-ups in Dia. **Task** starts work you can open from the Tasks panel. **Auto** shows which route it will use as you type. Press the microphone button (⌘D) to dictate an editable draft. In **Screen**, choose a window or display and select **Guide** for visual hints or **Review actions** to approve each proposed action. Dia checks the result after approval and ends sharing when it reports completion. Use **Stop sharing** or press Escape twice to stop. The round button starts **live voice** through your Codex sign-in: Dia hears you and sees what you share, and still waits for you to press **Apply this action**.
+- **Dia** works in any Mac app. Press ⌘⇧J, then type or talk to her light. She reads the front window, clicks and types with her own pointer, and stops to ask before she sends, pays, deletes, posts or changes an account. Say or type more while she works and she adds it. Move the mouse to take over, or press Escape to stop. She can pin notes beside a window, draw on the screen to show you where something is, and run longer jobs **in the background** as small drops beside the light. She never types passwords. Turn on **Hey Dia** in Settings → Dia to wake her by voice; listening for it stays on this Mac. Live voice uses your Codex sign-in. The Dia page lists what she did, with **Follow up** and **Do again**.
 
 Use **Search Dia Daily** (⌘⇧F) to find tasks, meetings, plans, stories, and reports. **History** supports report search, filters, sorting, pins, retry, and Markdown export.
 
@@ -79,8 +79,6 @@ npm run test:workflows
 ### Harness checks
 
 See [the Thunder 0.3 harness guide](HARNESS.md) for the 50 changes, test-first builds, wave approvals, evaluation and retries. Run `npm run test:build-flow` to exercise those paths in Electron with local fake providers.
-
-Run `npm run test:dia-browser` to exercise the built Dia renderer in Chromium with simulated capture and an in-memory Electron bridge. Use Playwright’s Chromium install or set `DIA_CHROMIUM` to an existing binary. It checks the review, stop, expiry and capture workflows without provider calls. It does not verify native macOS video capture or Accessibility actions.
 
 The fake-provider tests cover retry backoff, stalls, cancellation, token accounting, and failed prerequisites. Thunder retries transient failures up to twice and stalls once, with at most three attempts per turn. It avoids automatic replay of connector writes and turns where it observed a potentially mutating tool call.
 

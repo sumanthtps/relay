@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hazard, holdReason, parseSteps, type DiaControl, type DiaView } from '../src/shared/dia-guard'
+import { hazard, holdReason, parseSteps, type DiaControl, type DiaView, isStop, spokenAnswer } from '../src/shared/dia-guard'
 
 const control = (role: string, name: string, extra: Partial<DiaControl> = {}): DiaControl => ({ id: 1, role, name, x: 0, y: 0, w: 10, h: 10, ...extra })
 const view = (...controls: DiaControl[]): DiaView => ({ app: 'Mail', bundle: '', pid: 1, title: '', controls, text: [], frame: { x: 0, y: 0, w: 100, h: 100 } })
@@ -50,5 +50,16 @@ describe('parseSteps', () => {
     expect(parseSteps('{"do":"done","say":"Finished"}')).toMatchObject([{ do: 'done' }])
     expect(() => parseSteps('{"steps":[{"do":"shell","text":"rm"}]}')).toThrow('does not know')
     expect(() => parseSteps('I cannot')).toThrow()
+  })
+})
+describe('spokenAnswer', () => {
+  it('takes only a whole, plain yes or no', () => {
+    for (const yes of ['Yes.', 'yeah, send it', 'OK', 'Go ahead, please', 'Yes, do it, Dia']) expect(spokenAnswer(yes), yes).toBe(true)
+    for (const no of ['No.', 'Not yet', "Don't send it", 'no, wait', 'Stop', 'Cancel']) expect(spokenAnswer(no), no).toBe(false)
+    for (const other of ['', 'please', 'Shall I send this?', 'yes and copy Ravi', 'send it to Leah', 'did you say yes', 'no, make it Friday']) expect(spokenAnswer(other), other).toBeUndefined()
+  })
+  it('knows stop from a task about stopping', () => {
+    expect(isStop('Dia, stop')).toBe(true)
+    expect(isStop('Stop the timer')).toBe(false)
   })
 })

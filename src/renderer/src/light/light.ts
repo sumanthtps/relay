@@ -1,6 +1,9 @@
 import './light.css'
+import { spokenAnswer } from '../../../shared/dia-guard'
+import type { DiaInk, DiaNote } from '../../../core/dia/driver'
+import { Talk } from './talk'
 import { DROPS, fragment, vertex } from './shader'
-import type { DiaLightEvent } from '../../../shared/dia-light'
+import type { DiaDrop, DiaLightEvent, DiaMark } from '../../../shared/dia-light'
 
 const bridge = (window as unknown as { relay: { call: (name: string, ...args: unknown[]) => Promise<any>; on: (fn: (m: { type: string; data: any }) => void) => () => void } }).relay
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -17,9 +20,9 @@ const dark = matchMedia('(prefers-color-scheme: dark)')
 type Key = 'x' | 'y' | 'r' | 'tint'
 type Drop = Record<Key, number> & { v: Record<Key, number>; to: Record<Key, number> }
 const drop = (): Drop => ({ x: 0, y: 0, r: 0, tint: 0, v: { x: 0, y: 0, r: 0, tint: 0 }, to: { x: 0, y: 0, r: 0, tint: 0 } })
-// 0 is the light under the notch, 1 the cursor, 2 its tail.
+// 0 is the light under the notch, 1 the cursor, 2 its tail, 3 to 5 the background tasks.
 const drops = Array.from({ length: DROPS }, drop)
-const [light, cursor, tail] = drops
+const [light, cursor, tail, ...small] = drops
 let thinking = 0, think = 0, listening = false, flying = false
 const menuBar = Math.max(24, screen.height - screen.availHeight > 0 ? (screen as unknown as { availTop?: number }).availTop ?? 32 : 32)
 const home = () => ({ x: innerWidth / 2, y: Math.min(menuBar, 60) + 34 })
@@ -60,7 +63,7 @@ function frame(now: number) {
   requestAnimationFrame(frame)
   const dt = Math.min((now - last) / 1000, 0.05), t = (now - start) / 1000
   last = now
-  if (light.to.r > 0) light.to.r = 23 + (listening ? Math.abs(Math.sin(t * 7) * Math.sin(t * 3.1 + 1)) * 9 : 0)
+  if (light.to.r > 0) light.to.r = 23 + (talk ? talk.level() * 15 : listening ? Math.abs(Math.sin(t * 7) * Math.sin(t * 3.1 + 1)) * 9 : 0)
   if (flying) { tail.to.x = cursor.x; tail.to.y = cursor.y }
   if (calm.matches) for (const d of drops) Object.assign(d, d.to)
   else for (let s = 0; s < 4; s++) for (const d of drops) {
@@ -130,9 +133,143 @@ function type() {
   say.focus()
 }
 
+// Notes stay beside the window until the user closes them, even after Dia has gone.
+const notes = $('notes')
+let top = 1
+const counted = () => void bridge.call('diaLightNotes', notes.childElementCount)
+function pin(id: string, note: DiaNote, origin: { x: number; y: number }) {
+  const card = document.createElement('article')
+  const bar = document.createElement('header')
+  const title = document.createElement('b')
+  title.textContent = note.title || 'Note'
+  const button = (label: string, className: string, run: (b: HTMLButtonElement) => void) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.title = label
+    b.setAttribute('aria-label', label)
+    b.className = className
+    b.onclick = () => run(b)
+    return b
+  }
+  const text = (note.title ? note.title + '\n\n' : '') + note.text
+  bar.append(title, button('Copy', 'copy', (b) => void navigator.clipboard.writeText(text).then(() => { b.classList.add('ok'); setTimeout(() => b.classList.remove('ok'), 1200) })),
+    button('Close note', 'x', () => { card.remove(); counted() }))
+  const body = document.createElement('div')
+  let list: HTMLUListElement | undefined
+  for (const line of note.text.split('\n')) {
+    const item = /^\s*(?:[-•*]|\d+[.)])\s+(.*)/.exec(line)
+    if (!line.trim()) { list = undefined; continue }
+    const el = document.createElement(item ? 'li' : 'p')
+    el.textContent = (item ? item[1] : line).replace(/\*\*/g, '')
+    if (item) { if (!list) body.append((list = document.createElement('ul'))); list.append(el) } else { list = undefined; body.append(el) }
+  }
+  card.id = 'n' + id
+  card.style.zIndex = String(++top)
+  card.append(bar, body)
+  notes.append(card)
+  while (notes.childElementCount > 6) notes.firstElementChild!.remove()
+  const w = card.offsetWidth, h = card.offsetHeight, left = note.frame.x - origin.x, right = left + note.frame.w
+  const x = right + 14 + w < innerWidth ? right + 14 : left - 14 - w > 0 ? left - 14 - w : innerWidth - w - 18
+  let y = Math.max(home().y + 90, note.frame.y - origin.y + 12)
+  for (const other of notes.children) {
+    const r = other.getBoundingClientRect()
+    if (other !== card && r.left < x + w && r.right > x && r.bottom + 10 > y && r.top < y + h) y = r.bottom + 10
+  }
+  move(card, x, Math.min(y, innerHeight - h - 12))
+  // The note opens out of the light.
+  if (!calm.matches) card.animate([{ clipPath: `circle(14px at ${home().x < x ? 20 : w - 20}px 20px)`, opacity: 0.4 }, { clipPath: `circle(${Math.hypot(w, h) + 40}px at ${home().x < x ? 20 : w - 20}px 20px)`, opacity: 1 }], { duration: 520, easing: 'cubic-bezier(.2,.8,.2,1)' })
+  bar.onpointerdown = (e) => {
+    if ((e.target as HTMLElement).closest('button')) return
+    const r = card.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top
+    bar.setPointerCapture(e.pointerId)
+    card.style.zIndex = String(++top)
+    bar.onpointermove = (m) => move(card, m.clientX - dx, m.clientY - dy)
+    bar.onpointerup = bar.onpointercancel = () => { bar.onpointermove = null }
+  }
+  counted()
+}
+function move(card: HTMLElement, x: number, y: number) {
+  card.style.left = `${Math.max(6, Math.min(innerWidth - card.offsetWidth - 6, x))}px`
+  card.style.top = `${Math.max(6, Math.min(innerHeight - 40, y))}px`
+}
+
+const ink = document.getElementById('ink') as unknown as SVGSVGElement
+let fade: ReturnType<typeof setTimeout> | undefined
+function wipe() { clearTimeout(fade); ink.replaceChildren() }
+function draw({ shape, label: words, ...at }: DiaInk, origin: { x: number; y: number }) {
+  const ns = 'http://www.w3.org/2000/svg'
+  const x = at.x - origin.x, y = at.y - origin.y, { w, h } = at, cx = x + w / 2, cy = y + h / 2
+  const px = Math.max(w * 0.16, 12), py = Math.max(h * 0.28, 10)
+  const up = cy > innerHeight / 2
+  const paths = {
+    circle: `M${x - px * 0.5} ${cy + 2}C${x - px} ${y - py * 1.2},${x + w + px * 1.1} ${y - py * 1.3},${x + w + px} ${cy}C${x + w + px * 0.9} ${y + h + py * 1.4},${x - px * 1.3} ${y + h + py * 1.2},${x - px * 0.9} ${cy - 3}C${x - px * 0.6} ${y - py * 0.5},${cx - w * 0.1} ${y - py * 1.1},${cx + w * 0.2} ${y - py}`,
+    underline: `M${x - 3} ${y + h + 4}Q${cx} ${y + h + 9} ${x + w + 3} ${y + h + 3}M${x + w * 0.12} ${y + h + 10}Q${cx} ${y + h + 13} ${x + w * 0.9} ${y + h + 9}`,
+    box: `M${x - 6} ${y - 5}L${x + w + 7} ${y - 7}L${x + w + 5} ${y + h + 6}L${x - 7} ${y + h + 5}L${x - 5} ${y - 9}`,
+    arrow: up ? `M${cx - 74} ${y - 78}Q${cx - 14} ${y - 70} ${cx} ${y - 9}M${cx - 15} ${y - 22}L${cx} ${y - 8}L${cx + 10} ${y - 25}` : `M${cx - 74} ${y + h + 78}Q${cx - 14} ${y + h + 70} ${cx} ${y + h + 9}M${cx - 15} ${y + h + 22}L${cx} ${y + h + 8}L${cx + 10} ${y + h + 25}`
+  }
+  const g = document.createElementNS(ns, 'g')
+  for (const kind of ['halo', 'line']) {
+    const path = document.createElementNS(ns, 'path')
+    path.setAttribute('d', paths[shape])
+    path.setAttribute('class', kind)
+    path.setAttribute('pathLength', '1')
+    g.append(path)
+  }
+  ink.append(g)
+  const text = document.createElementNS(ns, 'text')
+  text.textContent = words
+  text.setAttribute('class', 'words')
+  g.append(text)
+  const wide = text.getComputedTextLength()
+  const tx = Math.max(10, Math.min(innerWidth - wide - 10, shape === 'arrow' ? cx - 84 - wide * 0.6 : cx - wide / 2))
+  const ty = shape === 'arrow' ? (up ? y - 86 : y + h + 98) : y + h + py + 28 < innerHeight ? y + h + py + 28 : y - py - 14
+  text.setAttribute('x', String(tx))
+  text.setAttribute('y', String(ty))
+  fly(x + w + 4, y + h + 2)
+  clearTimeout(fade)
+  fade = setTimeout(wipe, 25_000)
+}
+
+// Background tasks wait beside the light as small drops.
+const tasks = $('drops')
+function hang(list: DiaDrop[], resting: boolean) {
+  const old = new Map([...tasks.children].map((el) => [(el as HTMLElement).dataset.id, el as HTMLButtonElement]))
+  small.forEach((d, i) => {
+    const t = resting ? undefined : list[i]
+    const x = home().x + 62 + i * 30, y = home().y + 3
+    if (!t) { d.to.r = 0; return }
+    if (d.to.r === 0) Object.assign(d, { x: light.x, y: light.y, r: 4 })
+    Object.assign(d.to, { x, y, r: t.state === 'working' ? 7 : 9, tint: { working: 0, needs: 1, failed: 1, done: 2 }[t.state] })
+    const b = old.get(t.id) ?? document.createElement('button')
+    old.delete(t.id)
+    b.type = 'button'
+    b.dataset.id = t.id
+    b.title = `${t.title} · ${{ working: 'Working', needs: 'Needs you', failed: 'Failed', done: 'Done' }[t.state]}`
+    b.setAttribute('aria-label', b.title)
+    b.style.left = `${x - 14}px`
+    b.style.top = `${y - 14}px`
+    b.onclick = () => void bridge.call('diaLightTask', t.id)
+    if (!b.isConnected) tasks.append(b)
+  })
+  for (const el of old.values()) el.remove()
+}
+
+let phase = '', live = false, origin = { x: 0, y: 0 }
 let task = '', settle: ReturnType<typeof setTimeout> | undefined
-function render({ state, task: now, origin }: DiaLightEvent) {
-  task = now
+function render(event: DiaLightEvent) {
+  const { state } = event
+  origin = event.origin
+  live = event.live
+  hang(event.drops, state.phase === 'resting')
+  const same = JSON.stringify([state, event.task])
+  // A background task changed, not Dia herself.
+  if (same === shown) return
+  shown = same
+  if (!phase && event.talk) setTimeout(chat)
+  phase = state.phase
+  task = event.task
+  light.to.r = phase === 'resting' ? 0 : 23
+  if (phase === 'acting' || phase === 'warming' || phase === 'resting') wipe()
   const short = task.length > 46 ? task.slice(0, 45) + '…' : task
   clearTimeout(settle)
   hold.classList.toggle('on', state.phase === 'hold')
@@ -140,6 +277,7 @@ function render({ state, task: now, origin }: DiaLightEvent) {
   if (state.phase !== 'hold') tint(state.phase === 'done' ? 2 : state.phase === 'ask' || state.phase === 'error' ? 1 : 0)
   switch (state.phase) {
     case 'idle': land(); type(); break
+    case 'resting': hush(); land(); tag.className = 'off'; break
     case 'warming': case 'looking': case 'thinking': show(short); break
     case 'taken': show(short); name('You have it'); break
     case 'acting':
@@ -151,6 +289,7 @@ function render({ state, task: now, origin }: DiaLightEvent) {
       name(flying ? state.say : '')
       break
     case 'hold': {
+      aloud(`${state.title} ${state.say}`)
       tint(1)
       name('')
       show('Waiting for you')
@@ -169,21 +308,75 @@ function render({ state, task: now, origin }: DiaLightEvent) {
       say.value = ''
       say.placeholder = 'Your answer'
       say.focus()
+      aloud(state.say)
       break
     case 'done': case 'error': case 'stopped':
       land()
       show(state.say)
+      if (state.phase !== 'stopped') aloud(state.say)
+      if (ink.childElementCount && state.phase === 'done') { flying = true; cursor.to.r = 10; tail.to.r = 6 }
       settle = setTimeout(type, state.phase === 'stopped' ? 1400 : Math.min(14000, 3500 + state.say.length * 45))
       break
   }
 }
 
+let shown = '', talk: Talk | undefined, byVoice = false
+// Her live voice when a call is on. Otherwise the Mac's own, and only if the user spoke first.
+function aloud(text: string) {
+  if (talk) { talk.say(text); return }
+  if (!byVoice) return
+  speechSynthesis.cancel()
+  const words = new SpeechSynthesisUtterance(text)
+  const voices = speechSynthesis.getVoices()
+  words.voice = ['Ava', 'Zoe', 'Allison', 'Samantha', 'Kate', 'Serena', 'Karen', 'Moira'].map((n) => voices.find((v) => v.name.startsWith(n) && v.lang.startsWith('en'))).find(Boolean) ?? null
+  speechSynthesis.speak(words)
+}
+function hush() {
+  talk?.close()
+  talk = undefined
+  speechSynthesis.cancel()
+  listen(false)
+  mic.title = 'Talk'
+  mic.setAttribute('aria-label', 'Talk to Dia')
+}
+function chat() {
+  if (talk) return
+  if (!live) { dictate(); return }
+  say.placeholder = 'Connecting'
+  const call: Talk = (talk = new Talk(bridge.call, {
+    ready: () => {
+      listen(true)
+      mic.title = 'Stop talking'
+      mic.setAttribute('aria-label', 'Stop talking')
+      say.placeholder = 'I’m listening'
+    },
+    // The words show up while they are still being said.
+    words: (text) => { if (phase !== 'hold' && !['thinking', 'looking', 'acting'].includes(phase)) { clearTimeout(settle); show(text) } },
+    said: (text, before) => {
+      const answer = phase === 'hold' && before === phase ? spokenAnswer(text) : undefined
+      if (answer !== undefined) void bridge.call('diaLightApprove', answer)
+    },
+    work: (text) => {
+      // Yes and no only count when the user's own words were heard, above.
+      if (spokenAnswer(text) !== undefined && phase !== 'ask' && !/^(stop|cancel)/i.test(text)) return
+      void bridge.call('diaLightAsk', text)
+    },
+    phase: () => phase,
+    ended: (reason) => {
+      if (talk !== call) return
+      hush()
+      if (phase === 'idle' || tag.classList.contains('typing')) say.placeholder = reason
+    }
+  }))
+  void call.start()
+}
 let token = ''
 function listen(on: boolean) {
   listening = on
   mic.setAttribute('aria-pressed', String(on))
 }
-mic.onclick = () => {
+mic.onclick = () => { if (talk) { hush(); say.placeholder = 'Ask Dia to do something' } else chat() }
+function dictate() {
   if (token) { void bridge.call('diaStopVoice', token, true); return }
   token = crypto.randomUUID()
   say.placeholder = 'Starting the microphone'
@@ -194,6 +387,7 @@ tag.onsubmit = (e) => {
   const text = say.value.trim()
   if (!text) return
   show(text)
+  byVoice = false
   void bridge.call('diaLightAsk', text)
 }
 out.onclick = () => { if (!hold.classList.contains('on')) { clearTimeout(settle); type() } }
@@ -205,20 +399,29 @@ $('yes').onclick = () => void bridge.call('diaLightApprove', true)
 $('no').onclick = () => void bridge.call('diaLightApprove', false)
 bridge.on(({ type: kind, data }) => {
   if (kind === 'dia-light') render(data as DiaLightEvent)
+  if (kind === 'dia-mark') {
+    const mark = data as DiaMark
+    if (mark.kind === 'note') pin(mark.id, mark.note, origin)
+    if (mark.kind === 'ink') draw(mark.ink, origin)
+    if (mark.kind === 'talk') chat()
+  }
+  if (kind === 'dia-live-ended' && data.id === talk?.id) talk!.fail(data.reason)
   if (kind === 'dia-voice-ready' && data.token === token) { listen(true); say.placeholder = 'Listening' }
   if (kind === 'dia-voice-result' && data.token === token) {
     token = ''
     listen(false)
     say.placeholder = data.error || 'Ask Dia to do something'
-    if (data.text) { show(data.text); void bridge.call('diaLightAsk', data.text) }
+    if (data.text) { byVoice = true; show(data.text); void bridge.call('diaLightAsk', data.text) }
   }
 })
 
 // Clicks pass through everywhere except on what Dia shows.
-let over = false
+let over = false, dragging = false
+addEventListener('pointerdown', () => { dragging = true })
+addEventListener('pointerup', () => { dragging = false })
 addEventListener('mousemove', (e) => {
-  const next = [tag, hold].some((el) => {
-    if (el === tag ? tag.classList.contains('off') : !hold.classList.contains('on')) return false
+  const next = dragging || [tag, hold, ...notes.children, ...tasks.children].some((el) => {
+    if ((el === tag && tag.classList.contains('off')) || (el === hold && !hold.classList.contains('on'))) return false
     const r = el.getBoundingClientRect()
     return e.clientX >= r.left - 4 && e.clientX <= r.right + 4 && e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4
   })

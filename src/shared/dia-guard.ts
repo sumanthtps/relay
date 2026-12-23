@@ -1,4 +1,4 @@
-export const diaStepKinds = ['click', 'double_click', 'right_click', 'drag', 'type', 'key', 'scroll', 'menu', 'app', 'wait', 'ask', 'done'] as const
+export const diaStepKinds = ['click', 'double_click', 'right_click', 'drag', 'type', 'key', 'scroll', 'menu', 'app', 'note', 'draw', 'background', 'wait', 'ask', 'done'] as const
 export type DiaStepKind = (typeof diaStepKinds)[number]
 export interface DiaStep {
   do: DiaStepKind
@@ -95,6 +95,14 @@ export function holdReason(step: DiaStep, view: DiaView, typedInto?: string): Di
   }
   return claimed
 }
+
+// Only a whole, plain answer counts, so a stray word in the room cannot approve a step.
+export function spokenAnswer(text: string): boolean | undefined {
+  const said = text.toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\b(dia|please|thanks|thank you)\b/g, ' ').replace(/\s+/g, ' ').trim()
+  if (/^(yes|yeah|yep|yup|sure|ok|okay)?( ?(yes|go ahead|do it|do that|send it|send that|delete it|post it|pay it|go for it|confirm))?$/.test(said) && said) return true
+  if (/^(no|nope|not yet|don't|do not|stop|cancel|wait|hold on|never mind)( (don't|do not|not yet|stop|cancel|wait|send it|do it|do that|don't send it|don't do it))?$/.test(said)) return false
+}
+export const isStop = (text: string) => /^(dia )?(please )?(stop|cancel|stop it|stop that|stop now|never mind|cancel that)( please| dia)?$/i.test(text.replace(/[^a-z' ]/gi, ' ').replace(/\s+/g, ' ').trim())
 
 export const holdWords: Record<DiaHoldReason, string> = {
   send: 'send this', pay: 'pay', delete: 'delete this', post: 'post this', account: 'change your account', other: 'do this'

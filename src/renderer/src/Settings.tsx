@@ -2,6 +2,7 @@ import { Modal } from './Modal'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { I, ConnectorIcon } from './icons'
 import { DiaSettingsPage } from './Dia'
+import { DiaAssistantSettings } from './DiaHome'
 import { LocalModelsPage } from './LocalModels'
 import { localModelInfo, type ChatModelInfo } from '../../shared/localModels'
 import { ProviderCard } from './Providers'
@@ -25,7 +26,7 @@ export function modelOptions(catalog: ChatModelInfo[]): Option<string>[] {
   return catalog.map((m) => ({ value: m.id, label: m.label, group: m.engine === 'ollama' ? 'Ollama' : m.engine === 'claude' ? 'Claude Code' : 'Codex', right: <span style={{ fontSize: 11.5, color: 'var(--tx3)' }}>{m.engine === 'ollama' ? 'Local' : m.tier}</span>, icon: <span className="dot" style={{ background: m.engine === 'ollama' ? 'var(--ok)' : m.engine === 'claude' ? 'var(--cl)' : 'var(--cx)' }} /> }))
 }
 
-type Tab = 'dia-ai' | 'account' | 'accounts' | 'local-models' | 'usage' | 'appearance' | 'personal' | 'permissions' | 'orchestrator' | 'notifications' | 'connectors' | 'code' | 'shortcuts'
+type Tab = 'dia' | 'dia-ai' | 'account' | 'accounts' | 'local-models' | 'usage' | 'appearance' | 'personal' | 'permissions' | 'orchestrator' | 'notifications' | 'connectors' | 'code' | 'shortcuts'
 
 const NAV: { label: string; items: { id: Tab; label: string; icon: string; summary: string; keys: string }[] }[] = [
   { label: 'Accounts and usage', items: [
@@ -43,6 +44,7 @@ const NAV: { label: string; items: { id: Tab; label: string; icon: string; summa
   ] },
   { label: 'Tools', items: [
     { id: 'connectors', label: 'Plugins', icon: 'plug', summary: 'Connectors, skills, commands, and MCP servers', keys: 'github slack linear notion gmail drive calendar chrome installed library subagents' },
+    { id: 'dia', label: 'Dia', icon: 'brain', summary: 'Voice, Hey Dia and permissions', keys: 'assistant microphone wake speak accessibility screen recording' },
     { id: 'dia-ai', label: 'Dia Daily', icon: 'sun', summary: 'Briefs, meetings, plans and digest', keys: 'news papers youtube transcript schedule feeds' },
     { id: 'code', label: 'Code', icon: 'code', summary: 'Code themes, fonts, and CLI paths', keys: 'font size claude program codex program binary monospace' },
     { id: 'shortcuts', label: 'Shortcuts', icon: 'keyboard', summary: 'Keyboard commands', keys: 'hotkeys keybindings enter escape' }
@@ -494,6 +496,7 @@ export function SettingsModal() {
       case 'account': return <Account />
       case 'accounts': return <Accounts />
       case 'local-models': return <LocalModelsPage />
+      case 'dia': return <DiaAssistantSettings />
       case 'dia-ai': return <DiaSettingsPage />
       case 'usage': return <UsageSettings />
       case 'appearance': return <Appearance s={s} save={save} />

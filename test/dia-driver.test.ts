@@ -13,7 +13,7 @@ function setup(replies: object[], views: DiaView[], over: Partial<DriverDeps> = 
   const hand: Hand = {
     look: async () => views[Math.min(looked++, views.length - 1)],
     act, locate: async (a) => ({ x: 1, y: 1, target: { name: String(a.target) } }),
-    pointer: async () => pointer, stop: vi.fn(), close: vi.fn()
+    behind: async () => ({}), pointer: async () => pointer, stop: vi.fn(), close: vi.fn()
   }
   const turns: string[] = []
   const deps: DriverDeps = {
@@ -68,5 +68,33 @@ describe('drive', () => {
     expect(await drive('Go', t.deps, stop.signal)).toMatchObject({ ok: false, say: 'Stopped.' })
     expect(t.act).toHaveBeenCalledTimes(1)
     expect(t.deps.hand.stop).toHaveBeenCalled()
+  })
+  it('drops a plan when the user adds something, and follows it', async () => {
+    const said = [[], [], ['No, Thursday'], [], [], []]
+    const t = setup([{ steps: [{ do: 'click', id: 1 }] }, done], [view(button(1, 'Wednesday')), view(button(1, 'Wednesday'))], { heard: () => said.shift() ?? [] })
+    // Heard before the first look, before the turn, then just before acting.
+    said.splice(0, 1)
+    await drive('Pick Wednesday', t.deps, new AbortController().signal)
+    expect(t.act).not.toHaveBeenCalled()
+    expect(t.turns[1]).toContain('No, Thursday')
+  })
+  it('goes on with new words instead of the held step', async () => {
+    let words: string[] = []
+    const approve = vi.fn(async () => { words = ['Change it to Friday first']; return false })
+    const t = setup([{ steps: [{ do: 'click', id: 1 }] }, done], [view(button(1, 'Send'))], { approve, heard: () => words.splice(0) })
+    const r = await drive('Send it', t.deps, new AbortController().signal)
+    expect(t.act).not.toHaveBeenCalled()
+    expect(t.turns[1]).toContain('Friday first')
+    expect(r.ok).toBe(true)
+  })
+  it('pins notes, marks controls and hands jobs over without touching the app', async () => {
+    const onNote = vi.fn(), onDraw = vi.fn(), background = vi.fn(() => true)
+    const t = setup([{ steps: [{ do: 'note', name: 'Plan', text: '- One' }, { do: 'draw', id: 1, text: 'arrow', say: 'Here' }, { do: 'background', text: 'Research' }, { do: 'done', say: 'Finished' }] }], [view(button(1, 'Delete'))], { onNote, onDraw, background })
+    await drive('Show me', t.deps, new AbortController().signal)
+    expect(onNote).toHaveBeenCalledWith(expect.objectContaining({ title: 'Plan', text: '- One' }))
+    expect(onDraw).toHaveBeenCalledWith({ shape: 'arrow', label: 'Here', x: 10, y: 10, w: 8, h: 8 })
+    expect(background).toHaveBeenCalledWith('Research')
+    expect(t.act).not.toHaveBeenCalled()
+    expect(t.deps.approve).not.toHaveBeenCalled()
   })
 })

@@ -57,7 +57,7 @@ import {
   type RunData,
   type DiaRun
 } from '../../shared/dia'
-import { DiaAssistantPage } from './Desktop'
+import { DiaHome } from './DiaHome'
 import { Work } from './DiaWork'
 import { Plans } from './DiaPlans'
 import {
@@ -910,7 +910,7 @@ function greeting() {
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'
 }
 export function DiaPage({ daily }: { daily: boolean }) {
-  return daily ? <DiaDailyPage /> : <DiaAssistantPage />
+  return daily ? <DiaDailyPage /> : <DiaHome />
 }
 
 function DiaDailyPage() {

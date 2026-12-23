@@ -13,6 +13,7 @@ export interface Hand {
   look(pid?: number): Promise<DiaView>
   act(action: HandAction): Promise<{ how?: string }>
   locate(action: Pick<HandAction, 'target' | 'x' | 'y'>): Promise<{ x?: number; y?: number; at?: Named; target?: Named; focus?: Named }>
+  behind(): Promise<{ app?: string }>
   pointer(): Promise<{ x: number; y: number }>
   stop(): void
   close(): void
@@ -62,6 +63,7 @@ export function openHand(bin: string): Hand {
     look: (pid) => call<DiaView>('look', { pid }),
     act: (action) => call('act', action, 15_000 + (action.text?.length ?? 0) * 12),
     locate: (action) => call('act', { ...action, kind: 'name' }),
+    behind: () => call('behind'),
     pointer: () => call('pointer'),
     stop: () => { if (proc) void call('stop').catch(() => undefined) },
     close: () => { proc?.stdin.end() }

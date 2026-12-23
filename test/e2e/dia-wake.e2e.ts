@@ -7,7 +7,6 @@ import assert from 'node:assert/strict'
 import { RelayDb } from '../../src/core/db'
 
 // Run the built app with synthetic speech in place of microphone input.
-const manual = process.env.DIA_COMMAND_TEST === '1'
 const home = mkdtempSync(join(tmpdir(), 'dia-wake-'))
 const db = new RelayDb(join(home, 'relay.db'))
 db.saveSettings({
@@ -17,7 +16,7 @@ db.saveSettings({
 })
 db.close()
 const clip = join(home, 'hey.aiff')
-execFileSync('say', ['-o', clip, manual ? 'Open Calculator.' : 'Hey Dia, open Calculator.'])
+execFileSync('say', ['-o', clip, 'Hey Dia, open Calculator.'])
 writeFileSync(join(home, 'package.json'), JSON.stringify({ type: 'module', main: 'out/main/index.js' }))
 symlinkSync(resolve('node_modules'), join(home, 'node_modules'))
 symlinkSync(resolve('build'), join(home, 'build'))
@@ -38,37 +37,34 @@ read stop
 `,
   { mode: 0o755 }
 )
-const app = await electron.launch({ args: [home], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile') } })
+const app = await electron.launch({ args: [home, '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile') } })
 try {
   const w = await app.firstWindow({ timeout: 9000 })
-  await app.evaluate(({ ipcMain }, manual) => {
-    ipcMain.removeHandler('relay:diaSetup')
-    ipcMain.handle('relay:diaSetup', () => ({
-      ok: true,
-      value: { screen: 'granted', microphone: 'granted', accessibility: true, codex: 'ready', claude: 'ready' }
-    }))
-    if (manual) {
-      ipcMain.removeHandler('relay:diaOpenApp')
-      ipcMain.handle('relay:diaOpenApp', (_, name) => ({ ok: true, value: name.toLowerCase() === 'calculator' }))
-    }
-  }, manual)
-  w.setDefaultTimeout(12000)
-  await w.evaluate((manual) => localStorage.setItem('dia:wake', manual ? 'off' : 'on'), manual)
-  await w.getByRole('button', { name: 'Dia', exact: true }).click()
-  if (manual) await w.getByRole('button', { name: 'Speak a command', exact: true }).click()
-  await w
-    .getByText(manual ? 'Listening…' : /Listening for/)
-    .first()
-    .waitFor()
-  if (manual) await w.getByRole('button', { name: 'Finish voice command', exact: true }).click()
-  await w.getByText('Voice draft ready to review and send', { exact: true }).waitFor()
-  const draft = w.getByRole('textbox', { name: 'Ask Dia' })
-  assert.match(await draft.inputValue(), /open calculator/i)
-  await draft.press('Enter')
-  await w.getByText(/^Opened calculator$/i).waitFor()
-  assert.equal(await w.getByRole('button', { name: 'Stop sharing' }).count(), 0)
-  assert.equal(await w.locator('audio').count(), 0)
-  console.log(manual ? 'Synthetic spoken command produced a text result' : 'Synthetic Hey Dia → Calculator passed')
+  await app.evaluate(({ ipcMain, systemPreferences }) => {
+    systemPreferences.getMediaAccessStatus = () => 'granted'
+    ipcMain.removeHandler('relay:diaLiveStart')
+    ipcMain.handle('relay:diaLiveStart', () => ({ ok: false, error: 'No calls in tests' }))
+  })
+  // Leave Thunder on another page: she listens from anywhere.
+  const opened = app.waitForEvent('window', { timeout: 20000 })
+  await w.evaluate(() => (window as any).relay.call('diaSetPrefs', { wake: true }))
+  const light = await opened
+  await light.locator('#tag').waitFor()
+  assert.match(light.url(), /light\.html/)
+  const heard = () => w.evaluate(async () => (await (window as any).relay.call('diaLightState')).task as string)
+  for (let i = 0; i < 40 && !(await heard()); i++) await light.waitForTimeout(150)
+  assert.match(await heard(), /open calculator/i)
+  const listening = () => w.evaluate(async () => (await (window as any).relay.call('diaPrefs')).listening as boolean)
+  assert.equal(await listening(), false, 'the wake word stops while she is open')
+  const closed = light.waitForEvent('close')
+  await w.evaluate(() => (window as any).relay.call('diaLightClose'))
+  await closed
+  for (let i = 0; i < 40 && !(await listening()); i++) await w.waitForTimeout(150)
+  assert.equal(await listening(), true, 'and starts again once she is gone')
+  await w.evaluate(() => (window as any).relay.call('diaSetPrefs', { wake: false }))
+  for (let i = 0; i < 40 && (await listening()); i++) await w.waitForTimeout(150)
+  assert.equal(await listening(), false)
+  console.log('“Hey Dia, open Calculator” opened the light from another page')
 } finally {
   await app.close()
 }

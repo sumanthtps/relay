@@ -477,6 +477,17 @@ func act(_ r: Request) throws -> [String: Any] {
     }
 }
 
+// Bring forward the app just behind Thunder.
+func behind() throws -> [String: Any] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    for w in list where w[kCGWindowLayer as String] as? Int == 0 {
+        guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me, let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular else { continue }
+        try front(pid)
+        return ["ok": true, "app": app.localizedName ?? ""]
+    }
+    return ["ok": true]
+}
+
 let work = DispatchQueue(label: "dia.hand")
 let input = Thread {
     while let line = readLine() {
@@ -484,7 +495,7 @@ let input = Thread {
         if r.op == "pointer" { let p = pointer(); reply(r.id, ["ok": true, "x": p.x, "y": p.y]); continue }
         if r.op == "stop" { cancelled = true; work.async { cancelled = false; reply(r.id, ["ok": true]) }; continue }
         work.async {
-            do { reply(r.id, r.op == "look" ? try look(r) : try act(r)) }
+            do { reply(r.id, r.op == "look" ? try look(r) : r.op == "behind" ? try behind() : try act(r)) }
             catch let f as Failure { reply(r.id, ["ok": false, "code": f.code, "error": f.message]) }
             catch { reply(r.id, ["ok": false, "code": "error", "error": error.localizedDescription]) }
         }

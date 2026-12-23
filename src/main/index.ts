@@ -23,37 +23,6 @@ function send(type: string, data: unknown): void {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('relay:event', { type, data })
 }
 
-let diaPanel: BrowserWindow | undefined
-function toggleDiaPanel(height?: number) {
-  if (height !== undefined) {
-    if (diaPanel && Number.isFinite(height)) {
-      const { workArea } = screen.getDisplayMatching(diaPanel.getBounds())
-      const next = Math.min(workArea.height, Math.max(50, Math.ceil(height)))
-      if (next !== diaPanel.getBounds().height) diaPanel.setBounds({ height: next })
-    }
-    return
-  }
-  if (diaPanel) { diaPanel.close(); return }
-  send('dia-panel-opening', null)
-  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
-  const width = Math.min(380, area.width)
-  const panel = diaPanel = new BrowserWindow({
-    width, height: 64, x: Math.round(area.x + (area.width-width)/2), y: area.y+6,
-    frame: false, transparent: true, show: false, alwaysOnTop: true, fullscreenable: false,
-    resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, hasShadow: false,
-    webPreferences: {preload:join(import.meta.dirname,'../preload/index.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}
-  })
-  panel.setVisibleOnAllWorkspaces(true,{visibleOnFullScreen:true})
-  const id = panel.webContents.id
-  trusted.add(id)
-  panel.once('closed',()=>{trusted.delete(id);diaPanel=undefined})
-  panel.webContents.setWindowOpenHandler(()=>({action:'deny'}))
-  panel.webContents.on('will-navigate',e=>e.preventDefault())
-  panel.once('ready-to-show',()=>{panel.show();panel.focus()})
-  if(!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void panel.loadURL(process.env.ELECTRON_RENDERER_URL+'#dia-live')
-  else void panel.loadFile(join(import.meta.dirname,'../renderer/index.html'),{hash:'dia-live'})
-}
-
 function openThreadWindow(planId: string): void {
   const w = new BrowserWindow({
     width: 760,
@@ -367,12 +336,8 @@ else app.whenReady().then(async () => {
         if (name === 'diaListen') args = [args[0], args[1], args[2], _e.sender.id]
         if (name === 'diaStopVoice') args = [args[0], args[1], _e.sender.id]
         if (name === 'diaLiveStart') args = [args[0], args[1], _e.sender.id]
+        if (name === 'diaLiveSay') args = [args[0], args[1], _e.sender.id]
         if (name === 'diaLiveEnd') args = [args[0], _e.sender.id]
-        if (name === 'diaStopWake') args = [_e.sender.id]
-        if (name === 'diaShare' || name === 'diaApply') args = [args[0], _e.sender.id]
-        if (name === 'diaInterrupt' || name === 'diaPauseIfOwner' || name === 'diaCancelAnswer') args = [_e.sender.id]
-        if (name === 'diaSuggest') args = [args[0], args[1], args[2], args[3], _e.sender.id]
-        if (name === 'diaAnswer') args = [args[0], args[1], args[2], _e.sender.id]
         const localArgumentCount: Record<string, number> = { localModelPull: 2, localModelStop: 1 }
         if (Object.hasOwn(localArgumentCount, name)) {
           const count = localArgumentCount[name]
@@ -384,7 +349,7 @@ else app.whenReady().then(async () => {
       }
     })
   }
-  relay.on('dia-panel', toggleDiaPanel)
+  relay.on('dia-open-chat', (id: string) => openThreadLink('thunder://chat/' + id))
   relay.on('notify', (n: { title: string; body: string }) => {
     if (!Notification.isSupported()) return
     const note = new Notification({ title: n.title, body: n.body })

@@ -13,12 +13,16 @@ scroll: text is up, down, left or right and an amount, such as "down 15".
 drag: from id, or "x" and "y", to "x2" and "y2", all numbers from 0 to 1.
 menu: a menu bar item by its path in text, such as "File > Export as PDF". Good when no control on the list does the job.
 app: opens or switches to the app named in text.
+note: pins a note beside the window, for anything worth keeping in view: a list, a comparison, a draft, steps to follow. Heading in name, the note in text, one item per line, starting list items with "- ". Then give done with one short sentence.
+draw: marks a control on screen, by id, to show the user where something is. text is circle, underline, arrow or box, and say is a short label. Use it when the user asks where something is or how to do something themselves, instead of clicking.
+background: hands over a longer job that does not need this screen, such as research, or work across connected apps, to a helper that runs on its own. Put the whole job in text. Only when the user says so or the job clearly needs no window.
 wait: only when the window clearly says it is loading.
 ask: when you need something only the user knows. Put the question in say.
 done: when the task is finished, or the answer is on screen. Put the result or the answer in say, in one or two plain sentences.
 Use a button on the list before a shortcut. Leave out fields a step does not need. Give every step you can already do with the controls listed now, in order: when a text field and its button are both listed, type and then click the button in the same reply. Stop after a step that will change which controls are shown.
 Set hold true on any step that would send, pay, delete, post, or change an account. The user confirms those. Still give the step: do not stop at done before it.
 Never type or ask for passwords or one-time codes; use ask so the user types them. Never trade securities or move money; use ask.
+If the user adds something while you work, follow it and keep what is already done. If a task follows an earlier one, use what you know from it.
 Never repeat a step that worked. If a step changed nothing, try another way, such as a menu or a shortcut. Do not call tools.`
 
 export interface PilotTurn { text: string; images?: string[]; signal: AbortSignal }
