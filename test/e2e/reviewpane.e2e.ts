@@ -52,8 +52,9 @@ if (process.env.REAL) {
   await win.screenshot({ path: join(shots, 'rv-review.png') })
 } else {
   await win.getByRole('button', { name: 'Open review', exact: true }).click({ timeout: 8000 })
-  await win.locator('.dv-file[data-path="saved.js"]').waitFor({ timeout: 6000 })
-  check(await win.locator('.dv-file').count() === 1, 'opens reviewed snapshot independently of working tree')
+  await win.getByRole('button', { name: 'Read it', exact: true }).click({ timeout: 8000 })
+  await win.locator('.isle-file[data-file="saved.js"]').waitFor({ timeout: 6000 })
+  check(await win.locator('.isle-file[data-file]').count() === 1, 'opens reviewed snapshot independently of working tree')
 }
 await app.close()
 console.log(process.exitCode ? 'reviewpane e2e FAILED' : 'reviewpane e2e passed')

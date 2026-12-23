@@ -70,7 +70,7 @@ try {
   const spokenSoFar = said.filter((x: any) => Array.isArray(x)).length
   const start = Date.now() - 60000
   await w.evaluate(([a]) => (window as any).relay.call('diaSaveMeeting', { title: 'Quiet hour', start: a, end: a + 3600000, detail: '' }), [start])
-  await w.locator('.day-read').getByText('Quiet').first().waitFor()
+  await w.locator('.day').getByText('Quiet').first().waitFor()
   await button('Listen').click()
   await w.getByText('You are in a meeting').waitFor()
   await w.waitForTimeout(400)
