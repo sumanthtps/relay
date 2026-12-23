@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 
 struct Failure: Error { let code: String; let message: String; init(_ code: String, _ message: String) { self.code = code; self.message = message } }
 
@@ -19,6 +20,8 @@ let me = getppid()
 let system = AXUIElementCreateSystemWide()
 let outLock = NSLock()
 var cancelled = false
+// Read once here: macOS only allows this on the main thread.
+let typedKeys = layout()
 var elements: [Int: AXUIElement] = [:]
 var frames: [Int: CGRect] = [:]
 var windowFrame = CGRect.zero
@@ -309,14 +312,36 @@ func describe(_ e: AXUIElement?) -> [String: Any] {
     return ["role": names[n.role] ?? n.role, "name": label(n)]
 }
 
+// Which key makes each character on the keyboard layout in use. Some apps, such as Calculator, read keys and not text.
+func layout() -> [Character: (CGKeyCode, Bool)] {
+    guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+          let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return [:] }
+    let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+    var map: [Character: (CGKeyCode, Bool)] = [:]
+    data.withUnsafeBytes { bytes in
+        guard let base = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return }
+        for shift in [false, true] {
+            for code in 0..<UInt16(51) where code != 36 && code != 48 {
+                var dead: UInt32 = 0, length = 0, out = [UniChar](repeating: 0, count: 4)
+                guard UCKeyTranslate(base, code, UInt16(kUCKeyActionDown), shift ? 2 : 0, UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, 4, &length, &out) == noErr, length == 1,
+                      let c = String(utf16CodeUnits: out, count: 1).first, map[c] == nil else { continue }
+                map[c] = (code, shift)
+            }
+        }
+    }
+    return map
+}
 func write(_ text: String) throws {
     var chunk = ""
+    // Short text goes key by key. Longer text goes in small groups, which is faster.
+    let single = text.count <= 40
     func flush() throws {
         guard !chunk.isEmpty else { return }
         let units = Array(chunk.utf16)
+        let key = single ? chunk.first.flatMap { typedKeys[$0] } : nil
         for down in [true, false] {
-            let k = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
-            k?.flags = []
+            let k = CGEvent(keyboardEventSource: nil, virtualKey: key?.0 ?? 0, keyDown: down)
+            k?.flags = key?.1 == true ? .maskShift : []
             k?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             k?.post(tap: .cghidEventTap)
         }
@@ -324,7 +349,7 @@ func write(_ text: String) throws {
         try pause(0.012)
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == current else { throw Failure("taken", "Another app came to the front.") }
     }
-    for ch in text { chunk.append(ch); if chunk.utf16.count >= 3 { try flush() } }
+    for ch in text { chunk.append(ch); if single || chunk.utf16.count >= 3 { try flush() } }
     try flush()
 }
 
