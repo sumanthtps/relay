@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import readline from 'node:readline'
 
@@ -123,6 +123,16 @@ rl.on('line', async (line) => {
   if (text.includes('LINKS:')) reply = 'Links:\n\n' + text.split('LINKS:')[1].trim().split(/\s+/).map((f, i) => `- [link ${i + 1}](${f})`).join('\n')
   if (text.includes('FILES:')) reply = 'Here are the files:\n\n' + text.split('FILES:')[1].trim().split(/\s+/).map((f) => '- `' + f + '`').join('\n')
   if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, instructions: flag('--append-system-prompt'), images: content.length - 1, sessionId })
+  // "EDIT_FILE name=content" writes in the working folder, like a real worker would.
+  const edits = [...text.split('Project brief from')[0].matchAll(/EDIT_FILE (\S+?)=(\S+)/g)]
+  edits.forEach(([, file, body], i) => {
+    writeFileSync(file, body.replaceAll('_', '\n') + '\n')
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'e' + i, name: 'Edit', input: { file_path: process.cwd() + '/' + file } }] } })
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'e' + i, content: 'ok', is_error: false }] } })
+  })
+  const wait = /SLOW_(\d+)/.exec(text)
+  if (wait) await new Promise((r) => setTimeout(r, Number(wait[1])))
+  if (text.includes('MAKE_BRIEF')) reply = 'Finished.\n\n<brief>\ndecided: Money is stored in cents.\nopen: The receipt page.\n</brief>'
   if (text.includes('ASK_INPUT')) {
     const a = await askApproval('AskUserQuestion', { questions: [{ question: 'Which color?', options: [{ label: 'Blue' }, { label: 'Green' }] }] })
     reply += ' answer=' + (a.updatedInput?.answers['Which color?'] ?? 'skipped')

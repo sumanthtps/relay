@@ -66,12 +66,22 @@ export function captureEvidence(row: PlanRow, emit: Emit): Emit {
     if (typeof path === 'string' && path && !evidence.files.includes(path) && evidence.files.length < 24) evidence.files.push(path)
   }
   const edits = new Map<string, string>()
+  const read = (path: unknown) => {
+    evidence.reads ??= []
+    if (typeof path === 'string' && path && !evidence.reads.includes(path) && evidence.reads.length < 60) evidence.reads.push(path)
+  }
   return (kind, payload) => {
     if (row.role === 'evaluator' && ((kind === 'tool_call' && payload.tool !== 'StructuredOutput') || kind === 'diff')) evidence.usedTools = true
     const id = String(payload.id)
     if (kind === 'tool_call') {
       const input = payload.input as Record<string, unknown> | undefined
-      if (payload.tool === 'Bash' && typeof input?.command === 'string') commands.set(id, input.command.trim())
+      if (payload.tool === 'Bash' && typeof input?.command === 'string') {
+        commands.set(id, input.command.trim())
+        // Codex reads files through the shell.
+        const seen = /^(?:cat|head|tail|nl|sed -n \S+)\s+(?:-\S+\s+)*([^\s|;&<>"']+\.\w+)/.exec(input.command.trim())
+        if (seen) read(seen[1])
+      }
+      if (payload.tool === 'Read') read(input?.file_path)
       if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(String(payload.tool))) {
         edits.set(id, String(input?.file_path ?? input?.notebook_path ?? ''))
       }

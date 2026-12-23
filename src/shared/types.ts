@@ -134,6 +134,7 @@ export interface StepEvidence {
   usedTools?: boolean
   checks: { command: string; passed: boolean; output?: string }[]
   files: string[]
+  reads?: string[]
   latest?: Record<string, { passed: boolean; output?: string }>
 }
 
@@ -147,7 +148,24 @@ export interface StepEdit {
   acceptance?: string
 }
 
+// A thread's own copy of a Git project. Its changes stay there until the user merges them.
+export interface ThreadTree { root: string; sub: string; path: string; base: string }
+export interface ThreadDiff {
+  files: { path: string; added: number; removed: number; status: string; diff: string }[]
+  added: number
+  removed: number
+}
+
 export interface Plan {
+  tree?: ThreadTree
+  diff?: Omit<ThreadDiff, 'files'> & { files: Omit<ThreadDiff['files'][number], 'diff'>[] }
+  mergedAt?: number | null
+  startedAt?: number
+  finishedAt?: number
+  after?: string
+  race?: string
+  queued?: string[]
+  mergeAfter?: string | null
   reviewWaves?: boolean
   workspace?: string
   revision?: number
@@ -239,6 +257,7 @@ export interface Settings {
   defaultPermMode: PermMode
   autoApprove: boolean
   reviewWaves?: boolean
+  balancePlans?: boolean
   autoApproveDelaySec: number
   stallMinutes?: number
   nearLimitPercent: number
@@ -311,7 +330,8 @@ export const DEFAULT_SETTINGS: Settings = {
   memorySensitive: false,
   notifyDone: true,
   notifyApproval: true,
-  scanCodexOutputs: false
+  scanCodexOutputs: false,
+  balancePlans: true
 }
 
 export interface SharedNote {

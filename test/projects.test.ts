@@ -1,0 +1,215 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Relay } from '../src/core/relay'
+import { briefText, hideBrief, takeBrief } from '../src/shared/brief'
+import { projectState, sharedFiles, threadState } from '../src/shared/threadState'
+import { threadFiles } from '../src/shared/brief'
+
+let dir: string, work: string, relay: Relay, chat: string, project: string
+const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', ...a], { cwd: work, encoding: 'utf8' })
+const file = (n: string) => readFileSync(join(work, n), 'utf8')
+const plans = () => relay.db.listPlans(chat)
+const thread = async (text: string, extra = {}) => {
+  const before = new Set(plans().map((p) => p.id))
+  await relay.send(chat, text, { newThread: true, ...extra })
+  return plans().find((p) => !before.has(p.id))!.id
+}
+const get = (id: string) => relay.db.getPlan(id)!
+const until = async (f: () => boolean) => { for (let i = 0; i < 400; i++) { if (f()) return; await new Promise((r) => setTimeout(r, 25)) } throw new Error('timed out') }
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'river-'))
+  work = join(dir, 'work')
+  mkdirSync(work)
+  git('init', '-q')
+  writeFileSync(join(work, 'a.txt'), 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n')
+  writeFileSync(join(work, '.gitignore'), 'node_modules/\n')
+  mkdirSync(join(work, 'node_modules'))
+  writeFileSync(join(work, 'node_modules', 'x.js'), '1')
+  git('add', '-A'); git('commit', '-qm', 'first')
+  relay = new Relay(join(dir, 'data'))
+  relay.saveSettings({ autoApprove: false, claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
+  await relay.init()
+  project = relay.db.addProject(work).id
+  chat = relay.createSession({ projectId: project, mode: 'auto', model: 'sonnet' }).id
+})
+afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true }) })
+
+describe('threads in their own copy of the project', () => {
+  it('keeps changes out of the project until they are merged, and can undo the merge', async () => {
+    writeFileSync(join(work, 'draft.txt'), 'mine\n')
+    const status = git('status', '--porcelain')
+    const id = await thread('EDIT_FILE new.txt=hello')
+    await relay.approvePlan(id)
+    expect(get(id).status).toBe('done')
+    expect(existsSync(join(work, 'new.txt'))).toBe(false)
+    expect(git('status', '--porcelain')).toBe(status)
+    expect(get(id).diff!.files.map((f) => f.path)).toEqual(['new.txt'])
+    expect(readFileSync(join(get(id).tree!.path, 'draft.txt'), 'utf8')).toBe('mine\n')
+    expect(lstatSync(join(get(id).tree!.path, 'node_modules')).isSymbolicLink()).toBe(true)
+    expect((await relay.threadChanges(id))!.files[0].diff).toContain('+hello')
+    expect(threadState(get(id))).toBe('need')
+
+    expect(await relay.mergeThread(id)).toEqual({ merged: 1, conflicts: [] })
+    expect(file('new.txt')).toBe('hello\n')
+    expect(threadState(get(id))).toBe('merged')
+    expect(git('diff', '--cached', '--name-only')).toBe('')
+    await expect(relay.mergeThread(id)).rejects.toThrow('nothing to merge')
+
+    await relay.undoMergeThread(id)
+    expect(existsSync(join(work, 'new.txt'))).toBe(false)
+    expect(git('status', '--porcelain')).toBe(status)
+    expect((await relay.mergeThread(id)).merged).toBe(1)
+  })
+
+  it('refuses to undo when the merged file has changed since', async () => {
+    const id = await thread('EDIT_FILE new.txt=hello')
+    await relay.approvePlan(id)
+    await relay.mergeThread(id)
+    writeFileSync(join(work, 'new.txt'), 'hello, edited\n')
+    await expect(relay.undoMergeThread(id)).rejects.toThrow('changed after the merge')
+    expect(file('new.txt')).toBe('hello, edited\n')
+  })
+
+  it('merges two threads that changed different lines of one file', async () => {
+    const a = await thread('EDIT_FILE a.txt=ONE_two_three_four_five_six_seven')
+    const b = await thread('EDIT_FILE a.txt=one_two_three_four_five_six_SEVEN')
+    await Promise.all([relay.approvePlan(a), relay.approvePlan(b)])
+    expect(sharedFiles(plans(), threadFiles).map((s) => s.files)).toEqual([['a.txt']])
+    relay.mergeOrder(b, a)
+    await expect(relay.mergeThread(b)).rejects.toThrow('goes first')
+    await relay.mergeThread(a)
+    await relay.mergeThread(b)
+    expect(file('a.txt')).toBe('ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n')
+  })
+
+  it('leaves the project alone on a real conflict and lets the thread catch up', async () => {
+    const a = await thread('EDIT_FILE a.txt=ONE_two_three_four_five_six_seven')
+    const b = await thread('EDIT_FILE a.txt=uno_two_three_four_five_six_seven')
+    await Promise.all([relay.approvePlan(a), relay.approvePlan(b)])
+    await relay.mergeThread(a)
+    const before = file('a.txt')
+    expect(await relay.mergeThread(b)).toEqual({ merged: 0, conflicts: ['a.txt'] })
+    expect(file('a.txt')).toBe(before)
+    expect((await relay.catchUpThread(b)).conflicts).toEqual(['a.txt'])
+    expect(readFileSync(join(get(b).tree!.path, 'a.txt'), 'utf8')).toContain('<<<<<<<')
+    await until(() => get(b).status === 'done')
+    writeFileSync(join(get(b).tree!.path, 'a.txt'), 'BOTH\ntwo\nthree\nfour\nfive\nsix\nseven\n')
+    await relay.mergeThread(b)
+    expect(file('a.txt')).toMatch(/^BOTH\n/)
+  })
+
+  it('works on the project as it is now after a merge, in the same folder', async () => {
+    const id = await thread('EDIT_FILE new.txt=hello')
+    await relay.approvePlan(id)
+    const { path } = get(id).tree!
+    await relay.mergeThread(id)
+    writeFileSync(join(work, 'later.txt'), 'x\n')
+    await relay.steerThread(id, 'EDIT_FILE more.txt=again')
+    expect(get(id).tree!.path).toBe(path)
+    expect(get(id).diff!.files.map((f) => f.path)).toEqual(['more.txt'])
+    expect(existsSync(join(path, 'later.txt'))).toBe(true)
+  })
+
+  it('removes the copy when nothing changed or the thread is deleted', async () => {
+    const none = await thread('Fix nothing really')
+    await relay.approvePlan(none)
+    expect(existsSync(get(none).tree!.path)).toBe(false)
+    expect(threadState(get(none))).toBe('ready')
+    const id = await thread('EDIT_FILE new.txt=hello')
+    await relay.approvePlan(id)
+    const path = get(id).tree!.path
+    relay.deleteThread(id)
+    await until(() => !existsSync(path))
+    await until(() => git('worktree', 'list').trim().split('\n').length === 1)
+  })
+
+  it('works directly in a folder that is not a Git project', async () => {
+    rmSync(join(work, '.git'), { recursive: true, force: true })
+    const id = await thread('EDIT_FILE new.txt=hello')
+    await relay.approvePlan(id)
+    expect(get(id).tree).toBeUndefined()
+    expect(file('new.txt')).toBe('hello\n')
+  })
+})
+
+describe('the project brief', () => {
+  it('passes one thread’s findings to the next, on the other provider too', async () => {
+    const a = await thread('MAKE_BRIEF and EDIT_FILE new.txt=hello')
+    await relay.approvePlan(a)
+    expect(relay.db.listMessages(chat).at(-1)!.content).toBe('Finished.')
+    expect(relay.brief(project)).toMatchObject([{ planId: a, decided: ['Money is stored in cents.'], open: ['The receipt page.'], files: ['new.txt'], state: 'ready' }])
+    await relay.mergeThread(a)
+    expect(relay.brief(project)[0].state).toBe('merged')
+    relay.updateSession(chat, { model: 'gpt-6.2-sol' })
+    const seen: string[] = []
+    const inner = (relay as any).runTurnInner.bind(relay)
+    ;(relay as any).runTurnInner = (r: any) => { seen.push(`${r.engine}\n${r.prompt}`); return inner(r) }
+    await relay.approvePlan(await thread('Fix the receipt'))
+    expect(seen[0]).toMatch(/^codex/)
+    expect(seen[0]).toContain('Money is stored in cents.')
+    expect(relay.editBrief(project, a, { decided: ['Edited.'] })[0].decided).toEqual(['Edited.'])
+    expect(relay.editBrief(project, a, null).some((e) => e.planId === a)).toBe(false)
+  })
+
+  it('reads and hides the block', () => {
+    expect(takeBrief('Hi\n<brief>\ndecided: A\nopen: none\n</brief>')).toEqual({ text: 'Hi', note: { decided: ['A'], open: [] } })
+    for (const t of ['Hi\n<br', 'Hi\n<brief>\ndeci']) expect(hideBrief(t)).toBe('Hi')
+    expect(hideBrief('a < b')).toBe('a < b')
+    expect(briefText([{ planId: 'x', sessionId: '', title: 'T', decided: ['D.'], open: [], files: ['a'], state: 'ready', at: 1 }])).toBe('- T: D. Changed a (not merged into the project yet).')
+  })
+})
+
+describe('lining up, replying and racing', () => {
+  it('starts a lined-up task when the first one finishes', async () => {
+    const a = await thread('Fix the cart')
+    const b = await thread('Update the help page', { after: a })
+    expect(threadState(get(b))).toBe('lined')
+    await relay.approvePlan(a)
+    await until(() => get(b).status === 'done')
+  })
+
+  it('does not start it when the first one fails', async () => {
+    const a = await thread('BLOCKED_STEP')
+    const b = await thread('Update the help page', { after: a })
+    await relay.approvePlan(a)
+    expect(get(a).status).toBe('failed')
+    await new Promise((r) => setTimeout(r, 150))
+    expect(get(b)).toMatchObject({ status: 'draft', after: a })
+    await relay.startLined(b)
+    expect(get(b).status).toBe('done')
+  })
+
+  it('delivers a reply sent while the thread was working', async () => {
+    const a = await thread('Fix the cart SLOW_500')
+    const run = relay.approvePlan(a)
+    await until(() => get(a).status === 'running')
+    await relay.steerThread(a, 'also the footer')
+    expect(get(a).queued).toEqual(['also the footer'])
+    await run
+    await until(() => get(a).status === 'done' && !get(a).queued?.length)
+    expect(relay.db.listMessages(chat).at(-1)!.content).toContain('also the footer')
+  })
+
+  it('races both providers on one request, each in its own copy', async () => {
+    await relay.send(chat, 'EDIT_FILE new.txt=hello', { race: true })
+    const two = plans()
+    expect(two.map((p) => p.rows[0].assignment.engine).sort()).toEqual(['claude', 'codex'])
+    expect(new Set(two.map((p) => p.race)).size).toBe(1)
+    await Promise.all(two.map((p) => relay.approvePlan(p.id)))
+    expect(new Set(two.map((p) => get(p.id).tree!.path)).size).toBe(2)
+    expect(sharedFiles(plans(), threadFiles)).toEqual([])
+  })
+
+  it('sends a message to the thread the user picked', async () => {
+    const a = await thread('Fix the cart page')
+    await relay.approvePlan(a)
+    expect(relay.guessThread(project, 'the cart page is still slow')).toBe(a)
+    await relay.send(chat, 'and the footer', { threadId: a })
+    expect(plans()).toHaveLength(1)
+    expect(projectState(plans())).toBe('ready')
+  })
+})

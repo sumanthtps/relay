@@ -360,7 +360,7 @@ export function buildApi(relay: Relay, host: Host) {
     },
     externalSessions: (projectId: string | null) => relay.externalSessions(projectId),
     importSession: (e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null) => relay.importSession(e, projectId),
-    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = [], extra: { newThread?: boolean } = {}) => {
+    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = [], extra: { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean } = {}) => {
       relay.checkSend(id)
       const images = imagePaths.map((path) => {
         const mediaType = MIME[extname(path).toLowerCase()]
@@ -368,7 +368,7 @@ export function buildApi(relay: Relay, host: Host) {
         if (statSync(path).size > 20_000_000) throw new Error('Images must be 20 MB or smaller.')
         return { path, mediaType, base64: readFileSync(path).toString('base64') }
       })
-      relay.send(id, text, { images, forceMode, quote, files: files.filter((f) => existsSync(f)), newThread: !!extra.newThread }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
+      relay.send(id, text, { images, forceMode, quote, files: files.filter((f) => existsSync(f)), newThread: !!extra.newThread, threadId: extra.threadId, after: extra.after, race: extra.race }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
       return true
     },
     stop: (id: string, planId?: string) => relay.stop(id, planId),
@@ -386,6 +386,15 @@ export function buildApi(relay: Relay, host: Host) {
       relay.steerThread(planId, text).catch((e) => host.emit('error', { message: (e as Error).message }))
       return true
     },
+    threadChanges: (planId: string) => relay.threadChanges(planId),
+    mergeThread: (planId: string) => relay.mergeThread(planId),
+    undoMergeThread: (planId: string) => relay.undoMergeThread(planId),
+    catchUpThread: (planId: string) => relay.catchUpThread(planId),
+    mergeOrder: (planId: string, firstId: string | null) => relay.mergeOrder(planId, firstId),
+    startLined: (planId: string) => { void relay.startLined(planId).catch((e) => host.emit('error', { message: (e as Error).message })); return true },
+    guessThread: (projectId: string, text: string) => relay.guessThread(projectId, text),
+    brief: (projectId: string) => relay.brief(projectId),
+    editBrief: (projectId: string, planId: string, patch: { decided?: string[]; open?: string[] } | null) => relay.editBrief(projectId, planId, patch),
     rememberPlan: (planId: string) => relay.rememberPlanChoices(planId),
     planOnOneModel: (planId: string, model: string) => relay.runPlanOnOneModel(planId, model),
     planTotals: (planId: string) => {

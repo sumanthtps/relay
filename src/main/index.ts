@@ -276,7 +276,7 @@ else app.whenReady().then(async () => {
   }
   // macOS registers both current and legacy thread links from the app bundle.
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['dia', 'code-review', 'extensions', 'project-meta', 'plan-deleted', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  for (const ev of ['dia', 'code-review', 'extensions', 'project-meta', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   const api: RelayApi = buildApi(relay, {
@@ -349,6 +349,7 @@ else app.whenReady().then(async () => {
       }
     })
   }
+  relay.on('error-message', (e: Error) => send('error', { message: e.message }))
   relay.on('dia-open-chat', (id: string) => openThreadLink('thunder://chat/' + id))
   relay.on('notify', (n: { title: string; body: string }) => {
     if (!Notification.isSupported()) return
