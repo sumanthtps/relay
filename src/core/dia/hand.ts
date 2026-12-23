@@ -11,7 +11,7 @@ export interface HandAction { kind: string; target?: number; x?: number; y?: num
 export interface Named { role?: string; name?: string }
 export interface Hand {
   look(pid?: number): Promise<DiaView>
-  act(action: HandAction): Promise<{ how?: string }>
+  act(action: HandAction): Promise<{ how?: string; value?: string }>
   locate(action: Pick<HandAction, 'target' | 'x' | 'y'>): Promise<{ x?: number; y?: number; at?: Named; target?: Named; focus?: Named }>
   behind(): Promise<{ app?: string }>
   pointer(): Promise<{ x: number; y: number }>
