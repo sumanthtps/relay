@@ -20,14 +20,18 @@ describe('GitHub pull request lists', () => {
     expect(cli.mock.calls[2]?.[0].at(-1)).toContain('reviewed-by:@me')
   })
 
-  it('includes authored open PRs with a request or required review and skips drafts', async () => {
+  it('lists every open PR of mine with its reviewers, and skips drafts', async () => {
     vi.spyOn(github, 'githubJson').mockResolvedValue({ data: { viewer: { pullRequests: page([
-      { ...pr, reviewDecision: null, reviewRequests: { totalCount: 1 }, isDraft: false },
+      { ...pr, reviewDecision: null, reviewRequests: { totalCount: 1, nodes: [{ requestedReviewer: { login: 'mei' } }, { requestedReviewer: { name: 'Payments' } }] }, latestReviews: { nodes: [{ state: 'APPROVED', submittedAt: '2026-09-01', author: { login: 'ben' } }, { state: 'CHANGES_REQUESTED', submittedAt: '2026-08-30', author: { login: 'mei' } }, { state: 'COMMENTED', submittedAt: '2026-08-30', author: { login: 'pat' } }] }, isDraft: false },
       { ...pr, number: 9, reviewDecision: 'REVIEW_REQUIRED', reviewRequests: null, isDraft: false },
       { ...pr, number: 10, reviewDecision: 'REVIEW_REQUIRED', reviewRequests: { totalCount: 1 }, isDraft: true },
       { ...pr, number: 11, reviewDecision: 'APPROVED', reviewRequests: { totalCount: 0 }, isDraft: false }
     ]) } } })
-    expect((await listPullQueue('awaiting')).map((p) => p.number)).toEqual([8, 9])
+    const mine = await listPullQueue('awaiting')
+    expect(mine.map((p) => p.number)).toEqual([8, 9, 11])
+    expect(mine[0]!.reviewers).toEqual([
+      { name: 'ben', state: 'approved', at: '2026-09-01' }, { name: 'mei', state: 'waiting', at: '2026-08-30' }, { name: 'Payments', state: 'waiting', at: null }
+    ])
   })
 
   it('uses the authenticated merge actor, resumes repository pages, and keeps the merge date', async () => {

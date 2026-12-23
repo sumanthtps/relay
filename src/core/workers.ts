@@ -21,6 +21,7 @@ export interface RunContext {
   untrustedSeen: boolean
   direct: boolean
   permMode: 'manual' | 'acceptEdits' | 'plan' | 'auto' | 'full'
+  readOnly?: boolean
 }
 
 export type Emit = (kind: RelayEventKind, payload: Record<string, unknown>) => void
@@ -88,14 +89,14 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     appendSystemPrompt: req.instructions,
     addDirs: req.addDirs,
     jsonSchema: req.jsonSchema ?? null,
-    tools: req.noTools ? [''] : null,
-    allowedTools: req.noTools ? [] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite'],
+    tools: req.noTools ? [''] : req.ctx.readOnly ? ['ToolSearch'] : null,
+    allowedTools: req.noTools || req.ctx.readOnly ? [] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite'],
     mcpConfigPath: mcpPath,
     strictMcpConfig: !!req.noTools,
     disableSlashCommands: !!req.noTools,
     settingSources: req.noTools ? '' : undefined,
     permissionPromptTool: req.noTools ? undefined : APPROVAL_TOOL,
-    permissionMode: req.noTools ? undefined : req.ctx.permMode === 'plan' ? 'plan' : req.ctx.permMode === 'full' ? 'bypassPermissions' : 'manual',
+    permissionMode: req.noTools ? undefined : req.ctx.permMode === 'plan' ? 'plan' : req.ctx.permMode === 'full' && !req.ctx.readOnly ? 'bypassPermissions' : 'manual',
     persistSession: req.persist !== false,
     name: req.name
   })

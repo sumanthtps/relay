@@ -811,9 +811,10 @@ export class Relay extends EventEmitter {
     return this.db.getSession(s.id)!
   }
 
-  async oneShot(o: { images?: TurnRequest['images']; engine: EngineId; model: string; effort: Effort; prompt: string; jsonSchema?: object | null; tools?: boolean; signal?: AbortSignal; cwd?: string }): Promise<TurnResult> {
+  async oneShot(o: { images?: TurnRequest['images']; engine: EngineId; model: string; effort: Effort; prompt: string; jsonSchema?: object | null; tools?: boolean; readOnly?: boolean; signal?: AbortSignal; cwd?: string }): Promise<TurnResult> {
     const session = this.serviceSession()
     const ctx = this.makeContext({ ...session, permMode: 'full' }, null, o.engine, [], true)
+    if (o.readOnly) ctx.readOnly = true
     const res = await this.runTurn({ engine: o.engine, model: o.model, effort: o.effort, cwd: o.cwd ?? ctx.cwd, prompt: o.prompt, images: o.images, jsonSchema: o.jsonSchema ?? null, noTools: !o.tools, persist: false, ctx, emit: () => undefined, signal: o.signal })
     this.recordUsage(session, { id: 'service', kind: 'review' }, o.engine, o.model, res.usage, 'worker')
     return res
@@ -2621,6 +2622,10 @@ export class Relay extends EventEmitter {
     if (this.connectorOff(this.db.getSession(ctx.sessionId), tool)) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: 'connector off for this project' })
       return { allow: false, decidedBy: 'connector off for this project' }
+    }
+    if (ctx.readOnly && (needsCare(tool, input) || sideEffect !== 'read')) {
+      this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: 'reading only' })
+      return { allow: false, decidedBy: 'reading only' }
     }
     if (ctx.permMode === 'full') {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: 'full mode' })

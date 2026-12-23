@@ -18,6 +18,7 @@ import { gitCommit, gitStage, gitRevert, gitPush, gitState, gitSwitch, openPr } 
 import type { FindingDisposition, ReviewConfig, ReviewMode } from '../core/codereview'
 import type { GuidanceChange, GuidanceKind } from '../shared/reviewGuidance'
 import type { DiffAnchor } from '../shared/reviewDiff'
+import type { AppNote } from '../shared/reviewApps'
 import { listPullQueue, mergesByViewer, type MergeCursor, type PullQueueKind } from '../core/pullQueues'
 import { INSTALL_COMMANDS } from '../core/env'
 import { ghLogin, ghStatus } from '../core/review'
@@ -231,9 +232,27 @@ export function buildApi(relay: Relay, host: Host) {
     crDisposition: (id: string, commentId: string, value: FindingDisposition | null) => reviewer.disposition(id, commentId, value),
     crStop: (id: string) => reviewer.stop(id),
     crDelete: (id: string) => reviewer.delete(id),
-    crPublishOne: (id: string, commentId: string) => reviewer.publishOne(id, commentId),
-    crPublishAll: (id: string, event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES', ids: string[], summary?: string) => reviewer.publishAll(id, event, ids, summary),
-    crUpdateComment: (id: string, commentId: string, patch: { title?: string; detail?: string; suggestion?: string | null; severity?: 'high' | 'medium' | 'low' }) => reviewer.updateComment(id, commentId, patch),
+    crSend: (id: string, commentId: string) => reviewer.send(id, commentId),
+    crSendReview: (id: string, event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES', ids: string[], summary?: string, channel?: string) => reviewer.sendReview(id, event, ids, summary, channel),
+    crUndo: (key: string) => reviewer.undo(key),
+    crAsk: (id: string, text: string, at?: { file: string; line: number }) => reviewer.ask(id, text, at),
+    crProve: (id: string, commentId: string, sure?: boolean) => reviewer.prove(id, commentId, sure === true),
+    crStopProof: (id: string, commentId: string) => reviewer.stopProof(id, commentId),
+    crSince: (id: string) => reviewer.since(id),
+    crPeek: (url: string) => reviewer.peek(url),
+    crThreads: (url: string) => reviewer.threads(url),
+    crAnswerThread: (url: string, commentId: number, text: string) => reviewer.answerThread(url, commentId, text),
+    crPeople: (url: string) => reviewer.people(url),
+    crAskPerson: (url: string, login: string) => reviewer.askPerson(url, login),
+    crTryLocal: (model: string) => reviewer.tryLocal(model),
+    crAddSource: (repo: string, link: string) => reviewer.addSource(repo, link),
+    crEditSource: (repo: string, sourceId: string, on: boolean | null) => reviewer.editSource(repo, sourceId, on),
+    crSyncApp: (repo: string) => reviewer.syncApp(repo),
+    crAddNote: (repo: string, text: string) => reviewer.addNote(repo, text),
+    crForgetNote: (repo: string, noteId: string) => reviewer.forgetNote(repo, noteId),
+    crRestoreNote: (repo: string, note: AppNote) => reviewer.restoreNote(repo, note),
+    crFix: (id: string, commentId: string) => reviewer.fixInThread(id, commentId),
+    crUpdateComment: (id: string, commentId: string, patch: { title?: string; detail?: string; suggestion?: string | null; severity?: 'high' | 'medium' | 'low'; aside?: boolean }) => reviewer.updateComment(id, commentId, patch),
     crShareSlack: (id: string, channel: string) => reviewer.shareSlack(id, channel),
     crEstimate: (diffChars: number) => reviewer.estimate(diffChars),
     crDiff: (id: string) => reviewer.diff(id),
