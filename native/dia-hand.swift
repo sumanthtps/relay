@@ -309,6 +309,25 @@ func describe(_ e: AXUIElement?) -> [String: Any] {
     return ["role": names[n.role] ?? n.role, "name": label(n)]
 }
 
+func write(_ text: String) throws {
+    var chunk = ""
+    func flush() throws {
+        guard !chunk.isEmpty else { return }
+        let units = Array(chunk.utf16)
+        for down in [true, false] {
+            let k = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+            k?.flags = []
+            k?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            k?.post(tap: .cghidEventTap)
+        }
+        chunk = ""
+        try pause(0.012)
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == current else { throw Failure("taken", "Another app came to the front.") }
+    }
+    for ch in text { chunk.append(ch); if chunk.utf16.count >= 3 { try flush() } }
+    try flush()
+}
+
 func menu(_ path: String) throws -> [String: Any] {
     let parts = path.split(separator: ">").map { $0.trimmingCharacters(in: .whitespaces) }
     guard parts.count > 1, var at = element(copy(AXUIElementCreateApplication(current), kAXMenuBarAttribute)) else { throw Failure("menu", "This app has no menu bar Dia can read.") }
@@ -338,8 +357,11 @@ func act(_ r: Request) throws -> [String: Any] {
     let e = r.target.flatMap { elements[$0] }
     if r.target != nil, e == nil { throw Failure("target", "That control is not on the list.") }
     var spot: CGPoint?
-    if let e, let id = r.target {
-        guard var box = frame(of: e), box.width > 0 else { throw Failure("moved", "That control has gone.") }
+    let size = e.flatMap { frame(of: $0) }
+    // Code editors keep a text box with no size. It can still take focus and typing.
+    let unseen = ["type", "scroll", "name"].contains(kind) && e.map { read($0) != nil } ?? false && (size?.width ?? 0) <= 1
+    if let e, let id = r.target, !unseen {
+        guard var box = size, box.width > 0 else { throw Failure("moved", "That control has gone.") }
         if !box.intersects(windowFrame), windowFrame.width > 0, frames[id] != nil {
             AXUIElementPerformAction(e, "AXScrollToVisible" as CFString)
             Thread.sleep(forTimeInterval: 0.15)
@@ -352,7 +374,7 @@ func act(_ r: Request) throws -> [String: Any] {
         spot = CGPoint(x: shown.midX, y: shown.midY)
     } else if let x = r.x, let y = r.y { spot = CGPoint(x: x, y: y) }
     if kind == "name" {
-        guard let spot else { return ["ok": true] }
+        guard let spot else { return ["ok": true, "target": describe(e), "focus": describe(focused())] }
         var hit: AXUIElement?
         AXUIElementCopyElementAtPosition(system, Float(spot.x), Float(spot.y), &hit)
         return ["ok": true, "x": spot.x, "y": spot.y, "at": describe(hit), "target": describe(e), "focus": describe(focused())]
@@ -432,29 +454,24 @@ func act(_ r: Request) throws -> [String: Any] {
         if r.replace == true { try press("cmd+a"); try pause(0.04) }
         if text.contains("\n") {
             // Return can send a message in chat apps, so new lines are inserted, never pressed.
-            guard let f, settable(f, kAXSelectedTextAttribute) else { throw Failure("lines", "This app does not accept new lines without pressing Return.") }
-            let before = string(copy(f, kAXValueAttribute))
-            AXUIElementSetAttributeValue(f, kAXSelectedTextAttribute as CFString, text as CFString)
-            Thread.sleep(forTimeInterval: 0.08)
-            guard string(copy(f, kAXValueAttribute)) != before else { throw Failure("lines", "This app does not accept new lines without pressing Return.") }
-            return ["ok": true, "how": "insert"]
-        }
-        var chunk = ""
-        func flush() throws {
-            guard !chunk.isEmpty else { return }
-            let units = Array(chunk.utf16)
-            for down in [true, false] {
-                let k = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
-                k?.flags = []
-                k?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-                k?.post(tap: .cghidEventTap)
+            if let f, settable(f, kAXSelectedTextAttribute) {
+                let before = string(copy(f, kAXValueAttribute))
+                AXUIElementSetAttributeValue(f, kAXSelectedTextAttribute as CFString, text as CFString)
+                Thread.sleep(forTimeInterval: 0.08)
+                if string(copy(f, kAXValueAttribute)) != before { return ["ok": true, "how": "insert"] }
             }
-            chunk = ""
-            try pause(0.012)
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == current else { throw Failure("taken", "Another app came to the front.") }
+            // Shift Return makes a new line where Return would send. A terminal would run the line instead.
+            let bundle = (NSRunningApplication(processIdentifier: current)?.bundleIdentifier ?? "").lowercased()
+            if ["terminal", "iterm", "warp", "kitty", "alacritty", "ghostty", "wezterm"].contains(where: { bundle.contains($0) }) {
+                throw Failure("lines", "A terminal runs a line as soon as it ends, so type one line at a time.")
+            }
+            for (i, line) in text.components(separatedBy: "\n").enumerated() {
+                if i > 0 { try press("shift+return"); try pause(0.02) }
+                try write(line)
+            }
+            return ["ok": true, "how": "lines"]
         }
-        for ch in text { chunk.append(ch); if chunk.utf16.count >= 3 { try flush() } }
-        try flush()
+        try write(text)
         return ["ok": true, "how": "keys"]
     default: throw Failure("kind", "Unknown action \(kind)")
     }
