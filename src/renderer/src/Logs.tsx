@@ -1,3 +1,4 @@
+import { dollars, spendOf, spendTip } from '../../shared/prices'
 import { navigateGroup } from './navigation'
 import { useEffect, useMemo, useState } from 'react'
 import { I } from './icons'
@@ -18,12 +19,6 @@ function time(at: number): string {
 function dur(ms: number | null): string {
   if (ms == null) return ''
   return ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60000)} m ${Math.round((ms % 60000) / 1000)} s`
-}
-
-function tokens(g: Group): string {
-  if (!g.usage) return ''
-  const t = g.usage.inputTokens + g.usage.outputTokens + g.usage.cacheReadTokens + g.usage.cacheWriteTokens
-  return t >= 1000 ? `${(t / 1000).toFixed(1)}k tokens` : `${t} tokens`
 }
 
 function statusColor(s: string): string {
@@ -64,7 +59,8 @@ function EntryRow({ e }: { e: Entry }) {
 function GroupCard({ g, expanded, filtered }: { g: Group; expanded: boolean; filtered: boolean }) {
   const [override, setOverride] = useState<boolean>()
   const open = override ?? expanded
-  const meta = [g.model, tokens(g), dur(g.endedAt - g.startedAt)].filter(Boolean).join(' · ')
+  const spend = g.usage && g.model ? spendOf(g.model, g.usage) : null
+  const meta = [g.model, spend && dollars(spend), dur(g.endedAt - g.startedAt)].filter(Boolean).join(' · ')
   const failures = filtered ? g.entries.filter((e) => e.result === 'error').length : g.counts.errors
   return (
     <section className="log-group">
@@ -76,7 +72,7 @@ function GroupCard({ g, expanded, filtered }: { g: Group; expanded: boolean; fil
       </button>
       <div className="log-meta">
         {g.engine && <span className="dot" style={{ background: engineColor(g.engine), width: 6, height: 6 }} />}
-        <span>{meta}</span>{g.effort && <EffortIcon effort={g.effort} size={11} />}
+        <span title={spend ? spendTip(spend) : undefined}>{meta}</span>{g.effort && <EffortIcon effort={g.effort} size={11} />}
         <span style={{ marginLeft: 'auto' }}>{time(g.startedAt)}</span>
       </div>
       {open && <ol className="log-list">{g.entries.map((e) => <EntryRow key={e.id} e={e} />)}</ol>}

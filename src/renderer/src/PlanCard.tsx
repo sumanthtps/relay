@@ -9,7 +9,8 @@ import { Dropdown } from './Dropdown'
 import { modelOptions } from './Settings'
 import { stepKey } from '../../shared/types'
 import type { Effort, Plan, PlanRow, Session } from '../../shared/types'
-import { implementationKinds, previewWaves, roleLabel, totalTokens } from '../../shared/waves'
+import { dollars, spendOf, spendTip } from '../../shared/prices'
+import { implementationKinds, previewWaves, roleLabel } from '../../shared/waves'
 import { canRunLocalStep, localModelInfo, localModelName } from '../../shared/localModels'
 
 function StepIcon({ r }: { r: PlanRow }) {
@@ -31,6 +32,7 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
   const deps = plan.rows.filter((step) => r.dependsOn.includes(step.id))
   const est = r.estimate[r.assignment.engine]
   const local = localModelName(r.assignment.model)
+  const spend = r.usage ? spendOf(r.assignment.model, r.usage) : null
   const model = local ? localModelInfo(local) : catalog.find((m) => m.id === r.assignment.model)
   const options = r.assignment.pinned ? catalog.filter((m) => m.engine === r.assignment.engine) : catalog
   const availableLocal = !r.assignment.pinned && !r.assignment.modelPinned && !plan.imagePaths?.length && canRunLocalStep(r)
@@ -48,8 +50,8 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
           <button type="button" style={{ all: 'unset', flexGrow: 1, minWidth: 0, cursor: 'pointer', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 13.5, color: r.status === 'skipped' ? 'var(--tx3)' : 'var(--tx)', textDecoration: r.status === 'skipped' ? 'line-through' : 'none' }} onClick={() => setOpen(!open)} aria-expanded={open}>
             {r.role && <span className="build-role">{roleLabel(r)} · </span>}{r.title}
           </button>
-          <span className="mono" style={{ color: 'var(--tx3)', fontSize: 11.5, textAlign: 'right', whiteSpace: 'nowrap' }} title="Estimated share of this plan's 5-hour window">
-            {r.waitReason ? `Waiting for ${r.waitReason}` : local ? 'On this Mac' : r.usage ? `${totalTokens(r).toLocaleString()} tokens` : `${fmtPct(est.low)}–${fmtPct(est.high)}%`}
+          <span className="mono" style={{ color: 'var(--tx3)', fontSize: 11.5, textAlign: 'right', whiteSpace: 'nowrap' }} title={spend && !local && !r.waitReason ? spendTip(spend) : "Estimated share of this plan's 5-hour window"}>
+            {r.waitReason ? `Waiting for ${r.waitReason}` : local ? 'On this Mac' : spend ? dollars(spend) : `${fmtPct(est.low)}–${fmtPct(est.high)}%`}
           </span>
           {editable && (
             <button type="button" className="ib" style={{ width: 24, height: 24, minWidth: 24, padding: 0 }} disabled={excluded} title={excluded ? 'Include the prerequisites first' : r.status === 'skipped' ? 'Include step' : 'Skip step and dependents'} aria-label={r.status === 'skipped' ? 'Include step' : 'Skip step'} onClick={() => void safe(api.call('editPlanRow', plan.id, r.id, { skip: r.status !== 'skipped' }))}>

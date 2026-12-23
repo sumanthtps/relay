@@ -86,8 +86,8 @@ if (!real) {
   await formattedReply.getByRole('listitem').filter({ hasText: 'Review the table' }).waitFor()
   await formattedReply.locator('.md p br').waitFor({ state: 'attached' })
   await formattedReply.locator('pre code', { hasText: 'const x: number = 1' }).waitFor()
-  const tokenTitle = await win.evaluate(() => `${(1120).toLocaleString()} total tokens consumed`)
-  await formattedReply.locator('.answer-model').and(win.getByTitle(tokenTitle, { exact: true })).hover()
+  const tokenTitle = /1k tokens: 100 new, 1k cached, 20 written/
+  await formattedReply.locator('.answer-model').and(win.getByTitle(tokenTitle)).hover()
 }
 await win.screenshot({ path: join(shots, '05b-table.png') })
 await box.fill('USE_BASH now')

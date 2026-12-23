@@ -1,3 +1,4 @@
+import { localModelName } from './localModels'
 import type { Usage } from './types'
 
 // Published standard API prices in US dollars per million tokens, read on 23 December 2026:
@@ -45,7 +46,10 @@ export function addSpend(to: Spend, engine: string, model: string, t: TokenCount
   return to
 }
 
-export const countOf = (u: Usage): TokenCount => ({ input: u.inputTokens, cacheRead: u.cacheReadTokens, cacheWrite: u.cacheWriteTokens, cacheWriteLong: u.cacheWriteLongTokens ?? 0, output: u.outputTokens })
+export const countOf = (u: Usage): TokenCount => ({ input: u.inputTokens ?? 0, cacheRead: u.cacheReadTokens ?? 0, cacheWrite: u.cacheWriteTokens ?? 0, cacheWriteLong: u.cacheWriteLongTokens ?? 0, output: u.outputTokens ?? 0 })
+// What one answer or step would cost. Models on this Mac cost nothing.
+export const spendOf = (model: string, u: Usage): Spend => addSpend(noSpend(), localModelName(model) ? 'ollama' : 'cloud', model, countOf(u))
+
 export function joinSpend(to: Spend, from: Spend): Spend {
   for (const k of Object.keys(to.tokens) as (keyof TokenCount)[]) to.tokens[k] += from.tokens[k]
   to.usd += from.usd

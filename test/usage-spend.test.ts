@@ -4,8 +4,11 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { parseClaudeLine } from '../src/core/claude/engine'
 import { RelayDb } from '../src/core/db'
-import { addSpend, dollars, noSpend, usdFor } from '../src/shared/prices'
+import { localModelName } from '../src/shared/localModels'
 
+import { addSpend, dollars, noSpend, spendOf, usdFor } from '../src/shared/prices'
+
+const LOCAL = 'ollama:qwen2.5-coder:3b'
 const t = (input = 0, cacheRead = 0, cacheWrite = 0, cacheWriteLong = 0, output = 0) => ({ input, cacheRead, cacheWrite, cacheWriteLong, output })
 
 it('prices each kind of token on its own', () => {
@@ -38,4 +41,11 @@ it('groups usage by thread, with retries on the same thread', () => {
   add('t1/r1'); add('t1/r1/retry1'); add(null); add('review-first'); add('t9/r1', 'other')
   const rows = db.usageRows(0, { projectId: 'p' })
   expect(rows.map((r) => [r.planId, r.tokens.input, r.tokens.cacheWriteLong]).sort()).toEqual([['t1', 20, 6], [null, 20, 6]].sort())
+})
+
+it('prices one answer, and a model on this Mac at nothing', () => {
+  const u = { inputTokens: 1e6, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
+  expect(dollars(spendOf('sonnet', u))).toBe('$2.00')
+  expect(localModelName(LOCAL)).toBeTruthy()
+  expect(dollars(spendOf(LOCAL, u))).toBe('$0.00')
 })
