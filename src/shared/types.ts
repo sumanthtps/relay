@@ -1,3 +1,4 @@
+import type { WorkStep } from './steps'
 export type EngineId = 'claude' | 'codex'
 export type Tier = 'light' | 'mid' | 'heavy'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -15,7 +16,7 @@ export interface ModelInfo {
   isDefault?: boolean
 }
 
-export type RelayEventKind = 'text' | 'thinking' | 'tool_call' | 'tool_result' | 'diff' | 'approval' | 'usage' | 'status' | 'error'
+export type RelayEventKind = 'text' | 'thinking' | 'tool_call' | 'tool_result' | 'diff' | 'approval' | 'usage' | 'status' | 'error' | 'steps'
 
 export interface RelayEvent {
   id: string
@@ -111,6 +112,8 @@ export interface PlanRow extends PlanSubtask {
   finishedAt?: number
   waitReason?: 'provider' | 'workspace'
   evidence?: StepEvidence
+  // The model's own list for this step, as it last reported it.
+  steps?: WorkStep[]
   dispute?: string
   previousFailure?: string
   revision?: number

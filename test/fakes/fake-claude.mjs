@@ -130,8 +130,26 @@ rl.on('line', async (line) => {
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'e' + i, name: 'Edit', input: { file_path: process.cwd() + '/' + file } }] } })
     out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'e' + i, content: 'ok', is_error: false }] } })
   })
+  // The same messages Claude Code 2.1.355 sends for its step list.
+  const task = (id, name, input, content) => {
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } })
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: false }] } })
+  }
+  const listed = text.includes('MAKE_STEPS')
+  if (listed) {
+    ;['Read the receipt page and the code that adds up the total', 'Fix the rounding', 'Run the checks'].forEach((subject, i) => task('s' + i, 'TaskCreate', { subject, description: subject }, `Task #${i + 1} created successfully: ${subject}`))
+    task('u1', 'TaskUpdate', { taskId: '1', status: 'in_progress' }, 'Updated task #1 status')
+    task('u2', 'TaskUpdate', { taskId: '1', status: 'completed' }, 'Updated task #1 status')
+    task('u3', 'TaskUpdate', { taskId: '2', status: 'in_progress' }, 'Updated task #2 status')
+  }
   const wait = /SLOW_(\d+)/.exec(text)
   if (wait) await new Promise((r) => setTimeout(r, Number(wait[1])))
+  if (listed) {
+    task('u4', 'TaskUpdate', { taskId: '2', status: 'completed' }, 'Updated task #2 status')
+    task('u5', 'TaskUpdate', { taskId: '3', status: 'in_progress' }, 'Updated task #3 status')
+    if (wait) await new Promise((r) => setTimeout(r, Number(wait[1])))
+    task('u6', 'TaskUpdate', { taskId: '3', status: 'completed' }, 'Updated task #3 status')
+  }
   if (text.includes('EMPTY_BRIEF')) reply += '\n\n<brief>\ndecided: none\nopen: none\n</brief>'
   else if (text.includes('MAKE_BRIEF')) reply = 'Finished.\n\n<brief>\ndecided: Money is stored in cents.\nopen: The receipt page.\n</brief>'
   if (text.includes('ASK_INPUT')) {

@@ -66,6 +66,14 @@ async function turn(threadId, turnId, params) {
     reply += ` decision=${res.decision}`
     out({ method: 'item/completed', params: { threadId, turnId, item: { type: 'commandExecution', id: 'c1', command: 'git push --force', cwd: '/tmp', aggregatedOutput: res.decision, exitCode: res.decision === 'accept' ? 0 : 1 } } })
   }
+  if (text.includes('MAKE_STEPS')) {
+    // As Codex 0.174 sends it once tools.update_plan is on.
+    const plan = (...status) => out({ method: 'turn/plan/updated', params: { threadId, turnId, explanation: null, plan: ['Read the page', 'Fix the total'].map((step, i) => ({ step, status: status[i] })) } })
+    plan('inProgress', 'pending')
+    plan('completed', 'inProgress')
+    const wait = /SLOW_(\d+)/.exec(text)
+    if (wait) await new Promise((r) => setTimeout(r, Number(wait[1])))
+  }
   for (const part of reply.match(/.{1,12}/g)) out({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'm1', delta: part } })
   out({ method: 'item/completed', params: { threadId, turnId, contentTokenCount: 7, item: { type: 'agentMessage', id: 'm1', text: reply, phase: 'final_answer' } } })
   t.total += 2000

@@ -666,3 +666,11 @@ button.cx-row{width:100%;gap:10px}
 .cm-item kbd{font:500 11.5px var(--font);color:var(--tx3);background:none;border:0}
 .cm-item.danger,.cm-item.danger svg{color:var(--bd)!important}
 .cm-sep{height:1px;background:var(--ln);margin:4px 2px}
+
+.step-card{position:fixed;z-index:80;width:max-content;max-width:min(360px,calc(100vw - 20px));max-height:min(340px,60vh);overflow:auto;padding:12px 14px;border-radius:14px;background:var(--rs);box-shadow:var(--sh);color:var(--tx);font-size:13.5px;line-height:1.4;pointer-events:none;animation:rise-in .16s ease-out}
+.step-card ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:9px}
+.step-card li{display:flex;gap:10px;align-items:flex-start}.step-card li>.pc-ic{margin-top:1.5px}.step-card li>span:last-child{overflow-wrap:anywhere}
+.step-card li.done>span:last-child{color:var(--tx3);text-decoration:line-through}.step-card li.sub{margin-left:26px;font-size:13px}
+.step-card small{display:block;color:var(--tx3);font-size:12px}
+@keyframes rise-in{from{opacity:0;transform:translateY(4px)}}.reduce-motion .step-card{animation:none}
+.work-dots{display:inline-flex;flex-shrink:0;color:var(--ac)}

@@ -38,6 +38,7 @@ export class RiverScene {
   private cross: { a: string; b: string } | null = null
   private crossK = 0
   private near = false
+  private shownNow: { c: Course; B: { c: number; a: number } } | null = null
   private current: string | null = null
   private wheel = 0
   cut = 1
@@ -169,7 +170,7 @@ export class RiverScene {
   private riverHeight(): number {
     if (!this.camTo) return this.H
     const n = (this.course?.live.filter((x) => this.shown(x)).length ?? 0) + 1
-    if (this.W <= 700) return this.tuck ? clamp(n * 20 + 34, 130, 210) : clamp(n * 32 + 44, 190, Math.max(190, this.H * 0.42))
+    if (this.W <= 700) return this.tuck ? clamp(n * 20 + 34, 130, 210) : clamp(n * 36 + 84, 200, Math.max(200, this.H * 0.42))
     if (this.tuck) return clamp(n * 20 + 34, 130, 230)
     return clamp(Math.max(this.H * 0.36, n * 44 + 64), Math.min(240, this.H * 0.4), Math.max(240, this.H * 0.5))
   }
@@ -236,6 +237,23 @@ export class RiverScene {
     const r = this.stage.getBoundingClientRect()
     const x = (clientX - r.left) * (this.W / (r.width || 1))
     return (x - this.X(0)) / (this.X(1) - this.X(0))
+  }
+
+  // The thread whose stream runs under a point on screen, if any.
+  streamAt(clientX: number, clientY: number): string | null {
+    const sun = this.shownNow
+    if (!sun || this.cut < 1) return null
+    const r = this.stage.getBoundingClientRect()
+    const [u, y] = [this.uAt(clientX), clientY - r.top]
+    if (y > this.RH) return null
+    let best: string | null = null
+    let near = 13
+    for (const x of sun.c.live) {
+      if (x.gone || x.q === null || u < x.b + 0.02 || u > 1.02) continue
+      const d = Math.abs(this.Y(sun.c, x, Math.min(u, 1), sun.B) - y)
+      if (d < near) { near = d; best = x.s.id }
+    }
+    return best
   }
 
   private frame = (now: number) => {
@@ -345,6 +363,7 @@ export class RiverScene {
       }
     })
     const sun = mine as { c: Course; B: { c: number; a: number } } | null
+    this.shownNow = sun
     const hx = this.X(cut)
     const hy = sun ? this.Y(sun.c, null, cut, sun.B) : this.RH / 2
     if (cam >= 0.5) drops.unshift([hx, hy, (tuck ? 12 : this.narrow ? 16 : 21) * cam, 0])

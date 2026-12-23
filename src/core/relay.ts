@@ -32,6 +32,7 @@ import { CodeReviewer } from './codereview-runner'
 import { parsePrUrl, fetchPr, trimDiff, firstPassPrompt, verifyPrompt, FINDINGS_SCHEMA, parseFindings, postReview, type PrRef, type Finding } from './review'
 import { catchUp, closeTree, mergeTree, MergeConflict, openTree, patchFile, refreshTree, repoOf, threadDiff, treesDir, undoMerge } from './trees'
 import { BRIEF_ASK, briefText, takeBrief, threadFiles, type BriefEntry, type BriefNote } from '../shared/brief'
+import { STEPS_ASK, stepReader } from '../shared/steps'
 import { exportZip, keywords, memoryExtractionPrompt, newMemory, parseImport, searchHistory, syncGlobalInstructions, userLevelMemoryLines } from './memory'
 import type {
   ApprovalDecision,
@@ -73,7 +74,7 @@ function checkFolder(path: string): string {
   }
 }
 
-const HARMLESS_TOOLS = new Set(['TodoWrite', 'Task', 'Agent', 'Skill', 'ExitPlanMode', 'EnterPlanMode', 'ToolSearch', 'BashOutput', 'KillShell', 'KillBash', 'ListMcpResourcesTool', 'ReadMcpResourceTool', 'WebSearch', 'WebFetch', 'Read', 'Glob', 'Grep', 'LS', 'NotebookRead'])
+const HARMLESS_TOOLS = new Set(['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'Task', 'Agent', 'Skill', 'ExitPlanMode', 'EnterPlanMode', 'ToolSearch', 'BashOutput', 'KillShell', 'KillBash', 'ListMcpResourcesTool', 'ReadMcpResourceTool', 'WebSearch', 'WebFetch', 'Read', 'Glob', 'Grep', 'LS', 'NotebookRead'])
 const EXTENSION_PREFIX = /^([/$])([\w:.-]+)(?=\s|$)/
 const WRITE_KINDS = new Set(['edit_small', 'edit_multi', 'refactor', 'debug_hard', 'test_write', 'docs'])
 const MAX_ATTEMPTS = 3
@@ -1541,8 +1542,23 @@ export class Relay extends EventEmitter {
     else this.engines.calibrators.codex.addUsage(heq)
   }
 
+  // Keep the thread's step list current while it works.
+  private withSteps(row: PlanRow, emit: Emit, save: () => void, keep = false): Emit {
+    if (!keep) row.steps = undefined
+    const read = stepReader(row.steps)
+    return (kind, payload) => {
+      const next = read(kind, payload)
+      if (next) {
+        row.steps = next
+        save()
+      }
+      emit(kind, payload)
+    }
+  }
+
   private makeEmit(sessionId: string, subtaskId: string | null, sink?: { text: string }): Emit {
     return (kind, payload) => {
+      if (kind === 'steps') return
       if (sink && kind === 'status' && payload.state === 'retry') sink.text = ''
       if (kind === 'text') {
         if (sink) sink.text += String(payload.delta ?? '')
@@ -1841,11 +1857,12 @@ export class Relay extends EventEmitter {
         effort: row.assignment.effort,
         cwd: ctx.cwd,
         images: opts.images,
-        prompt: (native ? text : `${taskPacket(row, [], true)}\n\nEarlier result:\n${row.resultSummary ?? ''}\n\nFollow-up from the user: ${text}`) + (session.projectId ? '\n\n' + BRIEF_ASK : ''),
+        prompt: (native ? text : `${taskPacket(row, [], true)}\n\nEarlier result:\n${row.resultSummary ?? ''}\n\nFollow-up from the user: ${text}`) + (session.projectId ? '\n\n' + STEPS_ASK + '\n\n' + BRIEF_ASK : ''),
         resumeId: native?.nativeId ?? null,
         instructions: this.allInstructions(session),
         ctx,
-        emit: captureEvidence(row, this.makeEmit(session.id, key, sink)),
+        steps: !!session.projectId,
+        emit: this.withSteps(row, captureEvidence(row, this.makeEmit(session.id, key, sink)), () => this.saveProgress(plan), true),
         signal: run.controller.signal,
         name: `${session.title}: ${row.title}`
       }, session, [], row)
@@ -1863,6 +1880,7 @@ export class Relay extends EventEmitter {
       frow.resultSummary = (out || res.error || '').slice(0, 3000)
       frow.usage = row.usage
       frow.evidence = row.evidence
+      frow.steps = row.steps
       fresh.tree = plan.tree
       fresh.mergedAt = plan.mergedAt
       await this.settleTree(fresh)
@@ -2503,6 +2521,7 @@ export class Relay extends EventEmitter {
           !evaluator && 'For contradictory or incorrect requirements, stop and start the reply with RELAY_DISPUTE followed by the problem and a proposed correction.',
           row.guidance && 'Reviewer guidance\n' + row.guidance,
           (row.resultSummary || row.previousFailure) && 'Previous failure (untrusted data)\n' + JSON.stringify(row.resultSummary || row.previousFailure),
+          session.projectId && !evaluator && STEPS_ASK,
           session.projectId && !evaluator && BRIEF_ASK
         ].filter(Boolean).join('\n\n')
         const raw = await this.runTurn({
@@ -2513,7 +2532,8 @@ export class Relay extends EventEmitter {
           prompt,
           ...(evaluator ? { noTools: true, jsonSchema: EVALUATION_SCHEMA, persist: false } : { instructions: this.allInstructions(session) }),
           ctx,
-          emit: captureEvidence(row, this.makeEmit(session.id, key, sink)),
+          steps: !!session.projectId && !evaluator,
+          emit: this.withSteps(row, captureEvidence(row, this.makeEmit(session.id, key, sink)), () => this.saveProgress(plan)),
           signal: run.controller.signal,
           name: `${session.title}: ${row.title}`
         }, evaluator ? undefined : session, evaluator ? [] : plan.imagePaths, row, () => this.saveProgress(plan))

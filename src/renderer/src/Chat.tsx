@@ -1,3 +1,4 @@
+import { useSteps, WorkDots, working } from './StepCard'
 import { openMemory } from './SharedMemory'
 import { previewWaves, totalTokens, usageTokens } from '../../shared/waves'
 import { unwrapShell } from '../../shared/shell'
@@ -180,6 +181,7 @@ function toolVerb(tool: string): string {
   if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') return 'Editing'
   if (tool === 'Grep' || tool === 'Glob' || tool === 'WebSearch') return 'Searching'
   if (tool === 'WebFetch') return 'Fetching'
+  if (tool === 'TaskCreate' || tool === 'TaskUpdate') return 'Planning'
   if (tool.startsWith('mcp__')) return tool.split('__')[1] ?? 'Using'
   return tool
 }
@@ -681,13 +683,17 @@ function SentImage({ path }: { path: string }) {
 }
 
 function ThreadLink({ plan, started }: { plan: Plan; started?: boolean }) {
-  return (
-    <button type="button" className="thread-link" title={`Open “${plan.title}”`} onClick={() => set({ openPlanId: plan.id, pane: 'panel', browsing: false })}>
+  const { bind, card } = useSteps(plan)
+  const live = working(plan)
+  return <>
+    <button type="button" className="thread-link" title={live ? undefined : `Open “${plan.title}”`} {...bind} onClick={() => set({ openPlanId: plan.id, pane: 'panel', browsing: false })}>
       <span aria-hidden="true">↳</span>
-      <span className={`dot${plan.status === 'running' ? ' pulse' : ''}`} style={{ background: threadColor(plan), width: 6, height: 6 }} />
+      <span className="dot" style={{ background: threadColor(plan), width: 6, height: 6 }} />
       <span className="tt">{started ? `Started thread · ${plan.title}` : plan.title}</span>
+      {live && <WorkDots />}
     </button>
-  )
+    {card}
+  </>
 }
 
 function ProjectMenu({ projectId, path }: { projectId: string; path: string }) {
@@ -707,7 +713,7 @@ function ProjectMenu({ projectId, path }: { projectId: string; path: string }) {
   )
 }
 
-function StepStatus({ status }: { status: string }) {
+export function StepStatus({ status }: { status: string }) {
   if (status === 'done') return <span role="img" className="pc-ic done" aria-label="Done"><I n="check" s={11} w={3} /></span>
   if (status === 'running') return <span role="img" className="pc-ic spin" aria-label="Running" />
   if (status === 'failed' || status === 'blocked') return <span role="img" className="pc-ic fail" aria-label={status === 'blocked' ? 'Blocked' : 'Failed'}><I n="x" s={11} w={3} /></span>

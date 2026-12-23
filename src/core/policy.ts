@@ -7,7 +7,7 @@ export { unwrapShell }
 
 export type SideEffect = 'read' | 'write' | 'exec' | 'unknown'
 
-const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch', 'TodoWrite', 'Task', 'NotebookRead', 'ToolSearch'])
+const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'Task', 'NotebookRead', 'ToolSearch'])
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const EXEC_TOOLS = new Set(['Bash', 'BashOutput', 'KillShell', 'PowerShell'])
 

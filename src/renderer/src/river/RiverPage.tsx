@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChatView } from '../Chat'
 import type { Destination } from '../Composer'
 import { fileIcon } from '../files'
@@ -10,6 +10,7 @@ import { SearchField } from '../SearchField'
 import { openMemory } from '../SharedMemory'
 import { ThreadView } from '../Thread'
 import { mergePlan } from '../ThreadChanges'
+import { StepCard, useSteps, WorkDots, working } from '../StepCard'
 import { api, approveDraft, getState, loadSessionData, newChat, openRiver, openSession, safe, set, useStore } from '../store'
 import { threadFiles } from '../../../shared/brief'
 import { canMerge, sharedFiles, threadApprovals, threadState } from '../../../shared/threadState'
@@ -25,6 +26,18 @@ type Route = { kind: 'auto' } | { kind: 'new' } | { kind: 'main' } | { kind: 'th
 const AWAY = 10 * 60e3
 const seenKey = (id: string) => `relay.river.seen.${id}`
 const steerable = (p: Plan) => !p.resolvedAt && (canSteer(p) || p.status === 'running' && p.rows.length === 1)
+
+// A thread's name on the river. While it works, pointing at it shows its steps.
+function Label({ x, plan, on, past, hot, open, children }: { x: { id: string; name: string; sub: string; state: string }; plan?: Plan; on: boolean; past: boolean; hot: (ids: string[]) => void; open: () => void; children?: ReactNode }) {
+  const { bind, card } = useSteps(plan, x.sub)
+  return (
+    <div className={`river-label ${x.state}${on ? ' on' : ''}`} data-river-at={`label|${x.id}`} onPointerEnter={() => hot([x.id])} onPointerLeave={() => hot([])}>
+      <button type="button" className="river-name" aria-current={on || undefined} title={working(plan) ? undefined : x.name} {...bind} onClick={open}><b><span>{x.name}</span>{working(plan) && <WorkDots />}</b>{x.sub && !past && <small>{x.sub}</small>}</button>
+      {children}
+      {card}
+    </div>
+  )
+}
 
 function RowMenu({ project }: { project: Project }) {
   const [open, setOpen] = useState(false)
@@ -138,6 +151,15 @@ export function RiverPage() {
   const tries = selected?.race && solo !== selected.id ? plans.filter((p) => p.race === selected.race && !p.resolvedAt && !p.mergedAt) : []
 
   const hot = useCallback((ids: string[]) => { if (scene.current) { scene.current.hot = new Set(ids); scene.current.wake() } }, [])
+  // Pointing at a working stream shows its steps too.
+  const [over, setOver] = useState<{ id: string; at: DOMRect } | null>(null)
+  const onWater = (e: React.PointerEvent) => {
+    const id = river && (e.target === e.currentTarget || e.target instanceof HTMLCanvasElement) ? scene.current?.streamAt(e.clientX, e.clientY) ?? null : null
+    const p = id && plans.find((y) => y.id === id)
+    if (working(p || undefined)) { if (over?.id !== id) { hot([id!]); setOver({ id: id!, at: new DOMRect(e.clientX, e.clientY - 12, 0, 24) }) } }
+    else if (over) { hot([]); setOver(null) }
+  }
+  const overPlan = past ? undefined : plans.find((p) => p.id === over?.id)
   const onTime = useCallback((u: number, t: number) => {
     const live = u >= 1
     setPast(!live)
@@ -340,7 +362,7 @@ export function RiverPage() {
         </>}
       </header>
       {creating && <NewProjectModal close={() => setCreating(false)} />}
-      <div ref={stage} className={`river-stage${tuck ? ' tuck' : ''}${past ? ' past' : ''}`} onWheel={(e) => { if (!river) scene.current?.scrollRows(e.deltaY) }}>
+      <div ref={stage} className={`river-stage${tuck ? ' tuck' : ''}${past ? ' past' : ''}`} onPointerMove={onWater} onPointerLeave={() => { if (over) { hot([]); setOver(null) } }} onWheel={(e) => { if (!river) scene.current?.scrollRows(e.deltaY) }}>
         <canvas ref={water} aria-hidden="true" />
         <canvas ref={ink} aria-hidden="true" />
         {!listed.length && !river && <div className="river-none">{projects.length ? 'No project matches.' : 'No projects yet.'}</div>}
@@ -356,10 +378,9 @@ export function RiverPage() {
           const p = plans.find((y) => y.id === x.id)
           const on = x.id === 'main' ? !openId && view === 'home' : x.id === 'quiet' ? view === 'quiet' && !openId : openId === x.id
           return (
-            <div key={x.id} className={`river-label ${x.state}${on ? ' on' : ''}`} data-river-at={`label|${x.id}`} onPointerEnter={() => hot([x.id])} onPointerLeave={() => hot([])}>
-              <button type="button" className="river-name" aria-current={on || undefined} title={x.name} onClick={() => x.id === 'main' ? home() : x.id === 'quiet' ? toggleView('quiet') : openPlan(x.id)}><b>{x.name}</b>{x.sub && !past && <small>{x.sub}</small>}</button>
+            <Label key={x.id} x={x} plan={past ? undefined : p} on={on} past={past} hot={hot} open={() => x.id === 'main' ? home() : x.id === 'quiet' ? toggleView('quiet') : openPlan(x.id)}>
               {p && x.state === 'need' && !past && verb(p) !== 'Open' && <button type="button" className="btn pr" aria-label={`${verb(p)}: ${p.title}`} onClick={() => answer(p)}>{verb(p)}</button>}
-            </div>
+            </Label>
           )
         })}
         {river && data?.streams.filter((x) => x.made && !x.end).map((x) => <button key={x.id} type="button" className="river-tile" data-river-at={`tile|${x.id}`} title={x.made!.name} aria-label={`${x.made!.name}, made by ${x.name}`} onClick={() => openPlan(x.id)}>{x.made!.image ? <I n="image" s={16} /> : fileIcon(x.made!.name, false, 16)}</button>)}
@@ -375,6 +396,7 @@ export function RiverPage() {
             replay.current = null
             scene.current!.seek(scene.current!.cut + step)
           }} />
+        {over && overPlan && working(overPlan) && <StepCard plan={overPlan} at={over.at} line={data?.streams.find((x) => x.id === over.id)?.sub} />}
         <div className={`river-caption${caption ? '' : ' river-off'}`} role="status">{caption}{past && !replay.current && <button type="button" onClick={() => scene.current?.seek(1)}>Now</button>}</div>
         {river && session && <section className="river-sheet" data-river-sheet aria-label={project?.name} onWheel={onWheel}>
           <button type="button" className="river-grab" title={tuck ? 'Grow the river' : 'Shrink the river'} aria-label={tuck ? 'Grow the river' : 'Shrink the river'} aria-pressed={tuck} onClick={() => { autoTuck.current = false; setTuck(!tuck) }} />

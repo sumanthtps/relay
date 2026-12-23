@@ -61,3 +61,4 @@
 @container river (max-width:700px){.rv2-say{font-size:17px}.river-label{height:32px;margin-top:-16px}.river-name{min-height:30px;line-height:1.15}.river-label .btn{height:24px}.rv2-view{padding:6px 16px 14px}}
 .rv2-view .cx .cx-foot{position:static;margin-bottom:0}
 .river-talk .ctl-row{flex-wrap:nowrap}.river-talk .ctl-row>span{flex-shrink:0}.river-talk .ctl-row>span:has(>.river-to){flex:0 1 auto}.river-to{width:100%;flex-shrink:1;justify-content:flex-start}
+.river-name b:has(.work-dots){display:flex;align-items:center;gap:4px}.river-name b>span:first-child{overflow:hidden;text-overflow:ellipsis}

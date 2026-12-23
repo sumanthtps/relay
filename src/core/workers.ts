@@ -38,6 +38,8 @@ export interface TurnRequest {
   addDirs?: string[]
   jsonSchema?: object | null
   noTools?: boolean
+  // Ask for the model's own step list.
+  steps?: boolean
   persist?: boolean
   mcpServers?: Record<string, unknown>
   sandbox?: 'read-only' | 'workspace-write'
@@ -265,6 +267,9 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
           }
           break
         }
+        case 'turn/plan/updated':
+          req.emit('steps', { plan: params.plan })
+          break
         case 'item/completed': {
           const it = params.item
           if (it.type === 'agentMessage') {
@@ -420,6 +425,8 @@ function limitFromError(msg: string): { resetsAt: number | null } | null {
 
 function codexConfig(req: TurnRequest): Record<string, any> | null {
   const cfg: Record<string, any> = {}
+  // Codex leaves its step list off unless asked.
+  if (req.steps) cfg['tools.update_plan.enabled'] = true
   if (req.mcpServers && Object.keys(req.mcpServers).length) cfg.mcp_servers = req.mcpServers
   if (req.addDirs?.length) cfg['sandbox_workspace_write.writable_roots'] = req.addDirs
   return Object.keys(cfg).length ? cfg : null
