@@ -30,6 +30,8 @@ import { sheetNames, readSheet } from './sheets'
 const run = promisify(execFile)
 
 export interface Host {
+  trust: (id: number) => void
+  untrust: (id: number) => void
   browser: (action: import('../shared/types').BrowserAction) => Promise<string | void>
   openTerminal: (dir: string) => void
   openThreadWindow: (planId: string) => void
@@ -52,7 +54,7 @@ const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg'
 const VIEW_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp', '.ico'])
 
 export function buildApi(relay: Relay, host: Host) {
-  const dia = diaApi(relay, host.emit, host.emitTo)
+  const dia = diaApi(relay, host.emit, host.emitTo, host)
   const reviewer = relay.codeReviewer
   const connectorBins = () => ({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path })
   type Scan = Awaited<ReturnType<typeof scanArtifacts>>

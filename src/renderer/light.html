@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ws://localhost:*">
+<title>Dia</title>
+</head>
+<body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<form id="tag" class="off">
+<output aria-live="polite"></output>
+<input id="say" aria-label="Talk or type to Dia" placeholder="Ask Dia to do something" autocomplete="off" spellcheck="false">
+<button type="button" id="mic" aria-label="Talk to Dia" title="Talk"></button>
+<button type="button" id="stop" aria-label="Stop Dia" title="Stop · Esc"></button>
+</form>
+<div id="label"></div>
+<div id="hold" role="alertdialog" aria-labelledby="question" aria-describedby="what">
+<b id="question"></b><span id="what"></span>
+<div><button type="button" id="yes"></button><button type="button" id="no">Not yet</button></div>
+</div>
+<script type="module" src="./src/light/light.ts"></script>
+</body>
+</html>

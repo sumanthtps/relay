@@ -338,6 +338,8 @@ else app.whenReady().then(async () => {
     reveal: (path: string) => shell.showItemInFolder(path),
     openPathDefault: (path: string) => void shell.openPath(path),
     openTerminal: (dir: string) => { execFile('/usr/bin/open', ['-a', 'Terminal', dir]) },
+    trust: (id) => trusted.add(id),
+    untrust: (id) => trusted.delete(id),
     openThreadWindow: (planId: string) => openThreadWindow(planId),
     openChatWindow: (sessionId: string) => {
       if (!relay!.db.getSession(sessionId)) throw new Error('Chat not found')
@@ -393,7 +395,7 @@ else app.whenReady().then(async () => {
   createWindow()
   await relay.init().catch((e) => send('fatal', String(e)))
   wireDia(relay, (job, id) => {
-    if (job === 'desktop') return toggleDiaPanel()
+    if (job === 'desktop') return relay!.emit('dia-light')
     if (!win || win.isDestroyed()) createWindow()
     const open = () => win?.webContents.send('relay:event', { type: 'open-dia', data: { job, id } })
     win?.show()

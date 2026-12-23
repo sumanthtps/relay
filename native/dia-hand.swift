@@ -23,7 +23,7 @@ var elements: [Int: AXUIElement] = [:]
 var frames: [Int: CGRect] = [:]
 var windowFrame = CGRect.zero
 var current: pid_t = 0
-var woken: Set<pid_t> = []
+var woken: [pid_t: Int] = [:]
 
 func reply(_ id: Int, _ body: [String: Any]) {
     var all = body
@@ -189,8 +189,8 @@ func look(_ r: Request) throws -> [String: Any] {
         if let w { walk(w, clip: windowFrame, into: &view, deadline: deadline) }
     }
     once()
-    if view.controls.count < 25, !woken.contains(pid) {
-        woken.insert(pid)
+    if view.controls.count < 25, woken[pid, default: 0] < 3 {
+        woken[pid, default: 0] += 1
         // Electron apps and browsers keep their controls hidden until an assistive app asks.
         var known: CFTypeRef?
         let manual = AXUIElementCopyAttributeValue(ax, "AXManualAccessibility" as CFString, &known) == .success
@@ -199,10 +199,12 @@ func look(_ r: Request) throws -> [String: Any] {
         if manual || browser {
             AXUIElementSetAttributeValue(ax, (manual ? "AXManualAccessibility" : "AXEnhancedUserInterface") as CFString, kCFBooleanTrue)
             let before = view.controls.count
-            for _ in 0..<12 where !cancelled {
+            for tries in 0..<12 where !cancelled {
                 Thread.sleep(forTimeInterval: 0.2)
                 once()
-                if view.controls.count > before + 4 { break }
+                if view.controls.count > before + 4 { woken[pid] = 3; break }
+                // A covered window does not build its list until it is in front.
+                if tries == 3, !app.isActive { app.activate(options: []) }
             }
         }
     }
@@ -281,7 +283,12 @@ func owner(at p: CGPoint) -> pid_t? {
     return pid
 }
 func clickAt(_ p: CGPoint, _ kind: String) throws {
-    if let o = owner(at: p), o != current, let a = NSRunningApplication(processIdentifier: o), a.activationPolicy == .regular { throw Failure("covered", "\(a.localizedName ?? "Another app") is covering that spot.") }
+    for tries in 0..<12 {
+        guard let o = owner(at: p), o != current, let a = NSRunningApplication(processIdentifier: o), a.activationPolicy == .regular else { break }
+        // The window may still be on its way to the front.
+        if tries == 11 { throw Failure("covered", "\(a.localizedName ?? "Another app") is covering that spot.") }
+        try pause(0.04)
+    }
     let home = pointer()
     defer { CGWarpMouseCursorPosition(home); expected = home }
     post(.mouseMoved, p)

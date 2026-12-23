@@ -14,6 +14,7 @@ import { findApplication } from '../core/dia/apps'
 import { DiaCall } from '../core/dia/realtime'
 import { cleanEnv } from '../core/env'
 import type { EngineId } from '../shared/types'
+import { DiaLight } from './dia-light'
 import { diaVisionModels, type DiaAnswerTurn, type DiaVisionModel } from '../shared/dia-assistant'
 
 const helper = () => (app.isPackaged ? join(process.resourcesPath, 'dia-listen') : join(import.meta.dirname, '../native/dia-listen'))
@@ -81,7 +82,7 @@ export function wireDia(relay: Relay, open: (job: string, id: string) => void) {
   d.running = true
   d.wake()
 }
-export function diaApi(relay: Relay, send: (type: string, data: unknown) => void, sendTo: (owner: number, type: string, data: unknown) => void) {
+export function diaApi(relay: Relay, send: (type: string, data: unknown) => void, sendTo: (owner: number, type: string, data: unknown) => void, panels: { trust: (id: number) => void; untrust: (id: number) => void }) {
   const dia = relay.dia,
     store = dia.store
   let tray: Tray | undefined, child: ChildProcessWithoutNullStreams | undefined
@@ -258,7 +259,17 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       if (!mark.isDestroyed()) mark.destroy()
     }, ms)
   }
+  const light = new DiaLight({ relay, ...panels, openApp: (name, signal) => openApp(name, signal) })
+  relay.on('dia-light', () => light.toggle())
   return {
+    diaLightState: () => light.current(),
+    diaLightOpen: () => light.show(),
+    diaLightClose: () => light.close(),
+    diaLightStop: () => light.stop(),
+    diaLightHit: (over: boolean) => light.hit(over === true),
+    diaLightApprove: (yes: boolean) => light.approve(yes === true),
+    diaLightAsk: (text: string) => { void light.ask(z.string().parse(text)) },
+    diaRuns: () => light.runs(),
     diaState: () => ({ ...store.state(), recording: dia.recording, wakeReady }),
     diaConfigure: (patch: Partial<DiaSettings>) => {
       if (patch.transcribe === false && dia.recording !== 'voice') stopAudio()

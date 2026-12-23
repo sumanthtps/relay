@@ -17,6 +17,7 @@ export interface DriverDeps {
   answer: (question: string, signal: AbortSignal) => Promise<string>
   onState: (state: DriverState) => void
   glide?: number
+  trace?: (kind: string, detail: string) => void
 }
 export interface DriverResult { ok: boolean; say: string; steps: { app: string; say: string; held?: boolean }[]; turns: number }
 
@@ -77,6 +78,8 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
       const text = `${turns ? `${said || 'Done.'}\nThe window now:` : `Task: ${task}\nThe window now:`}\n${describeView(view, !!image)}`
       const raw = await pilot.turn({ text, images: image ? [image] : [], signal })
       turns++
+      deps.trace?.('sent', text)
+      deps.trace?.('got', raw)
       signal.throwIfAborted()
       let plan: DiaStep[]
       try { plan = parseSteps(raw) } catch (e) {
@@ -99,7 +102,7 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
           break
         }
         if (step.do === 'wait') { if (!acted) await sleep(900, signal); break }
-        const control = view.controls.find((c) => c.id === step.id)
+        let control = view.controls.find((c) => c.id === step.id)
         if (step.id !== undefined && !control) { notes.push(`There is no control ${step.id}.`); break }
         const say = step.say || step.name || step.do
         try {
@@ -113,8 +116,20 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
           }
           const at = (x?: number, y?: number) =>
             x === undefined || y === undefined ? {} : { x: view.frame.x + view.frame.w * Math.min(Math.max(x, 0), 1), y: view.frame.y + view.frame.h * Math.min(Math.max(y, 0), 1) }
-          const spot = control ? { target: control.id } : at(step.x, step.y)
-          const place = control || step.x !== undefined ? await hand.locate(spot) : {}
+          let spot = control ? { target: control.id } : at(step.x, step.y)
+          const find = () => (control || step.x !== undefined ? hand.locate(spot) : Promise.resolve({} as Awaited<ReturnType<Hand['locate']>>))
+          const place = await find().catch(async (e) => {
+            // Apps rebuild their controls as they load. Find the same one again before asking the model.
+            if (!(e instanceof HandError) || e.code !== 'moved' || !control) throw e
+            const old = control
+            const fresh = await hand.look()
+            const same = fresh.controls.filter((c) => c.role === old.role && c.name === old.name)
+            if (fresh.pid !== view.pid || same.length !== 1) throw e
+            view = fresh
+            control = same[0]
+            spot = { target: control.id }
+            return find()
+          })
           const named = control ? step : { ...step, name: [step.name, place.at?.name].filter(Boolean).join(' ').slice(0, 60) || undefined }
           const focus = place.focus ?? (step.do === 'key' ? (await hand.locate({})).focus : undefined)
           const live = step.do === 'key' && focus?.role
@@ -137,11 +152,12 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
           deps.onState({ phase: 'acting', say, app: view.app, x: place.x, y: place.y, box: control && { x: control.x, y: control.y, w: control.w, h: control.h } })
           if (place.x !== undefined && deps.glide) await sleep(deps.glide, signal)
           const key = `${control?.role}:${control?.name}:${step.do}`
-          await hand.act({
+          const did = await hand.act({
             kind: step.do, ...spot, text: step.text, replace: step.replace,
             ...(step.do === 'drag' ? ((end) => ({ x2: end.x, y2: end.y }))(at(step.x2, step.y2)) : {}),
             real: key === lastClick
           })
+          deps.trace?.('did', `${key} ${did.how ?? ''}`)
           if (step.do === 'click') lastClick = key
           else lastClick = ''
           typedInto = step.do === 'type' ? `${control?.role ?? ''} ${control?.name ?? step.name ?? ''}` : step.do === 'key' ? typedInto : undefined
@@ -159,6 +175,7 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
             notes.push(`That is a password field. The user was asked to type it and says: ${await deps.answer(question, signal)}`)
             break
           }
+          deps.trace?.('failed', `${say}: ${e.code} ${e.message}`)
           notes.push(`"${say}" did not work: ${e.message}`)
           pictures = ['covered', 'moved', 'target'].includes(e.code)
           break

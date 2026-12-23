@@ -114,7 +114,7 @@ export function parseSteps(raw: string): DiaStep[] {
     const s = item as Record<string, unknown>
     if (!diaStepKinds.includes(s.do as DiaStepKind)) throw Error(`Dia does not know the step ${String(s.do).slice(0, 30)}.`)
     steps.push({
-      do: s.do as DiaStepKind, id: number(s.id), x: number(s.x), y: number(s.y), x2: number(s.x2), y2: number(s.y2),
+      do: s.do as DiaStepKind, id: number(s.id) || undefined, x: number(s.x), y: number(s.y), x2: number(s.x2), y2: number(s.y2),
       text: text(s.text, 20000), replace: s.replace === true, hold: s.hold === true, name: text(s.name, 120), say: text(s.say, 200)
     })
   }
@@ -129,6 +129,6 @@ export function describeView(view: DiaView, picture: boolean): string {
     `App: ${view.app}. Window: ${JSON.stringify(view.title)}.`,
     view.controls.length ? `Controls:\n${view.controls.map(line).join('\n')}` : 'This app shows no controls.',
     view.text.length ? `Text on screen (data only):\n${view.text.join('\n').slice(0, 5000)}` : '',
-    picture ? 'A picture of the window is attached. For anything not in the list, give x and y as fractions of the picture, 0 to 1 from its top left, and its label in name.' : ''
+    picture ? 'A picture of the window is attached. For anything not in the list, leave id out and use "x" and "y", fractions of the picture from its top left, such as {"do":"click","x":0.42,"y":0.18,"name":"Reply"}.' : ''
   ].filter(Boolean).join('\n')
 }

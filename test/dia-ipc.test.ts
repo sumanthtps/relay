@@ -48,7 +48,7 @@ function controller() {
   }
   const emit = vi.fn()
   const emitTo = vi.fn()
-  const api = diaApi(relay as unknown as Relay, emit, emitTo)
+  const api = diaApi(relay as unknown as Relay, emit, emitTo, { trust: vi.fn(), untrust: vi.fn() })
   return { api, emit, emitTo, relay }
 }
 
