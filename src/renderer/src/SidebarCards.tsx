@@ -8,7 +8,7 @@ import { canMerge } from '../../shared/threadState'
 import { canSteer } from '../../shared/waves'
 import { LATER_MS, type Need, type Row } from '../../shared/sidebar'
 import type { Plan } from '../../shared/types'
-import { api, approveDraft, openRiver, openSession, openThread, putOff, refreshReviewAsks, safe, set, toast, useStore } from './store'
+import { api, approveDraft, openRiver, openRiverThread, openSession, putOff, refreshReviewAsks, safe, set, toast, useStore } from './store'
 
 // A card beside the sidebar, level with its row and always fully on screen.
 function Beside({ at, className, label, children, ...rest }: { at: number; className: string; label: string; children: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
@@ -30,7 +30,7 @@ const summaryOf = (p: Plan) => hideBrief(p.rows.at(-1)?.resultSummary ?? '').tri
 export function openNeed(n: Need): void {
   if (n.review) set({ page: 'review', reviewId: n.review.id })
   else if (n.plans.length > 1 && n.projectId) void openRiver(n.projectId, n.plans[0]!.id)
-  else if (n.plans[0] && n.projectId) void openThread(n.sessionId!, n.plans[0].id)
+  else if (n.plans[0] && n.projectId) void openRiverThread(n.projectId, n.sessionId!, n.plans[0].id)
   else void openSession(n.sessionId!, { planId: n.plans[0]?.id })
 }
 

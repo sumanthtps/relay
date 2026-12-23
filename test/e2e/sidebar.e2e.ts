@@ -114,6 +114,14 @@ try {
     assert.equal(await row('Payments').locator('.sb-word').evaluate((e) => e.clientWidth), 1)
     await main('Payments').click(); await main('Explain the refund rules').waitFor(); await away()
   })
+  await step('a thread opens on the river, from anywhere, and its row is marked', async () => {
+    await main('Weekend in Lisbon').click(); await w.locator('.river-page').waitFor({ state: 'detached' })
+    await main('Explain the refund rules').click()
+    await w.locator('.river-page').waitFor()
+    await row('Explain the refund rules').and(w.locator('.on')).waitFor()
+    await away(); await w.waitForTimeout(600); await shot('thread')
+    await main('Payments').click()
+  })
   await step('each state has its own moving mark, and its word on hover', async () => {
     await main('Explain the refund rules').waitFor(); await w.waitForTimeout(500)
     const detail = await call('sessionDetail', work.id)

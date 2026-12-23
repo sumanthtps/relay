@@ -547,6 +547,12 @@ export async function openProjectChat(projectId: string | null): Promise<void> {
   else await newChat(projectId)
 }
 
+// A thread in a project opens on that project's river, with its own chat underneath.
+export async function openRiverThread(projectId: string, sessionId: string, planId: string): Promise<void> {
+  localStorage.setItem(`relay.last.${projectId}`, sessionId)
+  await openRiver(projectId, planId)
+}
+
 export async function openThread(sessionId: string, planId: string): Promise<void> {
   if (state.page !== 'chat' || state.currentSessionId !== sessionId) {
     await openSession(sessionId, { planId })

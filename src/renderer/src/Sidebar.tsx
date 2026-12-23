@@ -7,7 +7,7 @@ import { ProjectIcon } from './ProjectSettings'
 import { Resizer, usePanelWidth } from './resize'
 import { useNeeds, useNow } from './needs'
 import { isOlder, rows as listRows, STATE_WORDS, strongest, type Need, type Row, type RowState } from '../../shared/sidebar'
-import { api, getState, isTaxilaTab, newChat, openProject, openProjectChat, openSession, openThread, safe, set, useStore, type Page } from './store'
+import { api, getState, isTaxilaTab, newChat, openProject, openProjectChat, openSession, openRiverThread, safe, set, useStore, type Page } from './store'
 import type { Project } from '../../shared/types'
 import './sidebar.css'
 
@@ -163,7 +163,7 @@ export function Sidebar() {
   }, [need, openedNeed])
   const peeked = !need && !menu ? list.find((r) => r.key === peek?.key) : undefined
 
-  const visit = (r: Row) => { shut(); void (r.plan ? openThread(r.session.id, r.plan.id) : openSession(r.id)) }
+  const visit = (r: Row) => { shut(); void (r.plan && r.projectId ? openRiverThread(r.projectId, r.session.id, r.plan.id) : openSession(r.id)) }
   const visitProject = (p: Project) => {
     shut()
     if (at === `g:${p.id}` && getState().page === 'projects' && getState().river === p.id) { setOpen({ ...open, [p.id]: !isOpen(p.id) }); return }
