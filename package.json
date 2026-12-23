@@ -19,6 +19,7 @@
     "test:ui": "electron-vite build && tsx test/e2e/ui.e2e.ts",
     "spike:codex": "tsx scripts/spike-codex.ts",
     "dist": "sh scripts/dia-native.sh && electron-vite build && electron-builder --mac dmg --publish never",
+    "test:review": "electron-vite build && tsx test/e2e/isles.e2e.ts",
     "test:a11y": "electron-vite build && tsx test/e2e/accessibility.e2e.ts"
   },
   "devDependencies": {

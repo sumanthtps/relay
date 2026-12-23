@@ -1,10 +1,15 @@
 import { githubJson } from './review'
 
-const PR_FIELDS = 'number title url updatedAt author { login } repository { nameWithOwner }'
+const PR_FIELDS = 'number title url updatedAt additions deletions changedFiles author { login } repository { nameWithOwner }'
+const REVIEW_FIELDS = 'reviewRequests(first: 20) { totalCount nodes { requestedReviewer { ... on User { login } ... on Team { name } } } } latestReviews(first: 20) { nodes { state submittedAt author { login } } }'
 const PAGE_FIELDS = 'pageInfo { hasNextPage endCursor }'
 type Cursor = string | null
 type Page<T> = { nodes: (T | null)[]; pageInfo: { hasNextPage: boolean; endCursor: Cursor } }
-type Pull = { number: number; title: string; url: string; updatedAt: string; author: { login: string } | null; repository: { nameWithOwner: string } }
+type Pull = { number: number; title: string; url: string; updatedAt: string; author: { login: string } | null; repository: { nameWithOwner: string }; additions?: number; deletions?: number; changedFiles?: number
+  reviewRequests?: { totalCount: number; nodes?: ({ requestedReviewer: { login?: string; name?: string } | null } | null)[] } | null
+  latestReviews?: { nodes: ({ state: string; submittedAt: string | null; author: { login: string } | null } | null)[] } | null }
+export type ReviewerState = 'approved' | 'changes' | 'commented' | 'waiting'
+export type QueueReviewer = { name: string; state: ReviewerState; at: string | null }
 type MergedPull = Pull & { mergedAt: string; mergedBy: { login: string } | null }
 export type PullQueueKind = 'requested' | 'awaiting' | 'reviewed' | 'merged'
 export type PullQueueItem = ReturnType<typeof item>
@@ -12,8 +17,23 @@ type MergeRepository = { id: string; cursor: string }
 
 export type MergeCursor = { repos: Cursor; moreRepos: boolean; pending: MergeRepository[] }
 
+// Someone asked again counts as waiting, whatever they said before.
+export function reviewersOf(pr: Pick<Pull, 'reviewRequests' | 'latestReviews' | 'author'>): QueueReviewer[] {
+  const people = new Map<string, QueueReviewer>()
+  for (const review of pr.latestReviews?.nodes ?? []) {
+    const name = review?.author?.login
+    const state = ({ APPROVED: 'approved', CHANGES_REQUESTED: 'changes', COMMENTED: 'commented' } as Record<string, ReviewerState>)[review?.state ?? '']
+    if (name && state && name !== pr.author?.login) people.set(name, { name, state, at: review!.submittedAt })
+  }
+  for (const request of pr.reviewRequests?.nodes ?? []) {
+    const name = request?.requestedReviewer?.login ?? request?.requestedReviewer?.name
+    if (name) people.set(name, { name, state: 'waiting', at: people.get(name)?.at ?? null })
+  }
+  return [...people.values()]
+}
+
 function item(pr: Pull, kind: PullQueueKind, updatedAt = pr.updatedAt) {
-  return { number: pr.number, title: pr.title, url: pr.url, updatedAt, author: pr.author?.login ?? '', repo: pr.repository.nameWithOwner, kind }
+  return { number: pr.number, title: pr.title, url: pr.url, updatedAt, author: pr.author?.login ?? '', repo: pr.repository.nameWithOwner, kind, added: pr.additions ?? 0, removed: pr.deletions ?? 0, files: pr.changedFiles ?? 0, reviewers: reviewersOf(pr) }
 }
 
 async function graphql<T>(query: string) {
@@ -34,7 +54,7 @@ async function search(kind: 'requested' | 'reviewed') {
     do {
       const result: { search: Page<Pull> & { issueCount: number } } = await graphql(`{
         search(type: ISSUE, query: ${JSON.stringify(q)}, first: 100, after: ${JSON.stringify(cursor)}) {
-          issueCount ${PAGE_FIELDS} nodes { ... on PullRequest { ${PR_FIELDS} } }
+          issueCount ${PAGE_FIELDS} nodes { ... on PullRequest { ${PR_FIELDS} ${REVIEW_FIELDS} } }
         }
       }`)
       page = result.search
@@ -56,17 +76,17 @@ async function search(kind: 'requested' | 'reviewed') {
 export async function listPullQueue(kind: Exclude<PullQueueKind, 'merged'>): Promise<PullQueueItem[]> {
   if (kind === 'requested' || kind === 'reviewed') return search(kind)
   if (kind !== 'awaiting') throw new Error('Unknown pull request list')
-  type AwaitingPull = Pull & { isDraft: boolean; reviewDecision: string | null; reviewRequests: { totalCount: number } | null }
+  type AwaitingPull = Pull & { isDraft: boolean; reviewDecision: string | null }
   const rows: PullQueueItem[] = []
   let cursor: Cursor = null
   do {
     const data: { viewer: { pullRequests: Page<AwaitingPull> } } = await graphql(`{
       viewer { pullRequests(states: OPEN, first: 100, after: ${JSON.stringify(cursor)}, orderBy: { field: UPDATED_AT, direction: DESC }) {
-        ${PAGE_FIELDS} nodes { ${PR_FIELDS} isDraft reviewDecision reviewRequests(first: 1) { totalCount } }
+        ${PAGE_FIELDS} nodes { ${PR_FIELDS} ${REVIEW_FIELDS} isDraft reviewDecision }
       } }
     }`)
     const page = data.viewer.pullRequests
-    for (const pr of page.nodes) if (pr && !pr.isDraft && ((pr.reviewRequests?.totalCount ?? 0) > 0 || pr.reviewDecision === 'REVIEW_REQUIRED')) rows.push(item(pr, 'awaiting'))
+    for (const pr of page.nodes) if (pr && !pr.isDraft) rows.push(item(pr, 'awaiting'))
     cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null
   } while (cursor)
   return rows

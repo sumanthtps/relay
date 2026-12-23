@@ -222,9 +222,9 @@ export function refreshReviewAsks(wait = 0): void {
   if (reviewTimer) clearTimeout(reviewTimer)
   reviewTimer = setTimeout(() => {
     void api.call('crList').then((list) => set({
-      reviewAsks: list.filter((r) => r.status === 'done' && !r.local).map((r) => ({
+      reviewAsks: list.filter((r) => r.status === 'done' && !r.local && !r.sent).map((r) => ({
         id: r.id, number: r.pr.number, repo: r.pr.repo, title: r.pr.title, at: r.createdAt,
-        comments: r.comments.filter((c) => !c.published && !c.resolved && c.disposition !== 'false-positive').map((c) => ({ id: c.id, file: c.file, line: c.line ?? null, title: c.title }))
+        comments: r.comments.filter((c) => !c.published && !c.aside && !c.resolved && c.disposition !== 'false-positive').map((c) => ({ id: c.id, file: c.file, line: c.line ?? null, title: c.title }))
       }))
     })).catch(() => {})
   }, wait)

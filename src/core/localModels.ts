@@ -83,7 +83,7 @@ export async function pullModel(name: string, signal: AbortSignal, onStatus: (st
   if (!success) throw new Error('Ollama did not confirm the download. Refresh to check installed models.')
 }
 
-export async function chatLocal(name: string, messages: LocalMessage[], signal: AbortSignal, onText: (text: string) => void): Promise<LocalStats & { text: string; usage?: Usage }> {
+export async function chatLocal(name: string, messages: LocalMessage[], signal: AbortSignal, onText: (text: string) => void, format?: object): Promise<LocalStats & { text: string; usage?: Usage }> {
   if (!validModel(name)) throw new Error('Select an installed local model.')
   if (!Array.isArray(messages) || !messages.length || messages.length > 20 ||
       messages.some((m) => !m || !['system', 'user', 'assistant'].includes(m.role) || typeof m.content !== 'string' || !m.content.trim()) ||
@@ -96,7 +96,7 @@ export async function chatLocal(name: string, messages: LocalMessage[], signal: 
   let text = ''
   let tokensPerSecond: number | null = null
   let usage: Usage | undefined
-  await records(await request('/api/chat', signal, { model: name, messages: messages.map(({ role, content }) => ({ role, content })), stream: true, options: { num_ctx: LOCAL_CONTEXT, num_predict: 2048 } }), (r) => {
+  await records(await request('/api/chat', signal, { model: name, messages: messages.map(({ role, content }) => ({ role, content })), stream: true, ...(format && { format }), options: { num_ctx: LOCAL_CONTEXT, num_predict: 2048, ...(format && { temperature: 0 }) } }), (r) => {
     const message = r.message as { content?: unknown } | undefined
     if (typeof message?.content === 'string' && message.content) {
       text += message.content

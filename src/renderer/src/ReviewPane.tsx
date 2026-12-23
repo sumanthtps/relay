@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { I } from './icons'
 import { usePopover } from './popover'
+import './review.css'
 import { DiffToolbar, FileDiffCard, useDiffOptions } from './DiffView'
 import { ReviewSettings, useReviewConfig } from './ReviewSettings'
 import { Preflight } from './ReviewPanels'

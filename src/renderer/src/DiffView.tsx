@@ -48,7 +48,7 @@ function pairRows(h: DLine[]): { left: DLine | null; right: DLine | null }[] {
   return rows
 }
 
-const Code = memo(function Code({ text, language }: { text: string; language: string }) {
+export const Code = memo(function Code({ text, language }: { text: string; language: string }) {
   if (!text || !language || text.length > 1500 || !hljs.getLanguage(language)) return <>{text}</>
   // Only highlight.js output is HTML. Plain file content always goes through React.
   return <span dangerouslySetInnerHTML={{ __html: hljs.highlight(text, { language, ignoreIllegals: true }).value }} />
