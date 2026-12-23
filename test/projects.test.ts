@@ -155,6 +155,23 @@ describe('the project brief', () => {
     expect(relay.editBrief(project, a, null).some((e) => e.planId === a)).toBe(false)
   })
 
+  it('hides an empty block, also when the thread could not finish', async () => {
+    for (const [text, status, answer] of [['Check the page EMPTY_BRIEF', 'done', 'Check the page'], ['BLOCKED_STEP EMPTY_BRIEF', 'failed', 'Missing required file']]) {
+      const id = await thread(text)
+      await relay.approvePlan(id)
+      expect(get(id).status).toBe(status)
+      const said = JSON.stringify([get(id), relay.db.listMessages(chat)])
+      expect(said).toContain(answer)
+      expect(said).not.toContain('<brief>')
+    }
+  })
+
+  it('hides the block when a provider reports it as the error', () => {
+    const error = 'Could not finish.\n\n<brief>\ndecided: Half done.\n</brief>'
+    const res = (relay as any).noteFrom('p', { ok: false, text: '', error, usage: {} }, { text: '' })
+    expect(res.error).toBe('Could not finish.')
+  })
+
   it('reads and hides the block', () => {
     expect(takeBrief('Hi\n<brief>\ndecided: A\nopen: none\n</brief>')).toEqual({ text: 'Hi', note: { decided: ['A'], open: [] } })
     for (const t of ['Hi\n<br', 'Hi\n<brief>\ndeci']) expect(hideBrief(t)).toBe('Hi')

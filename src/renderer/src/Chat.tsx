@@ -332,7 +332,7 @@ function ReviewCard({ m, session }: { m: ChatMessage; session: Session }) {
   )
 }
 
-function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Session; plans: Plan[]; until?: number }) {
+function MessageView({ m, session, plans, until, links }: { m: ChatMessage; session: Session; plans: Plan[]; until?: number; links?: boolean }) {
   const meta = (m.meta ?? {}) as Record<string, any>
   const isFinal = meta.kind === 'final'
   const lane = useStore((s) => s.lanes[laneKey(session.id, isFinal ? `final:${meta.planId}` : null)])
@@ -377,6 +377,8 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
     if (plan && session.projectId && meta.thread && plan.status === 'done') return null
     if (plan && session.projectId && meta.thread && plan.status !== 'draft') return <ThreadLink plan={plan} started />
     if (!plan) return null
+    // The river already shows and starts this thread.
+    if (links) return <ThreadLink plan={plan} />
     if (plan.status === 'draft' || plan.rows.length < 2) return <><PlanDecision plan={plan} /><PlanActivity plan={plan} /></>
     return <ProgressCard plan={plan} />
   }
@@ -606,7 +608,7 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
               {messages.length === 0 && to && <div className="empty">Type a task to start.</div>}
               {messages.length === 0 && compact && <div className="empty">Ask about the quoted text without adding to the main chat.</div>}
               {virtual && <button type="button" className="btn gh" style={{ alignSelf: 'center' }} onClick={() => setShowAll(true)}>Show {messages.length - 60} earlier messages</button>}
-              {shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} /></div>)}
+              {shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} links={!!to} /></div>)}
               {approvals.filter((a) => !a.subtaskId).map((a) => <ApprovalCard key={a.id} a={a} />)}
               {approvals.some((a) => a.subtaskId) && (
                 <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel', openPlanId: approvals.find((a) => a.subtaskId)?.subtaskId?.split('/')[0] ?? null })}><I n="shield" />A step needs your input</button>

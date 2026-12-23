@@ -54,7 +54,7 @@ diff --git a/test.ts b/test.ts
 for (const id of ['test', 'local']) db.kvSet('cr:diff:' + id, diff)
 db.kvSet('cr:diff:previous', diff.replace('const amount = subtotal + shipping', 'const amount = subtotal'))
 db.close()
-const app = await electron.launch({ args: ['.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile') } })
+const app = await electron.launch({ args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile') } })
 try {
   const w = await app.firstWindow()
   w.setDefaultTimeout(6000)

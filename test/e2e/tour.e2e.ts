@@ -18,7 +18,7 @@ const db = new RelayDb(join(dataDir, 'relay.db'))
 db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true, autoApproveDelaySec: 1 })
 db.addProject(proj, 'acme-web')
 db.close()
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, env: { ...process.env, HOME: home, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } } : { args: ['.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, env: { ...process.env, HOME: home, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } } : { args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
 const win = await app.firstWindow()
 await win.setViewportSize({ width: 1440, height: 900 })
 const errs: string[] = []
@@ -66,6 +66,8 @@ await step('selection', async () => {
 await step('sidebar menu', async () => { await win.locator('.si').filter({ hasText: 'hello there' }).first().click({ button: 'right' }); await shot('session-menu'); await win.keyboard.press('Escape') })
 await step('project', async () => {
   await win.locator('.si').filter({ hasText: 'acme-web' }).first().click()
+  await win.locator('.river-sheet').waitFor(); await shot('project-river')
+  await win.getByRole('button', { name: 'Open full chat' }).click()
   await win.getByPlaceholder(/Ask or start a task in acme-web/).waitFor(); await shot('project-empty')
   await send('Fix the login bug in auth.ts'); await win.locator('.si').filter({ hasText: 'Fix the login bug' }).first().waitFor({ timeout: 30000 }); await win.waitForTimeout(2500)
   await shot('project-thread')

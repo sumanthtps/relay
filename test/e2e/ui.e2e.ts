@@ -18,7 +18,7 @@ db.close()
 
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 const env = { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud'), ...(!real ? { HOME: dataDir } : {}) }
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['.'], env })
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env })
 const win = await app.firstWindow()
 const errors: string[] = []
 win.on('pageerror', (e) => errors.push(String(e)))
@@ -123,6 +123,7 @@ await win.getByText('Environment').first().waitFor()
 await win.getByRole('button', { name: /Files and folders/ }).first().waitFor()
 await win.screenshot({ path: join(shots, '07-chat-panel.png') })
 await win.locator('aside').first().getByText('demo-app').first().click()
+await win.getByRole('button', { name: 'Open full chat' }).click()
 const pbox = win.getByPlaceholder('Ask or start a task in demo-app…')
 await pbox.waitFor()
 await pbox.fill('Fix the login bug in auth.ts')

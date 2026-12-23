@@ -19,7 +19,7 @@ db.kvSet('dia:runs', [
   ...['4', '5', '6', '7'].map((id) => run(id, now - 3 * 86_400_000, {}))
 ])
 db.close()
-const app = await electron.launch({ args: ['.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile') } })
+const app = await electron.launch({ args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile') } })
 const errors: string[] = []
 try {
   const w = await app.firstWindow()

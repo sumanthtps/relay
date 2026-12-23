@@ -12,7 +12,7 @@ const db = new RelayDb(join(dataDir, 'relay.db'))
 db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true, autoApproveDelaySec: 1 })
 db.addProject(proj, 'click-demo')
 db.close()
-const app = await electron.launch({ args: ['.'], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
+const app = await electron.launch({ args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
 const win = await app.firstWindow()
 const errors: string[] = []
 win.on('pageerror', (e) => errors.push(String(e)))

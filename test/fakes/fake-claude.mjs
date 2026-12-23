@@ -132,7 +132,8 @@ rl.on('line', async (line) => {
   })
   const wait = /SLOW_(\d+)/.exec(text)
   if (wait) await new Promise((r) => setTimeout(r, Number(wait[1])))
-  if (text.includes('MAKE_BRIEF')) reply = 'Finished.\n\n<brief>\ndecided: Money is stored in cents.\nopen: The receipt page.\n</brief>'
+  if (text.includes('EMPTY_BRIEF')) reply += '\n\n<brief>\ndecided: none\nopen: none\n</brief>'
+  else if (text.includes('MAKE_BRIEF')) reply = 'Finished.\n\n<brief>\ndecided: Money is stored in cents.\nopen: The receipt page.\n</brief>'
   if (text.includes('ASK_INPUT')) {
     const a = await askApproval('AskUserQuestion', { questions: [{ question: 'Which color?', options: [{ label: 'Blue' }, { label: 'Green' }] }] })
     reply += ' answer=' + (a.updatedInput?.answers['Which color?'] ?? 'skipped')

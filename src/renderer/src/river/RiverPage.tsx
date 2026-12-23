@@ -15,7 +15,7 @@ import { threadFiles } from '../../../shared/brief'
 import { canMerge, sharedFiles, threadApprovals, threadState } from '../../../shared/threadState'
 import { canSteer } from '../../../shared/waves'
 import type { OrchestratorMode, Plan, Project } from '../../../shared/types'
-import { clock, momentsSince, projectRiver, type Moment } from './model'
+import { clock, mergeWaits, momentsSince, projectRiver, type Moment } from './model'
 import { RiverScene } from './scene'
 import { CrossView, HomeView, openPlan, PlanView, planLeft, QuietView, RaceView, SourceView, useEngines } from './views'
 import './river.css'
@@ -52,7 +52,7 @@ function ChatMenu({ projectId, sessionId }: { projectId: string; sessionId: stri
   const pick = (id: string) => { setOpen(false); localStorage.setItem(`relay.last.${projectId}`, id); void openRiver(projectId, getState().openPlanId) }
   return (
     <span ref={ref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
-      <button type="button" className="ib nodrag river-chats" title="Chats in this project" aria-label="Chats in this project" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><span>{chats.find((c) => c.id === sessionId)?.title}</span><I n="chev" s={13} /></button>
+      <button type="button" className="ib nodrag river-chats" title="Chats in this project" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><span>{chats.find((c) => c.id === sessionId)?.title}</span><I n="chev" s={13} /></button>
       {open && <div className="pop rise" role="menu" style={{ top: 32, left: 0 }}>
         {chats.map((c) => <button key={c.id} type="button" role="menuitemradio" aria-checked={c.id === sessionId} className={c.id === sessionId ? 'ck' : ''} onClick={() => pick(c.id)}><span className="dd-option-label">{c.title}</span><span className="pop-check">{c.id === sessionId && <I n="check" s={13} />}</span></button>)}
         <div className="pop-sep" />
@@ -271,12 +271,12 @@ export function RiverPage() {
   const answer = (p: Plan) => {
     const ask = threadApprovals(p, approvals)[0]
     if (ask) { if (openId === p.id && !ask.questions) void safe(api.call('resolveApproval', ask.id, 'allow_once')); else openPlan(p.id) }
-    else if (p.race && tries.length !== 1) openPlan(p.id)
-    else if (p.status === 'draft') approveDraft(p.id)
+    else if (p.status === 'draft') for (const x of p.race ? plans.filter((y) => y.race === p.race && y.status === 'draft') : [p]) approveDraft(x.id)
+    else if (p.race && plans.filter((y) => y.race === p.race && !y.resolvedAt).length > 1) openPlan(p.id)
     else if (canMerge(p)) void mergePlan(p).then((c) => { if (c.length) openPlan(p.id) })
     else openPlan(p.id)
   }
-  const verb = (p: Plan) => threadApprovals(p, approvals).length ? 'Answer' : p.race ? 'Compare' : p.status === 'draft' ? 'Start' : canMerge(p) ? 'Merge' : 'Open'
+  const verb = (p: Plan) => threadApprovals(p, approvals).length ? 'Answer' : p.status === 'draft' ? 'Start' : p.race && plans.filter((y) => y.race === p.race && !y.resolvedAt).length > 1 ? 'Compare' : canMerge(p) && !mergeWaits(p, plans) ? 'Merge' : 'Open'
 
   useEffect(() => {
     if (!river) return

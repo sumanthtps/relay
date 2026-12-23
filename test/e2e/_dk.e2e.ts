@@ -8,7 +8,7 @@ const dataDir = mkdtempSync(join(tmpdir(), 'relay-dk-'))
 const db = new RelayDb(join(dataDir, 'relay.db'))
 db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true } as any)
 db.close()
-const app = await electron.launch({ args: ['.'], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud'), HOME: dataDir } })
+const app = await electron.launch({ args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud'), HOME: dataDir } })
 const w = await app.firstWindow()
 await w.setViewportSize({ width: 1440, height: 900 })
 const errors: string[] = []

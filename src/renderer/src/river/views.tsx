@@ -37,8 +37,8 @@ export function NeedCard({ plan, approvals, hot }: { plan: Plan; approvals: Appr
         <MergeBar plan={plan} toggle={() => openPlan(plan.id)} />
       </>}
       {!asks.length && plan.status === 'draft' && <div className="rv2-row">
-        <button type="button" className="btn pr" onClick={() => approveDraft(plan.id)}>Start</button>
-        <button type="button" className="btn gh" onClick={() => openPlan(plan.id)}>{plan.rows.length > 1 ? `${plan.rows.length} steps` : 'Review'}</button>
+        <button type="button" className="btn pr" onClick={() => plan.race ? openPlan(plan.id) : approveDraft(plan.id)}>{plan.race ? 'Race' : 'Start'}</button>
+        {!plan.race && <button type="button" className="btn gh" onClick={() => openPlan(plan.id)}>{plan.rows.length > 1 ? `${plan.rows.length} steps` : 'Review'}</button>}
       </div>}
       {!asks.length && plan.status === 'paused' && <div className="rv2-row"><button type="button" className="btn pr" onClick={() => openPlan(plan.id)}>Check and go on</button></div>}
       {!asks.length && plan.status === 'failed' && !canMerge(plan) && <div className="rv2-row"><button type="button" className="btn" onClick={() => openPlan(plan.id)}>See what went wrong</button></div>}
@@ -49,7 +49,8 @@ export function NeedCard({ plan, approvals, hot }: { plan: Plan; approvals: Appr
 export function HomeView({ plans, approvals, now, hot, onQuiet }: { plans: Plan[]; approvals: ApprovalRequest[]; now: number; hot: Hot; onQuiet: () => void }) {
   const open = plans.filter((p) => !p.resolvedAt)
   const by = (s: string) => open.filter((p) => threadState(p, approvals, now) === s).sort((a, b) => lastTouched(b) - lastTouched(a))
-  const [work, need, ready, lined, quiet] = ['work', 'need', 'ready', 'lined', 'quiet'].map(by)
+  // Two tries of one race read as one thread.
+  const [work, need, ready, lined, quiet] = ['work', 'need', 'ready', 'lined', 'quiet'].map(by).map((list) => list.filter((p, i) => !p.race || list.findIndex((x) => x.race === p.race) === i))
   const made = plans.flatMap((p) => (p.diff?.files ?? []).filter((f) => f.status !== 'deleted' && /\.(md|pdf|docx|pptx|xlsx|csv|png|jpe?g|svg|gif|html)$/i.test(f.path)).map((f) => ({ p, path: f.path }))).slice(-5).reverse()
   const calm = !work.length && !need.length && !ready.length && !lined.length
   return (
@@ -61,7 +62,7 @@ export function HomeView({ plans, approvals, now, hot, onQuiet }: { plans: Plan[
         {ready.length > 0 && <>{names(ready, hot)} {ready.length > 1 ? 'are' : 'is'} ready to look at. </>}
         {calm && (plans.length ? 'All quiet. Nothing needs you.' : 'Nothing started yet.')}
       </p>
-      {need.slice(0, 3).map((p) => <NeedCard key={p.id} plan={p} approvals={approvals} hot={hot} />)}
+      {need.filter((p, i) => !p.race || need.findIndex((x) => x.race === p.race) === i).slice(0, 3).map((p) => <NeedCard key={p.id} plan={p} approvals={approvals} hot={hot} />)}
       {quiet.length > 0 && <button type="button" className="rv2-li" onClick={onQuiet}><span className="river-dot quiet" /><span>{words(quiet.length)} quiet thread{quiet.length === 1 ? '' : 's'}</span><I n="chevr" s={14} /></button>}
       {made.length > 0 && <><h3>Made here</h3>{made.map(({ p, path }) => <button key={p.id + path} type="button" className="rv2-li" title={path} onPointerEnter={() => hot([p.id])} onPointerLeave={() => hot([])} onClick={() => p.mergedAt || !p.tree ? openFile(`${p.workspace}/${path}`) : openPlan(p.id)}>{fileIcon(path, false, 16)}<span>{path.split('/').pop()}</span><small>{p.title}</small></button>)}</>}
     </div>
@@ -113,7 +114,7 @@ export function PlanView({ back }: { back: () => void }) {
   )
 }
 
-function BriefItem({ entry, projectId, hot }: { entry: BriefEntry; projectId: string; hot: Hot }) {
+function BriefItem({ entry, title, projectId, hot }: { entry: BriefEntry; title: string; projectId: string; hot: Hot }) {
   const [text, setText] = useState<string | null>(null)
   const save = () => {
     if (text === null) return
@@ -123,12 +124,12 @@ function BriefItem({ entry, projectId, hot }: { entry: BriefEntry; projectId: st
   }
   return (
     <div className="rv2-brief" onPointerEnter={() => hot([entry.planId])} onPointerLeave={() => hot([])}>
-      <header><button type="button" onClick={() => openPlan(entry.planId)}>{entry.title}</button>
-        <button type="button" className="ib" title="Edit" aria-label={`Edit brief of ${entry.title}`} onClick={() => setText([...entry.decided, ...entry.open.map((x) => `Open: ${x}`)].join('\n'))}><I n="edit" s={14} /></button>
-        <button type="button" className="ib" title="Remove from the brief" aria-label={`Remove ${entry.title} from the brief`} onClick={() => void safe(api.call('editBrief', projectId, entry.planId, null))}><I n="x" s={14} /></button></header>
+      <header><button type="button" onClick={() => openPlan(entry.planId)}>{title}</button>
+        <button type="button" className="ib" title="Edit" aria-label={`Edit brief of ${title}`} onClick={() => setText([...entry.decided, ...entry.open.map((x) => `Open: ${x}`)].join('\n'))}><I n="edit" s={14} /></button>
+        <button type="button" className="ib" title="Remove from the brief" aria-label={`Remove ${title} from the brief`} onClick={() => void safe(api.call('editBrief', projectId, entry.planId, null))}><I n="x" s={14} /></button></header>
       {text !== null
-        ? <textarea className="inp" autoFocus rows={3} aria-label={`Brief of ${entry.title}`} value={text} onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setText(null) } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.stopPropagation(); save() } }} />
-        : <>{entry.decided.map((x) => <p key={x}>{x}</p>)}{entry.open.map((x) => <p key={x} className="open">{x}</p>)}</>}
+        ? <textarea className="inp" autoFocus rows={3} aria-label={`Brief of ${title}`} value={text} onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setText(null) } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.stopPropagation(); save() } }} />
+        : <>{entry.decided.map((x) => <p key={x}>{x}</p>)}{entry.open.map((x) => <p key={x} className="open">{x}</p>)}{!entry.decided.length && !entry.open.length && <p>{entry.files.length ? `Changed ${entry.files.slice(0, 3).map((f) => f.split('/').pop()).join(', ')}` : 'Finished'}</p>}</>}
     </div>
   )
 }
@@ -145,7 +146,7 @@ export function SourceView({ session, plans, back, hot }: { session: Session; pl
   return (
     <div className="rv2-view scroll" tabIndex={0} role="region" aria-label="What every thread knows">
       <Head title="What every thread knows" back={back} />
-      {!!brief?.length && <><h3 title="Each thread leaves its decisions here. Claude and Codex both read them.">Brief</h3>{brief.map((e) => <BriefItem key={e.planId} entry={e} projectId={projectId} hot={hot} />)}</>}
+      {!!brief?.length && <><h3 title="Each thread leaves its decisions here. Claude and Codex both read them.">Brief</h3>{brief.map((e) => <BriefItem key={e.planId} entry={e} title={plans.find((p) => p.id === e.planId)?.title ?? e.title} projectId={projectId} hot={hot} />)}</>}
       {most.length > 0 && <><h3>Read by threads</h3>{most.map(([path, ids]) => <div key={path} className="rv2-li" tabIndex={0} title={path} onPointerEnter={() => hot([...ids])} onPointerLeave={() => hot([])} onFocus={() => hot([...ids])} onBlur={() => hot([])}>{fileIcon(path, false, 16)}<span>{path.split('/').pop()}</span><small>{ids.size}</small></div>)}</>}
       <ContextTab session={session} />
     </div>
@@ -186,7 +187,7 @@ export function RaceView({ tries, back, hot, solo }: { tries: Plan[]; back: () =
   if (shown) return <div className="rv2-fill"><Head title={modelInfo(activeRow(shown)?.assignment.model)?.label ?? 'Changes'} back={() => setChanges(null)} /><ThreadChanges plan={shown} close={() => setChanges(null)} /></div>
   return (
     <div className="rv2-view scroll" tabIndex={0} role="region" aria-label="Race">
-      <Head title={tries[0].title} back={back} />
+      <Head title={tries[0].title} back={back}>{tries.some((p) => p.status === 'draft') && <button type="button" className="btn pr" onClick={() => { for (const p of tries) if (p.status === 'draft') approveDraft(p.id) }}>Start both</button>}</Head>
       <div className="rv2-duo">{tries.map((p) => {
         const row = activeRow(p)
         const done = p.status !== 'running' && p.status !== 'approved' && p.status !== 'draft'
@@ -199,7 +200,7 @@ export function RaceView({ tries, back, hot, solo }: { tries: Plan[]; back: () =
               {p.diff && <div><dt>Files</dt><dd>{p.diff.files.length}</dd></div>}
               {p.diff && <div><dt>Lines</dt><dd>+{p.diff.added} -{p.diff.removed}</dd></div>}
             </dl>
-            {done && p.status !== 'failed' ? <div className="rv2-clip"><Markdown text={summaryOf(p)} reply /></div> : <small>{done ? 'Did not finish' : 'Working'}</small>}
+            {done && p.status !== 'failed' ? <div className="rv2-clip"><Markdown text={summaryOf(p)} reply /></div> : <small>{done ? 'Did not finish' : p.status === 'draft' ? 'Not started' : 'Working'}</small>}
             <div className="rv2-row">
               <button type="button" className="btn pr" disabled={busy || !done || p.status === 'failed'} title={canMerge(p) ? 'Merges this one and resolves the other' : 'Resolves the other'} onClick={() => void keep(p)}>Keep this</button>
               {!!p.diff?.files.length && <button type="button" className="btn gh" onClick={() => setChanges(p.id)}>Changes</button>}

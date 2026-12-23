@@ -37,6 +37,7 @@ export class RiverScene {
   private run: { a: number; b: number; t: number; ms: number } | null = null
   private cross: { a: string; b: string } | null = null
   private crossK = 0
+  private near = false
   private current: string | null = null
   private wheel = 0
   cut = 1
@@ -168,6 +169,7 @@ export class RiverScene {
   private riverHeight(): number {
     if (!this.camTo) return this.H
     const n = (this.course?.live.filter((x) => this.shown(x)).length ?? 0) + 1
+    if (this.W <= 700) return this.tuck ? clamp(n * 20 + 34, 130, 210) : clamp(n * 32 + 44, 190, Math.max(190, this.H * 0.42))
     if (this.tuck) return clamp(n * 20 + 34, 130, 230)
     return clamp(Math.max(this.H * 0.36, n * 44 + 64), Math.min(240, this.H * 0.4), Math.max(240, this.H * 0.5))
   }
@@ -256,7 +258,10 @@ export class RiverScene {
     this.cam = mix(this.cam, this.camTo, ease(5))
     if (Math.abs(this.cam - this.camTo) < 0.0008) this.cam = this.camTo
     this.RH = mix(this.RH, this.riverHeight(), ease(7))
-    this.crossK = mix(this.crossK, this.cross && this.cut > 0.8 ? 1 : 0, ease(3))
+    // Neighbours touch. Threads further apart are joined by a dotted line, so nothing between them looks involved.
+    const order = this.labelOrder()
+    this.near = !!this.cross && Math.abs(order.indexOf(this.cross.a) - order.indexOf(this.cross.b)) === 1
+    this.crossK = mix(this.crossK, this.near && this.cut > 0.8 ? 1 : 0, ease(3))
     if (this.run) {
       const k = clamp((now - this.run.t) / this.run.ms, 0, 1)
       this.cut = mix(this.run.a, this.run.b, k)
@@ -315,10 +320,11 @@ export class RiverScene {
         if (x.b > u || x.s.dotted) continue
         const h = Math.min(u, x.m ?? 1, x.b + (1 - x.b) * x.grow)
         const q: Pt[] = []
-        for (let k = 0; k <= 40; k++) { const v = mix(x.b, h, k / 40); q.push([this.X(v), this.Y(c, x, v, B)]) }
+        const N = this.crossK > 0.01 ? 90 : 40
+        for (let k = 0; k <= N; k++) { const v = mix(x.b, h, k / N); q.push([this.X(v), this.Y(c, x, v, B)]) }
         const w = 10.5 * (x.s.thin ?? 1) * scale * (1 - x.dry) * (1 - (u < 1 ? 0 : x.fade))
         if (w > 0.4) this.stroke(q, w, u < 1 ? 0 : tintOf(x))
-        const head = q[40]
+        const head = q[N]
         if (me && cam > 0.5 && this.shown(x) && !x.join) drops.push([head[0], head[1], (x.s.state === 'quiet' ? 4.5 : tuck ? 5.5 : x.s.state === 'need' ? 10 + (calm ? 0 : Math.sin(t * 2.4) * 1.2) : 8.5) * cam * (this.narrow ? 0.8 : 1) * (1 - x.dry), u < 1 ? 0 : tintOf(x)])
         if (!me || cam < 0.6) continue
         if (this.selected === x.s.id || this.hot.has(x.s.id)) {
@@ -368,6 +374,14 @@ export class RiverScene {
       g.lineCap = 'round'
       g.lineWidth = 3
       g.strokeStyle = `rgba(${ink},.6)`
+      const [ca, cb] = [this.cross?.a, this.cross?.b].map((k) => c.live.find((y) => y.s.id === k))
+      if (!this.near && !this.tuck && ca?.q != null && cb?.q != null) {
+        g.strokeStyle = this.dark ? '#ffab85' : '#a8371a'
+        g.lineWidth = 2.5
+        g.beginPath(); g.moveTo(this.X(0.86), this.Y(c, ca, 0.86, B)); g.lineTo(this.X(0.86), this.Y(c, cb, 0.86, B)); g.stroke()
+        g.lineWidth = 3
+        g.strokeStyle = `rgba(${ink},.6)`
+      }
       for (const x of c.live) if (x.s.dotted && !x.gone && x.q !== null) {
         const y = B.c + x.q * B.a
         g.beginPath(); g.moveTo(this.X(0.93), y); g.lineTo(this.X(1), y); g.stroke()

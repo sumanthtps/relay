@@ -38,7 +38,7 @@ const server = createServer((req, res) => {
 await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
 const port = (server.address() as {port: number}).port
 const retryUrl = `http://127.0.0.1:${port}/retry`
-const app = await electron.launch({ ...(process.env.APP ? { executablePath: process.env.APP } : { args: ['.'] }), env: { ...process.env, HOME: home, FAKE_DRIVE: '1', RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile') } })
+const app = await electron.launch({ ...(process.env.APP ? { executablePath: process.env.APP } : { args: ['-r', './test/e2e/helpers/quiet.cjs', '.'] }), env: { ...process.env, HOME: home, FAKE_DRIVE: '1', RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile') } })
 const w = await app.firstWindow()
 w.setDefaultTimeout(8000)
 const errors: string[] = []
@@ -264,6 +264,7 @@ try {
   await w.getByText('sample.md', { exact: true }).waitFor({ state: 'detached' })
   assert(readFileSync(exports[2]).length > 0)
   await w.locator('aside').getByText('smoke-project').first().click()
+  await w.getByRole('button', { name: 'Open full chat' }).click()
   await w.getByRole('tab', { name: 'Context' }).click()
   await btn('Add to context').click()
   await w.getByRole('menuitem', { name: 'Add an artifact' }).click()

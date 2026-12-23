@@ -18,7 +18,7 @@ const draft = db.createSession({ title: 'Old draft', projectId: null, engine: 'c
 db.addMessage({ sessionId: draft.id, role: 'user', content: 'Text from the old draft', meta: {} })
 db.close()
 const env = { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud'), HOME: dataDir }
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['.'], env })
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env })
 const w = await app.firstWindow()
 await w.setViewportSize({ width: 1300, height: 860 })
 const ok = (m: string) => console.log('ok', m)

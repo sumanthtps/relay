@@ -58,3 +58,6 @@
 .rv2-quote{margin:0;color:var(--tx2);white-space:pre-wrap}
 
 @container river (max-width:700px){.river-sheet{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1.1fr)}.river-side{order:-1;border-left:0;border-bottom:1px solid var(--ln)}.river-row strong{font-size:18px}.river-tile{display:none}.river-cross span{display:none}.river-row-act .btn{display:none}}
+@container river (max-width:700px){.rv2-say{font-size:17px}.river-label{height:32px;margin-top:-16px}.river-name{min-height:30px;line-height:1.15}.river-label .btn{height:24px}.rv2-view{padding:6px 16px 14px}}
+.rv2-view .cx .cx-foot{position:static;margin-bottom:0}
+.river-talk .ctl-row{flex-wrap:nowrap}.river-talk .ctl-row>span{flex-shrink:0}.river-talk .ctl-row>span:has(>.river-to){flex:0 1 auto}.river-to{width:100%;flex-shrink:1;justify-content:flex-start}
