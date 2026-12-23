@@ -439,7 +439,7 @@ function Prep({ state, now, meeting: m }: PageProps & { meeting: Meeting }) {
 const List = ({ title, rows }: { title: string; rows?: string[] }) => rows?.length ? <><h3>{title}</h3>{rows.map((q) => <Row key={q} title={q} />)}</> : null
 const Refs = ({ title, data }: { title: string; data: RunData }) => data.context?.length ? <><h3>{title}</h3>{data.context.map((c, i) => <Row key={i} title={c.url ? <button className="day-link plain" onClick={() => openLink(c.url!)}>{c.title}</button> : c.title} sub={c.why} />)}</> : null
 
-function Live({ state, now, meeting: m, ripple, go }: PageProps & { meeting: Meeting }) {
+function Live({ state, now, meeting: m, ripple }: PageProps & { meeting: Meeting }) {
   const listening = state.recording === m.id, ended = m.end <= now, early = m.start > now
   const [lines, setLines] = useState<string[]>([])
   const [apps, setApps] = useState<{ pid: string; name: string }[]>()
@@ -464,7 +464,7 @@ function Live({ state, now, meeting: m, ripple, go }: PageProps & { meeting: Mee
     {lines.length > 0 && (listening || !ended) ? <div className="day-talk" aria-live="off">{lines.map((l, i) => { const [who, ...said] = l.split(': '); return <p key={l + i}><b>{said.length ? who : ''}</b>{said.join(': ') || who}</p> })}</div>
       : <Words text={early ? `${m.title} starts at ${clock(m.start)}.` : ended ? `${m.title} ended at ${clock(m.end)}.` : `${m.title}, until ${clock(m.end)}.`} />}
     <div className="day-row">
-      {listening ? <button className="btn pr" onClick={() => { void safe(api.call('diaStopAudio')); go(now) }}>Stop taking notes</button>
+      {listening ? <button className="btn pr" onClick={() => { void safe(api.call('diaStopAudio')); setApps(undefined) }}>Stop taking notes</button>
         : !ended && !early && <>{apps && <select aria-label="Listen to" className="btn" value={pid} onChange={(e) => choose(e.target.value)}><option value="0">Microphone only</option>{apps.map((a) => <option key={a.pid} value={a.pid}>{a.name} and microphone</option>)}</select>}
           <button className="btn pr" disabled={!!state.recording && state.recording !== 'wake'} onClick={() => void begin()}>{apps ? 'Start' : 'Take notes'}</button></>}
       {m.url && !ended && <button className="btn" onClick={() => openLink(m.url)}>Open the invite</button>}

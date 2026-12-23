@@ -218,10 +218,41 @@ try {
   const end = await items(w)
   assert.equal(end['Send the lease reply'].status, 'archived')
   assert.equal(end['Name an owner for the launch notes'].status, 'snoozed')
+
+  // Taking notes: the page side only. No microphone and no real transcript.
+  await app.evaluate('globalThis.__name = (f) => f')
+  await app.evaluate(({ ipcMain, webContents }, start) => {
+    const g = globalThis as any, real = (ipcMain as any)._invokeHandlers.get('relay:diaState')
+    const tell = (type: string, data?: unknown) => webContents.getAllWebContents().forEach((c) => c.send('relay:event', { type, data }))
+    g.tell = tell
+    g.over = {}
+    for (const name of ['diaState', 'diaApps', 'diaListen', 'diaStopAudio']) ipcMain.removeHandler('relay:' + name)
+    ipcMain.handle('relay:diaState', async (...a) => { const s = await real(...a), v = s?.value ?? s; v.recording = g.over.on ? 'now' : ''; v.meetings = [{ id: 'now', title: 'Budget call', source: 'google-calendar', url: '', detail: '', at: start, start, end: start + 1800000, notes: '', recapData: g.over.caught }, ...v.meetings]; return s })
+    ipcMain.handle('relay:diaApps', () => g.wrap([{ pid: '7', name: 'Finder' }, { pid: '9', name: 'zoom.us' }]))
+    ipcMain.handle('relay:diaListen', (_e, ...a) => { g.calls.push(['listen', ...a]); g.over.on = true; tell('dia'); return g.wrap(undefined) })
+    ipcMain.handle('relay:diaStopAudio', () => { g.calls.push(['stop']); g.over.on = false; tell('dia'); return g.wrap(undefined) })
+    g.wrap = (x: unknown) => ({ ok: true, value: x })
+    tell('dia')
+  }, at(10, 5))
+  await w.locator('.day-pill').first().click()
+  await read.getByText('Budget').first().waitFor()
+  await read.getByRole('button', { name: 'Take notes' }).click()
+  await read.getByRole('combobox', { name: 'Listen to' }).waitFor()
+  assert.equal(await read.getByRole('combobox', { name: 'Listen to' }).inputValue(), '9', 'the call app is chosen')
+  await read.getByRole('button', { name: 'Start', exact: true }).click()
+  await read.getByText('Decisions land here').waitFor()
+  await app.evaluate(() => { const g = globalThis as any; g.tell('dia-heard', { id: 'now', line: 'You: Can we move it to Friday?' }); g.tell('dia-heard', { id: 'now', line: 'Meeting: Friday works.' }) })
+  await read.getByText('Friday works.').waitFor()
+  await app.evaluate(() => { const g = globalThis as any; g.over.caught = { decisions: ['Move the budget to Friday'], actions: [{ title: 'Send the sheet', owner: 'You' }] }; g.tell('dia') })
+  await read.getByText('Move the budget to Friday').waitFor()
+  await snap(w, 'notes')
+  await read.getByRole('button', { name: 'Stop taking notes' }).click()
+  await read.getByRole('button', { name: 'Take notes' }).waitFor()
+  assert.deepEqual((await calls()).slice(-2).map((c) => c.slice(0, 3)), [['listen', 'now', '9'], ['stop']])
   assert.deepEqual(errors, [])
   console.log('Dia daily works', shots)
 } catch (error) {
   await w.screenshot({ path: join(shots, 'failure.png') }).catch(() => {})
-  console.error(shots, errors, await read.innerText().catch(() => ''))
+  console.error(shots, errors, await w.locator('.day-toast,.toast').allInnerTexts(), await read.innerText().catch(() => ''))
   throw error
 } finally { await app.close() }

@@ -25,7 +25,7 @@
 .day h2 .w,.day h2 button{animation:day-in .5s both cubic-bezier(.2,.8,.3,1);animation-delay:calc(var(--i)*22ms)}.day h2 .w{display:inline-block}
 .day h2 button{display:inline;padding:0;border:0;background:none;cursor:pointer;font-weight:400;text-align:left;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:5px;text-decoration-color:light-dark(#ef8f6b,#ff9a6e)}.day h2 button:hover,.day h2 button.on{color:var(--warm)}.day .gone{text-decoration-line:line-through!important;opacity:.55}
 @keyframes day-in{from{opacity:0;transform:translateY(9px)}}
-.day h2.voice{font-size:clamp(19px,2.1cqw,25px)}.day h2.voice span span{color:color-mix(in srgb,var(--tx) 42%,transparent);transition:color .25s}.day h2.voice span .lit{color:var(--tx)}
+.day h2.voice{font-size:clamp(19px,2.1cqw,25px)}.day h2.voice span span{color:color-mix(in srgb,var(--tx) 58%,transparent);transition:color .25s}.day h2.voice span .lit{color:var(--tx)}
 .day-row{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
 .day-read .btn,.day-ask .btn,.day-sheet .btn{height:36px;padding:0 15px;border-radius:18px;border:0;background:var(--soft);color:var(--tx);font-size:14px;font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .day .btn:hover{background:var(--ln2)}.day-read .btn.pr,.day-read .btn[aria-pressed=true],.day-ask .btn.pr,.day-sheet .btn[aria-pressed=true]{background:var(--sendb);color:var(--sendf)}.day .btn.pr:hover{opacity:.88}.day .btn:disabled{cursor:default;opacity:.55}.day .btn[aria-pressed=true]:disabled{opacity:1}

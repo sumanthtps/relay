@@ -12,7 +12,7 @@ const db = new RelayDb(join(home, 'relay.db'))
 db.saveSettings({ theme: 'dark', claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
 db.addProject(home, 'sample-project')
 db.close()
-const app = await electron.launch({ args: ['.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile'), FAKE_DIA: '1' } })
+const app = await electron.launch({ args: ['-r', resolve('test/e2e/helpers/quiet.cjs'), '.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile'), FAKE_DIA: '1' } })
 const w = await app.firstWindow()
 w.setDefaultTimeout(5500)
 const shots = process.env.SHOTS ?? home
@@ -21,6 +21,13 @@ const errors: string[] = []
 w.on('pageerror', e => errors.push(e.message))
 const click = (name: string) => w.getByRole('button', { name, exact: true }).first().click()
 async function scan(name: string) {
+  // Measure words once they have arrived. Endless animations are left running.
+  await w.evaluate(async () => {
+    for (let still = 0, tries = 0; still < 3 && tries < 40; tries++) {
+      await new Promise((r) => setTimeout(r, 50))
+      still = document.getAnimations().some((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity) ? 0 : still + 1
+    }
+  })
   await w.waitForTimeout(260)
   const results = await w.evaluate(async () => {
     const report = await (window as unknown as Window & { axe: typeof axe }).axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa'] } })
