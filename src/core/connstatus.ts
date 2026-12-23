@@ -26,6 +26,8 @@ export interface ConnectorProvider {
   aliases: string[]
   account: boolean
   appId?: string
+  /** The MCP server in this provider's own config, when there is one to sign in to or remove. */
+  server?: string
 }
 
 export interface ConnectorRow {
@@ -136,7 +138,8 @@ export function buildRows(claude: ConnectorServer[], codex: ConnectorServer[]): 
   }
   const provider = (servers: ConnectorServer[]): ConnectorProvider => {
     const best = [...servers].sort((a, b) => stateOrder[a.state] - stateOrder[b.state] || Number(a.account) - Number(b.account))[0]
-    return { name: best?.name ?? null, state: best?.state ?? 'missing', account: !!best?.account, appId: best?.appId,
+    const server = servers.find((s) => !s.account && !/^plugin[:_]/i.test(s.name))?.name
+    return { ...(server ? { server } : {}), name: best?.name ?? null, state: best?.state ?? 'missing', account: !!best?.account, appId: best?.appId,
       aliases: [...new Set(servers.flatMap((s) => s.appId ? [s.name, s.appId] : [s.name]))] }
   }
   return [...groups].map(([id, g]) => ({ id, label: g.label, claude: provider(g.claude), codex: provider(g.codex) }))

@@ -1,9 +1,11 @@
 #!/usr/bin/env node
+import { appendFileSync } from 'node:fs'
 import readline from 'node:readline'
 import { randomUUID } from 'node:crypto'
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('codex-cli 0.174.0'); process.exit(0) }
 if (args[0] === 'mcp') {
+  if (process.env.FAKE_MCP_LOG && args[1] !== 'list') appendFileSync(process.env.FAKE_MCP_LOG, JSON.stringify(['codex', ...args]) + '\n')
   if (args[1] === 'list') console.log(JSON.stringify(process.env.FAKE_DRIVE ? [{ name: 'google-drive', enabled: true, auth_status: 'oauth' }] : []))
   process.exit(0)
 }

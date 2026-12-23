@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import readline from 'node:readline'
 
@@ -11,6 +11,8 @@ if (args[0] === '--version') { console.log('2.1.345 (Claude Code)'); process.exi
 if (args[0] === 'auth' && args[1] === 'status') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: 'test@example.com', subscriptionType: 'max' })); process.exit(0) }
 if (args[0] === 'auth') process.exit(0)
 if (args[0] === 'mcp') {
+  if (process.env.FAKE_MCP_LOG && args[1] !== 'list') appendFileSync(process.env.FAKE_MCP_LOG, JSON.stringify(['claude', ...args]) + '\n')
+  if (args[1] === 'list' && process.env.FAKE_CONNECTORS) console.log('docs-server: https://docs.example.org/mcp (HTTP) - ! Needs authentication')
   if (args[1] === 'list') {
     console.log('claude.ai Linear: https://mcp.linear.app/mcp (HTTP) - ✔ Connected')
     if (process.env.FAKE_DIA || process.env.FAKE_CONNECTORS) {

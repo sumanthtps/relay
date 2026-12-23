@@ -13,6 +13,7 @@ import { Worker } from 'node:worker_threads'
 import { mergeArtifacts, type ClaudeImport, type scanArtifacts } from '../core/artifacts'
 import type { Relay } from '../core/relay'
 import type { ConnectorPreference } from '../core/connstatus'
+import { addCustomServer, connect, connectorSetup, removeServers } from '../core/connectors'
 import { gitCommit, gitStage, gitRevert, gitPush, gitState, gitSwitch, openPr } from '../core/gitreview'
 import type { FindingDisposition, ReviewConfig, ReviewMode } from '../core/codereview'
 import type { GuidanceChange, GuidanceKind } from '../shared/reviewGuidance'
@@ -53,6 +54,7 @@ const VIEW_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '
 export function buildApi(relay: Relay, host: Host) {
   const dia = diaApi(relay, host.emit, host.emitTo)
   const reviewer = relay.codeReviewer
+  const connectorBins = () => ({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path })
   type Scan = Awaited<ReturnType<typeof scanArtifacts>>
   const claudeImports = () => relay.db.kvGet<ClaudeImport[]>('artifacts:claude') ?? []
   let scanner: Worker | undefined
@@ -293,7 +295,20 @@ export function buildApi(relay: Relay, host: Host) {
     menuState: (st: Record<string, boolean>) => host.setMenuState(st),
     getPlan: (planId: string) => relay.db.getPlan(planId),
     connectorStatus: (projectId: string | null, refresh = false) => relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null, refresh),
-    connectorInventory: (projectId: string | null, refresh = false) => relay.connectorInventory(relay.db.getProject(projectId)?.path ?? null, refresh),
+    connectorInventory: async (projectId: string | null, refresh = false) => {
+      const inventory = await relay.connectorInventory(relay.db.getProject(projectId)?.path ?? null, refresh)
+      return { ...inventory, setup: connectorSetup(inventory.rows) }
+    },
+    connectConnector: async (projectId: string | null, id: string) => {
+      const result = await connect(connectorBins(), await relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null), id)
+      if (result === 'account') host.openExternal('https://claude.ai/settings/connectors')
+      return result
+    },
+    addConnectorServer: (name: string, url: string, targets: Record<EngineId, boolean>) => addCustomServer(connectorBins(), name, url, targets),
+    removeConnectorServers: async (projectId: string | null, id: string) => {
+      const row = (await relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null)).find((r) => r.id === id)
+      if (row) await removeServers(connectorBins(), row)
+    },
     setConnectorPreference: (projectId: string | null, id: string, preference: ConnectorPreference | null) =>
       relay.setConnectorPreference(relay.db.getProject(projectId)?.path ?? null, id, preference),
     outputFolder: (sessionId: string) => { const o = relay.outputFolder(sessionId); try { mkdirSync(o.path, { recursive: true }) } catch { } return o },

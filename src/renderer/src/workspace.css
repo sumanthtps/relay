@@ -241,12 +241,36 @@
 }
 .plugin-section-heading p { font-size: 13px; }
 .plugin-list-tools .surface-search { flex: 1 1 180px; }
-.plugin-feedback { margin: 0; font-size: 13px; color: var(--tx2); overflow-wrap: anywhere; }
+.mcp-form { display: grid; gap: 12px; padding: 14px; }
+.mcp-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
+  gap: 10px;
+}
+.mcp-fields label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; }
+.mcp-fields input { min-width: 0; font-size: 13px; font-weight: 400; }
+.mcp-actions { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
+.mcp-actions fieldset {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.mcp-actions legend { margin-bottom: 4px; padding: 0; font-size: 12px; font-weight: 600; }
+.mcp-actions label { display: flex; align-items: center; gap: 5px; font-size: 13px; }
+.mcp-form p, .plugin-feedback { margin: 0; font-size: 13px; color: var(--tx2); overflow-wrap: anywhere; }
 .plugin-connector, .plugin-library-item { min-height: 56px; padding: 8px 12px; gap: 12px; }
 .plugin-connector-info, .plugin-item-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .plugin-connector-info strong { font-weight: 650; }
 .plugin-connector { min-height: 64px; padding: 12px 14px; flex-wrap: wrap; align-items: center; }
 .plugin-connector-info { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; flex-basis: min(200px, calc(100% - 48px)); }
+.plugin-connector-actions { display: flex; gap: 4px; align-items: center; margin-left: auto; }
+.connector-route-action + .plugin-connector-actions { margin-left: 0; }
+.plugin-connector-actions:empty { display: none; }
 .connector-route-action { margin-left: auto; flex: none; max-width: 100%; min-height: 34px; height: auto; white-space: normal; text-align: left; }
 .connector-settings { display: flex; flex-direction: column; width: min(510px, 100%); max-height: calc(100dvh - 48px); margin: auto; border-radius: 16px; box-shadow: var(--sh); overflow: hidden; }
 .connector-settings > header, .connector-settings > footer { display: flex; align-items: center; gap: 12px; padding: 16px 20px; }

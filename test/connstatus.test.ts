@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 import { buildRows, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, parseClaudeList, parseCodexList, readCodexList } from '../src/core/connstatus'
+import { addCustomServer, connectorSetup } from '../src/core/connectors'
 
 const CLAUDE = `Checking MCP server health…
 
@@ -80,5 +81,26 @@ describe('connector status', () => {
     const fallback = await readCodexList(bin, process.cwd(), request(true), false)
     expect(fallback.servers.filter((server) => server.account).map((server) => server.name)).toEqual(['Slack'])
     expect(calls).toContain('app/list')
+  })
+  it('offers the right next step for each connector without adding rows that routing would see', () => {
+    const rows = buildRows(parseClaudeList(CLAUDE), parseCodexList(CODEX))
+    const { found, available } = connectorSetup(rows)
+    const action = (id: string) => found.find((x) => x.id === id)
+    expect(action('google-drive')).toMatchObject({ action: null, removable: false })
+    expect(action('linear')).toMatchObject({ action: 'claude_login', removable: true })
+    expect(action('gmail')).toMatchObject({ action: 'codex_login', removable: true })
+    expect(action('canva')).toMatchObject({ action: 'account', removable: false })
+    expect(available.find((x) => x.id === 'github')?.action).toBe('add')
+    expect(available.find((x) => x.id === 'notion')?.action).toBe('account')
+    expect(available.some((x) => x.id === 'linear')).toBe(false)
+    expect(rows.some((x) => x.id === 'github')).toBe(false)
+  })
+  it('refuses custom servers without HTTPS or with credentials in the address', () => {
+    const add = (name: string, url: string, on = true) => () => addCustomServer({ claude: null, codex: null }, name, url, { claude: on, codex: on })
+    expect(add('ok', 'http://example.org')).toThrow('HTTPS')
+    expect(add('ok', 'https://me:pw@example.org')).toThrow('credentials')
+    expect(add('two words', 'https://example.org')).toThrow('without spaces')
+    expect(add('ok', 'not a url')).toThrow('HTTPS')
+    expect(add('ok', 'https://example.org', false)).toThrow('Choose a provider')
   })
 })

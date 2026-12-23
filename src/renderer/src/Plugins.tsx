@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { I, ConnectorIcon, ProviderLogo } from './icons'
 import { Modal } from './Modal'
-import type { ConnectorInventory, ConnectorPreference, ConnectorRow } from '../../core/connstatus'
+import type { ConnectorPreference, ConnectorRow } from '../../core/connstatus'
+import type { ConnectorAction, ConnectorSetup } from '../../core/connectors'
 import { api, safe, set, toast, useStore } from './store'
 
 const PROVIDERS = [{ id: 'claude', name: 'Claude Code' }, { id: 'codex', name: 'Codex' }] as const
@@ -24,7 +25,7 @@ export function PluginsPage() {
           <header className="surface-heading">
             <span className="surface-icon"><I n="plug" s={22} /></span>
             <h1>Plugins</h1>
-            <p>View imported connectors and manage skills, commands, and plugins.</p>
+            <p>Connect your tools and manage skills, commands, and plugins.</p>
           </header>
           <PluginsBody />
         </div>
@@ -136,14 +137,71 @@ function ConnectorSettings({ row, projectId, close, saved }: {
   </Modal>
 }
 
+const ACTIONS: Record<ConnectorAction, [string, string]> = {
+  account: ['Connect', 'Opening…'],
+  add: ['Connect', 'Connecting…'],
+  claude_login: ['Sign in to Claude Code', 'Signing in…'],
+  codex_login: ['Sign in to Codex', 'Signing in…']
+}
+
+function ConnectButton({ setup, busy, reconnect, connect }: { setup: ConnectorSetup; busy: string | null; reconnect?: boolean; connect: (id: string) => void }) {
+  if (!setup.action) return null
+  const [label, working] = ACTIONS[setup.action]
+  const text = busy === setup.id ? working : reconnect && setup.action === 'account' ? 'Reconnect' : label
+  return <button type="button" className="btn" title={setup.tip} aria-label={`${text} · ${setup.label}`} disabled={!!busy} onClick={() => connect(setup.id)}>{text}</button>
+}
+
+function AddServer({ id, added }: { id: string; added: () => void }) {
+  const engines = useStore((s) => s.engines)
+  const [name, setName] = useState('')
+  const [url, setUrl] = useState('')
+  const [dest, setDest] = useState({ claude: true, codex: true })
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState('')
+  const has = (engine: 'claude' | 'codex') => engines.some((e) => e.engine === engine && e.cliPath)
+  const targets = { claude: has('claude') && dest.claude, codex: has('codex') && dest.codex }
+  return <form id={id} className="card mcp-form" onSubmit={async (event) => {
+    event.preventDefault()
+    setBusy(true)
+    setResult('')
+    try {
+      const response = await api.call('addConnectorServer', name.trim(), url.trim(), targets)
+      setResult(PROVIDERS.filter((p) => response[p.id]).map((p) => `${p.name} · ${response[p.id]}`).join(' · '))
+      if (!Object.values(response).some((r) => r?.startsWith('failed'))) { setName(''); setUrl('') }
+      added()
+    } catch (e) {
+      setResult((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }}>
+    <div className="mcp-fields">
+      <label>Server name<input className="inp" autoFocus placeholder="my-server" value={name} onChange={(e) => setName(e.target.value)} /></label>
+      <label>MCP URL<input className="inp" placeholder="https://…" value={url} onChange={(e) => setUrl(e.target.value)} /></label>
+    </div>
+    <div className="mcp-actions">
+      <fieldset>
+        <legend>Install for</legend>
+        {PROVIDERS.map((p) => <label key={p.id}><input type="checkbox" checked={targets[p.id]} disabled={!has(p.id)} onChange={(e) => setDest({ ...dest, [p.id]: e.target.checked })} />{p.name}</label>)}
+      </fieldset>
+      <button type="submit" className="btn pr" disabled={busy || !name.trim() || !url.trim().startsWith('https://') || !(targets.claude || targets.codex)}>{busy ? 'Adding…' : 'Add'}</button>
+    </div>
+    {result && <p role="status">{result}</p>}
+  </form>
+}
+
 function Connectors() {
   const projectId = useStore((s) => s.currentProjectId)
   const catalog = useStore((s) => s.catalog)
-  const [inventory, setInventory] = useState<ConnectorInventory | null>(null)
+  const [inventory, setInventory] = useState<Awaited<ReturnType<typeof api.call<'connectorInventory'>>> | null>(null)
   const [checking, setChecking] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
+  const awaitingAccount = useRef(false)
+  const formId = useId()
   const request = useRef(0)
 
   const load = useCallback(async (refresh = false) => {
@@ -164,12 +222,33 @@ function Connectors() {
     setInventory(null)
     setEditing(null)
     void load()
-    const onFocus = () => { void load() }
+    const onFocus = () => {
+      void load(awaitingAccount.current)
+      awaitingAccount.current = false
+    }
     window.addEventListener('focus', onFocus)
     return () => { request.current += 1; window.removeEventListener('focus', onFocus) }
   }, [load])
 
+  const connect = async (id: string) => {
+    setBusy(id)
+    const result = await safe(api.call('connectConnector', projectId, id))
+    setBusy(null)
+    if (result === 'account') {
+      awaitingAccount.current = true
+      toast('Connect it in your Claude account, then come back')
+    } else void load(true)
+  }
+  const remove = async (item: ConnectorSetup) => {
+    if (!confirm(`Remove ${item.label} from Claude Code and Codex on this Mac?`)) return
+    setBusy(item.id)
+    await safe(api.call('removeConnectorServers', projectId, item.id))
+    setBusy(null)
+    void load(true)
+  }
+
   const search = query.trim().toLowerCase()
+  const available = inventory?.setup.available.filter((c) => c.label.toLowerCase().includes(search)) ?? []
   const shown = inventory?.rows.filter((r) => [r.label, r.id, ...r.claude.aliases, ...r.codex.aliases].some((name) => name.toLowerCase().includes(search)))
   const row = inventory?.rows.find((r) => r.id === editing)
   return (
@@ -177,9 +256,11 @@ function Connectors() {
       <div className="plugin-section-heading">
         <div>
           <h2>Connectors</h2>
-          <p>Manage connections in Claude Code or Codex, then refresh this list.</p>
+          <p>Give Claude Code and Codex access to the apps you use.</p>
         </div>
+        <button type="button" className="btn" aria-expanded={adding} aria-controls={formId} onClick={() => setAdding(!adding)}><I n="plug" />Add MCP server</button>
       </div>
+      {adding && <AddServer id={formId} added={() => void load(true)} />}
       <div className="plugin-list-tools">
         <label className="surface-search"><I n="search" s={16} /><input type="search" placeholder="Find a connector" aria-label="Find a connector" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
         <button type="button" className="btn gh" aria-label="Refresh connectors" disabled={checking} onClick={() => void load(true)}><I n="refresh" s={15} />{checking ? 'Checking…' : 'Refresh'}</button>
@@ -188,10 +269,11 @@ function Connectors() {
       {!!inventory?.failures.length && <p className="plugin-feedback" role="status">Some connections couldn’t be verified in {inventory.failures.join(' and ')}. Use Refresh to check again.</p>}
       <div className="conn-list" aria-busy={checking}>
         {checking && !inventory && <div className="conn-empty">Checking Claude Code and Codex…</div>}
-        {shown?.length === 0 && <div className="conn-empty">{search ? 'No connectors match your search.' : 'No imported connectors found.'}</div>}
+        {shown?.length === 0 && (!search || !available.length) && <div className="conn-empty">{search ? 'No connectors match your search.' : 'Nothing connected yet.'}</div>}
         {shown?.map((r) => {
           const both = r.claude.state === 'connected' && r.codex.state === 'connected'
           const selected = r.preference && catalog.find((m) => m.engine === r.preference?.engine && m.id === r.preference.model)
+          const setup = inventory!.setup.found.find((s) => s.id === r.id)!
           return <article key={r.id} className="conn-row plugin-connector" aria-label={r.label}>
             <ConnectorIcon name={r.id} size={36} />
             <div className="plugin-connector-info">
@@ -201,9 +283,23 @@ function Connectors() {
             {(both || r.preference) && <button type="button" className="btn gh connector-route-action" aria-label={`${r.label} connector settings · ${selected?.label ?? (r.preference ? 'Model unavailable' : 'Automatic')}`} onClick={() => setEditing(r.id)}>
               <I n="sliders" s={15} />{selected?.label ?? (r.preference ? 'Model unavailable' : 'Automatic')}
             </button>}
+            <div className="plugin-connector-actions">
+              <ConnectButton setup={setup} busy={busy} reconnect={r.claude.state !== 'missing'} connect={(id) => void connect(id)} />
+              {setup.removable && <button type="button" className="ib" aria-label={`Remove ${r.label}`} title="Remove from Claude Code and Codex" disabled={!!busy} onClick={() => void remove(setup)}><I n="trash" s={14} /></button>}
+            </div>
           </article>
         })}
       </div>
+      {available.length > 0 && <div className="plugin-library-group">
+        <h3>Not connected <span>{available.length}</span></h3>
+        <div className="conn-list">
+          {available.map((item) => <article key={item.id} className="conn-row plugin-connector" aria-label={item.label}>
+            <ConnectorIcon name={item.id} size={36} />
+            <div className="plugin-connector-info"><strong>{item.label}</strong></div>
+            <div className="plugin-connector-actions"><ConnectButton setup={item} busy={busy} connect={(id) => void connect(id)} /></div>
+          </article>)}
+        </div>
+      </div>}
       {row && <ConnectorSettings key={row.id} row={row} projectId={projectId} close={() => setEditing(null)} saved={(preference) => {
         setInventory((current) => current && { ...current, rows: current.rows.map((r) => r.id === row.id ? { ...r, preference: preference ?? undefined } : r) })
         setEditing(null)
