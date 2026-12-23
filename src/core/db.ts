@@ -353,6 +353,11 @@ export class RelayDb {
     this.db.prepare('INSERT INTO limit_snapshot(id, engine, window, used_pct, resets_at, exact, read_at) VALUES(?,?,?,?,?,?,?)').run(randomUUID(), engine, window, usedPct, resetsAt, exact ? 1 : 0, Date.now())
   }
 
+  limitReadings(engine: string, window: string, since: number): { used: number; at: number }[] {
+    const read = (where: string) => (this.db.prepare(`SELECT used_pct, read_at FROM limit_snapshot WHERE engine = ? AND window = ? AND ${where}`).all(engine, window, since) as any[]).map((r) => ({ used: r.used_pct, at: r.read_at }))
+    return [...read('read_at < ? ORDER BY read_at DESC LIMIT 1'), ...read('read_at >= ? ORDER BY read_at')]
+  }
+
   latestLimits(engine: string): { label: string; usedPercent: number; resetsAt: number | null; exact: boolean; readAt: number }[] {
     return (this.db
       .prepare('SELECT window, used_pct, resets_at, exact, read_at FROM limit_snapshot WHERE engine = ? AND read_at = (SELECT MAX(read_at) FROM limit_snapshot s2 WHERE s2.engine = limit_snapshot.engine AND s2.window = limit_snapshot.window)')

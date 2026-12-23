@@ -26,10 +26,19 @@ export class DiaStore {
   }
   // Fifteen stories was a feed. Anyone still on that old default gets five; a number they chose stays.
   settle() {
+    this.oneModel()
     if (this.db.kvGet('dia:five')) return
     const saved = this.db.kvGet<DiaSettings>('dia:settings')
     if (saved?.count === 15) this.db.kvSet('dia:settings', { ...saved, count: defaults.count })
     this.db.kvSet('dia:five', 1)
+  }
+  // Dia used to have her own choice of plan. Someone who picked Claude there keeps it.
+  private oneModel() {
+    const prefs = this.db.kvGet<{ engine?: string }>('dia:prefs')
+    if (!prefs?.engine) return
+    const { engine, ...rest } = prefs
+    this.db.kvSet('dia:prefs', rest)
+    if (engine === 'claude') this.db.kvSet('dia:settings', { ...defaults, ...this.db.kvGet<DiaSettings>('dia:settings'), model: 'haiku' })
   }
   private finished(items = this.all('items')) {
     const days: Record<string, number> = {}

@@ -39,6 +39,13 @@ describe('drive', () => {
     expect(t.act).not.toHaveBeenCalled()
     expect(t.states.some((s) => s.phase === 'hold' && s.reason === 'send')).toBe(true)
   })
+  it('sends without asking only when being asked is turned off', async () => {
+    const t = setup([{ steps: [{ do: 'click', id: 1 }] }, done], [view(button(1, 'Send')), view(button(2, 'Sent'))], { asks: () => false })
+    const r = await drive('Send it', t.deps, new AbortController().signal)
+    expect(r.ok).toBe(true)
+    expect(t.deps.approve).not.toHaveBeenCalled()
+    expect(t.act).toHaveBeenCalledTimes(1)
+  })
   it('lets go when the user moves the mouse, then looks again', async () => {
     const t = setup([{ steps: [{ do: 'click', id: 1 }, { do: 'click', id: 2 }] }, done], [view(button(1, 'One'), button(2, 'Two')), view(button(3, 'Three'))])
     t.act.mockImplementationOnce(async () => { t.move(200); return { how: 'press' } })

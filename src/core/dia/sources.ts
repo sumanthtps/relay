@@ -115,6 +115,8 @@ export async function collect(
   }
   const bin = relay.engines.claudeCli.path
   if (!bin) throw Error('Claude unavailable')
+  // Reading apps in the background never spends credits.
+  if (relay.engines.statusOf('claude').state === 'exhausted') throw Error('Claude plan used up')
   const cwd = join(relay.dataDir, 'dia')
   mkdirSync(cwd, { recursive: true })
   let tools = ['WebSearch']

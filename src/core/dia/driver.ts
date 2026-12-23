@@ -14,6 +14,8 @@ export interface DriverDeps {
   hand: Hand
   pilot: Pilot
   openApp: (name: string, signal: AbortSignal) => Promise<boolean>
+  // False when the user turned off being asked. Passwords and money still stay with the user.
+  asks?: () => boolean
   capture: (view: DiaView) => Promise<string | null>
   approve: (state: Extract<DriverState, { phase: 'hold' }>, signal: AbortSignal) => Promise<boolean>
   answer: (question: string, signal: AbortSignal) => Promise<string>
@@ -337,7 +339,7 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
           const window = step.do === 'key' && focus?.role
             ? { ...view, controls: [...view.controls.map((c) => ({ ...c, focused: false })), { id: -1, role: focus.role, name: focus.name ?? '', focused: true, x: 0, y: 0, w: 0, h: 0 }] }
             : live !== control ? { ...view, controls: view.controls.map((c) => (c === control ? live! : c)) } : view
-          const reason = holdReason(named, view, typedInto) ?? holdReason(named, window, typedInto)
+          const reason = deps.asks?.() === false ? undefined : holdReason(named, view, typedInto) ?? holdReason(named, window, typedInto)
           let held = false
           if (reason) {
             const target = step.do === 'key' ? `Press ${step.text}` : step.do === 'pick' ? step.text : step.do === 'menu' ? step.text?.split('>').pop()?.trim() : live?.name || named.name

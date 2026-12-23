@@ -59,7 +59,8 @@ export interface EngineStatus {
   state: EngineState
   resetsAt: number | null
   windows: LimitWindow[]
-  credits: { label: string; detail: string; exact: boolean } | null
+  // spendable: the plan can go past its limit on credits. left: Codex's balance, when it says.
+  credits: { label: string; detail: string; exact: boolean; spendable?: boolean; using?: boolean; left?: number } | null
   error: string | null
 }
 
@@ -297,6 +298,9 @@ export interface Settings {
   notifyDone: boolean
   notifyApproval: boolean
   scanCodexOutputs: boolean
+  keepAwake: 'never' | 'power' | 'always'
+  // How much Thunder may spend each time you agree to use credits: dollars for Claude, credits for Codex.
+  creditCap: Record<EngineId, number>
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -338,7 +342,9 @@ export const DEFAULT_SETTINGS: Settings = {
   notifyDone: true,
   notifyApproval: true,
   scanCodexOutputs: false,
-  balancePlans: true
+  balancePlans: true,
+  keepAwake: 'power',
+  creditCap: { claude: 5, codex: 100 }
 }
 
 export interface SharedNote {

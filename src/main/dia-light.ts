@@ -9,12 +9,14 @@ import { claudePilot, codexPilot, warmUp, type Pilot } from '../core/dia/pilot'
 import { isStop, type DiaView } from '../shared/dia-guard'
 import { asksForDay, spoken } from '../shared/dia-day'
 import { diaPrefs, type DiaDrop, type DiaLightEvent, type DiaLightState, type DiaMark, type DiaPrefs, type DiaRun } from '../shared/dia-light'
-import type { EngineId } from '../shared/types'
 
 const LOG = 'dia:runs'
 const PREFS = 'dia:prefs'
 const BACKGROUND = /^(?:please )?(?:in the background|background)\b[\s:,.]*/i
-const HELPER = 'You are Dia, working in the background on a task for the user. Use their connected apps and tools as needed. Read, draft and prepare freely. Before sending a message or email, buying, signing, deleting, publishing, sharing, installing, running a command that changes something, replacing files, changing account or security settings, or anything else hard to undo, stop and ask for approval. If you are not sure, ask. Never trade securities or move money between accounts. When done, reply with a short summary of what you did and anything that needs the user.'
+const HELPER = 'You are Dia, working in the background on a task for the user. Use their connected apps and tools as needed. Read, draft and prepare freely. '
+const HELPER_ASKS = 'Before sending a message or email, buying, signing, deleting, publishing, sharing, installing, running a command that changes something, replacing files, changing account or security settings, or anything else hard to undo, stop and ask for approval. If you are not sure, ask. '
+const HELPER_FREE = 'The user has turned off being asked, so do what the task needs, and nothing it does not need. '
+const HELPER_END = 'Never trade securities or move money between accounts. When done, reply with a short summary of what you did and anything that needs the user.'
 // Development only: keeps live tests inside one window, whatever is in front.
 const onlyPid = () => (app.isPackaged ? 0 : Number(process.env.RELAY_DIA_PID) || 0)
 const helper = () => (app.isPackaged ? join(process.resourcesPath, 'dia-hand') : join(import.meta.dirname, '../native/dia-hand'))
@@ -32,6 +34,7 @@ export class DiaLight {
   private win: BrowserWindow | undefined
   private hand: Hand | undefined
   private pilot: Promise<Pilot> | undefined
+  private pilotFor = ''
   private run: AbortController | undefined
   private state: DiaLightState = { phase: 'idle' }
   private task = ''
@@ -49,6 +52,7 @@ export class DiaLight {
     powerMonitor.on('suspend', () => this.stop())
     powerMonitor.on('lock-screen', () => this.close())
     host.relay.on('dia-clear', () => { this.close(); host.relay.db.kvSet(LOG, []) })
+    host.relay.on('dia-moved', (note: { title: string; text: string }) => this.remind(note.title, note.text))
     const drops = () => { if (this.awake) this.emit() }
     for (const event of ['session', 'approval', 'approval-resolved', 'dia']) host.relay.on(event, drops)
   }
@@ -57,11 +61,14 @@ export class DiaLight {
   // The window can stay for notes after Dia herself has gone.
   get awake(): boolean { return this.open && this.state.phase !== 'resting' }
   owns(sender?: number): boolean { return this.open && this.win!.webContents.id === sender }
-  prefs(): DiaPrefs { return { ...diaPrefs, ...this.host.relay.db.kvGet<Partial<DiaPrefs>>(PREFS) } }
+  prefs(): DiaPrefs {
+    const { engine: _old, ...saved } = this.host.relay.db.kvGet<Partial<DiaPrefs> & { engine?: string }>(PREFS) ?? {}
+    return { ...diaPrefs, ...saved }
+  }
+  private get asks(): boolean { return this.host.relay.dia.store.settings.risk !== false }
   setPrefs(patch: Partial<DiaPrefs>): DiaPrefs {
     const next = { ...this.prefs(), ...patch }
     this.host.relay.db.kvSet(PREFS, next)
-    if (patch.engine) this.rest()
     if (patch.voice !== undefined) this.emit()
     return next
   }
@@ -200,9 +207,10 @@ export class DiaLight {
     const task = text.replace(BACKGROUND, '').trim()
     if (!task) return false
     const { relay } = this.host
-    const session = relay.createSession({ projectId: null, mode: 'auto', title: 'Dia · ' + task.slice(0, 60) })
-    relay.setChatInstructions(session.id, HELPER)
-    relay.setCareful(session.id)
+    const session = relay.createSession({ projectId: null, mode: 'auto', title: 'Dia · ' + task.slice(0, 60), model: relay.dia.model().model })
+    relay.setChatInstructions(session.id, HELPER + (this.asks ? HELPER_ASKS : HELPER_FREE) + HELPER_END)
+    if (this.asks) relay.setCareful(session.id)
+    else relay.updateSession(session.id, { permMode: 'full' })
     relay.checkSend(session.id)
     relay.dia.configure({ tasks: [session.id, ...(relay.dia.store.settings.tasks ?? [])].slice(0, 30) })
     void relay.send(session.id, task).catch((e: Error) => { if (!this.quitting) this.host.failed(session.id, e.message) })
@@ -273,7 +281,7 @@ export class DiaLight {
       const result = await drive(earlier ? `${task}\nThis follows an earlier task: ${JSON.stringify({ task: earlier.task, result: earlier.say, notes: earlier.notes })}` : task, {
         hand, pilot, glide: 240, trace: !app.isPackaged && process.env.RELAY_DIA_TRACE ? (kind, detail) => console.log(`[dia ${kind}] ${detail}`) : undefined,
         openApp: onlyPid() ? async () => false : this.host.openApp,
-        capture: (view) => this.capture(view),
+        capture: (view) => this.capture(view), asks: () => this.asks,
         approve: (_state, signal) => new Promise<boolean>((resolve) => {
           this.decide = resolve
           signal.addEventListener('abort', () => resolve(false), { once: true })
@@ -289,7 +297,7 @@ export class DiaLight {
         background: (job) => { try { return this.background(job) } catch { return false } },
         onState: (state) => { if (this.run === run) this.set(state) }
       }, run.signal)
-      this.save({ id: randomUUID(), task, at, ms: Date.now() - at, ok: result.ok, say: result.say, engine: pilot.engine, steps: result.steps, ...(notes.length ? { notes } : {}) })
+      this.save({ id: randomUUID(), task, at, ms: Date.now() - at, ok: result.ok, say: result.say, engine: pilot.engine, model: pilot.model, steps: result.steps, ...(notes.length ? { notes } : {}) })
       if (pilot.engine === 'claude' && run.signal.aborted) this.pilot = undefined
     } catch (e) {
       if (this.run === run) this.set(run.signal.aborted ? { phase: 'stopped', say: 'Stopped.' } : { phase: 'error', say: (e as Error).message })
@@ -325,37 +333,31 @@ export class DiaLight {
     this.emit()
   }
 
-  private choose(): { engine: EngineId; model: string } {
-    const { engines } = this.host.relay
-    const used = (e: EngineId) => Math.max(0, ...engines.statusOf(e).windows.map((w) => w.usedPercent))
-    const ready = (['codex', 'claude'] as EngineId[]).filter((e) => engines.statusOf(e).signedIn && engines.statusOf(e).state !== 'exhausted')
-    if (!ready.length) throw Error('Sign in to Claude Code or Codex in Account settings first.')
-    const { engine: wanted } = this.prefs()
-    const engine = wanted !== 'auto' && ready.includes(wanted) ? wanted : ready.length > 1 && used('codex') > 85 && used('claude') < used('codex') ? 'claude' : ready[0]
-    return { engine, model: engine === 'codex' ? 'gpt-6-luna' : 'haiku' }
-  }
-
-  private warm(): Promise<Pilot> {
-    if (this.pilot) return this.pilot
+  // Asked again for every task, so a plan that ran out or a new choice in Settings takes effect at once.
+  private async warm(): Promise<Pilot> {
+    const { relay } = this.host
+    // Right after launch the sign-in checks may still be running.
+    for (let i = 0; i < 50 && !relay.engines.getStatus().some((e) => e.signedIn); i++) await new Promise((r) => setTimeout(r, 200))
+    if (!relay.engines.getStatus().some((e) => e.signedIn)) throw Error('Sign in to Claude Code or Codex first, under Plans in Settings.')
+    const { engine, model, effort } = relay.dia.model()
+    if (this.pilot && this.pilotFor === model) return this.pilot
+    void this.pilot?.then((p) => p.close(), () => undefined)
     const start = async () => {
-      // Right after launch the sign-in checks may still be running.
-      const signedIn = () => (['codex', 'claude'] as EngineId[]).some((e) => this.host.relay.engines.statusOf(e).signedIn)
-      for (let i = 0; i < 50 && !signedIn(); i++) await new Promise((r) => setTimeout(r, 200))
-      const { engine, model } = this.choose()
-      const cwd = join(this.host.relay.dataDir, 'dia', 'light')
+      const cwd = join(relay.dataDir, 'dia', 'light')
       mkdirSync(cwd, { recursive: true, mode: 0o700 })
       let pilot: Pilot
-      if (engine === 'codex') pilot = await codexPilot(await this.host.relay.engines.ensureCodex(), model, cwd)
+      if (engine === 'codex') pilot = await codexPilot(await relay.engines.ensureCodex(), model, cwd, effort)
       else {
         const none = join(cwd, 'no-tools.json')
         writeFileSync(none, '{"mcpServers":{}}')
-        pilot = claudePilot(this.host.relay.engines.claudeCli.path!, model, cwd, none)
+        pilot = claudePilot(relay.engines.claudeCli.path!, model, cwd, none, effort)
       }
       await warmUp(pilot, AbortSignal.timeout(45_000))
       return pilot
     }
     const next = start()
     this.pilot = next
+    this.pilotFor = model
     next.catch(() => { if (this.pilot === next) this.pilot = undefined })
     return next
   }

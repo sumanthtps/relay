@@ -102,6 +102,11 @@ rl.on('line', async (line) => {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: JSON.parse(schema).properties?.verdict ? { verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' } : plan(text), session_id: sessionId, usage, num_turns: 1 })
     return
   }
+  if (text.includes('EXTRA_USAGE')) {
+    out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: Math.floor(Date.now() / 1000) + 3600, rateLimitType: 'five_hour', overageStatus: 'allowed', isUsingOverage: true } })
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'Paid with credits', session_id: sessionId, usage, num_turns: 1, total_cost_usd: 3 })
+    return
+  }
   let reply = `echo[${model}/${effort}]: ${text.slice(0, 60)}`
   if (text.includes('BLOCKED_STEP') && text.startsWith('Task:')) reply = 'RELAY_BLOCKED Missing required file'
   if (text.includes('WRITE_THEN_FAIL') && text.startsWith('Task:')) {

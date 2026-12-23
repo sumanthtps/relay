@@ -32,7 +32,12 @@ export interface DiaSettings {
   quietStart: string
   quietEnd: string
   mode: 'Quiet' | 'Normal' | 'Eager'
-  model: 'haiku' | 'gpt-6-luna'
+  // One model for Dia and Dia Daily, from either plan.
+  model: string
+  // When that plan runs out: the other plan's light model, or wait for the reset.
+  out: 'other' | 'wait'
+  // Ask before she sends, pays, deletes, posts or changes an account.
+  risk: boolean
   allowance: number
   sources: Source[]
   topics: Record<string, number>
@@ -64,6 +69,8 @@ export const defaults: DiaSettings = {
   quietEnd: '08:00',
   mode: 'Normal',
   model: 'gpt-6-luna',
+  out: 'other',
+  risk: true,
   allowance: 300000,
   sources: [],
   topics: { 'LLM agents': 1, RAG: 1, evaluation: 1, MLOps: 1, 'computer vision': 1, Rust: 1, Electron: 1 },

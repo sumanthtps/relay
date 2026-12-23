@@ -209,6 +209,7 @@ export function parseClaudeLine(raw: any): ClaudeStreamEvent[] {
         }))]
       }
       return [
+        ...overage,
         {
           type: 'rate_limit',
           status: String(info.status ?? 'unknown'),

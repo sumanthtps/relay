@@ -118,6 +118,7 @@ export function buildApi(relay: Relay, host: Host) {
       return { engines: relay.engines.getStatus(), catalog: relay.catalog() }
     },
     saveSettings: (patch: Partial<Settings>) => relay.saveSettings(patch),
+    limitPace: () => relay.limitPace(),
     openProject: async () => {
       const path = await host.pickFolder()
       return path ? relay.db.addProject(path) : null

@@ -27,6 +27,7 @@ export class EngineManager extends EventEmitter {
   private status: Record<EngineId, EngineStatus>
   private claudeLimits: ClaudeLimitState = { windows: new Map(), exhaustedUntil: null }
   private codexExhaustedUntil: number | null = null
+  private overageMark = false
   readonly calibrators: Record<EngineId, TokensPerPercentCalibrator>
   private claudeLoginProc: ChildProcess | null = null
 
@@ -191,16 +192,13 @@ export class EngineManager extends EventEmitter {
     const c = snapshot?.credits
     if (c) {
       this.status.codex.credits = c.unlimited
-        ? { label: 'Credits', detail: 'Unlimited', exact: true }
+        ? { label: 'Credits', detail: 'Unlimited', exact: true, spendable: true }
         : c.hasCredits
-          ? { label: 'Credits', detail: `${c.balance ?? '?'} left`, exact: true }
+          ? { label: 'Credits', detail: `${c.balance ?? '?'} left`, exact: true, spendable: Number(c.balance ?? 1) !== 0, ...(Number.isFinite(parseFloat(c.balance)) ? { left: parseFloat(c.balance) } : {}) }
           : { label: 'Credits', detail: 'None on this plan', exact: true }
     }
-    const primary = merged[0]
-    if (primary) {
-      this.calibrators.codex.observePercent(primary.usedPercent)
-      this.opts.onLimitSnapshot?.('codex', primary)
-    }
+    if (merged[0]) this.calibrators.codex.observePercent(merged[0].usedPercent)
+    for (const w of fresh) this.opts.onLimitSnapshot?.('codex', w)
     if (fresh.length && !snapshot?.rateLimitReachedType && fresh.every((w) => w.usedPercent < 100)) this.codexExhaustedUntil = null
     if (snapshot?.rateLimitReachedType) {
       const reset = merged.filter((w) => w.usedPercent >= 100).map((w) => w.resetsAt ?? 0)
@@ -221,8 +219,17 @@ export class EngineManager extends EventEmitter {
 
   recordClaudeOverage(o: { status: string | null; reason: string | null; using: boolean }): void {
     const detail = o.using ? 'In use now' : o.status === 'allowed' || o.status === 'allowed_warning' ? 'Available' : o.reason === 'org_level_disabled' ? 'Turned off by your organisation' : o.status === 'rejected' ? 'Off' : (o.status ?? 'Unknown')
-    this.status.claude.credits = { label: 'Extra usage', detail, exact: true }
-    this.emit('status', this.getStatus())
+    this.status.claude.credits = { label: 'Extra usage', detail, exact: true, spendable: o.using || o.status === 'allowed' || o.status === 'allowed_warning', using: o.using }
+    // Paying for extra usage means a limit is already used up, even when Claude Code still says "allowed".
+    if (o.using) {
+      const resets = [...this.claudeLimits.windows.values()].filter((w) => w.usedPercent >= 100 && w.resetsAt).map((w) => w.resetsAt!)
+      this.claudeLimits.exhaustedUntil = Math.max(this.claudeLimits.exhaustedUntil ?? 0, ...resets) || (this.claudeLimits.windows.get('5-hour')?.resetsAt ?? Date.now() + 30 * 60_000)
+      this.overageMark = true
+    } else if (this.overageMark) {
+      this.overageMark = false
+      this.claudeLimits.exhaustedUntil = null
+    }
+    this.recompute('claude')
   }
 
   recordClaudeRateLimit(info: { status: string; resetsAt: number | null; limitType: string | null; utilization: number | null }): void {

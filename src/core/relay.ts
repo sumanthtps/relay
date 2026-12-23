@@ -1,5 +1,8 @@
 import { addSpend, allTokens, noSpend, type Spend, type SpendReport, type SpendRow } from '../shared/prices'
 import { Dia } from './dia/jobs'
+import { Credits, creditText } from './credits'
+import { pace, paceSpan, type WindowPace } from '../shared/pace'
+import { clock } from '../shared/dia-day'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -140,6 +143,9 @@ export class Relay extends EventEmitter {
   private reactionTimers = new Set<NodeJS.Timeout>()
   private settings: Settings
   private scheduleTimer: NodeJS.Timeout | null = null
+  private lastSnapshot = new Map<string, { used: number; resetsAt: number | null; at: number }>()
+  private credits: Credits
+  private creditAsk: Partial<Record<EngineId, Promise<boolean>>> = {}
 
   constructor(readonly dataDir: string) {
     super()
@@ -156,8 +162,15 @@ export class Relay extends EventEmitter {
       overrides: safeOverrides(this.settings),
       nearLimitPercent: this.settings.nearLimitPercent,
       initialTokensPerPercent: tpp,
-      onLimitSnapshot: (engine, w) => this.db.addLimitSnapshot(engine, w.label, w.usedPercent, w.resetGuessed ? null : w.resetsAt, w.exact)
+      onLimitSnapshot: (engine, w) => {
+        // The same number again within ten minutes says nothing new.
+        const key = `${engine} ${w.label}`, last = this.lastSnapshot.get(key), now = Date.now()
+        if (last && last.used === w.usedPercent && last.resetsAt === w.resetsAt && now - last.at < 10 * 60_000) return
+        this.lastSnapshot.set(key, { used: w.usedPercent, resetsAt: w.resetsAt, at: now })
+        this.db.addLimitSnapshot(engine, w.label, w.usedPercent, w.resetGuessed ? null : w.resetsAt, w.exact)
+      }
     })
+    this.credits = new Credits((e) => this.engines.statusOf(e), { read: () => this.db.kvGet('credits:agreed'), write: (v) => this.db.kvSet('credits:agreed', v) })
     this.engines.on('catalog', (models) => this.emit('catalog', models))
     this.engines.on('status', (s) => this.emit('status', s))
     this.approvals = new ApprovalServer((ask) => this.onClaudeApproval(ask))
@@ -1372,9 +1385,46 @@ export class Relay extends EventEmitter {
     this.emit('plan', plan)
   }
 
-  private engineAvailable(e: EngineId): boolean {
+  engineAvailable(e: EngineId): boolean {
     const st = this.engines.statusOf(e).state
     return st === 'available' || st === 'near_limit'
+  }
+
+  // The plan is used up, but credits could carry on after a yes.
+  private canAskForCredits(e: EngineId): boolean {
+    return this.credits.spendable(e)
+  }
+
+  limitPace(now = Date.now()): WindowPace[] {
+    return this.engines.getStatus().flatMap((st) => (st.signedIn ? st.windows : []).filter((w) => !w.resetsAt || w.resetsAt > now)
+      .map((w) => pace(st.engine, w.label, this.db.limitReadings(st.engine, w.label, now - paceSpan(w.label)), w.usedPercent, w.resetGuessed ? null : w.resetsAt, now)))
+  }
+
+  // Work that can go on by itself. A task that waits for an answer does not count.
+  working(): boolean {
+    for (const [sessionId, runs] of this.active) {
+      const waiting = new Set([...this.pending.values()].flatMap((p) => (p.request.sessionId === sessionId ? [p.runId] : [])))
+      if (runs.length > waiting.size) return true
+    }
+    return Object.values(this.dia.busy).some(Boolean)
+  }
+
+  private async agreeToCredits(engine: EngineId, ctx: RunContext): Promise<boolean> {
+    if (!this.credits.spendable(engine) || this.credits.agreed(engine)) return true
+    // Work nobody is watching never spends credits.
+    if (ctx.sessionId === this.db.kvGet<string>('service:session')) return false
+    return this.creditAsk[engine] ??= (async () => {
+      const cap = creditText(engine, this.settings.creditCap[engine]), plan = engine === 'claude' ? 'Claude' : 'Codex'
+      const at = this.engines.statusOf(engine).resetsAt
+      const again = this.credits.spent(engine) > 0
+      const question = again ? `That used about ${creditText(engine, Math.round(this.credits.spent(engine) * 100) / 100)}. Use up to ${cap} more?`
+        : `Your ${plan} plan is used up${at ? ` until ${clock(at)}` : ''}. Carry on with credits?`
+      const yes = `Use up to ${cap}`
+      const answer = await this.askQuestions(ctx, [{ id: 'credits', question, options: [{ label: yes }, { label: 'Wait' }] }])
+      if (Object.values(answer)[0]?.[0] !== yes) return false
+      this.credits.agree(engine, this.settings.creditCap[engine])
+      return true
+    })().finally(() => { delete this.creditAsk[engine] })
   }
 
   private routeContext(): RouteContext {
@@ -1498,6 +1548,19 @@ export class Relay extends EventEmitter {
   }
 
   private async runTurnInner(req: TurnRequest): Promise<TurnResult> {
+    if (!(await this.agreeToCredits(req.engine, req.ctx))) {
+      const at = this.engines.statusOf(req.engine).resetsAt
+      return { ...failed(`${engineName(req.engine)} is used up${at ? ` until ${clock(at)}` : ''}. No credits were used.`), limitReached: { resetsAt: at } }
+    }
+    if (req.signal?.aborted) return { ...failed('Stopped.'), cancelled: true }
+    let paying = !!this.engines.statusOf(req.engine).credits?.using
+    const emit = req.emit
+    req.emit = (kind, payload) => {
+      const overage = kind === 'usage' ? payload.overage as { using: boolean } | undefined : undefined
+      if (overage) paying = overage.using
+      if (kind === 'usage' && req.engine === 'claude' && paying && typeof payload.costUsd === 'number') this.credits.count('claude', payload.costUsd)
+      emit(kind, payload)
+    }
     if (req.engine === 'claude') {
       const bin = this.engines.claudeCli.path
       if (!bin) return failed('Claude Code is not installed')
@@ -1711,12 +1774,12 @@ export class Relay extends EventEmitter {
           this.addMessage({ sessionId, role: 'system', content: `${engineName(session.engine)} is ${this.engines.statusOf(session.engine).state.replace('_', ' ')}. Using ${alt.label} on ${engineName(other)}.`, meta: { kind: 'failover' } })
           session = this.updateSession(sessionId, { model: alt.id }) ?? session
         }
-      } else {
+      } else if (!this.canAskForCredits(session.engine)) {
         this.addMessage({ sessionId, role: 'system', content: `${engineName(session.engine)} is ${this.engines.statusOf(session.engine).state.replace('_', ' ')}. Check your accounts in Settings or select another model.`, meta: { kind: 'error' } })
         return
       }
     }
-    if (!this.engineAvailable(session.engine)) throw new Error('No compatible model available.')
+    if (!this.engineAvailable(session.engine) && !this.canAskForCredits(session.engine)) throw new Error('No compatible model available.')
     if (quickThread) await this.startThread(session, text, reason, opts, requestMessageId)
     else if (plan) await this.planAndMaybeRun(session, text, reason, opts, requestMessageId)
     else await this.direct(session, text, reason, opts, requestMessageId)
@@ -2507,15 +2570,17 @@ export class Relay extends EventEmitter {
         const a = row.assignment
         if (!localModelName(a.model) && !this.engineAvailable(a.engine)) {
           const moved = this.settings.failover && failoverAssignment(a, this.routeContext())
-          if (!moved) {
+          if (!moved && !this.canAskForCredits(a.engine)) {
             row.status = 'failed'
             row.resultSummary = `${engineName(a.engine)} is not available and there is no other plan to use.`
             this.emitEvent(session.id, key, 'status', { state: 'failed', reason: row.resultSummary })
             return
           }
-          row.assignment = moved
-          this.emitEvent(session.id, key, 'status', { state: 'rerouted', model: moved.model, engine: moved.engine, reason: moved.reason })
-          this.saveProgress(plan)
+          if (moved) {
+            row.assignment = moved
+            this.emitEvent(session.id, key, 'status', { state: 'rerouted', model: moved.model, engine: moved.engine, reason: moved.reason })
+            this.saveProgress(plan)
+          }
         }
         const deps = row.dependsOn
           .map((d) => plan.rows.find((r) => r.id === d))

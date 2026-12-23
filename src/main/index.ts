@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { wireDia } from './dia'
+import { keepAwake } from './awake'
 import { createBrowser } from './browser'
 import { Relay } from '../core/relay'
 import { isExtensionChange } from '../core/extensions'
@@ -264,6 +265,8 @@ else app.whenReady().then(async () => {
     send('open-thread', { planId: r.planId, sessionId: r.sessionId, reminder: true })
   })
   relay.restoreReminders()
+  const letSleep = keepAwake(relay)
+  app.on('before-quit', letSleep)
   {
     const { watch, existsSync: ex } = await import('node:fs')
     const home = app.getPath('home')
