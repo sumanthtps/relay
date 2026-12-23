@@ -88,9 +88,38 @@ export interface Entry {
   urgent?: boolean
 }
 export interface DiaItem extends Entry {
-  status: 'open' | 'done' | 'snoozed'
+  status: 'open' | 'done' | 'snoozed' | 'archived'
   until?: number
   first: number
+  completedAt?: number
+  pinned?: boolean
+  priority?: TaskPriority
+  tags?: string[]
+  estimate?: number
+  captureKey?: string
+  dueOverride?: boolean
+}
+export const taskPriorities = ['low', 'normal', 'high', 'urgent'] as const
+export type TaskPriority = (typeof taskPriorities)[number]
+export interface TaskEdit {
+  title?: string
+  detail?: string
+  due?: number | null
+  priority?: TaskPriority
+  tags?: string[]
+  estimate?: number | null
+  pinned?: boolean
+}
+export interface TaskCapture extends TaskEdit {
+  title: string
+  url?: string
+  captureKey?: string
+}
+export interface TaskStatusChange {
+  id: string
+  status: DiaItem['status']
+  until?: number
+  completedAt?: number
 }
 export interface Ref { title: string; why?: string; url?: string; source?: string; goal?: string; owner?: string; due?: number }
 export interface RunData {
@@ -116,6 +145,7 @@ export interface Meeting extends Entry {
   prep?: string
   prepData?: RunData
   recapData?: RunData
+  pinned?: boolean
 }
 export interface DigestItem extends Entry {
   topics: string[]
@@ -123,6 +153,8 @@ export interface DigestItem extends Entry {
   vote: number
   why: string
   saved?: boolean
+  read?: boolean
+  dismissed?: boolean
 }
 export interface DiaPlan {
   id: string
@@ -132,6 +164,7 @@ export interface DiaPlan {
   accepted: boolean
   parent?: string
   at: number
+  completedGoals?: string[]
 }
 export interface DiaRun {
   id: string
@@ -146,6 +179,7 @@ export interface DiaRun {
   links: Entry[]
   data?: RunData
   skipped?: string[]
+  pinned?: boolean
 }
 export interface DiaState {
   settings: DiaSettings
@@ -159,6 +193,12 @@ export interface DiaState {
 }
 export function dateKey(d: Date) {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-')
+}
+export function planGoals(text: string) {
+  return [...new Set(text.split('\n').map((line) => line.trim()).filter(Boolean))]
+}
+export function taskPriority(task: DiaItem): TaskPriority {
+  return task.priority ?? (task.urgent ? 'urgent' : 'normal')
 }
 export function period(level: Level, date: Date) {
   const d = new Date(date)

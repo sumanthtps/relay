@@ -1,29 +1,36 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { requestedApp } from '../../shared/dia-control'
-import { LiveWindow } from './live'
+import { DiaSetup, type DiaSetupState } from './DiaSetup'
+import { DiaConversation, useDiaConversation } from './DiaConversation'
+import type { DiaVisionModel } from '../../shared/dia-assistant'
 import {
-  MicOff,
-  AudioLines,
-  PhoneOff,
   MonitorUp,
   Mic,
   RefreshCw,
   Square,
   ArrowUp,
   X,
-  GripVertical,
   Eye,
   EyeOff,
   Settings2,
-  ScrollText,
-  Ear
+  Ear,
+  ListChecks,
+  Monitor,
+  MessageSquare,
+  Search,
+  Sparkles,
+  ArrowUpRight
 } from 'lucide-react'
 import './dia-live.css'
 import './dia-motion.css'
-import { api, getState, openSession, quietSessions, safe, set, toast, useStore } from './store'
+import { api, openSession, safe, set, toast, useStore } from './store'
 import type { Api } from '../../preload/api'
 
 type Step = Awaited<ReturnType<Api['diaSuggest']>>
+function screenModel(): DiaVisionModel {
+  const model = localStorage.getItem('dia:vision-model')
+  return model === 'haiku' || model === 'sonnet' ? model : 'gpt-6-luna'
+}
 function describe(step: NonNullable<Step>) {
   if (step.kind === 'open_app') return 'Open ' + step.value
   if (step.kind === 'click') return 'Click the marked spot'
@@ -67,42 +74,34 @@ export async function startDiaTask(task: string): Promise<boolean> {
   const text = task.trim()
   if (!text) return false
   const pick = localStorage.getItem('dia:task-model') || undefined
-  const here = getState()
-  const back = () => set({ page: here.page, currentSessionId: here.currentSessionId })
   const session = await safe(api.call('createSession', { projectId: null, mode: 'auto', ...(pick ? { model: pick } : {}) }))
   if (!session) return false
-  quietSessions.add(session.id)
-  back()
-  await safe(api.call('updateSession', session.id, { title: 'Dia · ' + text.slice(0, 60) }))
-  await safe(api.call('setChatInstructions', session.id, TASK_PREFIX.replace(/\n\nTask: $/, '')))
+  if (await safe(api.call('updateSession', session.id, { title: 'Dia · ' + text.slice(0, 60) })) === null) return false
+  if (await safe(api.call('setChatInstructions', session.id, TASK_PREFIX.replace(/\n\nTask: $/, ''))) === null) return false
   const sent = await safe(api.call('send', session.id, text))
-  back()
   if (sent === null) return false
-  const st = await safe(api.call('diaState'))
-  await safe(api.call('diaConfigure', { tasks: [session.id, ...(st?.settings.tasks ?? [])].slice(0, 30) }))
-  window.dispatchEvent(new CustomEvent('dia-tasks'))
-  return true
+  return !!(await safe(api.call('diaTrackAssistantTask', session.id, true)))
 }
-const BACKGROUND =
-  /\b(e-?mails?|inbox|mail|slack|notion|calendar|linear|github|google (docs?|drive|sheets)|research|summari[sz]e|draft|remind|invoice|report)\b/i
-const SCREEN = /\b(screen|open|launch|fill|click|this window|this page|here|spotify|play|open (the )?app|on my mac|tap|scroll|type)\b/i
+const BACKGROUND = /\b(e-?mails?|inbox|slack|notion|calendar|linear|github|google (docs?|drive|sheets))\b/i
+const SCREEN = /^(?:(?:can you|please) )?(?:show me where|open|launch|click|tap|scroll|fill|type|play)\b|\b(?:my screen|this screen|this window|this page|on my mac)\b/i
 export function looksLikeBackground(text: string) {
   return /^(in the background|background)\b[:,]?/i.test(text.trim()) || (BACKGROUND.test(text) && !SCREEN.test(text))
 }
-export function DiaTaskList({ compact = false }: { compact?: boolean }) {
-  const [ids, setIds] = useState<string[]>([])
+function automaticMode(text: string) {
+  if (requestedApp(text)) return 'app'
+  if (looksLikeBackground(text)) return 'task'
+  return SCREEN.test(text) ? 'screen' : 'ask'
+}
+const modes = {
+  auto: { name: 'Auto', icon: Sparkles, placeholder: 'Ask a question or give Dia a task' },
+  ask: { name: 'Ask', icon: MessageSquare, placeholder: 'Ask a question' },
+  screen: { name: 'Screen', icon: MonitorUp, placeholder: 'What should Dia look for on your screen?' },
+  task: { name: 'Task', icon: ListChecks, placeholder: 'Describe a task for Dia to work on' }
+} as const
+type DiaMode = keyof typeof modes
+function DiaTaskList({ ids }: { ids: string[] }) {
   const sessions = useStore((s) => s.sessions)
   const approvals = useStore((s) => s.approvals)
-  useEffect(() => {
-    const load = () => void api.call('diaState').then((s) => setIds(s.settings.tasks ?? []))
-    load()
-    window.addEventListener('dia-tasks', load)
-    return () => window.removeEventListener('dia-tasks', load)
-  }, [])
-  const keep = (next: string[]) => {
-    setIds(next)
-    void safe(api.call('diaConfigure', { tasks: next }))
-  }
   const rows = ids.map((id) => sessions.find((x) => x.id === id)).filter((x): x is NonNullable<typeof x> => !!x)
   const state = (s: (typeof rows)[number]) =>
     approvals.some((a) => a.sessionId === s.id) || s.status === 'awaiting_approval'
@@ -112,10 +111,9 @@ export function DiaTaskList({ compact = false }: { compact?: boolean }) {
         : s.status === 'error'
           ? { label: 'Failed', tone: 'bad' }
           : { label: 'Done', tone: 'ok' }
-  if (!rows.length)
-    return compact ? null : <p className="dl-tasks-empty">No tasks yet. Ask Dia to do something with your apps and it runs here.</p>
+  if (!rows.length) return <p className="dl-tasks-empty">No tasks yet.</p>
   return (
-    <div className={'dl-tasks' + (compact ? ' compact' : '')}>
+    <div className="dl-tasks">
       {rows.map((s) => {
         const st = state(s)
         return (
@@ -124,8 +122,8 @@ export function DiaTaskList({ compact = false }: { compact?: boolean }) {
             <button className="dl-task-title" title="Open to watch or take over" onClick={() => void openSession(s.id)}>
               {s.title.replace(/^Dia · /, '')}
             </button>
-            {!compact && <span className={'dl-task-state ' + st.tone}>{st.label}</span>}
-            <button aria-label="Remove from list" title="Remove from list" onClick={() => keep(ids.filter((x) => x !== s.id))}>
+            <span className={'dl-task-state ' + st.tone}>{st.label}</span>
+            <button aria-label="Remove from list" title="Remove from list" onClick={() => void safe(api.call('diaTrackAssistantTask', s.id, false))}>
               <X size={13} />
             </button>
           </div>
@@ -134,26 +132,61 @@ export function DiaTaskList({ compact = false }: { compact?: boolean }) {
     </div>
   )
 }
-export function useRunningTasks() {
+export function DiaAssistantPage() {
+  const [showTasks, setShowTasks] = useState(false)
   const [ids, setIds] = useState<string[]>([])
   const sessions = useStore((s) => s.sessions)
   useEffect(() => {
-    const load = () => void api.call('diaState').then((s) => setIds(s.settings.tasks ?? []))
+    let revision = 0
+    const load = async () => {
+      const current = ++revision
+      const state = await safe(api.call('diaState'))
+      if (state && revision === current) setIds(state.settings.tasks ?? [])
+    }
     load()
-    window.addEventListener('dia-tasks', load)
-    return () => window.removeEventListener('dia-tasks', load)
+    const off = api.on(({ type }) => { if (type === 'dia') void load() })
+    return () => { revision++; off() }
   }, [])
-  return sessions.filter(
+  const running = sessions.filter(
     (s) => ids.includes(s.id) && (s.status === 'running' || s.status === 'planning' || s.status === 'awaiting_approval')
   ).length
+  return (
+    <div className="dia-workspace">
+      <div className="dia scroll assistant">
+        <header className="drag">
+          <b>Dia</b>
+          <div className="dia-assistant-tools nodrag">
+            <button className="ib" aria-label="Tasks" aria-expanded={showTasks} onClick={() => setShowTasks(!showTasks)}>
+              <ListChecks size={15} /> Tasks{running > 0 && <small>{running}</small>}
+            </button>
+            <button className="ib" title="Floating bar · ⌘⇧J" aria-label="Floating bar" onClick={() => void api.call('diaPanel')}>
+              <Monitor size={15} />
+            </button>
+          </div>
+        </header>
+        <div className="dia-body">
+          <Desktop openTasks={() => setShowTasks(true)} />
+          {showTasks && <aside className="dia-assistant-tasks" aria-label="Dia tasks"><DiaTaskList ids={ids} /></aside>}
+        </div>
+      </div>
+    </div>
+  )
 }
 
-export function Desktop({ floating = false }: { floating?: boolean }) {
+export function Desktop({ floating = false, openTasks }: { floating?: boolean; openTasks?: () => void }) {
   const [options, settings] = useState(false)
   const [preview, view] = useState(!floating)
-  const [voiceIntent, voice] = useState(false)
-  const box = useRef<HTMLInputElement>(null)
-  const [dictating, dictate] = useState(false)
+  const box = useRef<HTMLInputElement | HTMLTextAreaElement>(null)
+  const [mic, setMic] = useState<'off' | 'starting' | 'listening' | 'finishing'>('off')
+  const [mode, setMode] = useState<DiaMode>('auto')
+  const [modeMenu, setModeMenu] = useState(false)
+  const [micSetup, setMicSetup] = useState(false)
+  const [voiceDraft, setVoiceDraft] = useState(false)
+  const [voiceSend, setVoiceSend] = useState(() => localStorage.getItem('dia:voice-send') === 'on')
+  const [launchingTask, setLaunchingTask] = useState(false)
+  const taskInFlight = useRef(false)
+  const conversation = useDiaConversation()
+  const command = useRef<{ token: string; reviewId?: string } | null>(null)
   const [wakeReady, setWakeReady] = useState(false)
   const [wakeError, setWakeError] = useState('')
   const [starting, setStarting] = useState(false)
@@ -174,7 +207,6 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   useEffect(() => {
     const read = () =>
       void api.call('diaState').then((s) => {
-        dictate(s.recording === 'voice')
         setRecording(s.recording)
         setWakeReady(s.wakeReady)
       })
@@ -185,21 +217,45 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   }, [])
 
   const [requested, request] = useState(false)
+  const [loadingSources, setLoadingSources] = useState(false)
+  const [sourceQuery, setSourceQuery] = useState('')
+  const sourceRequest = useRef(0)
   const [windows, list] = useState<{ id: string; name: string; kind?: string; thumb?: string; icon?: string }[]>([])
-  const [axOk, setAxOk] = useState(true)
   const [recording, setRecording] = useState('')
   const [needAx, setNeedAx] = useState(false)
-  const [wakeOn, setWakeOn] = useState(() => localStorage.getItem('dia:wake') !== 'off')
+  const [wakeOn, setWakeOn] = useState(() => localStorage.getItem('dia:wake') === 'on')
   const [taskModel, setTaskModel] = useState(() => localStorage.getItem('dia:task-model') ?? '')
   const catalog = useStore((st) => st.catalog)
   const [shareMode, setShareMode] = useState<'screen' | 'window'>(() =>
     localStorage.getItem('dia:share') === 'screen' ? 'screen' : 'window'
   )
-  const [showLog, setShowLog] = useState(false)
   const [id, choose] = useState(''),
     [live, share] = useState(false),
-    [teach, setTeach] = useState(true),
-    [model, speed] = useState<'haiku' | 'sonnet' | 'gpt-6-luna'>('gpt-6-luna')
+    [teach, setTeach] = useState(() => localStorage.getItem('dia:screen-help') === 'guide'),
+    [model, speed] = useState(screenModel)
+  const screenProvider = model === 'gpt-6-luna' ? 'codex' : 'claude'
+  const [setup, setSetup] = useState<DiaSetupState>()
+  const [setupFailed, setSetupFailed] = useState(false)
+  const recheckSetup = useCallback(async () => {
+    try {
+      const current = await api.call('diaSetup')
+      setSetup(current)
+      setSetupFailed(false)
+      return current
+    } catch {
+      setSetupFailed(true)
+    }
+  }, [])
+  useEffect(() => {
+    const check = () => void recheckSetup()
+    check()
+    window.addEventListener('focus', check)
+    const off = api.on(({ type }) => { if (type === 'status') check() })
+    return () => {
+      off()
+      window.removeEventListener('focus', check)
+    }
+  }, [recheckSetup])
   const [step, show] = useState<Step>(),
     [busy, wait] = useState(false),
     [text, edit] = useState(''),
@@ -207,12 +263,6 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   const video = useRef<HTMLVideoElement>(null),
     stream = useRef<MediaStream | null>(null),
     generation = useRef(0)
-  const call = useRef<LiveWindow | null>(null)
-  const [phase, setPhase] = useState<'off' | 'connecting' | 'live'>('off')
-  const [muted, mute] = useState(false)
-  const [captions, caption] = useState<{ id: string; role: string; transcript: string }[]>([])
-  const spokenRequest = captions.findLast((turn) => turn.role === 'user' && turn.transcript.trim())?.transcript
-  const [stats, metrics] = useState({ frames: 0, seconds: 0 })
   const [error, setError] = useState('')
   const [lastAction, setLastAction] = useState('')
   const review = step && 'review' in step ? step.review : undefined
@@ -232,8 +282,6 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   }, [review])
   const reviewSeconds = review && reviewClock?.id === review.id ? reviewClock.seconds : undefined
   const reviewExpired = !!review && (reviewSeconds === 0 || Date.now() >= review.expires)
-  const latest = useRef(submit)
-  latest.current = submit
   function interrupt() {
     generation.current++
     show(undefined)
@@ -241,68 +289,45 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
     wait(false)
     void api.call('diaInterrupt')
   }
-  function endCall() {
-    call.current?.close()
-    call.current = null
-    setPhase('off')
-    mute(false)
-    caption([])
-  }
-  function startCall() {
-    if (!stream.current || call.current) return
-    interrupt()
-    setError('')
-    setPhase('connecting')
-    metrics({ frames: 0, seconds: 0 })
-    const connection = (call.current = new LiveWindow({
-      connected: () => setPhase('live'),
-      failed: (message) => {
-        setError(message)
-        endCall()
-      },
-      interrupt,
-      caption: (t) => {
-        if (t.role === 'user' && /^(stop sharing|end (the )?call|stop listening)[.!?]?$/i.test(t.transcript.trim())) {
-          stop()
-          return
-        }
-        caption((old) => [...old.filter((x) => x.id !== t.id), t].slice(-4))
-      },
-      delegate: async (text) => {
-        const next = await latest.current(text)
-        if (!next) return
-        return next.explanation
-      },
-      metrics: (frames, seconds) => metrics({ frames, seconds })
-    }))
-    void connection.start(stream.current)
+  function cancelVoice() {
+    const active = command.current
+    command.current = null
+    setMic('off')
+    if (active) void api.call('diaStopVoice', active.token, false).catch(() => {})
   }
   function release() {
-    endCall()
+    cancelVoice()
     generation.current++
     captureGeneration.current++
     setNeedAx(false)
     setLastAction('')
+    add([])
     stream.current?.getTracks().forEach((t) => t.stop())
     stream.current = null
     share(false)
     if (video.current) video.current.srcObject = null
-    show(undefined)
+    show((result) => result?.kind === 'done' ? result : undefined)
     wait(false)
   }
   function stop() {
+    sourceRequest.current++
+    setLoadingSources(false)
+    request(false)
     release()
-    void api.call('diaPause')
+    void api.call('diaPauseIfOwner')
   }
   useEffect(
     () => () => {
-      call.current?.close()
+      const active = command.current
+      command.current = null
+      if (active) void api.call('diaStopVoice', active.token, false).catch(() => {})
       if (stream.current) {
         stream.current.getTracks().forEach((t) => t.stop())
-        void api.call('diaPause')
+        void api.call('diaPauseIfOwner')
       }
       generation.current++
       captureGeneration.current++
+      sourceRequest.current++
     },
     []
   )
@@ -313,16 +338,19 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
     if (!enabled && recording === 'wake') void api.call('diaStopAudio')
   }
   useEffect(() => {
-    if (!wakeOn || wakeError || starting || requested || live || busy || recording || phase !== 'off') return
+    if (!wakeOn || setup?.microphone !== 'granted' || wakeError || starting || requested || live || busy || recording || mic !== 'off') return
     const t = setTimeout(() => {
       if (!stream.current) void api.call('diaListen', 'wake', '0').catch((e) => setWakeError(e.message))
     }, 600)
     return () => clearTimeout(t)
-  }, [wakeOn, wakeError, starting, requested, live, phase, busy, recording])
+  }, [wakeOn, setup?.microphone, wakeError, starting, requested, live, mic, busy, recording])
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key === 'dia:share' && !stream.current) setShareMode(event.newValue === 'screen' ? 'screen' : 'window')
-      if (event.key === 'dia:wake') setWakeOn(event.newValue !== 'off')
+      if (event.key === 'dia:wake') setWakeOn(event.newValue === 'on')
+      if (event.key === 'dia:voice-send') setVoiceSend(event.newValue === 'on')
+      if (event.key === 'dia:screen-help') setTeach(event.newValue === 'guide')
+      if (event.key === 'dia:vision-model') speed(screenModel())
     }
     window.addEventListener('storage', sync)
     return () => {
@@ -332,48 +360,32 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
   }, [])
   useEffect(() =>
     api.on((e) => {
-      if (e.type === 'dia-panel-opening' && !floating && stream.current) {
-        void api.call('diaHandoff', { share: id, voice: phase !== 'off' })
-        void api.call('diaInterrupt').catch(() => {})
-        release()
+      if (e.type === 'dia-panel-opening' && !floating) {
+        if (stream.current) stop()
+        else cancelVoice()
+        void api.call('diaStopWake').catch(() => {})
       }
       if (e.type === 'dia-wake-off') toggleWake(false)
       if (e.type === 'dia-wake-error') setWakeError(String(e.data))
       if (e.type === 'dia-wake' && wakeOn && !stream.current) {
-        const command = String(e.data || '').trim()
-        if (command) {
-          edit(command)
-          void submit(command)
-        } else void begin(true, '')
+        const spoken = String(e.data || '').trim()
+        if (spoken) void submitVoice(spoken)
+        else void talk()
       }
       if (e.type === 'dia-paused') release()
-      if (e.type === 'dia-voice' && live) {
-        if (/^(stop|pause|cancel)\b/i.test(e.data)) stop()
-        else {
-          edit(e.data)
-          void submit(e.data)
-        }
+      if (e.data?.token !== command.current?.token || !command.current) return
+      if (e.type === 'dia-voice-ready') setMic((current) => current === 'starting' ? 'listening' : current)
+      if (e.type === 'dia-voice-result') {
+        const { reviewId } = command.current
+        const { text, error, cancelled } = e.data
+        command.current = null
+        setMic('off')
+        if (cancelled) return
+        if (error || !text) setError(error || 'I didn’t hear a command. Try again.')
+        else void submitVoice(text, reviewId)
       }
     })
   )
-  const startRef = useRef<(() => Promise<void>) | null>(null)
-  startRef.current = start
-  async function quickShare(withVoice: boolean, input: string) {
-    const status = (await safe(api.call('diaScreenAccess'))) || 'granted'
-    setAccess(status)
-    setAxOk((await safe(api.call('diaAccessibility'))) ?? true)
-    const all = (await safe(api.call('diaWindows'))) || []
-    list(all)
-    const screenSource = all.find((w) => w.kind === 'screen')
-    if (!screenSource || status !== 'granted') {
-      request(true)
-      voice(withVoice)
-      return
-    }
-    voice(withVoice)
-    choose(screenSource.id)
-    await start(screenSource.id, withVoice, input)
-  }
   async function stopWake() {
     const st = await safe(api.call('diaState'))
     if (st?.recording !== 'wake') return
@@ -383,22 +395,22 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
       if ((await safe(api.call('diaState')))?.recording !== 'wake') return
     }
   }
-  async function begin(withVoice: boolean, input = text) {
+  async function begin() {
     settings(false)
     if (starting) return
     setStarting(true)
     try {
-      await stopWake()
-      if (shareMode === 'screen') await quickShare(withVoice, input)
-      else {
-        voice(withVoice)
-        await refresh()
-      }
+      await refresh()
     } finally {
       setStarting(false)
     }
   }
-  async function start(sourceId = id, withVoice = voiceIntent, input = text) {
+  async function readyToShare(input: string) {
+    const current = await recheckSetup()
+    if (!current || current.screen !== 'granted') return false
+    return !input.trim() || current[screenProvider] === 'ready'
+  }
+  async function start(sourceId = id, input = text) {
     if (!sourceId || captureInFlight.current || stream.current) return
     captureInFlight.current = true
     const attempt = ++captureGeneration.current
@@ -406,6 +418,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
     const id = sourceId
     setCapturing(true)
     try {
+      if (!await readyToShare(input) || !current()) return
       await stopWake()
       if (!current()) return
       await api.call('diaShare', id)
@@ -426,26 +439,27 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
       video.current.srcObject = media
       await video.current.play()
       if (!current()) return
+      setMode('screen')
       share(true)
       request(false)
-      if (withVoice) {
-        voice(false)
-        startCall()
-      } else {
-        box.current?.focus()
-        if (input.trim()) void ask(input)
-      }
+      box.current?.focus()
+      if (input.trim()) void ask(input)
     } catch (e) {
       if (!current()) return
       stop()
-      toast((e as Error).message)
+      setError((e as Error).message)
     } finally {
       captureInFlight.current = false
       setCapturing(false)
     }
   }
   async function submit(input: string) {
-    const name = requestedApp(input)
+    const prompt = input.trim()
+    if (!prompt || prompt.length > 8000 || launchingTask || conversation.pending || busy || capturing) return
+    setVoiceDraft(false)
+    if (stream.current) return ask(prompt)
+    const intent = mode === 'auto' ? automaticMode(prompt) : mode
+    const name = intent === 'app' ? requestedApp(prompt) : null
     if (name && !stream.current) {
       interrupt()
       const token = generation.current
@@ -456,7 +470,6 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
           edit('')
           const result = { kind: 'done' as const, value: name, x: 0, y: 0, explanation: 'Opened ' + name }
           show(result)
-          add((old) => [...old, 'You · ' + input, 'Dia · ' + result.explanation])
           return result
         }
       } catch (err) {
@@ -464,12 +477,32 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
       }
       if (generation.current !== token) return
     }
-    if (stream.current) return ask(input)
-    if (requested && id) return start(id, voiceIntent, input)
-    if (looksLikeBackground(input)) {
-      edit('')
-      if (await startDiaTask(input)) toast('Started in Tasks.')
-    } else await begin(false, input)
+    if (intent === 'task') {
+      if (taskInFlight.current) return
+      taskInFlight.current = true
+      setLaunchingTask(true)
+      setError('')
+      show(undefined)
+      try {
+        if (await startDiaTask(prompt)) {
+          edit('')
+          show({ kind: 'done', value: '', x: 0, y: 0, explanation: 'Started in Tasks.' })
+        } else setError('Could not start the task. Try again.')
+      } finally {
+        taskInFlight.current = false
+        setLaunchingTask(false)
+      }
+      return
+    }
+    if (intent === 'screen' || intent === 'app') {
+      if (requested && id) return start(id, prompt)
+      if (!requested) await begin()
+      return
+    }
+    setError('')
+    show(undefined)
+    edit('')
+    await conversation.ask(prompt, model)
   }
   function failed(message: string) {
     wait(false)
@@ -485,6 +518,9 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
     const token = ++generation.current
     wait(true)
     show(undefined)
+    const current = await recheckSetup()
+    if (token !== generation.current) return
+    if (current?.[screenProvider] !== 'ready') { wait(false); return }
     const canvas = document.createElement('canvas')
     canvas.width = Math.min(v.videoWidth, 1440)
     canvas.height = Math.round((v.videoHeight * canvas.width) / v.videoWidth)
@@ -522,12 +558,16 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
     if (!next) { wait(false); return }
     const logged = [...nextLog, 'Dia · ' + next.explanation]
     add(logged)
-    if (teach || ['done', 'ask', 'point'].includes(next.kind)) { show(next); wait(false); return next }
+    if (next.kind === 'done') {
+      show(next)
+      stop()
+      return next
+    }
+    if (teach || next.kind === 'ask' || next.kind === 'point') { show(next); wait(false); return next }
     if (next.kind !== 'open_app') {
-      const allowed = await safe(api.call('diaAccessibility', true))
+      const allowed = await safe(api.call('diaAccessibility'))
       if (token !== generation.current) return
       if (!allowed) {
-        setAxOk(false)
         setNeedAx(true)
         interrupt()
         return { ...next, kind: 'ask', explanation: 'Accessibility is off. I could not prepare the action.' }
@@ -553,9 +593,11 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
       if (token !== generation.current) return
       if (!done) { failed('No action was applied.'); return }
       const summary = describe(next)
-      add((prev) => [...prev, 'Dia · Applied: ' + summary].slice(-18))
+      const history = [...log, 'Dia · Applied: ' + summary].slice(-18)
+      add(history)
       show(undefined)
       setLastAction(summary)
+      await checkActionResult(history)
     } catch (e) {
       if (token === generation.current) failed((e as Error).message)
     } finally {
@@ -563,7 +605,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
       if (token === generation.current) wait(false)
     }
   }
-  async function checkActionResult() {
+  async function checkActionResult(history = log) {
     const v = video.current
     if (!v || !stream.current || busy) return
     const active = generation.current
@@ -583,229 +625,275 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
     if (active !== generation.current) return
     wait(false)
     if (!fresh) { setError('No fresh screen frames arrived. Check sharing and try again.'); return }
-    return ask('Check whether the last action worked. Only suggest a new action if needed.')
+    return ask('Verify the last action on the screen. Report the result if the task is complete, or propose the next necessary action.', history)
   }
-  const [access, setAccess] = useState('granted')
   async function refresh() {
+    const attempt = ++sourceRequest.current
     request(true)
-    const status = (await safe(api.call('diaScreenAccess'))) || 'granted'
-    setAccess(status)
-    setAxOk((await safe(api.call('diaAccessibility'))) ?? true)
-    list((await safe(api.call('diaWindows'))) || [])
-    choose('')
+    setLoadingSources(true)
+    const current = await recheckSetup()
+    try {
+      if (current?.screen !== 'granted' || sourceRequest.current !== attempt) return current
+      const available = (await safe(api.call('diaWindows'))) ?? []
+      if (sourceRequest.current !== attempt) return current
+      list(available)
+      choose((selected) => available.some((window) => window.id === selected) ? selected : '')
+      return current
+    } finally {
+      if (sourceRequest.current === attempt) setLoadingSources(false)
+    }
   }
   const settingsOpen = useStore((s) => s.settingsOpen)
-  function talk() {
-    if (phase !== 'off') {
-      interrupt()
-      endCall()
-      box.current?.focus()
-    } else if (live) void stopWake().then(startCall)
-    else void begin(true)
+  async function submitVoice(input: string, reviewId?: string) {
+    const phrase = input.trim().replace(/[.!?]+$/, '')
+    if (stream.current && /^(?:stop|stop sharing|cancel)$/i.test(phrase)) {
+      stop()
+      return
+    }
+    if (/^(?:approve|apply this action)$/i.test(phrase)) {
+      if (step && review && review.id === reviewId && !reviewExpired) await approve(step)
+      else setError('There’s no current action to approve.')
+      return
+    }
+    edit(input)
+    if (voiceSend) await submit(input)
+    else {
+      setVoiceDraft(true)
+      requestAnimationFrame(() => box.current?.focus())
+    }
+  }
+  async function talk() {
+    const running = command.current
+    if (running) {
+      if (mic === 'starting') cancelVoice()
+      else if (mic === 'listening') {
+        setMic('finishing')
+        try {
+          await api.call('diaStopVoice', running.token, true)
+        } catch (err) {
+          if (command.current === running) { cancelVoice(); setError((err as Error).message) }
+        }
+      }
+      return
+    }
+    const next = { token: crypto.randomUUID(), reviewId: review?.id }
+    command.current = next
+    setMicSetup(true)
+    setMic('starting')
+    setError('')
+    try {
+      const current = await recheckSetup()
+      if (command.current !== next) return
+      if (current?.microphone !== 'granted') { cancelVoice(); return }
+      await stopWake()
+      if (command.current === next) await api.call('diaListen', 'voice', '0', next.token)
+    } catch (err) {
+      if (command.current === next) { cancelVoice(); setError((err as Error).message) }
+    }
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (e.key === 'Escape' && command.current) {
+        e.preventDefault()
+        cancelVoice()
+        return
+      }
+      if (e.key === 'Escape' && requested && !stream.current) {
+        e.preventDefault()
+        closePicker()
+        return
+      }
       if (!document.querySelector('dialog[open]') && !settingsOpen && e.metaKey && e.key.toLowerCase() === 'd' && !e.repeat) {
         e.preventDefault()
-        talk()
+        void talk()
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   })
-  const active = phase !== 'off'
-  const status = phase === 'connecting' ? 'Connecting…' : muted ? 'Mic muted · Video live' : 'Voice and video live'
+  const listening = mic !== 'off'
+  const micStatus = mic === 'listening' ? 'Listening…' : mic === 'finishing' ? 'Transcribing…' : 'Opening microphone…'
   const windowName = windows.find((w) => w.id === id)?.name
-  const timer = Math.floor(stats.seconds / 60) + ':' + String(stats.seconds % 60).padStart(2, '0')
-  const listening = recording === 'wake' && wakeReady
-  const orbState = busy ? 'thinking' : active && !muted ? 'listening' : live ? 'watching' : 'idle'
-  const orb = (
-    <span className={'dl-orb-wrap ' + orbState} aria-hidden="true">
-      <span className="dl-ring" />
-      <span className="dl-ring r2" />
-      <span className={'dl-orb ' + (active && !muted ? 'pulsing' : '')} />
-    </span>
-  )
+  const filteredSources = windows.filter((source) => source.kind === shareMode &&
+    source.name.toLowerCase().includes(sourceQuery.trim().toLowerCase()))
+  function closePicker() {
+    sourceRequest.current++
+    if (capturing) stop()
+    request(false)
+    setLoadingSources(false)
+    setSourceQuery('')
+    choose('')
+    box.current?.focus()
+  }
+  function selectMode(next: DiaMode) {
+    setMode(next)
+    setModeMenu(false)
+    setError('')
+    if (requested && next !== 'screen') closePicker()
+    else box.current?.focus()
+  }
+  function setScreenHelp(guide: boolean) {
+    interrupt()
+    setNeedAx(false)
+    localStorage.setItem('dia:screen-help', guide ? 'guide' : 'review')
+    setTeach(guide)
+  }
+  const waiting = capturing || busy || !!conversation.pending || launchingTask
+  const Input = floating ? 'input' : 'textarea'
+  const ModeIcon = modes[mode].icon
+  const showStarters = !floating && mode === 'auto' && !live && !requested && !step && !waiting && !conversation.turns.length && !conversation.failed
+  const route = !floating && !live && mode === 'auto' && text.trim() ? automaticMode(text.trim()) : undefined
   return (
     <div className={'desktop-dia ' + (floating ? 'dl-mini' : 'dl-page')}>
-      {!floating && !live && (
-        <div className={'dl-welcome' + (requested ? ' compact' : '')}>
-          {orb}
-          <h1>Work with Dia on your screen</h1>
-          <p className="dl-composer-hint">Ask for a pointer, or review one action at a time.</p>
-          {!requested && <div className="dl-quick-start" aria-label="Suggested prompts">
-            {['Show me where to click', 'Explain this window', 'Help me with the next step'].map((idea) =>
-              <button type="button" key={idea} onClick={() => { edit(idea); box.current?.focus() }}>{idea}</button>)}
-          </div>}
-        </div>
-      )}
-      <div className="dl-shell">
-        <div className="dl-studio-bar">
-          <div className="dl-mode-switch" role="group" aria-label="Text guidance mode">
-            <button type="button" aria-pressed={teach} disabled={active || busy} title="Show an on-screen marker without acting" onClick={() => { interrupt(); setTeach(true) }}><Eye size={13} /> Guide</button>
-            <button type="button" aria-pressed={!teach} disabled={active || busy} title="Review each suggested action before applying it" onClick={() => { interrupt(); setTeach(false) }}><MonitorUp size={13} /> Review actions</button>
-          </div>
-          {live && <span className="dl-live-chip">{active ? 'Screen shared · live call' : 'Screen shared'}</span>}
-          {!live && <span className="dl-composer-hint">Not sharing</span>}
-        </div>
+      {!floating && <div className="da-intro">
+        <div className="da-emblem"><Sparkles size={23} aria-hidden="true" /></div>
+        <h1>What can I help with?</h1>
+      </div>}
+      <div className={'dl-shell' + (floating ? ' drag' : '')}>
+        {!floating && <div className="da-modes" role="group" aria-label="Dia mode">
+          {Object.entries(modes).map(([key, { name, icon: Icon }]) => (
+            <button key={key} type="button" aria-pressed={mode === key} disabled={waiting || (live && key !== 'screen')}
+              onClick={() => selectMode(key as DiaMode)}><Icon size={15} />{name}</button>
+          ))}
+        </div>}
         <div className="dl-controls">
           {floating && (
-            <span title="Drag Dia" className="drag dl-grip">
-              <GripVertical size={17} />
-            </span>
-          )}
-          {floating && orb}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (text.trim()) void submit(text)
-            }}
-          >
-            <input
-              aria-label="Ask Dia"
-              ref={box}
-              autoFocus
-              value={text}
-              onChange={(e) => edit(e.target.value)}
-              placeholder={busy ? 'Redirect Dia…' : active ? 'Type while talking…' : 'Ask Dia…'}
-            />
-            {text.trim() && (
-              <button className="dl-send" aria-label={busy ? 'Redirect' : 'Ask Dia'}>
-                <ArrowUp size={18} />
-              </button>
-            )}
-          </form>
-          <button
-            title="Options"
-            aria-label="Options"
-            aria-expanded={options}
-            onClick={() => {
-              settings(!options)
-              if (options) box.current?.focus()
-            }}
-          >
-            <Settings2 size={16} />
-          </button>
-          {!active ? (
-            <button aria-label="Start live" title="Live voice and video · ⌘D" disabled={dictating} className="dl-talk" onClick={talk}>
-              <AudioLines size={20} />
-            </button>
-          ) : (
-            <>
-              <button
-                disabled={phase !== 'live'}
-                aria-label={muted ? 'Unmute' : 'Mute mic'}
-                title={muted ? 'Unmute' : 'Mute mic'}
-                onClick={() => {
-                  call.current?.setMuted(!muted)
-                  mute(!muted)
-                }}
-              >
-                {muted ? <MicOff size={17} /> : <Mic size={17} />}
-              </button>
-              <button aria-label="End live" title="End live · ⌘D" onClick={talk}>
-                <PhoneOff size={17} />
-              </button>
-            </>
-          )}
-          {live && (
-            <button className="dl-stop" aria-label="Stop sharing" title="Stop sharing · Esc twice" onClick={stop}>
-              <Square size={12} fill="currentColor" />
-              Stop
-            </button>
-          )}
-          {floating && (
-            <button aria-label="Close Dia" title="Close and stop" onClick={() => window.close()}>
+            <button className="dl-close nodrag" aria-label="Close Dia" title="Close Dia" onClick={() => window.close()}>
               <X size={16} />
             </button>
           )}
+          {floating && (
+            <button className="nodrag da-floating-mode" aria-label={'Dia mode: ' + modes[mode].name} title={'Dia mode: ' + modes[mode].name}
+              aria-expanded={modeMenu} disabled={waiting || live} onClick={() => setModeMenu(!modeMenu)}><ModeIcon size={15} /></button>
+          )}
+          {listening ? (
+            <span className="dl-listening" role="status">{micStatus}</span>
+          ) : (
+            <form className="nodrag" onSubmit={(event) => {
+              event.preventDefault()
+              if (text.trim()) void submit(text)
+            }}>
+              <Input
+                aria-label="Ask Dia"
+                ref={(element: HTMLInputElement | HTMLTextAreaElement | null) => { box.current = element }}
+                autoFocus
+                value={text}
+                maxLength={8000}
+                disabled={capturing}
+                onKeyDown={(event) => {
+                  if (!floating && event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault()
+                    if (text.trim()) void submit(text)
+                  }
+                }}
+                onChange={(event) => edit(event.target.value)}
+                placeholder={modes[mode].placeholder}
+              />
+              {text.trim() && <button className="dl-send" aria-label="Send command" disabled={waiting}><ArrowUp size={17} /></button>}
+            </form>
+          )}
+          {!floating && (
+            <button className="nodrag" title="Options" aria-label="Options" aria-expanded={options} onClick={() => settings(!options)}>
+              <Settings2 size={16} />
+            </button>
+          )}
+          <button
+            className={'dl-mic nodrag' + (listening ? ' recording' : '')}
+            aria-label={mic === 'starting' ? 'Cancel microphone' : listening ? 'Finish voice command' : 'Speak a command'}
+            title={listening ? 'Stop listening · ⌘D' : 'Speak a command · ⌘D'}
+            disabled={mic === 'finishing' || starting || waiting}
+            onClick={() => void talk()}
+          >
+            {listening ? <Square size={13} fill="currentColor" /> : <Mic size={19} />}
+          </button>
         </div>
-        {(live || log.length > 0 || captions.length > 0 || (!floating && wakeOn && !wakeError && !requested && recording === 'wake')) && (
+        {route && !requested && !waiting && <p className="da-route">On send · {{
+          ask: 'Answer here', app: 'Open an app', screen: 'Choose what to share', task: 'Start a background task'
+        }[route]}</p>}
+        {floating && modeMenu && <div className="da-modes nodrag" role="group" aria-label="Dia mode">
+          {Object.entries(modes).map(([key, { name, icon: Icon }]) => (
+            <button key={key} type="button" aria-pressed={mode === key} onClick={() => selectMode(key as DiaMode)}><Icon size={14} />{name}</button>
+          ))}
+        </div>}
+        {voiceDraft && <div className="da-dictation" role="status"><Mic size={14} /> Voice draft ready to review and send</div>}
+        {mode === 'screen' && !live && !requested && !waiting &&
+          <button className="da-choose-share nodrag" onClick={() => void begin()}><MonitorUp size={15} /> Choose what to share</button>}
+        <DiaSetup setup={setup} failed={setupFailed} model={screenProvider} review={!teach && !needAx} floating={floating}
+          showScreen={live || requested || mode === 'screen'} showMic={micSetup || wakeOn}
+          recheck={requested ? refresh : recheckSetup} />
+        {live && (
           <div className="dl-sub">
-            {live && (
-              <button title={windowName} onClick={() => view(!preview)}>
+            <span className="dl-sharing" role="status"><MonitorUp size={15} /> Sharing {windowName || (shareMode === 'screen' ? 'screen' : 'window')}
+              <small>{teach ? 'Guide' : 'Review actions'}</small></span>
+            <div className="dl-share-controls">
+              {!floating && <button aria-label={preview ? 'Hide preview' : 'Show preview'} title={preview ? 'Hide preview' : 'Show preview'} onClick={() => view(!preview)}>
                 {preview ? <EyeOff size={15} /> : <Eye size={15} />}
-                <span>{windowName}</span>
-              </button>
-            )}
-            {!floating && !live && wakeOn && !wakeError && !requested && (listening || recording === 'wake') && (
-              <span className="dl-wake">
-                <Ear size={13} />
-                {listening ? 'Listening for “Hey Dia”' : 'Starting mic…'}
-              </span>
-            )}
-            {(log.length > 0 || captions.length > 0) && (
-              <button
-                className={'dl-logbtn' + (showLog ? ' on' : '')}
-                aria-pressed={showLog}
-                aria-label="Transcript"
-                title={showLog ? 'Hide transcript' : 'Show transcript'}
-                onClick={() => setShowLog(!showLog)}
-              >
-                <ScrollText size={15} />
-              </button>
-            )}
+              </button>}
+              <button className="dl-stop" aria-label="Stop sharing" title="Stop sharing · Esc twice" onClick={stop}>Stop</button>
+            </div>
           </div>
+        )}
+        {!floating && !live && wakeOn && !wakeError && !requested && !listening && recording === 'wake' && (
+          <span className="dl-wake"><Ear size={13} />{wakeReady ? 'Listening for “Hey Dia”' : 'Opening microphone…'}</span>
         )}
         {requested && !live && (
           <div className="dl-picker">
             <div className="dl-picker-head">
-              <span>
-                {windows.length
-                  ? shareMode === 'window'
-                    ? 'Choose a window'
-                    : 'Choose a screen'
-                  : access !== 'granted'
-                    ? 'Thunder needs Screen Recording permission to see your windows.'
-                    : 'No windows found. Open the app you want help with, then refresh.'}
-              </span>
-              <button aria-label="Refresh windows" title="Refresh windows" onClick={refresh}>
+              <strong>Choose what to share</strong>
+              <button aria-label="Refresh windows" title="Refresh windows" disabled={loadingSources} onClick={refresh}>
                 <RefreshCw size={15} />
               </button>
             </div>
-            {!windows.length && access !== 'granted' && (
-              <div className="dl-perm">
-                <p>
-                  Turn on Thunder under Privacy &amp; Security › Screen Recording, then quit and reopen Thunder. macOS only applies the
-                  change after a restart.
-                </p>
-                <div className="dl-step-actions">
-                  <button className="dl-primary" onClick={() => void api.call('diaOpenScreenSettings')}>
-                    Open Screen Recording settings
-                  </button>
-                  <button onClick={() => void refresh()}>Recheck</button>
+            {setup?.screen === 'granted' && <>
+              <div className="da-picker-tools">
+                <div className="da-modes" role="group" aria-label="Share source type">
+                  {(['window', 'screen'] as const).map((kind) => (
+                    <button key={kind} disabled={capturing} aria-pressed={shareMode === kind} onClick={() => {
+                      setShareMode(kind)
+                      localStorage.setItem('dia:share', kind)
+                      setSourceQuery('')
+                      choose('')
+                    }}>{kind === 'window' ? 'Windows' : 'Screens'}</button>
+                  ))}
                 </div>
+                <label className="da-source-search">
+                  <Search size={15} aria-hidden="true" />
+                  <input aria-label="Find a share source" placeholder="Find a share source" type="search" value={sourceQuery}
+                    onChange={(event) => { setSourceQuery(event.target.value); choose('') }} />
+                </label>
               </div>
-            )}
-            {!teach && !axOk && windows.length > 0 && (
-              <div className="dl-perm">
-                <p>
-                  Review actions needs Accessibility permission to apply approved clicks and typing. Turn on Thunder under Privacy &amp;
-                  Security › Accessibility.
-                </p>
-                <div className="dl-step-actions">
-                  <button className="dl-primary" onClick={() => void api.call('diaOpenAccessibilitySettings')}>
-                    Settings
-                  </button>
-                  <button onClick={() => void refresh()}>Recheck</button>
+              <div className="da-screen-behavior">
+                <div className="da-modes" role="group" aria-label="Screen behavior">
+                  <button type="button" aria-pressed={teach} disabled={capturing} onClick={() => setScreenHelp(true)}>Guide</button>
+                  <button type="button" aria-pressed={!teach} disabled={capturing} onClick={() => setScreenHelp(false)}>Review actions</button>
                 </div>
+                <small>{teach ? 'Dia points out what to do.' : 'Review each proposed action before it runs.'}</small>
               </div>
-            )}
-            <div className="dl-grid" role="radiogroup" aria-label="Window">
-              {windows
-                .filter((w) => w.kind === shareMode)
-                .map((w) => (
+              {loadingSources && <p className="da-source-empty" role="status">Finding share sources…</p>}
+              {!loadingSources && filteredSources.length === 0 && <p className="da-source-empty">
+                {sourceQuery ? 'No matching sources' : shareMode === 'window' ? 'Open a window and refresh to share it.' : 'No screens found. Refresh to try again.'}
+              </p>}
+              <div className="dl-grid" role="radiogroup" aria-label="What to share" onKeyDown={(event) => {
+                if (!['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft'].includes(event.key)) return
+                const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="radio"]')]
+                if (!buttons.length) return
+                event.preventDefault()
+                const index = buttons.indexOf(event.target as HTMLButtonElement)
+                const distance = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : -1
+                const next = (index + distance + buttons.length) % buttons.length
+                choose(filteredSources[next].id)
+                buttons[next].focus()
+              }}>
+                {filteredSources.map((w, index) => (
                   <button
                     key={w.id}
                     role="radio"
                     aria-checked={id === w.id}
+                    tabIndex={id === w.id || (!id && index === 0) ? 0 : -1}
                     className={'dl-win' + (id === w.id ? ' on' : '') + (w.kind === 'screen' ? ' screen' : '')}
                     title={w.name}
+                    disabled={capturing}
                     onClick={() => choose(w.id)}
-                    onDoubleClick={() => {
-                      choose(w.id)
-                      setTimeout(() => void startRef.current?.(), 0)
-                    }}
                   >
                     <span className="dl-thumb">{w.thumb ? <img src={w.thumb} alt="" /> : <MonitorUp size={22} />}</span>
                     <span className="dl-win-name">
@@ -814,31 +902,35 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
                     </span>
                   </button>
                 ))}
-            </div>
+              </div>
+            </>}
             <div className="dl-picker-foot">
-              <button
-                onClick={() => {
-                  if (capturing) stop()
-                  request(false)
-                  voice(false)
-                  box.current?.focus()
-                }}
-              >
-                Cancel
-              </button>
+              <button onClick={closePicker}>Cancel</button>
               <button
                 className="dl-primary"
-                title={voiceIntent ? 'Share window and microphone' : text.trim() ? 'Share and send question' : 'Share window'}
-                disabled={!id || capturing}
+                title={text.trim() ? 'Share and send command' : 'Start sharing'}
+                disabled={!id || capturing || loadingSources || setup?.screen !== 'granted' || (!!text.trim() && setup[screenProvider] !== 'ready')}
                 onClick={() => void start()}
               >
-                {capturing ? 'Starting share…' : voiceIntent ? 'Go live' : text.trim() ? 'Share & send' : 'Share'}
+                {capturing ? 'Starting share…' : text.trim() ? 'Share & send' : 'Share'}
               </button>
             </div>
           </div>
         )}
         {options && (
-          <div className="dl-options" role="dialog" aria-label="Dia settings">
+          <div className="dl-options" role="group" aria-label="Dia options">
+            <label>
+              Screen help
+              <select
+                aria-label="Screen help"
+                value={teach ? 'guide' : 'review'}
+                disabled={busy}
+                onChange={(e) => setScreenHelp(e.target.value === 'guide')}
+              >
+                <option value="guide">Guide</option>
+                <option value="review">Review actions</option>
+              </select>
+            </label>
             {!floating && (
               <label>
                 Assistant model
@@ -861,7 +953,10 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
             )}
             <label>
               Screen model
-              <select disabled={active} aria-label="Vision model" value={model} onChange={(e) => speed(e.target.value as typeof model)}>
+              <select disabled={busy} aria-label="Vision model" value={model} onChange={(e) => {
+                localStorage.setItem('dia:vision-model', e.target.value)
+                speed(screenModel())
+              }}>
                 <option value="sonnet">Sonnet 5.5</option>
                 <option value="haiku">Haiku (fast)</option>
                 <option value="gpt-6-luna">GPT-6 Luna</option>
@@ -878,9 +973,10 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
                   setShareMode(mode)
                   localStorage.setItem('dia:share', mode)
                   settings(false)
-                  voice(false)
-                  if (mode === 'window') void refresh()
-                  else request(false)
+                  selectMode('screen')
+                  setSourceQuery('')
+                  choose('')
+                  void refresh()
                   box.current?.focus()
                 }}
               >
@@ -889,10 +985,19 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
               </select>
             </label>
             {!floating && (
-              <label className="dl-switch">
-                <span>Wake with “Hey Dia”</span>
-                <input type="checkbox" aria-label="Wake with Hey Dia" checked={wakeOn} onChange={(e) => toggleWake(e.target.checked)} />
-              </label>
+              <>
+                <label className="dl-switch">
+                  <input type="checkbox" aria-label="Wake with Hey Dia" checked={wakeOn} onChange={(e) => toggleWake(e.target.checked)} />
+                  <span>Wake with “Hey Dia”</span>
+                </label>
+                <label className="dl-switch">
+                  <input type="checkbox" checked={voiceSend} onChange={(e) => {
+                    setVoiceSend(e.target.checked)
+                    localStorage.setItem('dia:voice-send', e.target.checked ? 'on' : 'off')
+                  }} />
+                  <span>Send voice drafts immediately</span>
+                </label>
+              </>
             )}
           </div>
         )}
@@ -912,7 +1017,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
                 onClick={async () => {
                   if (await safe(api.call('diaAccessibility'))) {
                     setNeedAx(false)
-                    setAxOk(true)
+                    void recheckSetup()
                     void ask('Resume the task. The last action was blocked and did not run.')
                   } else toast('Accessibility is still off.')
                 }}
@@ -927,26 +1032,7 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
             {error}
           </div>
         )}
-        {active && (
-          <div className="dia-call" role="status">
-            <div className="dia-line">
-              <strong>
-                <span className="dot" />
-                {status}
-              </strong>
-              <small>{timer}</small>
-            </div>
-            {showLog &&
-              captions.slice(floating ? -2 : -4).map((t) => (
-                <div className="dia-caption" key={t.id}>
-                  <b>{t.role === 'user' ? 'You' : 'Dia'}</b> {t.transcript}
-                </div>
-              ))}
-          </div>
-        )}
-        {active && spokenRequest && <div className="dl-voice-handoff">
-          <button type="button" disabled={busy} onClick={() => { edit(spokenRequest); box.current?.focus() }}>Use last spoken request</button>
-        </div>}
+        {launchingTask && <div className="dl-note" role="status">Starting a background task…</div>}
         {busy && (
           <div className="dl-note" role="status">
             <span className="dl-thinking" aria-hidden="true">
@@ -958,21 +1044,19 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
           </div>
         )}
         {step && !busy && (
-          <div className={'dl-step' + ('review' in step && step.review ? ' dl-approval' : '')}>
+          <div className={'dl-step' + (review ? ' dl-approval' : '')} role={step.kind === 'done' ? 'status' : undefined}>
             {'review' in step && step.review && <>
-              <span className="dl-next-badge">Review next action</span>
               <strong className="dl-review-action">{describe(step)}</strong>
-              <p className="dl-composer-hint" role={reviewExpired ? 'status' : undefined}>
-                {reviewExpired ? 'Preview expired. Refresh to review a new suggestion.' : 'Only this action will run.'}
-                {!reviewExpired && reviewSeconds !== undefined && <> Expires in {reviewSeconds}s.</>}
-              </p>
+              {reviewExpired ? <small role="status">Preview expired.</small>
+                : reviewSeconds !== undefined && <small>Expires in {reviewSeconds}s.</small>}
             </>}
             <p>{step.explanation}</p>
+            {step.kind === 'done' && step.explanation === 'Started in Tasks.' && openTasks &&
+              <button type="button" onClick={openTasks}>View tasks <ArrowUpRight size={14} /></button>}
             {'review' in step && step.review && <div className="dl-review-actions">
               <button type="button" className="dl-primary" disabled={reviewExpired} onClick={() => void approve(step)}>Apply this action</button>
               {reviewExpired && <button type="button" onClick={() => void ask('Suggest a fresh next action for the same task.')}>Refresh expired preview</button>}
               <button type="button" onClick={interrupt}>Dismiss</button>
-              <button type="button" onClick={() => { interrupt(); box.current?.focus() }}>Refine</button>
             </div>}
             {step.kind === 'point' && (
               <button className="dl-primary" onClick={() => void ask('I did that. What is next?')}>
@@ -984,28 +1068,19 @@ export function Desktop({ floating = false }: { floating?: boolean }) {
         )}
         {lastAction && !busy && <div className="dl-step" role="status">
           <p>Applied: {lastAction}</p>
-          <button type="button" className="dl-primary" onClick={() => void checkActionResult()}>Check result</button>
+          <button type="button" onClick={() => void checkActionResult()}>Retry check</button>
         </div>}
-        {dictating && !options && (
-          <button onClick={() => api.call('diaStopAudio')}>
-            <MicOff size={15} />
-            Stop dictation
-          </button>
-        )}
-        {showLog && log.length > 0 && (
-          <details className="dl-convo" open>
-            <summary>Conversation · {log.length}</summary>
-            {log.slice(-12).map((line, i) => {
-              const me = line.startsWith('You · ')
-              return (
-                <div key={i} className={'dl-msg ' + (me ? 'me' : 'dia')}>
-                  {line.replace(/^(You|Dia) · /, '')}
-                </div>
-              )
-            })}
-          </details>
-        )}
       </div>
+      {showStarters && <div className="da-start">
+        <button onClick={() => selectMode('ask')}><MessageSquare size={18} /><span>Ask a question</span><ArrowUpRight size={14} /></button>
+        <button onClick={() => { selectMode('screen'); void begin() }}><MonitorUp size={18} /><span>Share a window or screen</span><ArrowUpRight size={14} /></button>
+        <button onClick={() => selectMode('task')}><ListChecks size={18} /><span>Start a background task</span><ArrowUpRight size={14} /></button>
+      </div>}
+      <DiaConversation conversation={conversation} retry={(prompt) => void conversation.ask(prompt, model)} floating={floating}
+        openAccounts={setup && setup.codex !== 'ready' && setup.claude !== 'ready' ? () => {
+          if (floating) void safe(api.call('diaOpenProviderSettings'))
+          else set({ settingsOpen: true, settingsTab: 'accounts' })
+        } : undefined} />
       <div className="dia-video" hidden={!live || !preview}>
         <video muted ref={video} />
         {step && ['point', 'click', 'double_click', 'right_click', 'scroll', 'move', 'drag'].includes(step.kind) && <i style={{ left: step.x * 100 + '%', top: step.y * 100 + '%' }} />}

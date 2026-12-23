@@ -34,6 +34,14 @@ function sameSnapshot(a: Awaited<ReturnType<typeof readSource>>, b: Awaited<Retu
   return a.source === b.source && a.mode === b.mode && a.dev === b.dev && a.ino === b.ino && a.mtime === b.mtime && a.ctime === b.ctime
 }
 
+export async function readLocalAttachment(selected: string) {
+  const path = await realpath(selected)
+  if (!TYPES.has(extname(path).slice(1).toLowerCase()) && !/\.(txt|json|ya?ml|toml|csv)$/i.test(path)) {
+    throw new Error(`Choose a UTF-8 text or source file for Ollama: ${basename(selected)}`)
+  }
+  return { name: basename(selected), text: (await readSource(path)).source }
+}
+
 export function localWorkspace() {
   // A user-selected file is the entire write scope; no renderer-supplied paths.
   type Attachment = { path: string; snapshot: Awaited<ReturnType<typeof readSource>>; previous?: string }

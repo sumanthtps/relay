@@ -1,0 +1,163 @@
+.dia .dd-plans-intro { margin-block: 22px 20px; }
+.dia .dd-plans-intro p { margin: 3px 0 0; }
+.dd-plan-layout {
+  display: grid;
+  grid-template-columns: minmax(210px, 1fr) minmax(0, 3fr);
+  align-items: start;
+  gap: 16px;
+}
+.dd-plans .dd-plan-horizons {
+  padding: 10px;
+  border: 1px solid var(--ln2);
+  border-radius: 14px;
+  background: var(--pn);
+}
+.dd-plan-nav-title {
+  padding: 5px 8px 9px;
+  color: var(--tx2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.dd-plan-horizons button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 9px;
+  min-height: 58px;
+  padding: 7px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+.dd-plan-horizons button + button { margin-top: 3px; }
+.dd-plan-horizons button:hover { background: var(--hv); }
+.dd-plan-horizons button[aria-pressed=true] {
+  background: var(--acb);
+  border-color: color-mix(in srgb, var(--ac) 23%, var(--ln));
+}
+.dd-plan-horizons button > span:nth-child(2) { flex: 1; min-width: 0; }
+.dd-plan-horizons strong, .dd-plan-horizons small { display: block; }
+.dd-plan-horizons strong { font-size: 13px; font-weight: 620; }
+.dd-plan-horizons button > svg { flex: none; color: var(--tx3); }
+.dd-plan-horizons button[aria-pressed=true] > svg { color: var(--ac); }
+.dd-plan-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ac); }
+.dd-plan-dot.is-accepted { background: var(--ok); }
+.dd-plan-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--hv);
+  color: var(--tx2);
+}
+.dd-plan-horizons button[aria-pressed=true] .dd-plan-icon { background: var(--acb); color: var(--ac); }
+.dd-workspace .dd-daily .dia-body .dd-plan {
+  padding: clamp(16px, 2.8cqw, 28px);
+  margin: 0;
+  min-width: 0;
+}
+.dd-plan-layout .dd-plan {
+  min-height: 292px;
+  background: linear-gradient(170deg, var(--acb), transparent 200px), var(--pn);
+}
+.dd-plan-heading, .dd-past-heading { display: flex; align-items: center; gap: 11px; }
+.dd-plan-heading > div { flex: 1; min-width: 0; }
+.dd-plan-heading .dd-plan-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  background: var(--acb);
+  color: var(--ac);
+}
+.dd-daily .dd-plan-heading h2 { font-size: 23px; line-height: 1.15; letter-spacing: -.04em; }
+.dd-daily .dd-plan-heading p { margin: 3px 0 0; font-size: 12px; }
+.dd-plan-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--ln2);
+  border-radius: 99px;
+  background: var(--pn);
+  color: var(--tx2);
+  font-size: 11px;
+  font-weight: 600;
+}
+.dd-plan-status > span { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.dd-plan-status.is-draft { color: var(--ac); }
+.dd-plan-status.is-accepted { color: var(--ok); }
+.dd-plan-start {
+  margin-top: 21px;
+  padding: clamp(14px, 2.4cqw, 23px);
+  border-radius: 11px;
+  border: 1px solid var(--ln2);
+  background: var(--bg);
+}
+.dd-daily .dd-plan-start h3 { font-size: clamp(16px, 2.1cqw, 22px); letter-spacing: -.025em; line-height: 1.3; }
+.dd-plan-start p { margin: 6px 0 0; }
+.dd-plan .dd-plan-actions { margin-top: 15px; }
+.dd-plan-actions .btn.pr { background: var(--ac); color: var(--acs); }
+.dd-plan-actions .btn.dd-plan-draft { border: 1px solid var(--ln2); background: var(--pn); }
+.dd-plan-draft svg, .dd-plan-progress svg, .dd-past-heading > svg { color: var(--ac); }
+.dd-plan-tools { display: flex; align-items: center; margin-inline-start: auto; }
+.dd-plan .dia-link { margin-top: 7px; }
+.dd-plan-edit { margin-top: 22px; }
+.dd-plan-edit label > span { font-weight: 600; font-size: 14px; }
+.dd-plan-edit-help { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 10px; }
+.dd-plan-edit-help .dia-link { margin: 0; padding: 0; }
+.dia .dd-plan-edit textarea { min-height: 105px; margin: 7px 0 5px; padding: 9px 11px; }
+.dd-plan-parent { margin-top: 12px; }
+.dd-plan-parent ul { margin: 5px 0 0; padding-inline-start: 24px; color: var(--tx2); font-size: 13px; }
+.dd-plan-progress {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+  margin: 20px 0 10px;
+}
+.dd-plan-progress strong { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.dd-plan-progress progress { grid-column: 1 / -1; width: 100%; height: 6px; accent-color: var(--ac); }
+.dd-goals { list-style: none; margin: 0; padding: 0; }
+.dd-goal-row { display: flex; align-items: center; justify-content: space-between; gap: 9px; border-bottom: 1px solid var(--ln); padding: 4px 0; }
+.dd-goal-row label { display: flex; align-items: start; gap: 8px; padding-block: 6px; font-size: 13px; cursor: pointer; }
+.dd-goal-row input { margin-top: 3px; }
+.dd-goal-row label:has(:checked) span { text-decoration: line-through; color: var(--tx2); }
+.dd-workspace .dd-daily .dia-body .dd-past-plans { margin-top: 23px; }
+.dd-past-heading h2 { font-size: 16px; letter-spacing: -.02em; }
+.dd-past-heading small { margin-inline-start: auto; }
+.dd-past-plans > p { margin: 7px 0 0; }
+.dd-past-plans .dd-toolbar { margin: 10px 0 6px; }
+.dd-past-plans .dd-past-plan { border-bottom: 1px solid var(--ln); }
+.dd-past-plan:last-child { border-bottom: 0; }
+.dd-past-plan > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  list-style: none;
+  padding: 3px 0;
+}
+.dd-past-plan > summary::-webkit-details-marker { display: none; }
+.dd-past-plan > summary strong { color: var(--tx); }
+.dd-past-plan[open] > summary > svg { transform: rotate(90deg); }
+.dd-past-plan > summary .dd-plan-status { margin-inline-start: auto; }
+.dd-workspace .dd-daily .dia-body .dd-past-plan .dd-plan { margin-top: 9px; }
+
+@container (width < 720px) {
+  .dd-plan-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .dd-plans .dd-plan-horizons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+  .dd-plan-nav-title { grid-column: 1 / -1; padding-block: 1px 3px; }
+  .dd-plan-horizons button { min-height: 43px; }
+  .dd-plan-horizons button + button { margin-top: 0; }
+  .dd-plan-horizons button > span:nth-child(2) small, .dd-plan-horizons button > svg { display: none; }
+  .dd-plan-layout .dd-plan { min-height: 0; }
+}
+@container (width < 500px) {
+  .dd-plans .dd-plan-horizons { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dd-plan-heading .dd-plan-icon { display: none; }
+}

@@ -73,20 +73,19 @@ try {
       return { ok: true, value: true }
     })
   }, title)
-  await w.getByRole('button', { name: 'Review actions', exact: true }).click()
+  await w.getByRole('button', { name: 'Options', exact: true }).click()
+  await w.getByLabel('Screen help', { exact: true }).selectOption('review')
+  await w.getByRole('button', { name: 'Options', exact: true }).click()
   await input.fill('Fill in this form')
   await input.press('Enter')
   await w.getByRole('button', { name: 'Retry', exact: true }).click()
   const apply = w.getByRole('button', { name: 'Apply this action', exact: true })
-  const check = w.getByRole('button', { name: 'Check result', exact: true })
   await apply.waitFor()
   assert.equal(await app.evaluate(({ BrowserWindow }, title) =>
     BrowserWindow.getAllWindows().find((x) => x.getTitle() === title)!
       .webContents.executeJavaScript("document.querySelector('input') === document.activeElement"), title), false)
   await apply.click()
-  await check.click()
   await apply.click()
-  await check.click()
   await w.getByText('Form complete', { exact: true }).waitFor()
   assert.equal(
     await app.evaluate(
@@ -99,7 +98,7 @@ try {
     'Sample'
   )
   console.log('Simulated control test passed')
-  await w.getByRole('button', { name: 'Stop sharing' }).first().click()
+  assert.equal(await w.getByRole('button', { name: 'Stop sharing' }).count(), 0)
 } finally {
   await app.close()
 }

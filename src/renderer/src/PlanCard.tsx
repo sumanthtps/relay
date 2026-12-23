@@ -9,6 +9,7 @@ import { modelOptions } from './Settings'
 import { stepKey } from '../../shared/types'
 import type { Effort, Plan, PlanRow, Session } from '../../shared/types'
 import { implementationKinds, previewWaves, roleLabel, totalTokens } from '../../shared/waves'
+import { canRunLocalStep, localModelInfo, localModelName } from '../../shared/localModels'
 
 function StepIcon({ r }: { r: PlanRow }) {
   if (r.status === 'running') return <span className="dot pulse" style={{ background: 'var(--ac)' }} />
@@ -20,6 +21,7 @@ function StepIcon({ r }: { r: PlanRow }) {
 
 function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Session }) {
   const catalog = useStore((s) => s.catalog)
+  const localModels = useStore((s) => s.localModels)
   const lane = useStore((s) => s.lanes[laneKey(session.id, stepKey(plan, r))])
   const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id && a.subtaskId === stepKey(plan, r))
   const [open, setOpen] = useState(false)
@@ -27,7 +29,12 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
   const excluded = r.status === 'skipped' && r.skipRequested === false
   const deps = plan.rows.filter((step) => r.dependsOn.includes(step.id))
   const est = r.estimate[r.assignment.engine]
-  const model = catalog.find((m) => m.id === r.assignment.model)
+  const local = localModelName(r.assignment.model)
+  const model = local ? localModelInfo(local) : catalog.find((m) => m.id === r.assignment.model)
+  const options = r.assignment.pinned ? catalog.filter((m) => m.engine === r.assignment.engine) : catalog
+  const availableLocal = !r.assignment.pinned && !r.assignment.modelPinned && !plan.imagePaths?.length && canRunLocalStep(r)
+    ? localModels.map((m) => localModelInfo(m.name)) : []
+  if (local && model && !availableLocal.some((m) => m.id === model.id)) availableLocal.push(model)
   useEffect(() => {
     if (approvals.length || r.status === 'running' || r.status === 'failed') setOpen(true)
   }, [approvals.length, r.status])
@@ -41,7 +48,7 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
             {r.role && <span className="build-role">{roleLabel(r)} · </span>}{r.title}
           </button>
           <span className="mono" style={{ color: 'var(--tx3)', fontSize: 11.5, textAlign: 'right', whiteSpace: 'nowrap' }} title="Estimated share of this plan's 5-hour window">
-            {r.waitReason ? `Waiting for ${r.waitReason}` : r.usage ? `${totalTokens(r).toLocaleString()} tokens` : `${fmtPct(est.low)}–${fmtPct(est.high)}%`}
+            {r.waitReason ? `Waiting for ${r.waitReason}` : local ? 'On this Mac' : r.usage ? `${totalTokens(r).toLocaleString()} tokens` : `${fmtPct(est.low)}–${fmtPct(est.high)}%`}
           </span>
           {editable && (
             <button type="button" className="ib" style={{ width: 24, height: 24, minWidth: 24, padding: 0 }} disabled={excluded} title={excluded ? 'Include the prerequisites first' : r.status === 'skipped' ? 'Include step' : 'Skip step and dependents'} aria-label={r.status === 'skipped' ? 'Include step' : 'Skip step'} onClick={() => void safe(api.call('editPlanRow', plan.id, r.id, { skip: r.status !== 'skipped' }))}>
@@ -50,12 +57,12 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingLeft: 22 }}>
-          <Dropdown label={`Model for ${r.title}`} compact disabled={!editable} value={r.assignment.model} onChange={(model) => void safe(api.call('editPlanRow', plan.id, r.id, { model }))} options={modelOptions(r.assignment.pinned ? catalog.filter((m) => m.engine === r.assignment.engine) : catalog)} />
-          {editable ? (
+          <Dropdown label={`Model for ${r.title}`} compact disabled={!editable} value={r.assignment.model} onChange={(model) => void safe(api.call('editPlanRow', plan.id, r.id, { model }))} options={modelOptions([...options, ...availableLocal])} />
+          {!local && (editable ? (
             <EffortPicker compact value={r.assignment.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort: Effort) => void safe(api.call('editPlanRow', plan.id, r.id, { effort }))} />
           ) : (
             <EffortIcon effort={r.assignment.effort} size={13} />
-          )}
+          ))}
           <span style={{ fontSize: 11.5, color: 'var(--tx3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>· {r.assignment.reason}</span>
         </div>
       </div>

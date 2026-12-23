@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
+import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -9,28 +10,79 @@ mkdirSync(shots, { recursive: true })
 const dataDir = mkdtempSync(join(tmpdir(), 'relay-dd-'))
 const db = new RelayDb(join(dataDir, 'relay.db'))
 db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true })
+db.addProject(dataDir, 'Ollama project')
 db.close()
-const app = await electron.launch({ args: ['.'], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
+const app = await electron.launch({ args: ['.'], env: { ...process.env, HOME: dataDir, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
 const win = await app.firstWindow()
+win.setDefaultTimeout(10000)
 await win.setViewportSize({ width: 1440, height: 900 })
-await win.waitForTimeout(2000)
-await win.getByRole('button', { name: /^New/ }).first().click()
+await app.evaluate(() => {
+  const request = globalThis.fetch
+  globalThis.fetch = async (input, options) => {
+    if (input === 'http://127.0.0.1:11434/api/tags') return Response.json({ models: [{ name: 'test-model:3b', size: 100 }] })
+    if (input === 'http://127.0.0.1:11434/api/chat') {
+      const { messages } = JSON.parse(String(options?.body))
+      return new Response(JSON.stringify({ message: { content: `Ollama reply to ${messages.at(-1).content}` }, done: true }))
+    }
+    return request(input, options)
+  }
+})
 const crop = async (name: string) => {
-  await win.waitForTimeout(350)
-  const pop = win.locator('.pop').last()
-  const bb = await pop.boundingBox()
-  if (!bb) { console.log('no pop', name); return }
-  await win.screenshot({ path: join(shots, `${name}.png`), clip: { x: Math.max(0, bb.x - 40), y: Math.max(0, bb.y - 40), width: Math.min(1400, bb.width + 80), height: Math.min(860, bb.height + 80) } })
+  const pop = win.locator('.pop:popover-open')
+  await pop.waitFor()
+  const bb = (await pop.boundingBox())!
+  assert.ok(bb.x >= 0 && bb.x + bb.width <= 1440, `${name} stays inside the window`)
+  await pop.screenshot({ path: join(shots, `${name}.png`), animations: 'disabled' })
   console.log(name, Math.round(bb.width), 'x', Math.round(bb.height))
   await win.keyboard.press('Escape')
 }
-await win.getByTitle(/Chat model|Planner and chat model/).first().click(); await crop('model')
-await win.getByLabel(/^Effort:/).click(); await crop('effort')
-await win.getByLabel(/^Permissions:/).click(); await crop('perm')
-await win.getByRole('button', { name: 'Settings', exact: true }).click()
-const dlg = win.getByRole('dialog', { name: 'Settings' })
-await dlg.getByRole('button', { name: /Response font/ }).click(); await crop('response-font')
-await dlg.getByRole('button', { name: /Zoom/ }).click(); await crop('zoom')
-await dlg.getByRole('button', { name: 'Orchestrator', exact: true }).click()
-await dlg.getByRole('button', { name: /Default model/ }).click(); await crop('default-model')
-await app.close()
+try {
+  const sidebar = win.getByRole('complementary', { name: 'Navigation and chats' })
+  const box = win.getByRole('textbox', { name: 'Message', exact: true })
+  assert.equal(await sidebar.getByRole('button', { name: 'Local Models', exact: true }).count(), 0)
+  await sidebar.getByRole('button', { name: 'New', exact: true }).click()
+  const modelPicker = win.getByTitle(/Chat model|Planner and chat model/).first()
+  await modelPicker.click(); await crop('model')
+  await win.getByLabel(/^Effort:/).click(); await crop('effort')
+  await win.getByLabel(/^Permissions:/).click(); await crop('permissions')
+  await win.getByRole('radio', { name: 'Auto', exact: true }).click()
+  await box.fill('What is a closure?')
+  await box.press('Enter')
+  await win.getByText('Ollama reply to What is a closure?', { exact: true }).waitFor()
+
+  await sidebar.getByRole('button', { name: 'Ollama project', exact: true }).click()
+  await win.getByTitle('Coordinator model').click()
+  await win.getByRole('menuitemradio', { name: /test-model:3b/ }).click()
+  await box.fill('Explain recursion')
+  await box.press('Enter')
+  await win.getByText('Ollama reply to Explain recursion', { exact: true }).waitFor()
+
+  await win.getByRole('button', { name: 'Settings', exact: true }).click()
+  const dlg = win.getByRole('dialog', { name: 'Settings' })
+  await dlg.getByRole('button', { name: 'Appearance', exact: true }).click()
+  await dlg.getByRole('button', { name: /Accent color/ }).click()
+  const accent = win.getByRole('listbox', { name: 'Accent color' })
+  const option = accent.getByRole('option', { name: 'Indigo' })
+  await option.waitFor()
+  const row = (await option.boundingBox())!
+  const list = (await accent.boundingBox())!
+  assert.ok(row.width >= list.width - 1, 'The accent highlight fills the dropdown row')
+  assert.ok(row.height <= 27 && list.width < 140, 'The accent dropdown fits its options')
+  await crop('accent')
+  await dlg.getByRole('button', { name: /Response font/ }).click(); await crop('response-font')
+  await dlg.getByRole('button', { name: /Zoom/ }).click(); await crop('zoom')
+  await dlg.getByRole('button', { name: 'Orchestrator', exact: true }).click()
+  await dlg.getByRole('button', { name: /Default model/ }).click()
+  await win.getByRole('option', { name: /test-model:3b/ }).waitFor()
+  await crop('default-model')
+  await dlg.getByRole('button', { name: 'Local Models', exact: true }).click()
+  await dlg.getByRole('heading', { name: 'Local Models', exact: true }).waitFor()
+  await dlg.getByRole('combobox', { name: 'Installed model' }).getByRole('option', { name: 'test-model:3b' }).waitFor({ state: 'attached' })
+  await dlg.getByRole('button', { name: 'Close settings', exact: true }).click()
+  await sidebar.getByRole('button', { name: 'Taxila', exact: true }).click()
+  await win.getByRole('tab', { name: 'Artifacts', exact: true }).click()
+  await win.getByRole('button', { name: /^Spaces:/ }).click(); await crop('spaces')
+  await win.getByRole('button', { name: /^Sort:/ }).click(); await crop('sort')
+} finally {
+  await app.close()
+}

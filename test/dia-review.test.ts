@@ -26,10 +26,10 @@ describe('Dia action review', () => {
     share.abort()
     expect(matchesDiaReview(p,'review-test',7,share,119)).toBe(false)
   })
-  it('registers at least 25 interaction animations and observes reduced-motion preferences', () => {
+  it('keeps approval and picker motion behind the reduced-motion preference', () => {
     const css = readFileSync(new URL('../src/renderer/src/dia-motion.css', import.meta.url),'utf8')
-    expect(new Set([...css.matchAll(/@keyframes dia-([\w-]+)/g)].map((m)=>m[1])).size).toBeGreaterThanOrEqual(25)
-    expect(css).toContain('(prefers-reduced-motion: no-preference)')
-    expect(css).toContain('(prefers-reduced-motion: reduce)')
+    const motion = css.slice(css.indexOf('@media (prefers-reduced-motion: no-preference)'), css.indexOf('@media (prefers-reduced-motion: reduce)'))
+    expect(motion).toMatch(/\.dl-review-actions\s*\{\s*animation:/)
+    expect(motion).toMatch(/\.dl-picker\s*\{\s*animation:/)
   })
 })

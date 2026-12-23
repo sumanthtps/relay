@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { GiB, LOCAL_CODING_CASES, matchesCodingCase, LOCAL_INPUT_CHARS, LOCAL_MODELS, changedLines, commandWarnings, modelFit, type LocalMessage, type LocalStats } from '../../shared/localModels'
-import { api } from './store'
+import { api, set } from './store'
 import './local-models.css'
 
 type Status = Awaited<ReturnType<typeof api.call<'localModelsStatus'>>>
@@ -46,6 +46,7 @@ export function LocalModelsPage() {
       const info = await api.call('localModelsStatus')
       if (!mounted.current) return
       setStatus(info)
+      set({ localModels: info.models })
       const current = selectedModel.current
       if (info.models.some((m) => m.name === current)) return
       if (info.error && current) {
@@ -286,8 +287,7 @@ export function LocalModelsPage() {
   ])]
 
   return (
-    <section className="local-models scroll" aria-label="Local Models">
-      <header className="surface-heading"><h1>Local Models</h1><p>Run open models with Ollama. No Claude or Codex fallback.</p></header>
+    <section className="local-models" aria-label="Local Models">
       <div className="local-models-row">
         <button type="button" className="btn" disabled={refreshing || !!busy || fileAction} onClick={() => void refresh()}>{refreshing ? 'Checking…' : 'Refresh Ollama'}</button>
         {status && <span>{status.arch} · {(status.ram / GiB).toFixed(0)} GB memory · {status.disk === null ? 'disk space unknown' : `${gb(status.disk)} GB free on model volume`}</span>}

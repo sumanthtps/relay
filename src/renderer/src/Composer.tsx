@@ -4,9 +4,10 @@ import { folderFailure, isFolderError } from '../../shared/folder'
 import { I } from './icons'
 import { usePopover } from './popover'
 import { openFile } from './files'
-import { api, getState, safe, set, toast, useStore } from './store'
+import { api, getState, modelInfo, refreshLocalModels, safe, set, toast, useStore } from './store'
 import { usePromptHistory } from './usePromptHistory'
-import type { Effort, ModelInfo, OrchestratorMode, PermMode, Session } from '../../shared/types'
+import { localModelInfo, localModelName, type ChatModelInfo } from '../../shared/localModels'
+import type { Effort, OrchestratorMode, PermMode, Session } from '../../shared/types'
 
 export const EFFORT_LABEL: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
 export const EFFORT_COLOR: Record<Effort, string> = { low: 'var(--tx3)', medium: 'var(--ac)', high: '#E2A33B', xhigh: '#E0664F', max: '#A46BE0' }
@@ -18,7 +19,7 @@ export function EffortIcon({ effort, size = 14 }: { effort: string; size?: numbe
 const TIER_LABEL = { light: 'Light', mid: 'Mid', heavy: 'Heavy' }
 
 export function engineColor(engine: string): string {
-  return engine === 'claude' ? 'var(--cl)' : 'var(--cx)'
+  return engine === 'ollama' ? 'var(--ok)' : engine === 'claude' ? 'var(--cl)' : 'var(--cx)'
 }
 
 function Ring({ tip, used = 0, danger }: { fraction?: number; danger: boolean; tip: string; used?: number }) {
@@ -31,26 +32,31 @@ function Ring({ tip, used = 0, danger }: { fraction?: number; danger: boolean; t
   )
 }
 
-export function ModelPicker({ session, onPick, label }: { session: Pick<Session, 'model' | 'engine'>; onPick: (m: ModelInfo) => void; label?: string }) {
+export function ModelPicker({ session, onPick, label, includeLocal }: { session: Pick<Session, 'model' | 'engine'>; onPick: (m: ChatModelInfo) => void; label?: string; includeLocal?: boolean }) {
   const catalog = useStore((s) => s.catalog)
   const engines = useStore((s) => s.engines)
+  const localModels = useStore((s) => s.localModels)
   const [open, setOpen] = useState(false)
   const pref = usePopover(open, setOpen)
-  const current = catalog.find((m) => m.id === session.model)
-  const groups: { engine: 'claude' | 'codex'; name: string }[] = [
+  const current = modelInfo(session.model)
+  const groups: { engine: ChatModelInfo['engine']; name: string }[] = [
     { engine: 'claude', name: 'Claude Code' },
     { engine: 'codex', name: 'Codex' }
   ]
+  const models = includeLocal ? [...catalog, ...localModels.map((m) => localModelInfo(m.name))] : catalog
+  if (includeLocal) groups.unshift({ engine: 'ollama', name: 'Ollama' })
   return (
     <span ref={pref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
-      <button type="button" className="ib" style={{ color: 'var(--tx2)', fontSize: 13 }} aria-haspopup="menu" aria-expanded={open} title={label ?? 'Model'} onClick={() => setOpen(!open)}>
-        <span className="dot" style={{ background: engineColor(session.engine) }} />
+      <button type="button" className="ib" style={{ color: 'var(--tx2)', fontSize: 13 }} aria-haspopup="menu" aria-expanded={open} title={label ?? 'Model'} onClick={() => {
+        if (!open && includeLocal) void refreshLocalModels()
+        setOpen(!open)
+      }}>
+        <span className="dot" style={{ background: engineColor(current?.engine ?? session.engine) }} />
         {current?.label ?? session.model}
         <I n="chev" s={11} w={2.4} />
       </button>
       {open && (
-        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 160 }}>
-          {label && <div className="ph">{label}</div>}
+        <div className="pop rise" role="menu" aria-label={label ?? 'Model'} style={{ bottom: 36, left: 0 }}>
           {groups.map((g) => {
             const st = engines.find((e) => e.engine === g.engine)
             const ok = st && (st.state === 'available' || st.state === 'near_limit')
@@ -59,17 +65,21 @@ export function ModelPicker({ session, onPick, label }: { session: Pick<Session,
                 <div className="ph" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <span className="dot" style={{ background: engineColor(g.engine) }} />
                   {g.name}
-                  {!ok && <span style={{ color: 'var(--wn)', fontWeight: 500 }}>· {st ? st.state.replace('_', ' ') : 'unknown'}</span>}
+                  {g.engine !== 'ollama' && !ok && <span style={{ color: 'var(--wn)', fontWeight: 500 }}>· {st ? st.state.replace('_', ' ') : 'unknown'}</span>}
                 </div>
-                {catalog
+                {models
                   .filter((m) => m.engine === g.engine)
                   .map((m) => (
                     <button key={m.id} type="button" role="menuitemradio" aria-checked={m.id === session.model} className={m.id === session.model ? 'ck' : ''} onClick={() => { onPick(m); setOpen(false) }}>
-                      <span style={{ flexGrow: 1 }}>{m.label}</span>
-                      <span style={{ color: 'var(--tx3)', fontSize: 12 }}>{TIER_LABEL[m.tier]}</span>
-                      <span style={{ width: 14 }}>{m.id === session.model ? <I n="check" s={13} /> : null}</span>
+                      <span className="dd-option-label">{m.label}</span>
+                      <span style={{ color: 'var(--tx3)', fontSize: 12 }}>{m.engine === 'ollama' ? 'Local' : TIER_LABEL[m.tier]}</span>
+                      <span className="pop-check">{m.id === session.model && <I n="check" s={13} />}</span>
                     </button>
                   ))}
+                {g.engine === 'ollama' && !localModels.length && <button type="button" role="menuitem" onClick={() => {
+                  setOpen(false)
+                  set({ settingsOpen: true, settingsTab: 'local-models' })
+                }}>Manage local models</button>}
               </div>
             )
           })}
@@ -88,7 +98,7 @@ export function EffortPicker({ value, efforts, onPick, compact }: { value: Effor
         <I n="bolt" s={compact ? 14 : 16} />
       </button>
       {open && (
-        <div className="pop rise" role="menu" style={{ bottom: compact ? 28 : 36, left: 0, minWidth: 160 }}>
+        <div className="pop rise" role="menu" style={{ bottom: compact ? 28 : 36, left: 0 }}>
           <div className="ph">Effort</div>
           {efforts.map((e) => (
             <button key={e} type="button" role="menuitemradio" aria-checked={e === value} className={e === value ? 'ck' : ''} onClick={() => { onPick(e); setOpen(false) }}>
@@ -120,7 +130,7 @@ export function PermPicker({ session }: { session: Session }) {
         <I n={cur.icon} s={16} />
       </button>
       {open && (
-        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0, minWidth: 160 }}>
+        <div className="pop rise" role="menu" style={{ bottom: 36, left: 0 }}>
           <div className="ph">Permissions · ⌘⇧P</div>
           {PERM_MODES.map((m) => (
             <button key={m.id} type="button" role="menuitemradio" aria-checked={m.id === cur.id} className={m.id === cur.id ? 'ck' : ''} title={m.hint} onClick={() => { void safe(api.call('updateSession', session.id, { permMode: m.id })); setOpen(false) }}>
@@ -200,11 +210,16 @@ function FolderRecovery({ session, onReady }: { session: Session; onReady: () =>
 
 export function Composer({ session, compact }: { session: Session; compact?: boolean }) {
   const quotes = useStore((s) => s.quote[session.id])
-  const catalog = useStore((s) => s.catalog)
+  const cloudModel = useStore((s) => s.catalog.find((m) => m.id === session.model))
   const engines = useStore((s) => s.engines)
+  const localModels = useStore((s) => s.localModels)
+  const localName = localModelName(session.model)
+  const local = !!localName
+  const model = localName ? localModelInfo(localName) : cloudModel
   const project = useStore((s) => s.projects.find((p) => p.id === session.projectId))
   const isProject = !!project && !session.parentId
-  const busy = !isProject && session.status !== 'idle' && session.status !== 'awaiting_approval'
+  const replyingLocally = useStore((s) => (s.messages[session.id] ?? []).some((m) => m.meta?.engine === 'ollama' && m.meta.streaming))
+  const busy = replyingLocally || (!isProject && session.status !== 'idle' && session.status !== 'awaiting_approval')
   const draft = useStore((s) => s.drafts[session.id] ?? '')
   const { text, recalling, finishRecall, setText, navigateHistory } = usePromptHistory(
     draft,
@@ -239,7 +254,8 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   const attach = (paths: string[]) => {
     const imgs = paths.filter((p) => IMG.test(p))
     const rest = paths.filter((p) => !IMG.test(p))
-    if (imgs.length) {
+    if (imgs.length && local) toast('Choose Claude Code or Codex to attach images.')
+    else if (imgs.length) {
       if (model && !model.images) toast(`${model.label} does not read images; they go only to models that do.`)
       setImages((cur) => [...cur, ...imgs.filter((p) => !cur.includes(p))])
     }
@@ -270,8 +286,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
   const plusRef = usePopover(plus, setPlus)
   const [dropping, setDropping] = useState(false)
   const ta = useRef<HTMLTextAreaElement>(null)
-  const model = catalog.find((m) => m.id === session.model)
-  const st = engines.find((e) => e.engine === session.engine)
+  const st = local ? undefined : engines.find((e) => e.engine === session.engine)
   const windowLimit = st?.windows.reduce((max, w) => max.usedPercent >= w.usedPercent ? max : w, st.windows[0])
   const used = windowLimit?.usedPercent ?? 0
   const est = DIRECT_ESTIMATE[model?.tier ?? 'mid']
@@ -335,7 +350,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
     <div style={{ padding: compact ? '0 12px 12px' : '0 24px 18px', display: 'flex', justifyContent: 'center' }}>
       <div style={{ width: '100%', maxWidth: 'var(--tw)', minWidth: 0 }}>
         {(blocked || failed) && <FolderRecovery session={session} onReady={folderReady} />}
-        {!compact && <LimitBanner session={session} isProject={isProject} />}
+        {!compact && !local && <LimitBanner session={session} isProject={isProject} />}
         <div className="scroll" style={{ maxHeight: '16vh' }}>{quotes?.map((quote, i) => (
           <div key={i} title={quote} className="rise" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', marginBottom: 6, borderRadius: 10, background: 'var(--hv)', fontSize: 12.5, color: 'var(--tx2)' }}>
             <I n="quote" s={13} />
@@ -419,22 +434,24 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
               <button type="button" className="ib" title="Add" aria-label="Add images" aria-haspopup="menu" aria-expanded={plus} onClick={() => setPlus(!plus)}><I n="plus" s={16} /></button>
               {plus && (
                 <div className="pop rise" role="menu" style={{ bottom: 36, left: 0 }}>
-                  <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickImages')); if (picked?.length) attach(picked) }}><I n="image" />Images</button>
-                  <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId ?? `chat:${session.parentId ?? session.id}`)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
-                  <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ settingsOpen: true, settingsTab: 'connectors' }) }}><I n="plug" />Connectors</button>
+                  {local ? <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickLocalAttachments')); if (picked?.length) attach(picked) }}><I n="doc" />Attach text files</button> : <>
+                    <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickImages')); if (picked?.length) attach(picked) }}><I n="image" />Images</button>
+                    <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId ?? `chat:${session.parentId ?? session.id}`)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
+                    <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ settingsOpen: true, settingsTab: 'connectors' }) }}><I n="plug" />Connectors</button>
+                  </>}
                 </div>
               )}
             </span>
-            {!compact && <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Orchestrator">
+            {!compact && !local && <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Orchestrator">
               {(['off', 'auto', 'on'] as OrchestratorMode[]).map((m) => (
                 <button key={m} type="button" role="radio" aria-checked={session.mode === m} tabIndex={session.mode === m ? 0 : -1} className={session.mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'off' ? 'Direct: one model answers, no plan' : m === 'auto' ? 'Auto: plans only when splitting the work saves usage' : 'Plan: always split into steps and route each to the lightest model'}>
                   {m === 'off' ? 'Direct' : m === 'auto' ? 'Auto' : 'Plan'}
                 </button>
               ))}
             </div>}
-            <PermPicker session={session} />
-            <ModelPicker session={session} label={isProject ? 'Coordinator model' : session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
-            <EffortPicker value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />
+            {!local && <PermPicker session={session} />}
+            <ModelPicker session={session} includeLocal label={isProject ? 'Coordinator model' : local || session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
+            {!local && <EffortPicker value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />}
             <div style={{ flexGrow: 1 }} />
             {windowLimit && <Ring used={used} fraction={used / 100} danger={est[1] > left || st?.state === 'exhausted'} tip={ringTip} />}
             {busy ? (
@@ -445,7 +462,7 @@ export function Composer({ session, compact }: { session: Session; compact?: boo
           </div>
         </div>
         <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--tx3)', marginTop: 6, minHeight: compact ? 0 : 16, display: compact ? 'none' : 'block' }}>
-          {getState().engines.every((e) => !e.signedIn) ? 'Sign in to Claude Code or Codex in Settings to start.' : session.status === 'planning' ? 'Planning…' : session.status === 'awaiting_approval' ? 'A plan is waiting for you.' : ''}
+          {local ? 'Runs on this Mac with text and attached source files.' : engines.every((e) => !e.signedIn) && !localModels.length ? 'Connect a provider or set up Ollama in Settings.' : session.status === 'planning' ? 'Planning…' : session.status === 'awaiting_approval' ? 'A plan is waiting for you.' : ''}
         </div>
       </div>
     </div>

@@ -1,11 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
+import { randomUUID } from 'node:crypto'
 import type { Relay } from '../src/core/relay'
 import { diaApi } from '../src/main/dia'
 
 const fake = vi.hoisted(() => ({
   open: vi.fn(async () => ''),
-  resolve: vi.fn(async () => '/synthetic/Calculator.app')
+  resolve: vi.fn(async () => '/synthetic/Calculator.app'),
+  spawn: vi.fn()
 }))
+vi.mock('node:child_process', async (actual) => ({ ...await actual<typeof import('node:child_process')>(), spawn: fake.spawn }))
 vi.mock('electron', () => ({
   app: { on: vi.fn(), getPath: () => '/synthetic/home' },
   desktopCapturer: { getSources: async () => [{ id:'screen:1:0', display_id:'1',name:'Synthetic display' }] },
@@ -14,18 +19,19 @@ vi.mock('electron', () => ({
   powerMonitor: { on: vi.fn() },
   globalShortcut: { register: vi.fn(), isRegistered: () => false, unregister: vi.fn() },
   systemPreferences: {},
-  Tray: class {}, Menu: {}, nativeImage: {}, BrowserWindow: class {}, dialog: {}, Notification: class {}
+  Tray: class { setTitle() {} setToolTip() {} setContextMenu() {} destroy() {} },
+  Menu: { buildFromTemplate: vi.fn() }, nativeImage: { createEmpty: vi.fn() }, BrowserWindow: class {}, dialog: {}, Notification: class {}
 }))
 vi.mock('../src/core/dia/apps', () => ({ findApplication: fake.resolve }))
-vi.mock('../src/core/dia/realtime', () => ({ DiaCall: class {} }))
 
 beforeEach(() => vi.clearAllMocks())
 
 function controller() {
   const relay = {
     on: vi.fn(),
-    dia: { store: { settings: {} }, recording: '' },
-    oneShot: vi.fn(async () => ({ ok:true, text:JSON.stringify({
+    engines: { statusOf: vi.fn((_engine: string) => ({ signedIn: true })) },
+    dia: { store: { settings: {}, all: () => [] }, recording: '', changed: vi.fn() },
+    oneShot: vi.fn(async (_request: { signal?: AbortSignal; tools?: boolean; prompt: string }) => ({ ok:true, text:JSON.stringify({
       kind:'open_app', value:'Calculator', explanation:'Open the test app'
     }) }))
   }
@@ -70,5 +76,71 @@ describe('Dia main-process review and capture ownership', () => {
     expect(emitTo).toHaveBeenLastCalledWith(101,'dia-paused',null)
     await expect(api.diaApply(next,101)).rejects.toThrow('stale')
     expect(fake.open).not.toHaveBeenCalled()
+  })
+
+  it('finalizes local speech on stop and delivers the command only to its requesting window', async () => {
+    const { api, emit, emitTo } = controller()
+    const helper = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() })
+    fake.spawn.mockReturnValueOnce(helper)
+    const token = randomUUID()
+
+    await api.diaListen('voice', '0', token, 100)
+    helper.stdout.write('READY\n')
+    expect(emitTo).toHaveBeenLastCalledWith(100, 'dia-voice-ready', { token })
+
+    api.diaStopVoice(token, false, 101)
+    expect(helper.stdin.writableEnded).toBe(false)
+    api.diaStopVoice(token, true, 100)
+    helper.stdout.write('You: Open Calculator.\n')
+    helper.emit('close', 0)
+
+    expect(emitTo).toHaveBeenLastCalledWith(100, 'dia-voice-result', {
+      token, text: 'Open Calculator.', error: '', cancelled: false
+    })
+    expect(emit).not.toHaveBeenCalled()
+  })
+
+  it('discards finalized speech after its owner cancels', async () => {
+    const { api, emitTo } = controller()
+    const helper = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() })
+    fake.spawn.mockReturnValueOnce(helper)
+    const token = randomUUID()
+
+    await api.diaListen('voice', '0', token, 100)
+    api.diaStopVoice(token, false, 100)
+    helper.stdout.write('You: Open Calculator.\n')
+    helper.emit('close', 0)
+
+    expect(emitTo).toHaveBeenLastCalledWith(100, 'dia-voice-result', { token, text: '', error: '', cancelled: true })
+  })
+})
+
+describe('Dia text answers', () => {
+  it('passes bounded conversation to the available provider without images or tools', async () => {
+    const { api, relay } = controller()
+    relay.engines.statusOf.mockImplementation((engine) => ({ signedIn: engine === 'claude' }))
+    relay.oneShot.mockResolvedValueOnce({ ok: true, text: '**A useful answer**' })
+    const result = await api.diaAnswer('Make it shorter', [{ prompt: 'Write a draft', reply: 'The first draft' }], 'gpt-6-luna', 100)
+    expect(result).toEqual({ engine: 'claude', model: 'haiku', reply: '**A useful answer**' })
+    expect(relay.oneShot).toHaveBeenCalledWith(expect.objectContaining({
+      tools: false, prompt: expect.stringContaining('The first draft')
+    }))
+    expect(relay.oneShot.mock.calls[0][0]).not.toHaveProperty('images')
+    await expect(api.diaAnswer('x'.repeat(8001), [], 'haiku', 100)).rejects.toThrow()
+    expect(relay.oneShot).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores cancellation from another renderer and drops late output after its owner stops', async () => {
+    const { api, relay } = controller()
+    let finish!: (result: { ok: boolean; text: string }) => void
+    relay.oneShot.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const answer = api.diaAnswer('What is next?', [], 'haiku', 100)
+    const request = relay.oneShot.mock.calls[0][0]
+    api.diaCancelAnswer(101)
+    expect(request.signal?.aborted).toBe(false)
+    api.diaCancelAnswer(100)
+    expect(request.signal?.aborted).toBe(true)
+    finish({ ok: true, text: 'Late answer' })
+    await expect(answer).resolves.toBeNull()
   })
 })

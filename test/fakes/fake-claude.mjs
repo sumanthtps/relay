@@ -47,6 +47,9 @@ async function askApproval(toolName, input) {
 }
 
 function plan(text) {
+  if (text.includes('LOCAL_TEXT_PLAN')) return { title: 'Explain a closure', needs_plan: true, subtasks: [
+    { id: 'answer', title: 'Explain a closure', kind: 'answer', goal: 'Explain a closure.', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }
+  ] }
   if (text.includes('WAVE_TEST')) {
     const p = plan('')
     const first = { ...p.subtasks[0], kind: 'search_code', tools_needed: ['Read'] }
@@ -104,7 +107,7 @@ rl.on('line', async (line) => {
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'ECONNRESET', session_id: sessionId, usage })
     return
   }
-  if (text.includes('TABLE')) reply = '| Aspect | Score |\n|---|---|\n| **Design** | 9/10 |\n| Tests | `8/10` |\n\n```ts\nconst x: number = 1\n```'
+  if (text.includes('TABLE')) reply = '## Results\n\nDesign is ready.\nTests are pending.\n\n- Review the table\n- Run the sample\n\n| Aspect | Score |\n|---|---|\n| **Design** | 9/10 |\n| Tests | `8/10` |\n\n```ts\nconst x: number = 1\n```'
   if (text.includes('FAILSTEP') && model === 'sonnet') {
     out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'tests failed', session_id: sessionId, usage, num_turns: 1 })
     return

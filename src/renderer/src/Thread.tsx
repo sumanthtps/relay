@@ -5,12 +5,13 @@ import { I } from './icons'
 import { Markdown } from './md'
 import { usePopover } from './popover'
 import { openBrowser } from './Browser'
-import { ActivityLine, ApprovalCard, StepsRow } from './Chat'
+import { ActivityLine, ApprovalCard, ReplyModel, StepsRow } from './Chat'
 import { EffortPicker, ModelPicker, PermPicker, engineColor } from './Composer'
 import { api, laneKey, modelInfo, orderedThreads, safe, set, toast, useStore } from './store'
 import { usePromptHistory } from './usePromptHistory'
 import { stepKey } from '../../shared/types'
-import type { ChatMessage, Plan, Session } from '../../shared/types'
+import { canRunLocalStep, localModelName } from '../../shared/localModels'
+import type { ChatMessage, Plan, Session, Usage } from '../../shared/types'
 
 export function threadColor(p: Plan): string {
   if (p.resolvedAt) return 'var(--tx3)'
@@ -131,23 +132,32 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
         <span className="nodrag"><ThreadMenu plan={plan} plans={plans} inWindow={inWindow} onRename={() => setRenaming(true)} /></span>
       </div>
       <div className="thread-body scroll">
-        {items.map((it) => it.kind === 'user' ? (
-          <div key={it.id} className="thread-user">
-            <div className="thread-bubble">{it.text}</div>
-            {it.forwarded && <div className="thread-fw">Forwarded from project chat <I n="back" s={11} style={{ transform: 'rotate(180deg) scaleY(-1)' }} /></div>}
-          </div>
-        ) : (
-          <div key={it.m.id} className="thread-reply">
-            <div className="thread-meta"><span className="dot" style={{ background: engineColor(String((it.m.meta as any)?.engine ?? 'claude')), width: 6, height: 6 }} />{modelInfo(String((it.m.meta as any)?.model ?? ''))?.label ?? (it.m.meta as any)?.model}<span>{new Date(it.m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span></div>
-            {(it.m.meta as any)?.streaming ? <><StepsRow live title="Working" events={(lane?.events ?? []).filter((e) => e.at >= it.m.createdAt)} /><ActivityLine events={lane?.events ?? []} engine={String((it.m.meta as any)?.engine)} /></> : <Markdown text={it.m.content} />}
-          </div>
-        ))}
+        {items.map((it) => {
+          if (it.kind === 'user') return (
+            <div key={it.id} className="thread-user">
+              <div className="thread-bubble">{it.text}</div>
+              {it.forwarded && <div className="thread-fw">Forwarded from project chat <I n="back" s={11} style={{ transform: 'rotate(180deg) scaleY(-1)' }} /></div>}
+            </div>
+          )
+          const meta = it.m.meta
+          const engine = String(meta?.engine ?? 'claude')
+          return (
+            <div key={it.m.id} className="thread-reply">
+              <div className="thread-meta">
+                <span className="dot" style={{ background: engineColor(engine), width: 6, height: 6 }} />
+                {typeof meta?.model === 'string' && <ReplyModel model={meta.model} usage={meta.streaming ? undefined : meta.usage as Usage | undefined} />}
+                <span>{new Date(it.m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+              </div>
+              {meta?.streaming ? <><StepsRow live title="Working" events={(lane?.events ?? []).filter((e) => e.at >= it.m.createdAt)} /><ActivityLine events={lane?.events ?? []} engine={engine} /></> : <Markdown text={it.m.content} reply />}
+            </div>
+          )
+        })}
         {showPlan && <PlanCard plan={plan} session={session} />}
         {!showPlan && running && !items.some((x) => x.kind === 'reply' && (x.m.meta as any)?.streaming) && (
           <div className="thread-reply">
             <div className="thread-meta"><span className="dot pulse" style={{ background: 'var(--ac)', width: 6, height: 6 }} />{model?.label ?? row?.assignment.model}<span>working</span></div>
             {lane && <StepsRow live title="Working" events={lane.events} />}
-            {lane?.text && <Markdown text={lane.text} />}
+            {lane?.text && <Markdown text={lane.text} reply />}
             <ActivityLine events={lane?.events ?? []} engine={row?.assignment.engine} />
           </div>
         )}
@@ -162,8 +172,8 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
           }} />
           <div className="thread-ctl">
             {row && <span className="thread-model">
-              <ModelPicker session={{ model: row.assignment.model, engine: row.assignment.engine }} label="Thread model" onPick={(m) => void safe(api.call('setThreadModel', plan.id, { model: m.id }))} />
-              <EffortPicker compact value={row.assignment.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('setThreadModel', plan.id, { effort }))} />
+              <ModelPicker session={{ model: row.assignment.model, engine: row.assignment.engine }} includeLocal={!row.assignment.pinned && !row.assignment.modelPinned && !plan.imagePaths?.length && canRunLocalStep(row)} label="Thread model" onPick={(m) => void safe(api.call('setThreadModel', plan.id, { model: m.id }))} />
+              {!localModelName(row.assignment.model) && <EffortPicker compact value={row.assignment.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('setThreadModel', plan.id, { effort }))} />}
               <PermPicker session={session} />
             </span>}
             {running ? (

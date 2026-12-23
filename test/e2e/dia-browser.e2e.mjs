@@ -32,9 +32,10 @@ try {
     try {
       await page.addInitScript((initial) => {
         localStorage.setItem('dia:wake','off')
+        localStorage.setItem('dia:screen-help', initial.review ? 'review' : 'guide')
         const wait = (ms)=>new Promise((r)=>setTimeout(r,ms))
         const state = window.fixture = {
-          opts:initial, calls:[], applies:[], captures:0, activeTracks:0, actions:0, next:0, listeners:new Set(),
+          opts:initial, calls:[], applies:[], captures:0, activeTracks:0, actions:0, next:0, answers:0, listeners:new Set(),
           emit(type,data){for(const fn of this.listeners) fn({type,data})}
         }
         window.relay = {
@@ -44,7 +45,31 @@ try {
           async call(name,...args) {
             state.calls.push([name, ...args.map((arg)=>typeof arg==='string' && arg.length>400?'<frame>':arg)])
             if(name==='diaState')return {recording:'',wakeReady:false,settings:{tasks:[]}}
-            if(name==='diaScreenAccess')return state.opts.screenDenied?'denied':'granted'
+            if(name==='diaSetup')return {
+              screen: state.opts.screenDenied ? 'denied' : 'granted',
+              microphone: state.opts.microphone ?? 'granted',
+              accessibility: !state.opts.axDenied,
+              codex: state.opts.codex ?? 'ready',
+              claude: 'ready'
+            }
+            if(name==='diaRequestMicrophone'){state.opts.microphone='granted';return true}
+            if(name==='diaListen' && args[0]==='voice'){
+              state.voiceToken=args[2]
+              state.emit('dia-voice-ready',{token:state.voiceToken})
+              return
+            }
+            if(name==='diaStopVoice'){
+              state.emit('dia-voice-result',{token:args[0],cancelled:!args[1],text:state.opts.spoken})
+              return
+            }
+            if(name==='diaAnswer'){
+              const [question, history] = args
+              await wait(initial.answerDelay ?? 0)
+              state.answers++
+              return { engine:'codex', model:'gpt-6-luna', reply:history.length
+                ? 'A follow-up to ' + history[0].prompt
+                : 'Answer to ' + question }
+            }
             if(name==='diaAccessibility')return !state.opts.axDenied
             if(name==='diaWindows')return state.opts.screenDenied?[]:[
               {id:'window:10:0',name:'Synthetic project',kind:'window',thumb:''},
@@ -65,9 +90,10 @@ try {
               }
             }
             if(name==='diaApply'){
+              if(state.opts.freezeAfterApply) state.opts.frozen=true
               state.applies.push(args[0]);state.actions++;return true
             }
-            if(name==='diaOpenApp')return false
+            if(name==='diaOpenApp')return state.opts.appOpen && args[0]==='Calculator'
           }
         }
         Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{
@@ -99,7 +125,9 @@ try {
     finally { await page.close() }
   }
   async function pick(page, review=false) {
-    if(review) await page.getByRole('button',{name:'Review actions',exact:true}).click()
+    if(review) {
+      await page.evaluate(()=>window.dispatchEvent(new StorageEvent('storage',{key:'dia:screen-help',newValue:'review'})))
+    }
     const prompt=page.getByRole('textbox',{name:'Ask Dia'})
     await prompt.fill('Show the button in this window')
     await prompt.press('Enter')
@@ -108,6 +136,45 @@ try {
   }
   const count = (page, key)=>page.evaluate((k)=>window.fixture[k],key)
   const apply = (page)=>page.getByRole('button',{name:'Apply this action',exact:true})
+  await run('Ask answers and follows up without a screen or microphone permission', async(page)=>{
+    await page.getByRole('button',{name:'Dia mode: Auto',exact:true}).click()
+    await page.getByRole('button',{name:'Ask',exact:true}).click()
+    const prompt=page.getByRole('textbox',{name:'Ask Dia'})
+    await prompt.fill('Click examples')
+    await prompt.press('Enter')
+    await page.getByText('Answer to Click examples',{exact:true}).waitFor()
+    await prompt.fill('Make it shorter')
+    await prompt.press('Enter')
+    await page.getByText('A follow-up to Click examples',{exact:true}).waitFor()
+    assert.equal(await count(page,'captures'),0)
+    assert.equal(await page.getByRole('group',{name:'Dia setup'}).count(),0)
+  },{screenDenied:true,microphone:'not-determined'})
+  await run('Stopping an answer keeps a late reply out of the conversation', async(page)=>{
+    const prompt=page.getByRole('textbox',{name:'Ask Dia'})
+    await prompt.fill('What is a useful example?')
+    await prompt.press('Enter')
+    await page.getByRole('button',{name:'Stop answer',exact:true}).click()
+    await page.waitForFunction(()=>window.fixture.answers===1)
+    assert.equal(await page.getByRole('region',{name:'Dia conversation'}).count(),0)
+    assert((await count(page,'calls')).some(([name])=>name==='diaCancelAnswer'))
+  },{answerDelay:250})
+  await run('Screen picker filters sources and waits for explicit confirmation', async(page)=>{
+    await page.getByRole('button',{name:'Dia mode: Auto',exact:true}).click()
+    await page.getByRole('button',{name:'Screen',exact:true}).click()
+    await page.getByRole('button',{name:'Choose what to share',exact:true}).click()
+    await page.getByRole('radio',{name:'Synthetic project'}).waitFor()
+    const search=page.getByRole('searchbox',{name:'Find a share source'})
+    await search.fill('missing')
+    await page.getByText('No matching sources',{exact:true}).waitFor()
+    await page.getByRole('button',{name:'Screens',exact:true}).click()
+    await page.getByRole('radio',{name:'Synthetic display'}).click()
+    await page.getByRole('group',{name:'Screen behavior'}).getByRole('button',{name:'Review actions',exact:true}).click()
+    assert.equal(await page.getByRole('group',{name:'Screen behavior'}).getByRole('button',{name:'Review actions',pressed:true}).count(),1)
+    assert.equal(await count(page,'captures'),0)
+    await page.getByRole('button',{name:'Share',exact:true}).click()
+    await page.getByRole('button',{name:'Stop sharing',exact:true}).waitFor()
+    assert.equal(await count(page,'captures'),1)
+  })
   await run('Guide mode uses a JPEG and never applies an action', async(page)=>{
     await (await pick(page)).click()
     await page.getByText('Button marked on your screen',{exact:true}).waitFor()
@@ -115,7 +182,7 @@ try {
     assert.deepEqual(await count(page,'applies'),[])
     assert.equal(await count(page,'captures'),1)
     await page.getByRole('button',{name:'Stop sharing',exact:true}).click()
-    await page.getByText('Not sharing',{exact:true}).waitFor()
+    await page.getByRole('button',{name:'Stop sharing',exact:true}).waitFor({state:'hidden'})
     assert.equal(await count(page,'activeTracks'),0)
   })
   await run('Review applies the exact token only after approval and checks the result', async(page)=>{
@@ -123,8 +190,8 @@ try {
     await apply(page).waitFor()
     assert.deepEqual(await count(page,'applies'),[])
     await apply(page).click()
-    await page.getByRole('button',{name:'Check result',exact:true}).click()
     await page.getByText('Verified updated view',{exact:true}).waitFor()
+    assert.equal(await count(page,'activeTracks'),0)
     assert.deepEqual(await count(page,'applies'),['review-1'])
   })
   await run('Expired preview never dispatches an apply call', async(page)=>{
@@ -171,18 +238,83 @@ try {
   await run('Check result refuses to reuse a frozen capture', async(page)=>{
     await (await pick(page,true)).click()
     await apply(page).click()
-    await page.evaluate(()=>{window.fixture.opts.frozen=true})
-    await page.getByRole('button',{name:'Check result',exact:true}).click()
     await page.getByRole('alert').filter({hasText:'No fresh screen frames arrived'}).waitFor()
     assert.equal(await count(page,'next'),1)
-  })
-  await run('Screen permission denial is explicit and never starts capture', async(page)=>{
+  },{freezeAfterApply:true})
+  await run('Dia shows Screen Recording setup when screen help is requested', async(page)=>{
+    const screenSettings=page.getByRole('button',{name:'Open Screen Recording settings',exact:true})
+    assert.equal(await screenSettings.count(),0)
+    assert.equal(await page.getByRole('group',{name:'Dia options'}).count(),0)
+    assert.equal(await page.getByLabel('Screen help',{exact:true}).count(),0)
     const prompt=page.getByRole('textbox',{name:'Ask Dia'})
     await prompt.fill('Show the button in this window')
     await prompt.press('Enter')
-    await page.getByRole('button',{name:'Open Screen Recording settings',exact:true}).waitFor()
+    await screenSettings.waitFor()
+    await page.waitForFunction(()=>window.fixture.calls.filter(([name])=>name==='diaSetup').length>=2)
+    assert.equal(await page.getByRole('radiogroup').count(),0)
     assert.equal(await count(page,'captures'),0)
+    assert.equal(await prompt.inputValue(),'Show the button in this window')
+    await page.evaluate(()=>{window.fixture.opts.screenDenied=false})
+    await page.getByRole('button',{name:'Recheck',exact:true}).click()
+    await page.getByRole('group',{name:'Dia setup'}).waitFor({state:'hidden'})
+    await page.getByRole('radio',{name:'Synthetic project'}).waitFor()
   },{screenDenied:true})
+  await run('Voice setup asks for microphone access explicitly and clears after consent', async(page)=>{
+    const microphone=page.getByRole('button',{name:'Allow microphone',exact:true})
+    const speak=page.getByRole('button',{name:'Speak a command',exact:true})
+    await speak.click()
+    await microphone.waitFor()
+    await speak.waitFor()
+    assert.equal(await count(page,'captures'),0)
+    assert.equal((await count(page,'calls')).some(([name])=>name==='diaRequestMicrophone'),false)
+    await microphone.click()
+    await microphone.waitFor({state:'hidden'})
+    await speak.click()
+    await page.getByText('Listening…',{exact:true}).waitFor()
+    assert.equal(await count(page,'captures'),0)
+  },{microphone:'not-determined'})
+  await run('A spoken app command remains an editable draft until sent', async(page)=>{
+    await page.getByRole('button',{name:'Speak a command',exact:true}).click()
+    await page.getByText('Listening…',{exact:true}).waitFor()
+    await page.getByRole('button',{name:'Finish voice command',exact:true}).click()
+    const prompt=page.getByRole('textbox',{name:'Ask Dia'})
+    await page.getByText('Voice draft ready to review and send',{exact:true}).waitFor()
+    assert.equal(await prompt.inputValue(),'Open Calculator.')
+    assert((await count(page,'calls')).every(([name])=>name!=='diaOpenApp'))
+    await prompt.press('Enter')
+    await page.getByRole('status').filter({hasText:'Opened Calculator'}).waitFor()
+    assert.equal(await page.getByRole('button',{name:'Options',exact:true}).count(),0)
+    assert.equal(await page.locator('audio').count(),0)
+    assert.equal(await count(page,'captures'),0)
+  },{appOpen:true,spoken:'Open Calculator.'})
+  await run('A spoken approval applies only the currently reviewed action and verifies it', async(page)=>{
+    await page.getByRole('button',{name:'Speak a command',exact:true}).click()
+    await page.getByText('Listening…',{exact:true}).waitFor()
+    await page.getByRole('button',{name:'Finish voice command',exact:true}).click()
+    await page.getByText('Voice draft ready to review and send',{exact:true}).waitFor()
+    await page.getByRole('textbox',{name:'Ask Dia'}).press('Enter')
+    await page.getByRole('radio',{name:'Synthetic project'}).click()
+    await page.getByRole('button',{name:'Share & send',exact:true}).click()
+    await apply(page).waitFor()
+    assert.deepEqual(await count(page,'applies'),[])
+    await page.evaluate(()=>{window.fixture.opts.spoken='Approve.'})
+    await page.getByRole('button',{name:'Speak a command',exact:true}).click()
+    await page.getByText('Listening…',{exact:true}).waitFor()
+    await page.getByRole('button',{name:'Finish voice command',exact:true}).click()
+    await page.getByText('Verified updated view',{exact:true}).waitFor()
+    assert.deepEqual(await count(page,'applies'),['review-1'])
+  },{review:true,spoken:'Click the button in this window.'})
+  await run('A signed-out provider is surfaced before screen help tries to capture', async(page)=>{
+    const prompt=page.getByRole('textbox',{name:'Ask Dia'})
+    await prompt.fill('Show the button in this window')
+    await prompt.press('Enter')
+    await page.getByText('Sign in to Codex for screen control.',{exact:true}).waitFor()
+    await page.getByRole('button',{name:'Open account settings',exact:true}).click()
+    assert((await count(page,'calls')).some(([name])=>name==='diaOpenProviderSettings'))
+    await page.getByRole('radio',{name:'Synthetic project'}).click()
+    assert.equal(await page.getByRole('button',{name:'Share & send',exact:true}).isDisabled(),true)
+    assert((await count(page,'calls')).every(([name])=>name!=='diaShare'))
+  },{codex:'signed-out'})
   await run('Selected project still opens when only its source kind is available', async(page)=>{
     const prompt=page.getByRole('textbox',{name:'Ask Dia'})
     await prompt.fill('Show the button in this window')

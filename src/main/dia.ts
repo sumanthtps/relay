@@ -1,19 +1,57 @@
 import { app, desktopCapturer, systemPreferences, shell, screen, globalShortcut, Tray, Menu, nativeImage, BrowserWindow, dialog, powerMonitor, Notification } from 'electron'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import { isPositioned, matchesDiaReview, parseDiaPoint, parseDiaReviewAction, type DiaReviewAction, type DiaReviewPoint } from '../shared/dia-review'
 import type { Relay } from '../core/relay'
-import { DiaCall } from '../core/dia/realtime'
 import { json } from '../core/dia/sources'
-import type { DiaSettings, Job, Level } from '../shared/dia'
+import { planGoals, taskPriorities, type DiaItem, type DiaSettings, type Job, type Level, type TaskCapture, type TaskEdit, type TaskStatusChange } from '../shared/dia'
 import { wakeCommand } from '../shared/dia-control'
 import { findApplication } from '../core/dia/apps'
 import { cleanEnv } from '../core/env'
+import type { EngineId } from '../shared/types'
+import { diaVisionModels, type DiaAnswerTurn, type DiaVisionModel } from '../shared/dia-assistant'
 
 const helper = () => (app.isPackaged ? join(process.resourcesPath, 'dia-listen') : join(import.meta.dirname, '../native/dia-listen'))
+const mediaAccess = (kind: 'screen' | 'microphone') =>
+  process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus(kind) : 'granted'
+const taskFields = z.object({
+  title: z.string().trim().min(1).max(500).optional(),
+  detail: z.string().trim().max(10000).optional(),
+  due: z.number().int().positive().max(8640000000000000).nullable().optional(),
+  priority: z.enum(taskPriorities).optional(),
+  tags: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
+  estimate: z.number().int().min(1).max(1440).nullable().optional(),
+  pinned: z.boolean().optional()
+})
+const captureFields = taskFields.extend({
+  title: z.string().trim().min(1).max(500),
+  url: z.string().max(4096).regex(/^(https?:\/\/|relay:)/).optional(),
+  captureKey: z.string().max(1100).optional()
+})
+const statusFields = z.object({
+  id: z.string(),
+  status: z.enum(['open', 'done', 'snoozed', 'archived']),
+  until: z.number().optional(),
+  completedAt: z.number().int().positive().optional()
+})
+const answerRequest = z.object({
+  prompt: z.string().trim().min(1).max(8000),
+  history: z.array(z.object({ prompt: z.string().max(8000), reply: z.string().max(12000) })).max(6),
+  model: z.enum(diaVisionModels)
+})
+function editTask(item: DiaItem, patch: TaskEdit): DiaItem {
+  const { due, tags, estimate, ...fields } = patch
+  return {
+    ...item, ...fields,
+    ...(due !== undefined ? { due: due ?? undefined, dueOverride: true } : {}),
+    ...(estimate !== undefined ? { estimate: estimate ?? undefined } : {}),
+    ...(tags ? { tags: [...new Set(tags)] } : {})
+  }
+}
 function native(mode: string, input = '', signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
     const p = spawn(helper(), [mode], { signal, timeout: 8000, env: cleanEnv() })
@@ -54,18 +92,43 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     ownerPID = 0,
     displayId = 0,
     overlay: BrowserWindow | undefined
-  let call: DiaCall | undefined
-  let handoff: { share: string; voice: boolean; at: number } | null = null
-  let callId = ''
-  function hangUp() {
-    if (!call) return
-    call.stop()
-    call = undefined
-    callId = ''
-    tray?.destroy()
-    tray = undefined
-    analysis?.abort()
-    proposal = undefined
+  let voiceInput: { token: string; owner: number; submit: boolean; text: string } | undefined
+  const answers = new Map<number, AbortController>()
+  function addTask(input: TaskCapture) {
+    const { title, url = '', captureKey, ...fields } = captureFields.parse(input)
+    if (captureKey) {
+      const existing = store.all('items').find((item) => item.captureKey === captureKey)
+      if (existing) return { id: existing.id, added: false }
+    }
+    const id = randomUUID(), now = Date.now()
+    store.put('items', editTask({ id, title, url, captureKey, at: now, first: now, status: 'open', source: 'Manual', detail: '' }, fields))
+    dia.changed()
+    dia.wake()
+    return { id, added: true }
+  }
+  function updateTaskStatuses(changes: TaskStatusChange[]) {
+    const parsed = z.array(statusFields).parse(changes)
+    const now = Date.now()
+    const updated: DiaItem[] = []
+    for (const change of new Map(parsed.map((row) => [row.id, row])).values()) {
+      const { id, until, completedAt } = change
+      const item = store.get('items', id)
+      if (!item) continue
+      const status = change.status === 'snoozed' && until !== undefined && until <= now ? 'open' : change.status
+      const later = until !== undefined && until > now && until < now + 30 * 86400000 ? until : now + 3600000
+      const priorCompletion = completedAt ?? (item.status === 'done' ? item.completedAt ?? item.at : now)
+      updated.push({
+        ...item, at: now, status,
+        until: status === 'snoozed' ? later : undefined,
+        completedAt: status === 'done' ? Math.min(priorCompletion, now) : undefined
+      })
+    }
+    if (updated.length) {
+      store.putTaskStatuses(updated)
+      dia.changed()
+      dia.wake()
+    }
+    return updated.length
   }
   let wakeOwner = 0
   let wakeReady = false
@@ -87,9 +150,13 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       if (p === child) p.kill()
     }, 6000).unref()
   }
+  function stopVoice(submit: boolean) {
+    if (!voiceInput) return
+    voiceInput.submit &&= submit
+    stopAudio()
+  }
   function pause() {
     const priorOwner = owner
-    hangUp()
     session?.abort()
     analysis?.abort()
     session = undefined
@@ -98,13 +165,16 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     overlay?.destroy()
     overlay = undefined
     if (globalShortcut.isRegistered('Escape')) globalShortcut.unregister('Escape')
-    if (dia.recording === 'voice') stopAudio()
+    stopVoice(false)
     if (priorOwner) sendTo(priorOwner, 'dia-paused', null)
   }
   function cleanup() {
     pause()
+    for (const controller of answers.values()) controller.abort()
+    answers.clear()
     child?.kill()
     child = undefined
+    voiceInput = undefined
     dia.recording = ''
     tray?.destroy()
     tray = undefined
@@ -113,8 +183,11 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
   app.on('browser-window-created', (_event, w) => {
     const id = w.webContents.id
     const release = () => {
+      answers.get(id)?.abort()
+      answers.delete(id)
       if (owner === id) pause()
       if (wakeOwner === id) stopAudio()
+      if (voiceInput?.owner === id) stopVoice(false)
     }
     w.once('closed', release)
     w.webContents.on('render-process-gone', release)
@@ -186,35 +259,89 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     diaClear: () => dia.clear(),
     diaRun: (job: Job, id?: string) => dia.run(job, id),
     diaStop: () => dia.active?.abort(),
+    diaTrackAssistantTask: (id: string, tracked: boolean) => {
+      const ids = store.settings.tasks ?? []
+      if (tracked && !relay.db.getSession(id)) throw Error('Task unavailable')
+      dia.configure({ tasks: tracked ? [id, ...ids.filter((task) => task !== id)].slice(0, 30) : ids.filter((task) => task !== id) })
+      return true
+    },
     diaAddTask: (title: string) => {
-      if (!title.trim() || title.length > 500) throw Error('Enter a shorter task.')
-      const now = Date.now()
-      store.put('items', {
-        id: crypto.randomUUID(),
-        title: title.trim(),
-        at: now,
-        first: now,
-        status: 'open',
-        source: 'Manual',
-        url: '',
-        detail: ''
-      })
-      dia.changed()
+      addTask({ title })
       return true
     },
     diaTask: (id: string, status: 'open' | 'done' | 'snoozed', until?: number) => {
-      const item = store.all('items').find((x) => x.id === id)
-      const later = typeof until === 'number' && Number.isFinite(until) && until > Date.now() && until < Date.now() + 30 * 86400000 ? until : Date.now() + 3600000
-      if (item) {
-        store.put('items', { ...item, status, at: Date.now(), until: status === 'snoozed' ? later : undefined })
-        dia.changed()
-        dia.wake()
-      }
+      updateTaskStatuses([{ id, status, until }])
+    },
+    diaCaptureTask: addTask,
+    diaTaskStatuses: updateTaskStatuses,
+    diaEditTask: (id: string, patch: TaskEdit) => {
+      const item = store.get('items', id)
+      if (!item) throw Error('Task unavailable')
+      store.put('items', editTask(item, taskFields.parse(patch)))
+      dia.changed()
+      dia.wake()
+      return true
     },
     diaPlan: (level: Level, goals: string, accepted: boolean, id?: string) => dia.savePlan(level, goals, accepted, id),
     diaDeletePlan: (id: string) => {
       store.remove('plans', id)
       for (const p of store.all('plans')) if (p.parent === id) store.put('plans', { ...p, parent: undefined })
+      dia.changed()
+    },
+    diaCompleteGoal: (id: string, goal: string, completed: boolean) => {
+      const plan = store.get('plans', id)
+      if (!plan || !planGoals(plan.goals).includes(goal)) throw Error('Goal unavailable')
+      const goals = new Set(plan.completedGoals)
+      if (completed) goals.add(goal)
+      else goals.delete(goal)
+      store.put('plans', { ...plan, completedGoals: [...goals] })
+      dia.changed()
+    },
+    diaPinRun: (id: string, pinned: boolean) => {
+      const report = store.get('runs', id)
+      if (!report || report.status === 'running') throw Error('Report unavailable')
+      store.put('runs', { ...report, pinned: z.boolean().parse(pinned) })
+      dia.changed()
+    },
+    diaPinMeeting: (id: string, pinned: boolean) => {
+      const meeting = store.get('meetings', id)
+      if (!meeting) throw Error('Meeting unavailable')
+      store.put('meetings', { ...meeting, pinned: z.boolean().parse(pinned) })
+      dia.changed()
+    },
+    diaSaveMeeting: (values: { title: string; start: number; end: number; detail: string }, id?: string) => {
+      const fields = z.object({
+        title: z.string().trim().min(1).max(500),
+        start: z.number().int().positive().max(8640000000000000),
+        end: z.number().int().positive().max(8640000000000000),
+        detail: z.string().trim().max(10000)
+      }).parse(values)
+      if (fields.end <= fields.start) throw Error('End time must be after the start time.')
+      const old = id ? store.get('meetings', id) : undefined
+      if (id && old?.source !== 'Manual') throw Error('Local meeting unavailable')
+      const meeting = { id: id ?? randomUUID(), notes: '', url: '', source: 'Manual', ...old, ...fields, at: fields.start }
+      store.put('meetings', meeting)
+      dia.changed()
+      dia.wake()
+      return meeting.id
+    },
+    diaDeleteMeeting: (id: string) => {
+      const meeting = store.get('meetings', id)
+      if (meeting?.source !== 'Manual' || dia.recording === id) throw Error('This meeting cannot be deleted now.')
+      if (meeting.transcript) rmSync(meeting.transcript, { force: true })
+      store.remove('meetings', id)
+      dia.changed()
+      dia.wake()
+      return true
+    },
+    diaStoryStatus: (id: string, patch: { read?: boolean; dismissed?: boolean; saved?: boolean; vote?: number }) => {
+      const story = store.get('digest', id)
+      if (!story) throw Error('Story unavailable')
+      const fields = z.object({
+        read: z.boolean().optional(), dismissed: z.boolean().optional(), saved: z.boolean().optional(),
+        vote: z.number().int().min(-1).max(1).optional()
+      }).parse(patch)
+      store.put('digest', { ...story, ...fields })
       dia.changed()
     },
     diaFeedback: (id: string, vote: number, saved: boolean) => {
@@ -227,26 +354,30 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     diaNotes: (id: string, notes: string) => {
       const m = store.all('meetings').find((x) => x.id === id)
       if (m) {
-        store.put('meetings', { ...m, notes })
+        store.put('meetings', { ...m, notes: z.string().max(50000).parse(notes) })
         dia.changed()
+        return true
       }
+      return false
     },
     diaTranscript: (id: string) => {
       const path = store.all('meetings').find((x) => x.id === id)?.transcript
       return path ? readFileSync(path, 'utf8') : ''
     },
     diaApps: async () => JSON.parse(await native('apps')) as { pid: string; name: string }[],
-    diaStopAudio: stopAudio,
+    diaStopAudio: () => { if (!voiceInput) stopAudio() },
     diaStopWake: (senderId?: number) => {
       if (wakeOwner === senderId && dia.recording === 'wake') stopAudio()
     },
-    diaListen: async (id: string, pid: string, senderId?: number) => {
-      if (id === 'wake' && (session || child || call)) return
+    diaStopVoice: (token: string, submit: boolean, senderId?: number) => {
+      if (voiceInput?.token === token && voiceInput.owner === senderId) stopVoice(submit === true)
+    },
+    diaListen: async (id: string, pid: string, token?: string, senderId?: number) => {
+      if (id === 'wake' && (session || child)) return
       const m = store.all('meetings').find((x) => x.id === id)
       if (
-        (id === 'voice' && (!session || pid !== '0')) ||
+        (id === 'voice' && (!senderId || typeof token !== 'string' || token.length !== 36 || pid !== '0' || (session && owner !== senderId))) ||
         (id === 'wake' && pid !== '0') ||
-        call ||
         child ||
         !/^\d+$/.test(pid) ||
         (!m && id !== 'voice' && id !== 'wake') ||
@@ -271,6 +402,13 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
         store.put('meetings', m)
       }
       const p = (child = spawn(helper(), [pid], { env: cleanEnv() }))
+      const voice = id === 'voice' ? { token: token!, owner: senderId!, submit: true, text: '' } : undefined
+      if (voice) {
+        voiceInput = voice
+        const timeout = setTimeout(() => { if (child === p) stopVoice(true) }, 45_000)
+        timeout.unref()
+        p.on('close', () => clearTimeout(timeout))
+      }
       if (m) {
         const timeout = setTimeout(
           () => {
@@ -291,7 +429,8 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       tray.setToolTip(id === 'wake' ? 'Listening for "Hey Dia" on this Mac' : 'Dia is listening')
       tray.setContextMenu(Menu.buildFromTemplate([{ label: id === 'wake' ? 'Stop listening for Hey Dia' : 'Stop listening', click: () => {
         if (id === 'wake') send('dia-wake-off', null)
-        stopAudio()
+        if (voice) stopVoice(false)
+        else stopAudio()
       } }]))
       let error = '',
         received = false
@@ -302,6 +441,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
         if (child !== p) return
         if (line === 'READY') {
           if (id === 'wake') { wakeReady = true; dia.changed() }
+          if (voice?.submit && !p.stdin.writableEnded) sendTo(voice.owner, 'dia-voice-ready', { token: voice.token })
           return
         }
         if (m?.transcript) {
@@ -318,19 +458,32 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
           command = wakeCommand(heard) ?? (Date.now() < greetingUntil ? wakeCommand(heard, 'Hey') : undefined)
           greetingUntil = /^(hey|hi|hay|okay|ok)[,.!]?$/i.test(heard) ? Date.now() + 1800 : 0
           if (command !== undefined) stopAudio()
-        } else if (!p.stdin.writableEnded) send('dia-voice', line.replace(/^You: /, ''))
+        } else if (voice?.submit && line.startsWith('You: ')) {
+          const text = line.slice(5).trim()
+          if (!text) return
+          voice.text = (voice.text ? voice.text + ' ' + text : text).slice(0, 8000)
+          stopVoice(true)
+        }
       })
       p.on('close', (code) => {
         if (child !== p) return
         tray?.destroy()
         tray = undefined
         child = undefined
-        const recipient = BrowserWindow.getAllWindows().find(w => w.webContents.id === wakeOwner)
+        if (voiceInput === voice) voiceInput = undefined
+        const wakeRecipient = wakeOwner
         wakeOwner = 0
         wakeReady = false
         dia.recording = ''
-        if (id === 'wake' && command !== undefined) {
-          recipient?.webContents.send('relay:event', {type: 'dia-wake', data: command})
+        if (voice) {
+          sendTo(voice.owner, 'dia-voice-result', {
+            token: voice.token,
+            text: voice.submit && code === 0 ? voice.text : '',
+            error: voice.submit && code !== 0 ? error.trim().slice(-350) || 'The microphone stopped. Try again.' : '',
+            cancelled: !voice.submit
+          })
+        } else if (id === 'wake' && command !== undefined) {
+          if (wakeRecipient) sendTo(wakeRecipient, 'dia-wake', command)
         } else if (id === 'wake' && (code || error) && !p.stdin.writableEnded) {
           send('dia-wake-error', error.slice(-250) || 'Microphone unavailable.')
         } else if (code) send('dia-error', error.slice(-350) || 'Speech stopped')
@@ -350,14 +503,58 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     },
     diaOpenApp: (name: string) => openApp(name),
     diaPanel: (height?:number) => { relay.emit('dia-panel',height) },
-    diaHandoff: (state?: { share: string; voice: boolean } | null) => {
-      if (state !== undefined) { handoff = state && typeof state.share === 'string' ? { share: state.share, voice: !!state.voice, at: Date.now() } : null; return null }
-      const h = handoff && Date.now() - handoff.at < 15000 ? handoff : null
-      handoff = null
-      return h
+    diaSetup: () => {
+      const provider = (id: EngineId) => {
+        const status = relay.engines.statusOf(id)
+        return !status.cliPath ? 'missing' : status.signedIn ? 'ready' : 'signed-out'
+      }
+      return {
+        screen: mediaAccess('screen'),
+        microphone: mediaAccess('microphone'),
+        accessibility: process.platform !== 'darwin' || systemPreferences.isTrustedAccessibilityClient(false),
+        codex: provider('codex'),
+        claude: provider('claude')
+      }
     },
-    diaScreenAccess: () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'),
+    diaScreenAccess: () => mediaAccess('screen'),
+    diaAnswer: async (prompt: string, history: DiaAnswerTurn[], selected: DiaVisionModel, senderId?: number) => {
+      if (senderId === undefined) throw Error('Open Dia to ask a question.')
+      const request = answerRequest.parse({ prompt, history, model: selected })
+      let model = request.model
+      let engine: 'claude' | 'codex' = model === 'gpt-6-luna' ? 'codex' : 'claude'
+      if (!relay.engines.statusOf(engine).signedIn) {
+        engine = engine === 'claude' ? 'codex' : 'claude'
+        model = engine === 'codex' ? 'gpt-6-luna' : 'haiku'
+        if (!relay.engines.statusOf(engine).signedIn) throw Error('Sign in to Claude Code or Codex in Account settings to get answers.')
+      }
+      if (answers.has(senderId)) throw Error('Dia is already answering in this window.')
+      const controller = new AbortController()
+      answers.set(senderId, controller)
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)])
+        const result = await relay.oneShot({
+          engine, model, effort: 'low', signal, tools: false,
+          prompt: 'You are Dia, a concise desktop assistant. Answer the current question using the previous exchange for context. ' +
+            'You have no screen, app, or file access. Never claim to have acted or looked something up. ' +
+            'Reply in plain text or Markdown.\n\n' +
+            JSON.stringify({ previous: request.history, question: request.prompt })
+        })
+        if (controller.signal.aborted) return null
+        if (signal.aborted) throw Error('The answer timed out. Try again.')
+        if (!result.ok || !result.text.trim()) throw Error(result.error || 'Dia could not get an answer. Try again.')
+        return { reply: result.text.trim(), engine, model }
+      } finally {
+        if (answers.get(senderId) === controller) answers.delete(senderId)
+      }
+    },
+    diaCancelAnswer: (senderId?: number) => {
+      if (senderId === undefined) return
+      answers.get(senderId)?.abort()
+      answers.delete(senderId)
+    },
     diaOpenScreenSettings: () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'),
+    diaRequestMicrophone: () => process.platform !== 'darwin' || systemPreferences.askForMediaAccess('microphone'),
+    diaOpenMicrophoneSettings: () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'),
     diaWindows: async () =>
       (await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 320, height: 200 }, fetchWindowIcons: true }))
         .filter((w) => w.id.startsWith('screen:') || (w.name && w.name !== 'Thunder' && w.name !== 'Dia'))
@@ -383,31 +580,6 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     },
     diaPause: pause,
     diaPauseIfOwner: (senderId?: number) => { if (senderId !== undefined && owner === senderId) pause() },
-    diaLiveStart: async (id: string, offer: string) => {
-      if (!session || child || call) throw Error('Start sharing and stop any other audio session first.')
-      if (!id || offer.length > 65536 || !offer.includes('m=video ') || !offer.includes('m=audio ')) throw Error('Missing media tracks.')
-      const bin = relay.engines.codexCli.path
-      if (!bin) throw Error('Connect Codex to use live voice.')
-      const cwd = join(relay.dataDir, 'dia', 'live')
-      mkdirSync(cwd, {recursive: true,mode:0o700})
-      const active = new DiaCall(bin, reason => {
-        if(call !== active)return
-        send('dia-error', reason)
-        pause()
-      })
-      call = active
-      callId = id
-      try {
-        tray = new Tray(nativeImage.createEmpty())
-        tray.setTitle('🔴 Dia')
-        tray.setContextMenu(Menu.buildFromTemplate([{label:'Stop sharing and end call',click:pause}]))
-        return await active.answer(cwd, offer)
-      } catch (err) {
-        if (call === active) hangUp()
-        throw err
-      }
-    },
-    diaLiveEnd: (id: string) => { if (id === callId) hangUp() },
     diaInterrupt: (senderId?: number) => {
       if (senderId === undefined || senderId !== owner) return
       analysis?.abort(); proposal = undefined; overlay?.destroy(); overlay=undefined

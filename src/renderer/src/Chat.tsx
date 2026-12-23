@@ -1,5 +1,5 @@
 import { openMemory } from './SharedMemory'
-import { previewWaves } from '../../shared/waves'
+import { previewWaves, totalTokens, usageTokens } from '../../shared/waves'
 import { unwrapShell } from '../../shared/shell'
 import { describeWebSearch } from '../../shared/webSearch'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -15,9 +15,14 @@ import { addQuote, api, approveDraft, askInSideChat, getState, laneKey, loadSess
 
 import { folderFailure } from '../../shared/folder'
 import { stepKey } from '../../shared/types'
-import type { ApprovalRequest, ChatMessage, Plan, RelayEvent, Session } from '../../shared/types'
+import type { ApprovalRequest, ChatMessage, Plan, RelayEvent, Session, Usage } from '../../shared/types'
 
 const modelLabel = (id: string) => modelInfo(id)?.label ?? id
+
+export function ReplyModel({ model, usage }: { model: string; usage?: Usage }) {
+  const total = usageTokens(usage)
+  return <span className="answer-model" title={total > 0 ? `${total.toLocaleString()} total tokens consumed` : undefined}>{modelLabel(model)}</span>
+}
 
 export function fmtPct(n: number): string {
   if (n > 0 && n < 0.1) return '<0.1'
@@ -377,28 +382,23 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
   }
   const streaming = meta.streaming === true
   const text = streaming ? (lane?.text ?? '') : m.content
-  const contentTokenCount = meta.contentTokenCount as number | undefined
-  const replyTokens = !streaming && !meta.error && !meta.cancelled && meta.usage && text.trim()
-    ? contentTokenCount ?? Math.ceil(new TextEncoder().encode(text).length / 4)
-    : 0
-  const tokenLabel = contentTokenCount ? 'Reply tokens' : 'Estimated reply tokens'
   const claude = meta.engine === 'claude'
-  const name = claude ? 'Claude' : 'Codex'
+  const local = meta.engine === 'ollama'
+  const name = local ? 'Ollama' : claude ? 'Claude' : 'Codex'
   const threadPlan = session.projectId && isFinal && meta.planId ? plans.find((p) => p.id === meta.planId) : undefined
   return (
     <div className="msg assistant-reply">
       {threadPlan && <ThreadLink plan={threadPlan} />}
       {meta.model && <div className="answer-header" title={meta.reason}>
         <span className="provider-symbol" style={{ color: engineColor(meta.engine) }}>
-          <ProviderLogo engine={claude ? 'claude' : 'codex'} size={20} />
+          {local ? <I n="cpu" s={18} /> : <ProviderLogo engine={claude ? 'claude' : 'codex'} size={20} />}
         </span>
         <strong>{name}</strong>
-        <span className="answer-model">{modelLabel(meta.model)}</span>
+        <ReplyModel model={meta.model} usage={streaming ? undefined : meta.usage} />
         {meta.effort && <EffortIcon effort={meta.effort} size={13} />}
-        {replyTokens > 0 && <span className="answer-tokens" title={`${tokenLabel}: ${replyTokens.toLocaleString()}`}>{contentTokenCount ? '' : '≈'}{replyTokens >= 1000 ? `${+(replyTokens / 1000).toFixed(1)}k` : replyTokens} reply tokens</span>}
       </div>}
       {!isFinal && lane && <StepsRow live={streaming} title={streaming ? 'Working on your request' : 'Activity'} events={lane.events.filter((e) => e.at >= m.createdAt && (!until || e.at < until))} />}
-      {text ? <Markdown text={text} /> : streaming ? null : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
+      {text ? <Markdown text={text} reply /> : streaming ? null : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
       {meta.error && meta.error !== text && !streaming && <div style={{ color: 'var(--bd)', fontSize: 12.5 }}>{String(meta.error).slice(0, 400)}</div>}
       {streaming && <ActivityLine events={(lane?.events ?? []).filter((e) => e.at >= m.createdAt)} engine={meta.engine} />}
       {!streaming && text && <MsgActions text={m.content} session={session} m={m} />}
@@ -718,7 +718,6 @@ function ProgressCard({ plan }: { plan: Plan }) {
   const start = more ? 0 : Math.max(0, Math.min(firstOpen < 0 ? rows.length - 5 : firstOpen - 1, rows.length - 5))
   const shown = more ? rows : rows.slice(start, start + 5)
   const hidden = rows.length - shown.length
-  const tokens = (u?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }) => (u ? u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheWriteTokens : 0)
   return (
     <div className={`progress-card rise${plan.status === 'running' ? ' live' : ''}`}>
       <button type="button" className="pc-head" onClick={() => set({ openPlanId: plan.id, pane: 'panel' })} title="Open plan details">
@@ -728,13 +727,13 @@ function ProgressCard({ plan }: { plan: Plan }) {
       </button>
       <ul className="pc-list">
         {shown.map((r) => {
-          const t = tokens(r.usage)
+          const t = totalTokens(r)
           const model = modelInfo(r.assignment.model)
           return (
             <li key={r.id} className={`pc-row ${r.status}`} title={`${r.title}\n${model?.label ?? r.assignment.model} · ${r.assignment.effort} effort${t ? ` · ${t.toLocaleString()} tokens` : ''}${r.assignment.reason ? `\n${r.assignment.reason}` : ''}`}>
               <StepStatus status={r.waitReason ? 'pending' : r.status} />
               <span className="pc-text">{r.title}</span>
-              <span className="pc-model"><span className="dot" style={{ background: engineColor(r.assignment.engine), width: 6, height: 6 }} />{model?.label.replace(/^GPT-/, '').replace(/ \d+(\.\d+)?$/, '') ?? r.assignment.model}</span>
+              <span className="pc-model"><span className="dot" style={{ background: engineColor(model?.engine ?? r.assignment.engine), width: 6, height: 6 }} />{model?.label.replace(/^GPT-/, '').replace(/ \d+(\.\d+)?$/, '') ?? r.assignment.model}</span>
               <EffortIcon effort={r.assignment.effort} size={12} />
             </li>
           )

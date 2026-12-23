@@ -8,6 +8,8 @@ import {
   levels,
   period,
   dateKey,
+  planGoals,
+  taskPriority,
   sources,
   type DiaRun,
   type DiaSettings,
@@ -195,7 +197,8 @@ export class Dia {
     )
     if (!s.enabled && !s.ai) return this.wake(state.items.some((i) => i.status === 'snoozed') ? minute : 60 * minute)
     this.notify()
-    const events = schedule(s, now, s.sources.includes('google-calendar') ? state.meetings : [])
+    const events = schedule(s, now, state.meetings.filter((meeting) =>
+      meeting.source === 'Manual' || s.sources.includes('google-calendar')))
     for (const f of events) {
       if (f.time > +now) {
         const snooze = state.items.filter((x) => x.status === 'snoozed' && x.until).map((x) => x.until!)
@@ -220,11 +223,14 @@ export class Dia {
     this.wake(minute)
   }
   savePlan(level: Level, goals: string, accepted: boolean, id?: string) {
+    if (!levels.includes(level)) throw Error('Unknown plan level')
     const plans = this.store.all('plans'),
       now = new Date(),
       key = period(level, now)
     const old = plans.find((p) => p.id === (id || level + key))
+    if (id && old?.level !== level) throw Error('Plan unavailable')
     const parent = levels[levels.indexOf(level) - 1]
+    const goalSet = new Set(planGoals(goals))
     const p: DiaPlan = {
       id: old?.id || level + key,
       at: +now,
@@ -232,6 +238,7 @@ export class Dia {
       period: old?.period || key,
       goals,
       accepted,
+      completedGoals: old?.completedGoals?.filter((goal) => goalSet.has(goal)),
       parent: old?.parent || (parent ? plans.find((p) => p.level === parent && p.period === period(parent, now))?.id : undefined)
     }
     this.store.put('plans', p)
@@ -240,6 +247,7 @@ export class Dia {
       for (const child of plans)
         if (child.level === next && child.period === period(next, now) && !child.parent) this.store.put('plans', { ...child, parent: p.id })
     this.changed()
+    return p
   }
   async run(job: Job, meetingId?: string, late = false, auto = false) {
     if (this.active) throw Error('A Dia job is already running.')
@@ -273,11 +281,11 @@ export class Dia {
         this.cache.set(key, { rows, until: r.at + (source === 'google-calendar' ? 25 : 15) * minute })
         db.kvSet('dia:since:' + key, r.at)
         if (source === 'google-calendar') {
-          for (const old of state.meetings)
-            if (old.start > r.at && !old.notes && !old.transcript && !rows.some((x) => x.id === old.id))
+          for (const old of this.store.all('meetings'))
+            if (old.source === 'google-calendar' && old.start > r.at && !old.notes && !old.transcript && !old.pinned && !rows.some((x) => x.id === old.id))
               this.store.remove('meetings', old.id)
           for (const m of rows as Meeting[]) {
-            const old = this.store.all('meetings').find((x) => x.id === m.id)
+            const old = this.store.get('meetings', m.id)
             this.store.put('meetings', { ...old, ...m, notes: old?.notes || '' })
           }
         }
@@ -363,9 +371,13 @@ export class Dia {
         if (!digest) {
           if (job !== 'pending' && !m)
             rows.push(
-              ...state.items.filter(
-                (x) => x.status === 'open' && (!sources.includes(x.source as Source) || s.sources.includes(x.source as Source))
-              )
+              ...state.items
+                .filter((item) => item.status === 'open' && (!sources.includes(item.source as Source) || s.sources.includes(item.source as Source)))
+                .map((item) => {
+                  const { id, title, source, url, detail, at, due, estimate, tags } = item
+                  const priority = taskPriority(item)
+                  return { id, title, source, url, detail, at, due, estimate, tags, priority, urgent: priority === 'urgent' }
+                })
             )
           if (job === 'weekly' || isPlan || job === 'morning' || job === 'daily') {
             for (const report of state.runs
@@ -449,20 +461,21 @@ export class Dia {
           for (const action of result.actions || []) {
             const ref = action.index != null ? input[action.index] : m
             const id = hash((ref?.url || '') + (job === 'after' || !ref?.url ? action.title.toLowerCase() : ''))
-            const old = this.store.all('items').find((x) => x.id === id)
+            const old = this.store.get('items', id)
             if (old && old.status !== 'open') continue
             const urgent = !!(action.urgent || ref?.urgent)
             this.store.put('items', {
+              ...old,
               id,
               title: action.title,
               source: ref?.source || 'Dia',
               url: ref?.url || '',
-              detail: '',
+              detail: old?.detail || '',
               at: r.at,
               first: old?.first || r.at,
               status: 'open',
               urgent,
-              due: Date.parse(action.due || '') || ref?.due
+              due: old?.dueOverride ? old.due : Date.parse(action.due || '') || ref?.due
             })
             if (!old && (s.mode === 'Eager' || (s.mode === 'Normal' && urgent))) alert = true
           }
@@ -489,13 +502,15 @@ export class Dia {
           const titles: string[] = []
           for (const [i, why] of [...chosen].slice(0, s.count)) {
             const x = input[i] as (typeof ranked)[number],
-              old = state.digest.find((h) => h.id === x.id)
+              old = this.store.get('digest', x.id)
             this.store.put('digest', {
               ...x,
               why: x.why + (why ? ' · ' + why : ''),
               at: r.at - titles.length,
               vote: old?.vote || 0,
-              saved: old?.saved
+              saved: old?.saved,
+              read: old?.read,
+              dismissed: old?.dismissed
             })
             titles.push(x.title)
           }

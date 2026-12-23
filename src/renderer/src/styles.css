@@ -34,11 +34,13 @@ button,input,textarea,select{font:inherit;color:inherit}
 .ms{font-size:12.5px;border:0;background:none;color:var(--tx2);border-radius:6px;padding:3px 4px;cursor:pointer;max-width:150px}
 .ms:hover{background:var(--hv);color:var(--tx)}.ms:disabled{cursor:default;opacity:.8}
 .ms option{background:var(--rs);color:var(--tx)}
-.pop{position:absolute;z-index:40;padding:4px;border-radius:10px;background:var(--rs);box-shadow:0 6px 20px rgba(0,0,0,.28),0 0 0 1px var(--ln);display:flex;flex-direction:column;min-width:140px;width:max-content;max-width:320px;max-height:360px;overflow:auto}
-.pop button{display:flex;align-items:center;gap:8px;min-height:28px;padding:0 8px;border:0;border-radius:6px;background:none;color:var(--tx);font-size:13px;line-height:1.2;cursor:pointer;text-align:left;white-space:nowrap}
+.pop{position:absolute;z-index:40;padding:4px;border-radius:10px;background:var(--rs);box-shadow:0 6px 20px rgba(0,0,0,.28),0 0 0 1px var(--ln);display:flex;flex-direction:column;width:max-content;max-width:320px;max-height:360px;overflow:auto}
+.pop button{display:flex;align-items:center;gap:6px;min-height:26px;padding:3px 7px;border:0;border-radius:6px;background:none;color:var(--tx);font-size:13px;line-height:1.2;cursor:pointer;text-align:left;white-space:nowrap}
+.pop :is([role=option],[role=menuitemradio]){width:100%;min-width:0}
+.pop-check{display:inline-flex;flex:0 0 13px;justify-content:center;margin-inline-start:auto}
 .pop button:hover,.pop button.ck{background:var(--hv2)}
 .pop svg{flex-shrink:0}
-.ph{font-size:11px;font-weight:600;color:var(--tx3);padding:6px 8px 2px}
+.ph{font-size:11px;font-weight:600;color:var(--tx3);padding:4px 7px 2px}
 .seg{display:inline-flex;gap:2px;padding:2px;border-radius:9px;background:var(--hv)}
 .seg button{display:inline-flex;align-items:center;justify-content:center;height:26px;min-width:34px;padding:0 8px;border:0;border-radius:7px;background:none;color:var(--tx3);font-size:12.5px;cursor:pointer}
 .seg button:hover{color:var(--tx)}.seg button.on{background:var(--rs);color:var(--tx);box-shadow:0 1px 2px rgba(0,0,0,.25)}
@@ -64,16 +66,14 @@ button,input,textarea,select{font:inherit;color:inherit}
 .answer-header{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;font-size:12px;color:var(--tx3);user-select:none}
 .answer-header strong{font-size:14px;font-weight:620;color:var(--tx)}
 .provider-symbol{display:inline-flex;align-items:center;justify-content:center}
-.answer-model{color:var(--tx2)}
+.answer-model{color:var(--tx2);overflow-wrap:anywhere}
+.answer-model[title]{cursor:help}
 .answer-effort:first-letter{text-transform:uppercase}
 .answer-effort{border-left:1px solid var(--ln2);padding-left:9px;line-height:1.1}
-.answer-tokens{margin-left:auto;font-variant-numeric:tabular-nums}
 .assistant-reply .md{font-size:15px;line-height:1.65}
-.assistant-reply .md p:not(:last-child){margin-bottom:12px}
 .assistant-reply .acts{display:flex;align-items:center;gap:4px;margin-left:-6px;user-select:none}
 .assistant-reply .acts .ib{font-size:12px;color:var(--tx3);gap:5px}
 .assistant-reply .acts .ib:hover{color:var(--tx);background:var(--hv)}
-.pane .answer-tokens{display:none}
 .pane .assistant-reply .md{font-size:14px}
 .md p{margin:0 0 8px}.md p:last-child{margin-bottom:0}
 .md pre{background:var(--code);border:1px solid var(--ln);border-radius:10px;padding:10px 12px;overflow:auto;font-family:'JetBrains Mono',ui-monospace,Menlo,monospace;font-size:12.5px;line-height:1.45}
@@ -108,6 +108,17 @@ button,input,textarea,select{font:inherit;color:inherit}
 .codewrap{position:relative}
 .codewrap .copybtn{position:absolute;top:6px;right:6px;border:0;border-radius:6px;background:var(--hv2);color:var(--tx2);font-size:11px;padding:3px 8px;cursor:pointer;opacity:0;transition:opacity .15s}
 .codewrap:focus-within .copybtn,.codewrap:hover .copybtn{opacity:1}
+.md-reply > :is(p,ul,ol,blockquote,.tablewrap,.codewrap){margin:0 0 .9em}
+.md-reply :is(h1,h2,h3,h4,h5,h6){margin:1.15em 0 .45em;line-height:1.3;font-weight:650}
+.md-reply h1{font-size:1.45em}
+.md-reply h2{font-size:1.25em}
+.md-reply h3{font-size:1.1em}
+.md-reply :is(h4,h5,h6){font-size:1em}
+.md-reply li + li{margin-top:.3em}
+.md-reply :is(ol,ul) :is(ol,ul){margin:.3em 0 0}
+.md-reply > :first-child{margin-top:0}
+.md-reply > :last-child{margin-bottom:0}
+.md-reply .codewrap pre{margin:0}
 .md pre code.hljs{background:none;padding:0}
 .lt .hljs{color:#24292e}.lt .hljs-keyword,.lt .hljs-selector-tag{color:#d73a49}.lt .hljs-string,.lt .hljs-attr{color:#032f62}.lt .hljs-title,.lt .hljs-function{color:#6f42c1}.lt .hljs-comment{color:#6a737d}.lt .hljs-number,.lt .hljs-literal{color:#005cc5}.lt .hljs-built_in,.lt .hljs-type{color:#e36209}
 .app{font-family:var(--font)}
@@ -131,6 +142,9 @@ button,input,textarea,select{font:inherit;color:inherit}
 .dd-sm{height:26px;font-size:12.5px;padding:0 6px;border-color:transparent;background:none;color:var(--tx2)}
 .dd-sm:hover{background:var(--hv)}
 .dd-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dd-menu .inp{width:100%;min-width:100px}
+.dd-option-icon{display:inline-flex;flex-shrink:0}
+.dd-option-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .sec{border-bottom:1px solid var(--ln);padding:4px 0}
 .sech{display:flex;align-items:center;gap:6px;flex-grow:1;height:32px;padding:0 4px;border:0;background:none;color:var(--tx2);font-size:12.5px;font-weight:600;cursor:pointer;text-align:left}
 .sech:hover{color:var(--tx)}
@@ -552,7 +566,7 @@ button.cx-row{width:100%;gap:10px}
 .app .inp:focus-visible{outline:1px solid var(--ac)!important;outline-offset:0}
 .app :is(.btn.pr,.seg button.on):focus-visible{outline-color:currentColor!important}
 .sr-only{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
-.pop[popover]{position:fixed;margin:0;border:0;color:inherit;max-width:calc(100% - 12px);overflow:auto}
+.pop[popover]{position:fixed;margin:0;border:0;color:inherit;max-width:min(320px,calc(100% - 12px));overflow:auto}
 .pop[popover]:not(:popover-open){display:none}
 .pop button{flex-shrink:0}
 .settings-body,.srow{overflow-wrap:anywhere}

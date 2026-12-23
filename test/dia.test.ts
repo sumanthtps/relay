@@ -117,11 +117,32 @@ it('reads sources through isolated fake Claude and shares the calendar cache', a
   }
   expect(usage).toHaveBeenCalledTimes(6)
   relay.dia.configure({ sources: ['google-calendar'] })
+  const future = Date.now() + day
+  relay.dia.store.put('meetings', {
+    ...meeting, id: 'local-meeting', source: 'Manual', at: future, start: future, end: future + 30 * minute
+  })
   expect((await relay.dia.run('calendar')).tokens).toBe(120)
   expect((await relay.dia.run('calendar')).tokens).toBe(0)
-  expect(relay.dia.store.all('meetings')).toHaveLength(1)
+  expect(relay.dia.store.all('meetings')).toHaveLength(2)
+  expect(relay.dia.store.get('meetings', 'local-meeting')?.source).toBe('Manual')
   relay.db.close()
 }, 45_000)
+
+it('retains pinned reports and saved stories through automatic cleanup', () => {
+  const relay = new Relay(mkdtempSync(join(tmpdir(), 'dia-')))
+  const store = relay.dia.store
+  const now = Date.now()
+  const report = { job: 'daily', status: 'done', at: now - 91 * day, tokens: 0, late: false, links: [], text: 'Summary' } as const
+  store.put('runs', { ...report, links: [], id: 'pinned', pinned: true })
+  store.put('runs', { ...report, links: [], id: 'ordinary' })
+  const story = { ...entry('Research', 'Guide', 'https://example.org/guide'), at: now - 31 * day, topics: [], score: 1, vote: 0, why: '' }
+  store.put('digest', { ...story, id: 'saved', saved: true })
+  store.put('digest', { ...story, id: 'unsaved' })
+  store.prune(now)
+  expect(store.state().runs.map((run) => run.id)).toEqual(['pinned'])
+  expect(store.state().digest.map((item) => item.id)).toEqual(['saved'])
+  relay.db.close()
+})
 
 it('runs each report, preserves plan ancestry, and ranks only known stories', async () => {
   const digest = await import('../src/core/dia/digest')

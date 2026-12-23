@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, type ReactNode } from 'react'
 import {
   Circle,
   Plus,
+  Pencil,
   CalendarDays,
   BookOpen,
   Newspaper,
@@ -15,6 +16,12 @@ import {
   Sun,
   ArrowRight,
   Search,
+  Copy,
+  Download,
+  Flag,
+  Pin,
+  RotateCcw,
+  SlidersHorizontal,
   ArrowUpRight,
   Bookmark,
   Check,
@@ -30,29 +37,35 @@ import {
   AlertCircle,
   Plug,
   Play,
+  Timer,
   Square
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
-import { DiaSky } from './DiaSky'
-import { api, openSession, safe, set, toast, useStore } from './store'
+import { api, safe, set, toast, useStore } from './store'
 import {
   dateKey,
   jobs,
   sources,
-  levels,
   period,
+  planGoals,
   type DiaState,
   type DiaSettings,
-  type DiaPlan,
   type Job,
-  type Level,
   type Meeting,
   type Ref,
   type RunData,
   type DiaRun
 } from '../../shared/dia'
-import { Desktop, DiaTaskList, useRunningTasks } from './Desktop'
+import { DiaAssistantPage } from './Desktop'
+import { Work } from './DiaWork'
+import { Plans } from './DiaPlans'
+import {
+  DailySearch, DashboardStats, Empty, FocusTimer, History as ReportHistory, SearchInput,
+  capture, copyDaily, dailyTabs, localDay, matches, openDiaLink as link, reportText, saveDaily,
+  sourceName, structuredText, time, type DailyTarget
+} from './DiaDailyTools'
 import './dia.css'
+import './dia-daily.css'
 
 type State = DiaState & { recording: string }
 function useDia() {
@@ -73,11 +86,6 @@ function save(patch: Partial<DiaSettings>) {
   return safe(api.call('diaConfigure', patch))
 }
 const settings = () => set({ settingsOpen: true, settingsTab: 'dia-ai' })
-const time = (t: number) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-function link(url: string) {
-  if (url.startsWith('relay:')) void openSession(url.slice(6))
-  else if (/^https?:\/\//.test(url)) window.open(url, '_blank', 'noopener')
-}
 function Report({ text }: { text: string }) {
   return (
     <div className="dia-text">
@@ -488,193 +496,180 @@ export function DiaSettingsPage() {
     </div>
   )
 }
-function Tasks({ state }: { state: State }) {
-  const [task, edit] = useState('')
-  const [status, filter] = useState('open')
-  const items = state.items.filter((i) => i.status === status)
+function MeetingForm({ meeting, close }: { meeting?: Meeting; close: () => void }) {
+  const [saving, setSaving] = useState(false)
+  const local = (value: number) => {
+    const date = new Date(value)
+    return new Date(value - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+  }
+  const start = meeting?.start ?? Math.ceil(Date.now() / 1800000) * 1800000
   return (
-    <section className="dia-tasks">
-      <div className="dia-line">
-        <h3>
-          <ListChecks size={17} /> Pending work
-        </h3>
-        <Run job="pending" title="Refresh work" />
+    <form className="dd-editor" onSubmit={async (event) => {
+      event.preventDefault()
+      if (saving) return
+      const data = new FormData(event.currentTarget)
+      setSaving(true)
+      try {
+        if (await safe(api.call('diaSaveMeeting', {
+          title: String(data.get('title')),
+          start: new Date(String(data.get('start'))).getTime(),
+          end: new Date(String(data.get('end'))).getTime(),
+          detail: String(data.get('detail'))
+        }, meeting?.id))) close()
+      } finally { setSaving(false) }
+    }}>
+      <div className="dd-fields">
+        <label className="dd-span">Meeting title<input name="title" required maxLength={500} defaultValue={meeting?.title} /></label>
+        <label>Starts<input type="datetime-local" name="start" required defaultValue={local(start)} /></label>
+        <label>Ends<input type="datetime-local" name="end" required defaultValue={local(meeting?.end ?? start + 1800000)} /></label>
+        <label className="dd-span">Meeting description<textarea name="detail" rows={2} maxLength={10000} defaultValue={meeting?.detail} /></label>
       </div>
-      <div className="dia-flex">
-        <div className="seg">
-          {['open', 'snoozed', 'done'].map((x) => (
-            <button key={x} className={status === x ? 'on' : ''} onClick={() => filter(x)}>
-              {x[0].toUpperCase() + x.slice(1)}
-            </button>
-          ))}
-        </div>
+      <div className="dd-actions">
+        <button className="btn pr" disabled={saving}>{meeting ? 'Save meeting' : 'Create meeting'}</button>
+        <button type="button" className="btn gh" onClick={close}>Cancel</button>
       </div>
-      <form
-        className="dia-add"
-        onSubmit={async (e) => {
-          e.preventDefault()
-          if (task.trim() && (await safe(api.call('diaAddTask', task.trim())))) {
-            edit('')
-            filter('open')
-          }
-        }}
-      >
-        <Plus size={16} />
-        <input placeholder="Add a task" value={task} maxLength={500} onChange={(e) => edit(e.target.value)} />
-        {task.trim() && <button className="btn">Add</button>}
-      </form>
-      {!items.length && <p>No {status} items.</p>}
-      {[...new Set(items.map((i) => i.source))].map((src) => (
-        <div key={src} className="dia-group">
-          <h4>
-            {names[src] || src} <span>{items.filter((i) => i.source === src).length}</span>
-          </h4>
-          {items
-            .filter((i) => i.source === src)
-            .sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent) || (a.due || Infinity) - (b.due || Infinity))
-            .map((i) => (
-              <div className="dia-line dia-task" key={i.id}>
-                <button
-                  className="ib"
-                  aria-label={status === 'open' ? 'Mark done' : 'Reopen'}
-                  title={status === 'open' ? 'Mark done' : 'Reopen'}
-                  onClick={() => safe(api.call('diaTask', i.id, status === 'open' ? 'done' : 'open'))}
-                >
-                  {status === 'open' ? <Circle size={17} /> : <Check size={17} />}
-                </button>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  {i.urgent && <b className="dia-hot">Urgent · </b>}
-                  {i.title}
-                  {(i.due || i.until) && (
-                    <small className={i.due && i.due < Date.now() ? 'dia-hot' : ''}>
-                      {i.due ? (i.due < Date.now() ? 'Overdue · ' : 'Due ') + time(i.due) : ''}
-                      {i.until ? 'Back ' + time(i.until) : ''}
-                    </small>
-                  )}
-                </div>
-                {status === 'open' && (
-                  <>
-                    <button
-                      className="ib"
-                      title="Snooze one hour"
-                      aria-label="Snooze one hour"
-                      onClick={() => safe(api.call('diaTask', i.id, 'snoozed', Date.now() + 3600000))}
-                    >
-                      <Clock3 size={15} /> 1h
-                    </button>
-                    <button
-                      className="ib"
-                      title="Snooze until tomorrow morning"
-                      aria-label="Snooze until tomorrow"
-                      onClick={() => safe(api.call('diaTask', i.id, 'snoozed', +nextAt(state.settings.morning)))}
-                    >
-                      <Sunrise size={15} />
-                    </button>
-                  </>
-                )}
-                {i.url && (
-                  <button className="ib" title="Open source" aria-label="Open source" onClick={() => link(i.url)}>
-                    <ArrowUpRight size={16} />
-                  </button>
-                )}
-              </div>
-            ))}
+    </form>
+  )
+}
+const meetingViews = [
+  ['all', 'All meetings'], ['today', 'Today'], ['upcoming', 'Upcoming'], ['past', 'Past'],
+  ['prep', 'Needs prep'], ['recap', 'Needs recap'], ['pinned', 'Pinned'], ['transcripts', 'Has transcript']
+] as const
+function Meetings({ state, now, target, initialFilter }: { state: State; now: number; target?: string; initialFilter?: string }) {
+  const [query, search] = useState('')
+  const [filter, choose] = useState(initialFilter ?? 'all')
+  const [creating, setCreating] = useState(false)
+  const [onlyConflicts, setConflicts] = useState(false)
+  const today = dateKey(new Date(now))
+  const conflicts = new Map<string, number>()
+  const ordered = [...state.meetings].sort((a, b) => a.start - b.start)
+  ordered.forEach((meeting, index) => {
+    for (let next = index + 1; next < ordered.length && ordered[next].start < meeting.end; next++) {
+      const other = ordered[next]
+      conflicts.set(meeting.id, (conflicts.get(meeting.id) ?? 0) + 1)
+      conflicts.set(other.id, (conflicts.get(other.id) ?? 0) + 1)
+    }
+  })
+  const rows = ordered.filter((meeting) => {
+    if (!matches(query, meeting.title, meeting.detail, meeting.notes, meeting.prep, meeting.recap)) return false
+    if (onlyConflicts && !conflicts.has(meeting.id)) return false
+    switch (filter) {
+      case 'today': return dateKey(new Date(meeting.start)) === today
+      case 'upcoming': return meeting.end > now
+      case 'past': return meeting.end <= now
+      case 'prep': return meeting.end > now && !meeting.prep && !meeting.prepData
+      case 'recap': return meeting.end <= now && !meeting.recap && !meeting.recapData
+      case 'pinned': return meeting.pinned
+      case 'transcripts': return meeting.transcript
+      default: return true
+    }
+  }).sort((a, b) => {
+    if (a.end <= now && b.end <= now) return b.start - a.start
+    if (a.end <= now) return 1
+    if (b.end <= now) return -1
+    return a.start - b.start
+  })
+  const groups = new Map<string, Meeting[]>()
+  for (const row of rows) {
+    const key = dateKey(new Date(row.start))
+    groups.set(key, [...(groups.get(key) ?? []), row])
+  }
+  return (
+    <>
+      <div className="dd-toolbar">
+        <SearchInput label="Search meetings" value={query} change={search} />
+        <select aria-label="Filter meetings" value={filter} onChange={(event) => choose(event.target.value)}>
+          {meetingViews.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        <button className="btn" aria-pressed={onlyConflicts} onClick={() => setConflicts(!onlyConflicts)}><Flag size={14} /> Conflicts</button>
+        <button className="btn" aria-expanded={creating} onClick={() => setCreating(!creating)}><Plus size={16} /> Add local meeting</button>
+        {state.settings.sources.includes('google-calendar')
+          ? <Run job="calendar" />
+          : <button className="btn" onClick={settings}>Set up Google Calendar</button>}
+      </div>
+      {creating && <MeetingForm close={() => { setCreating(false); choose('all'); search(''); setConflicts(false) }} />}
+      <p className="dd-count" role="status">{rows.length} {rows.length === 1 ? 'meeting' : 'meetings'}</p>
+      {!rows.length && <Empty title={state.meetings.length ? 'No matching meetings' : 'No meetings yet'} />}
+      {[...groups].map(([key, meetings]) => (
+        <div className="dd-meeting-day" key={key}>
+          <h2>{key === today ? 'Today · ' : ''}{localDay(meetings[0].start)}</h2>
+          {meetings.map((meeting) => <MeetingCard key={meeting.id} m={meeting} state={state} now={now} targeted={target === meeting.id}
+            overlap={conflicts.get(meeting.id) ?? 0} />)}
         </div>
       ))}
-    </section>
+    </>
   )
 }
-function PlanEditor({ level, plan, state }: { level: Level; plan?: DiaPlan; state: State }) {
-  const [goals, edit] = useState(plan?.goals || ''),
-    [cascade, ask] = useState(false)
-  useEffect(() => edit(plan?.goals || ''), [plan?.goals])
-  const parent = state.plans.find((p) => p.id === plan?.parent)
-  const lower = levels.slice(levels.indexOf(level) + 1)
-  return (
-    <section>
-      <div className="dia-line">
-        <h3>
-          {jobs[level]} · {plan?.period || period(level, new Date())}
-        </h3>
-        <small>{plan?.accepted ? 'Accepted' : 'Draft'}</small>
-        <Run job={level} title="Draft now" />
-      </div>
-      {parent && (
-        <details>
-          <summary>Supports {parent.period}</summary>
-          <div className="dia-text">{parent.goals}</div>
-        </details>
-      )}
-      <textarea aria-label={jobs[level]} placeholder="One goal per line" rows={4} value={goals} onChange={(e) => edit(e.target.value)} />
-      <div className="dia-flex">
-        {[false, true].map((accepted) => (
-          <button
-            key={String(accepted)}
-            disabled={!goals.trim()}
-            className={accepted ? 'btn pr' : 'btn'}
-            onClick={async () => {
-              await safe(api.call('diaPlan', level, goals, accepted, plan?.id))
-              if (lower.length && goals !== plan?.goals) ask(true)
-            }}
-          >
-            {accepted ? 'Accept plan' : 'Save draft'}
-          </button>
-        ))}
-        {plan && (
-          <button className="btn gh" onClick={() => safe(api.call('diaDeletePlan', plan.id))}>
-            Delete
-          </button>
-        )}
-      </div>
-      {cascade && (
-        <div className="dia-flex">
-          Draft updates for lower levels? Accepted plans stay intact.
-          <button
-            className="btn"
-            onClick={async () => {
-              ask(false)
-              for (const next of lower) await safe(api.call('diaRun', next))
-            }}
-          >
-            Draft updates
-          </button>
-          <button className="btn" onClick={() => ask(false)}>
-            Keep as is
-          </button>
-        </div>
-      )}
-    </section>
-  )
-}
-function MeetingCard({ m, state }: { m: Meeting; state: State }) {
+
+function MeetingCard({ m, state, now, overlap, targeted }: {
+  m: Meeting; state: State; now: number; overlap: number; targeted?: boolean
+}) {
   const [apps, load] = useState<{ pid: string; name: string }[]>([]),
     [pid, choose] = useState(''),
     [text, show] = useState('')
-  const now = Date.now(),
-    live = m.start <= now && m.end > now,
-    past = m.end <= now
-  const listening = state.recording && state.recording !== 'voice'
+  const [pickingAudio, setPickingAudio] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const [notes, setNotes] = useState(m.notes)
+  const anchor = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!targeted) return
+    anchor.current?.focus({ preventScroll: true })
+    anchor.current?.scrollIntoView({ block: 'start' })
+  }, [targeted])
+  const live = m.start <= now && m.end > now
+  const past = m.end <= now
+  const listening = state.recording === m.id
+  const prepText = m.prep || structuredText(m.prepData)
+  const recapText = m.recap || structuredText(m.recapData)
+  async function saveNotes() {
+    if (notes !== m.notes) await safe(api.call('diaNotes', m.id, notes))
+  }
+  async function exportMeeting() {
+    const text = ['# ' + m.title, time(m.start) + ' – ' + time(m.end), m.detail,
+      notes && '## Notes\n\n' + notes, prepText && '## Prep\n\n' + prepText,
+      recapText && '## Recap\n\n' + recapText].filter(Boolean).join('\n\n')
+    await saveDaily('dia-meeting-' + dateKey(new Date(m.start)), text)
+  }
   return (
-    <section id={'dia-' + m.id} className={'dia-meeting' + (live ? ' live' : past ? ' past' : '')}>
+    <section ref={anchor} tabIndex={targeted ? -1 : undefined} id={'dia-' + m.id} className={'dia-meeting' + (live ? ' live' : past ? ' past' : '') + (targeted ? ' dd-highlight' : '')}>
       <div className="dia-line">
         <div>
           <small>
-            {clock(m.start)} – {clock(m.end)} · {live ? 'Now' : past ? 'Ended' : until(m.start)}
+            {clock(m.start)} – {clock(m.end)} · {Math.round((m.end - m.start) / 60000)} min · {sourceName(m.source)}
           </small>
           <h3>{m.title}</h3>
         </div>
-        {m.url && (
-          <button className="ib" title="Open invite" aria-label="Open invite" onClick={() => link(m.url)}>
-            <ArrowUpRight size={16} />
-          </button>
-        )}
+        <div className="dd-actions">
+          <span className={'dd-pill' + (live ? ' positive' : '')}>{live ? 'Now' : past ? 'Ended' : until(m.start)}</span>
+          {!!overlap && <span className="dd-pill warning"><Flag size={13} /> {overlap} overlapping</span>}
+          <button className="ib" aria-label="Pin meeting" title={m.pinned ? 'Unpin meeting' : 'Pin meeting'} aria-pressed={!!m.pinned}
+            onClick={() => safe(api.call('diaPinMeeting', m.id, !m.pinned))}><Pin size={16} /></button>
+          <button className="ib" aria-label="Export meeting" title="Export meeting" onClick={exportMeeting}><Download size={16} /></button>
+          {m.url && <button className="ib" title="Open invite" aria-label="Open invite" onClick={() => link(m.url)}><ArrowUpRight size={16} /></button>}
+          {m.source === 'Manual' && <button className="btn" aria-expanded={editing} onClick={() => setEditing(!editing)}>Edit meeting</button>}
+        </div>
       </div>
-      {m.detail && <p className="dia-muted">{m.detail}</p>}
+      {editing && (
+        <>
+          <MeetingForm meeting={m} close={() => setEditing(false)} />
+          {!confirm
+            ? <button className="btn gh" onClick={() => setConfirm(true)}>Delete local meeting</button>
+            : <div className="dd-feedback dd-actions"><span>Delete this meeting and its saved notes?</span>
+                <button className="btn dn" disabled={listening} onClick={() => safe(api.call('diaDeleteMeeting', m.id))}>Delete meeting</button>
+                <button className="btn gh" onClick={() => setConfirm(false)}>Cancel</button>
+              </div>}
+        </>
+      )}
+      {m.detail && <p className="dia-muted dd-note">{m.detail}</p>}
       <div className="dia-stages">
         <div className="dia-stage">
           <div className="dia-line">
             <h4>Prep</h4>
-            <Run job="prep" id={m.id} title={m.prep ? 'Redo prep' : 'Prepare'} />
+            <div className="dd-actions">
+              {prepText && <button className="ib" aria-label="Copy meeting prep" title="Copy meeting prep" onClick={() => copyDaily(prepText, 'Meeting prep')}><Copy size={14} /></button>}
+              <Run job="prep" id={m.id} title={m.prep ? 'Redo prep' : 'Prepare'} />
+            </div>
           </div>
           {m.prepData ? (
             <Structured d={m.prepData} />
@@ -704,8 +699,13 @@ function MeetingCard({ m, state }: { m: Meeting; state: State }) {
             <p className="dia-muted">{m.transcript ? 'Transcript saved on this Mac.' : 'No transcript for this meeting.'}</p>
           ) : listening ? (
             <p className="dia-hot">Transcribing on this Mac. Tell the others you are transcribing.</p>
-          ) : !apps.length ? (
-            <button className="btn" onClick={async () => load((await safe(api.call('diaApps'))) || [])}>
+          ) : state.recording ? (
+            <p>Audio is in use.</p>
+          ) : !pickingAudio ? (
+            <button className="btn" onClick={async () => {
+              const apps = await safe(api.call('diaApps'))
+              if (apps) { load(apps); setPickingAudio(true) }
+            }}>
               <Mic size={14} /> Start transcript
             </button>
           ) : (
@@ -733,19 +733,24 @@ function MeetingCard({ m, state }: { m: Meeting; state: State }) {
               {text ? 'Hide transcript' : 'Read transcript'}
             </button>
           )}
-          {text && <div className="dia-text dia-transcript">{text}</div>}
-          <textarea
-            key={m.id}
-            aria-label="Meeting notes"
-            defaultValue={m.notes}
-            placeholder="Your notes"
-            onBlur={(e) => safe(api.call('diaNotes', m.id, e.target.value))}
-          />
+          {text && <><div className="dia-text dia-transcript">{text}</div>
+            <button className="btn" onClick={() => copyDaily(text, 'Transcript')}><Copy size={14} /> Copy transcript</button></>}
+          <textarea aria-label="Meeting notes" placeholder="Your notes" value={notes} maxLength={50000}
+            onBlur={(event) => { if (!event.relatedTarget?.matches('[data-save-notes]')) void saveNotes() }}
+            onChange={(event) => setNotes(event.target.value)} />
+          <div className="dd-actions">
+            <button className="btn gh" disabled={!!notes.trim()} onClick={() => setNotes('Agenda\n- \n\nDecisions\n- \n\nFollow-ups\n- ')}>Use notes template</button>
+            <button className="btn" data-save-notes disabled={notes === m.notes} onClick={saveNotes}>Save notes</button>
+            {notes && <button className="ib" aria-label="Copy meeting notes" title="Copy meeting notes" onClick={() => copyDaily(notes, 'Meeting notes')}><Copy size={14} /></button>}
+          </div>
         </div>
         <div className="dia-stage">
           <div className="dia-line">
             <h4>Recap</h4>
-            <Run job="after" id={m.id} title={m.recap ? 'Redo recap' : 'Recap'} />
+            <div className="dd-actions">
+              {recapText && <button className="ib" aria-label="Copy meeting recap" title="Copy meeting recap" onClick={() => copyDaily(recapText, 'Meeting recap')}><Copy size={14} /></button>}
+              <Run job="after" id={m.id} title={m.recap ? 'Redo recap' : 'Recap'} />
+            </div>
           </div>
           {m.recapData ? (
             <Structured d={m.recapData} />
@@ -761,632 +766,419 @@ function MeetingCard({ m, state }: { m: Meeting; state: State }) {
     </section>
   )
 }
-function Digest({ state }: { state: State }) {
-  const [saved, filter] = useState(false),
-    [query, search] = useState(''),
-    [source, choose] = useState('')
-  const channels = [...new Set(state.digest.map((x) => x.source))]
-  const stories = state.digest.filter(
-    (x) =>
-      !x.topics.some((t) => state.settings.topics[t] < 0) &&
-      !state.settings.muted.some((w) =>
-        (x.source + ' ' + x.url + ' ' + x.title + ' ' + x.detail).toLowerCase().includes(w.toLowerCase())
-      ) &&
-      (!source || x.source === source) &&
-      (!saved || x.saved) &&
-      (x.source + ' ' + x.title).toLowerCase().includes(query.toLowerCase())
-  )
+function Digest({ state, target, initialFilter }: { state: State; target?: string; initialFilter?: string }) {
+  const [view, choose] = useState(initialFilter ?? 'feed')
+  const [query, search] = useState('')
+  const [source, setSource] = useState('')
+  const [topic, setTopic] = useState('')
+  const [order, setOrder] = useState('rank')
+  const [expanded, expand] = useState<string[]>([])
+  const anchor = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!target) return
+    anchor.current?.focus({ preventScroll: true })
+    anchor.current?.scrollIntoView({ block: 'start' })
+  }, [target])
+  const channels = [...new Set(state.digest.map((story) => story.source))].sort()
+  const topics = [...new Set(state.digest.flatMap((story) => story.topics))].sort()
+  const saved = state.digest.filter((story) => story.saved)
+  const stories = state.digest.filter((story) => {
+    if (view === 'saved' && !story.saved) return false
+    if (view === 'hidden' && !story.dismissed) return false
+    if (view === 'read' && (!story.read || story.dismissed)) return false
+    if (view === 'feed' || view === 'unread') {
+      if (story.id !== target && (
+        story.dismissed || story.topics.some((name) => state.settings.topics[name] < 0) ||
+        state.settings.muted.some((word) => word && [story.source, story.url, story.title, story.detail].join(' ').toLocaleLowerCase().includes(word.toLocaleLowerCase()))
+      )) return false
+      if (view === 'unread' && story.read) return false
+    }
+    return (!source || story.source === source) && (!topic || story.topics.includes(topic)) &&
+      matches(query, story.source, story.title, story.detail, story.topics.join(' '), story.why)
+  }).sort((a, b) => {
+    if (order === 'old') return a.at - b.at
+    if (order === 'title') return a.title.localeCompare(b.title)
+    if (order === 'rank') return b.score - a.score || b.at - a.at
+    return b.at - a.at
+  })
+  const readingList = () => '# Dia Daily reading list\n\n' + saved.map((story) =>
+    '- [' + (story.read ? 'x' : ' ') + '] [' + story.title + '](' + story.url + ') · ' + story.source
+  ).join('\n')
   return (
     <>
       {!state.digest.length ? (
-        <Interests s={state.settings} />
-      ) : (
-        <details className="dia-interests-bar">
-          <summary>
-            <span>Following</span>
-            {Object.entries(state.settings.topics)
-              .filter(([, w]) => w > 0)
-              .map(([t, w]) => (
-                <span key={t} className="dia-chip">
-                  {t}
-                  {w > 1 ? ' +' : ''}
-                </span>
-              ))}
-            <span className="dia-link">Edit</span>
-          </summary>
-          <Interests s={state.settings} />
-        </details>
-      )}
-      {!state.digest.length ? (
-        <div className="dia-channels">
-          {[
-            ['News', 'Hacker News and RSS'],
-            ['Research', 'arXiv and Hugging Face'],
-            ['Video', 'YouTube channels']
-          ].map(([name, detail], i) => {
-            const Icon = [Newspaper, BookOpen, Monitor][i]
-            return (
-              <button key={name} onClick={() => settings()}>
-                <Icon size={20} />
-                <strong>{name}</strong>
-                <small>{detail}</small>
-              </button>
-            )
-          })}
-        </div>
-      ) : (
-        <section className="dia-stories">
-          <div className="dia-line">
-            <label>
-              <Search size={15} />
-              <input placeholder="Find stories" value={query} onChange={(e) => search(e.target.value)} />
-            </label>
-            <select aria-label="Filter by source" value={source} onChange={(e) => choose(e.target.value)}>
-              <option value="">All sources</option>
-              {channels.map((x) => (
-                <option key={x}>{x}</option>
-              ))}
-            </select>
-            <button className={'ib ' + (saved ? 'on' : '')} onClick={() => filter(!saved)}>
-              <Bookmark size={15} /> Saved
-            </button>
+        <>
+          <div className="dia-channels">
+            {[
+              { name: 'News', detail: 'Hacker News and RSS', Icon: Newspaper },
+              { name: 'Research', detail: 'arXiv and Hugging Face', Icon: BookOpen },
+              { name: 'Video', detail: 'YouTube channels', Icon: Monitor }
+            ].map(({ name, detail, Icon }) => (
+              <button key={name} onClick={settings}><Icon size={20} /><strong>{name}</strong><small>{detail}</small></button>
+            ))}
           </div>
-          {!stories.length && (
-            <p>{state.digest.length ? 'No matching stories.' : 'Run a digest for news, research and videos matched to your topics.'}</p>
-          )}
-          {stories.map((x, i) => {
-            const feedback = (vote: number, save = !!x.saved) => safe(api.call('diaFeedback', x.id, vote, save))
-            return (
-              <article key={x.id}>
-                <span className="dia-index">{String(i + 1).padStart(2, '0')}</span>
-                <div>
-                  <small>
-                    {x.source} · {time(x.at)}
-                  </small>
-                  <h3>
-                    <button className="dia-link" onClick={() => link(x.url)}>
-                      {x.title} ↗
-                    </button>
-                  </h3>
-                  {x.detail && <p className="dia-muted dia-clamp">{x.detail}</p>}
-                  {x.why && <small className="dia-why">Why: {x.why.replace(/^ · /, '')}</small>}
-                  <div className="dia-flex">
-                    {[1, -1].map((v) => (
-                      <button
-                        className={'ib ' + (x.vote === v ? 'on' : '')}
-                        key={v}
-                        aria-label={v === 1 ? 'More like this' : 'Less like this'}
-                        onClick={() => feedback(x.vote === v ? 0 : v)}
-                      >
-                        {v === 1 ? <ThumbsUp size={15} /> : <ThumbsDown size={15} />}
-                      </button>
-                    ))}
-                    <button aria-label="Bookmark" className={'ib ' + (x.saved ? 'on' : '')} onClick={() => feedback(x.vote, !x.saved)}>
-                      <Bookmark size={15} />
-                    </button>
+          <Interests s={state.settings} />
+        </>
+      ) : (
+        <>
+          <details className="dia-interests-bar">
+            <summary><SlidersHorizontal size={16} /> Manage topics</summary>
+            <Interests s={state.settings} />
+          </details>
+          <section className="dia-stories dd-stories">
+            <div className="dia-line">
+              <h3><Newspaper size={17} /> Stories</h3>
+              {!!saved.length && <div className="dd-actions">
+                <button className="btn" onClick={() => copyDaily(readingList(), 'Reading list')}><Copy size={15} /> Copy reading list</button>
+                <button className="btn" onClick={() => saveDaily('dia-reading-list', readingList())}><Download size={15} /> Export reading list</button>
+              </div>}
+            </div>
+            <div className="dd-statuses" role="group" aria-label="Reading status">
+              {[
+                ['feed', 'All stories'], ['unread', 'Unread'], ['saved', 'Saved'],
+                ['read', 'Read'], ['hidden', 'Hidden']
+              ].map(([value, label]) => (
+                <button className="btn" key={value} aria-pressed={view === value} onClick={() => choose(value)}>
+                  {label}{value === 'saved' && <small>{saved.length}</small>}
+                </button>
+              ))}
+            </div>
+            <div className="dd-toolbar">
+              <SearchInput label="Find stories" value={query} change={search} />
+              <select aria-label="Filter by source" value={source} onChange={(event) => setSource(event.target.value)}>
+                <option value="">All sources</option>{channels.map((name) => <option key={name}>{name}</option>)}
+              </select>
+              <select aria-label="Filter by topic" value={topic} onChange={(event) => setTopic(event.target.value)}>
+                <option value="">All topics</option>{topics.map((name) => <option key={name}>{name}</option>)}
+              </select>
+              <select aria-label="Sort stories" value={order} onChange={(event) => setOrder(event.target.value)}>
+                <option value="rank">Relevance</option><option value="new">Recently added</option>
+                <option value="old">Oldest added</option><option value="title">Title</option>
+              </select>
+              {(query || source || topic) && <button className="btn gh" onClick={() => { search(''); setSource(''); setTopic('') }}>Clear filters</button>}
+            </div>
+            <p className="dd-count" role="status">{stories.length} {stories.length === 1 ? 'story' : 'stories'}</p>
+            {!stories.length && <Empty title="No matching stories" />}
+            {stories.map((story) => {
+              const highlight = story.id === target
+              const full = expanded.includes(story.id)
+              const status = (patch: Parameters<typeof api.call<'diaStoryStatus'>>[2]) => safe(api.call('diaStoryStatus', story.id, patch))
+              return (
+                <article key={story.id} ref={highlight ? anchor : undefined} tabIndex={highlight ? -1 : undefined} className={highlight ? 'dd-highlight' : ''}>
+                  <div className="dd-story-body">
+                    <div className="dd-meta"><small>{story.source} · {time(story.at)}</small>
+                      {story.read && <span className="dd-pill">Read</span>}
+                      {story.dismissed && <span className="dd-pill">Hidden</span>}
+                    </div>
+                    <h3><button className="dia-link" onClick={() => { link(story.url); if (!story.read) void status({ read: true }) }}>
+                      {story.title}<ArrowUpRight size={15} aria-hidden="true" />
+                    </button></h3>
+                    {story.detail && <p className={full ? 'dd-note' : 'dia-muted dia-clamp'}>{story.detail}</p>}
+                    {story.detail.length > 145 && <button className="dia-link" aria-expanded={full} onClick={() =>
+                      expand(full ? expanded.filter((id) => id !== story.id) : [...expanded, story.id])}>{full ? 'Show less' : 'Read description'}</button>}
+                    {story.why && <details><summary>Why this story?</summary><p>{story.why.replace(/^ · /, '')}</p></details>}
+                    <div className="dd-meta">{story.topics.map((name) => <button key={name} className="dd-pill dd-tag" onClick={() => setTopic(name)}>{name}</button>)}</div>
                   </div>
-                </div>
-              </article>
-            )
-          })}
-        </section>
+                  <div className="dd-story-actions dd-actions">
+                    <button className="ib" aria-label="Bookmark" title={story.saved ? 'Remove bookmark' : 'Bookmark'} aria-pressed={!!story.saved}
+                      onClick={() => status({ saved: !story.saved })}><Bookmark size={16} /></button>
+                    <button className="ib" aria-label={story.read ? 'Mark unread' : 'Mark read'} title={story.read ? 'Mark unread' : 'Mark read'}
+                      onClick={() => status({ read: !story.read })}><Check size={16} /></button>
+                    {[1, -1].map((vote) => <button key={vote} className="ib" aria-pressed={story.vote === vote}
+                      aria-label={vote === 1 ? 'More like this' : 'Less like this'} title={vote === 1 ? 'More like this' : 'Less like this'}
+                      onClick={() => status({ vote: story.vote === vote ? 0 : vote })}>{vote === 1 ? <ThumbsUp size={15} /> : <ThumbsDown size={15} />}</button>)}
+                    <button className="ib" aria-label="Copy story link" title="Copy story link" onClick={() => copyDaily(story.url, 'Story link')}><Copy size={15} /></button>
+                    <button className="ib" aria-label="Add story to work" title="Add story to work"
+                      onClick={() => capture('Read: ' + story.title, 'story:' + story.id, story.detail, story.url)}><Plus size={16} /></button>
+                    <button className="ib" aria-label={story.dismissed ? 'Restore story' : 'Hide story'} title={story.dismissed ? 'Restore story' : 'Hide story'}
+                      onClick={() => status({ dismissed: !story.dismissed })}>{story.dismissed ? <RotateCcw size={15} /> : <X size={16} />}</button>
+                  </div>
+                </article>
+              )
+            })}
+          </section>
+        </>
       )}
     </>
   )
 }
-const mottos = [
-  'Small steps, done today, beat big plans for tomorrow.',
-  'Do the hard thing first; the rest of the day gets lighter.',
-  'Clear the one thing that unblocks everyone else.',
-  'Finish before you start something new.',
-  'Progress over perfect. Ship it, then make it better.',
-  'Protect your focus; it is where the real work happens.',
-  'One clear priority is worth ten open tabs.',
-  'Write it down, then let it go.',
-  'Momentum is built in the first hour.',
-  'Say no to the good so you can say yes to the great.'
-]
-const readings = [
-  'Read one idea deeply rather than ten in passing.',
-  'Curiosity compounds. Ten minutes a day adds up.',
-  'Learn something today you can use tomorrow.',
-  'The best way to understand a paper is to try it.',
-  'Stay curious, stay sceptical.'
-]
-const slot = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / (4 * 3600000))
-function motto(ai: boolean, at = slot()) {
-  const list = ai ? readings : mottos
-  return list[at % list.length]
-}
-function useSlot() {
-  const [at, setAt] = useState(slot)
-  useEffect(() => {
-    const t = setInterval(() => setAt(slot()), 60000)
-    return () => clearInterval(t)
-  }, [])
-  return at
-}
-function Typed({ text }: { text: string }) {
-  const [n, setN] = useState(0)
-  useEffect(() => {
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setN(text.length)
-      return
-    }
-    setN(0)
-    let i = 0
-    const start = setTimeout(function step() {
-      i++
-      setN(i)
-      if (i < text.length) timer = setTimeout(step, 38 + Math.random() * 40)
-    }, 400)
-    let timer = start
-    return () => clearTimeout(timer)
-  }, [text])
-  const done = n >= text.length
-  return (
-    <span className="dia-quote">
-      <span className="sr-only">{text}</span>
-      <span aria-hidden="true">{text.slice(0, n)}</span>
-      <span className={'dia-caret' + (done ? ' done' : '')} aria-hidden="true" />
-    </span>
-  )
-}
-const isNight = () => new Date().getHours() >= 18 || new Date().getHours() < 5
+
 function greeting() {
   const h = new Date().getHours()
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'
 }
 export function DiaPage({ daily }: { daily: boolean }) {
-  const state = useDia(),
-    target = useStore((s) => s.diaTarget)
-  const quoteSlot = useSlot()
-  const dark = isNight()
-  const [tab, select] = useState('Today')
-  const ai = tab === 'Digest'
+  return daily ? <DiaDailyPage /> : <DiaAssistantPage />
+}
+
+function DiaDailyPage() {
+  const state = useDia()
+  const target = useStore((store) => store.diaTarget)
+  const settingsOpen = useStore((store) => store.settingsOpen)
+  const [location, setLocation] = useState<DailyTarget>({ tab: 'Today' })
   const [expanded, expand] = useState(() => localStorage.getItem('dia.sidebar') === 'open')
-  const runningTasks = useRunningTasks()
-  const dialog = useRef<HTMLDialogElement>(null)
-  const [selected, focus] = useState<string | null>(null)
-  function history(id = '') {
-    focus(id)
-    dialog.current?.showModal()
-    if (!id) dialog.current?.scrollTo(0, 0)
+  const [archive, setArchive] = useState<string | null>(null)
+  const [searching, setSearching] = useState(false)
+  const [now, setNow] = useState(Date.now)
+  const pageScroll = useRef<HTMLDivElement>(null)
+  const tab = location.tab
+
+  function navigate(next: DailyTarget) {
+    setLocation(next)
+    pageScroll.current?.scrollTo({ top: 0 })
   }
   useEffect(() => {
     if (!target || !state) return
-    if (target.job === 'digest') select('Digest')
-    else if (state.runs.some((r) => r.id === target.id)) history(target.id)
-    else if (['prep', 'after'].includes(target.job)) select('Meetings')
+    if (target.job === 'digest') navigate({ tab: 'Digest' })
+    else if (['prep', 'after', 'invite'].includes(target.job) && (!target.id || state.meetings.some((meeting) => meeting.id === target.id)))
+      navigate({ tab: 'Meetings', id: target.id })
+    else if (state.runs.some((run) => run.id === target.id)) setArchive(target.id)
     set({ diaTarget: undefined })
   }, [target, state])
   useEffect(() => {
-    if (selected) document.getElementById('history-' + selected)?.scrollIntoView({ block: 'center' })
-  }, [selected])
-  if (!state) return null
-  const s = state.settings,
-    active = state.runs.find((r) => r.status === 'running'),
-    runs = state.runs
-  const tabs = ['Today', 'Work', 'Meetings', 'Plans', 'Digest']
-  const today = state.plans.find((p) => p.level === 'day' && p.period === period('day', new Date()))
-  const weekPlan = state.plans.find((p) => p.level === 'week' && p.period === period('week', new Date()))
-  const lastDaily = runs.find((r) => r.job === 'daily' && r.status === 'done')
-  const lastWeekly = runs.find((r) => r.job === 'weekly' && r.status === 'done')
-  const brief = runs.find((r) => r.job === 'morning' && dateKey(new Date(r.at)) === dateKey(new Date()))
-  const upcoming = state.meetings.filter((m) => m.end > Date.now()).sort((a, b) => a.start - b.start)
-  const open = state.items.filter((i) => i.status === 'open').length
-  const isFront = tab === 'Today' || ai
+    const timer = window.setInterval(() => setNow(Date.now()), 15000)
+    return () => window.clearInterval(timer)
+  }, [])
+  useEffect(() => {
+    if (!state || settingsOpen) return
+    const keydown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey || event.key.toLowerCase() !== 'f') return
+      if (document.querySelector('dialog[open]')) return
+      event.preventDefault()
+      setSearching(true)
+    }
+    window.addEventListener('keydown', keydown)
+    return () => window.removeEventListener('keydown', keydown)
+  }, [!!state, settingsOpen])
+  if (!state) return <div className="dd-loading" role="status">Loading Dia Daily…</div>
+
+  const s = state.settings
+  const runs = state.runs
+  const active = runs.find((run) => run.status === 'running')
+  const today = state.plans.find((plan) => plan.level === 'day' && plan.period === period('day', new Date(now)))
+  const weekPlan = state.plans.find((plan) => plan.level === 'week' && plan.period === period('week', new Date(now)))
+  const brief = runs.find((run) => run.job === 'morning' && run.status === 'done' && dateKey(new Date(run.at)) === dateKey(new Date(now)))
+  const upcoming = state.meetings.filter((meeting) => meeting.end > now).sort((a, b) => a.start - b.start)
+  const open = state.items.filter((item) => item.status === 'open').length
+  const current = runs.find((run) => run.job === (tab === 'Digest' ? 'digest' : 'morning'))
+  const busy = active ? 'Running ' + jobs[active.job].toLowerCase() : ''
+  const dueAt = nextAt(s.morning, (date) => s.weekends || (date.getDay() > 0 && date.getDay() < 6))
   const icons = [Sun, ListChecks, CalendarDays, Target, Newspaper]
-  const auto = ai ? s.ai : s.enabled
-  const current = runs.find((r) => (r.job === 'digest') === ai)
-  function report(r: State['runs'][number], archived = false): ReactNode {
+  const sectionKey = [tab, location.filter, location.id].join(':')
+  const priorityGoals = planGoals(today?.goals ?? '')
+  const useBriefPriorities = !today?.accepted && !!brief?.data?.top?.length
+  const summaryJobs = [
+    ['daily', nextAt(s.summary, (date) => date.getDay() !== s.weekly)],
+    ['weekly', nextAt(s.summary, (date) => date.getDay() === s.weekly)]
+  ] as const
+
+  function report(run: DiaRun, archived = false): ReactNode {
+    const failed = run.status === 'failed'
+    const runMeeting = run.meeting && state!.meetings.some((meeting) => meeting.id === run.meeting)
     return (
-      <section className="dia-report" key={r.id} id={(archived ? 'history-' : 'dia-') + r.id}>
+      <section className={'dia-report dd-report' + (archived && archive === run.id ? ' dd-highlight' : '')}
+        key={run.id} id={(archived ? 'history-' : 'dia-') + run.id}>
         <div className="dia-line">
-          <h3>
-            <Sunrise size={18} />
-            {jobs[r.job]}
-          </h3>
-          <small>
-            {r.late ? 'Late · ' : ''}
-            {time(r.at)} · {r.tokens.toLocaleString()} tokens{' '}
-          </small>
+          <div><h3><Sunrise size={18} />{jobs[run.job]}</h3>
+            <small>{time(run.at)} · {run.tokens.toLocaleString()} tokens{run.late ? ' · Late' : ''}</small>
+          </div>
+          {archived && <span className={'dd-pill' + (failed ? ' warning' : run.status === 'done' ? ' positive' : '')}>
+            {failed ? 'Failed' : run.status === 'done' ? 'Completed' : 'Running'}
+          </span>}
+          <div className="dd-actions">
+            {run.status !== 'running' && (
+              <>
+                <button className="ib" aria-label="Pin report" title={run.pinned ? 'Unpin report' : 'Pin report'} aria-pressed={!!run.pinned}
+                  onClick={() => safe(api.call('diaPinRun', run.id, !run.pinned))}><Pin size={15} /></button>
+                <button className="ib" aria-label="Copy report" title="Copy report" onClick={() => copyDaily(reportText(run), 'Report')}><Copy size={15} /></button>
+                <button className="ib" aria-label="Export report" title="Export report" onClick={() =>
+                  saveDaily('dia-' + run.job + '-' + dateKey(new Date(run.at)), reportText(run))}><Download size={15} /></button>
+              </>
+            )}
+            {failed && (!run.meeting || runMeeting) && <Run job={run.job} id={run.meeting} title="Retry report" />}
+            {archived && runMeeting && <button className="btn" onClick={() => {
+              setArchive(null); navigate({ tab: 'Meetings', id: run.meeting })
+            }}>Open meeting</button>}
+          </div>
         </div>
-        {r.status !== 'done' && <b className="dia-hot">{r.status}</b>}
-        <Body r={r} hideTop={!archived && r.job === 'morning' && tab === 'Today'} />
-        <Skipped list={r.skipped} />
-        {!!r.links.length && (
-          <details>
-            <summary>Sources ({r.links.length})</summary>
-            {r.links.map((x, i) => (
-              <div key={i}>
-                <button className="dia-link" onClick={() => link(x.url)}>
-                  {x.source} · {x.title} ↗
-                </button>
-              </div>
-            ))}
-          </details>
-        )}
+        <Body r={run} hideTop={!archived && run.job === 'morning' && tab === 'Today'} />
+        <Skipped list={run.skipped} />
+        {!!run.links.length && <details><summary>Sources ({run.links.length})</summary>
+          {run.links.map((entry) => <div key={entry.id + entry.title}>
+            <button className="dia-link" onClick={() => link(entry.url)}>{sourceName(entry.source)} · {entry.title} <ArrowUpRight size={13} /></button>
+          </div>)}
+        </details>}
       </section>
     )
   }
   return (
-    <div className="dia-workspace">
-      <div className={'dia scroll ' + (daily ? (ai ? 'edition' : 'daily') : 'assistant')}>
+    <div className="dia-workspace dd-workspace">
+      <div className="dia scroll daily dd-daily" ref={pageScroll}>
         <header className="drag">
-          <b>{daily ? 'Dia Daily' : 'Dia'}</b>
-          {!daily && (
-            <button className="ib nodrag" onClick={() => api.call('diaPanel')}>
-              <Monitor size={15} /> Floating bar <kbd>⌘⇧J</kbd>
-            </button>
-          )}
+          <b><Sun size={17} aria-hidden="true" /> Dia Daily</b>
+          <button className="btn nodrag dd-search-trigger" aria-haspopup="dialog" onClick={() => setSearching(true)}>
+            <Search size={16} /> Search Dia Daily <kbd>{api.platform === 'darwin' ? '⌘⇧F' : 'Ctrl⇧F'}</kbd>
+          </button>
         </header>
         <div className="dia-body">
-          {!daily ? (
-            <Desktop />
-          ) : (
             <>
-              <div className="dia-tabs">
-                {tabs.map((x, i) => {
-                  const Icon = icons[i]
-                  return (
-                    <button
-                      key={x}
-                      className={tab === x ? 'on' : ''}
-                      onClick={() => {
-                        select(x)
-                        focus(null)
-                      }}
-                    >
-                      <Icon size={15} />
-                      {x}
-                      {x === 'Work' && open > 0 && <small>{open}</small>}
-                    </button>
-                  )
+              <nav className="dia-tabs dd-tabs" aria-label="Dia Daily sections">
+                {dailyTabs.map((name, index) => {
+                  const Icon = icons[index]
+                  return <button key={name} className={tab === name ? 'on' : ''} aria-current={tab === name ? 'page' : undefined}
+                    onClick={() => navigate({ tab: name })}><Icon size={16} aria-hidden="true" />{name}
+                    {name === 'Work' && open > 0 && <small aria-hidden="true">{open}</small>}
+                  </button>
                 })}
-              </div>
-              {isFront ? (
-                <div className={'dia-hero dia-hero-slim' + (ai || dark ? ' night' : '')}>
-                  <DiaSky night={ai || dark} />
+              </nav>
+              {tab === 'Today' || tab === 'Digest' ? (
+                <div className={'dd-masthead' + (tab === 'Digest' ? ' dd-reading-head' : '')}>
                   <div>
-                    <span>{new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</span>
-                    <h1>{ai ? 'Your reading list' : greeting()}</h1>
-                    {ai && (
-                      <small>
-                        {state.digest.length ? state.digest.length + ' stories saved for you' : 'News, papers and videos on your topics'}
-                        {s.ai ? ' · next digest ' + when(nextAt(s.digest)) : ''}
-                      </small>
-                    )}
-                    {!ai && (
-                      <small>
-                        {upcoming[0]
-                          ? (upcoming[0].start <= Date.now() ? 'Now: ' : 'Next: ') +
-                            upcoming[0].title +
-                            ' · ' +
-                            (upcoming[0].start <= Date.now() ? 'until ' + clock(upcoming[0].end) : until(upcoming[0].start))
-                          : open
-                            ? open + ' open item' + (open === 1 ? '' : 's')
-                            : 'No meetings ahead today'}
-                      </small>
-                    )}
+                    <div className="dd-date"><CalendarDays size={15} aria-hidden="true" /> {new Date(now).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div>
+                    <h1>{tab === 'Digest' ? 'Your reading list' : greeting()}</h1>
+                    <p>{tab === 'Digest' ? 'News, research, and videos on your topics' : upcoming[0]
+                      ? (upcoming[0].start <= now ? 'In progress · ' : 'Next meeting · ') + upcoming[0].title + ' · ' + clock(upcoming[0].start)
+                      : 'No upcoming meetings'}</p>
                   </div>
-                  <div className="dia-flex">
-                    {active ? (
-                      <button
-                        className="dia-icon"
-                        title={'Stop ' + jobs[active.job]}
-                        aria-label={'Stop ' + jobs[active.job]}
-                        onClick={() => api.call('diaStop')}
-                      >
-                        <Square size={14} />
-                      </button>
-                    ) : (
-                      <button
-                        className="dia-icon on"
-                        title={ai ? 'Run digest' : brief ? 'Refresh brief' : 'Run morning brief'}
-                        aria-label={ai ? 'Run digest' : brief ? 'Refresh brief' : 'Run morning brief'}
-                        onClick={async () => {
-                          const r = await safe(api.call('diaRun', ai ? 'digest' : 'morning'))
-                          if (r) toast(r.status === 'failed' ? r.text : jobs[ai ? 'digest' : 'morning'] + ' ready')
-                        }}
-                      >
-                        <Play size={15} />
-                      </button>
-                    )}
-                    <button
-                      className="dia-icon"
-                      title={
-                        auto
-                          ? ai
-                            ? 'Digest daily at ' + s.digest
-                            : (s.weekends ? 'Daily' : 'Weekdays') + ' at ' + s.morning
-                          : 'Set schedule'
-                      }
-                      aria-label="Set schedule"
-                      onClick={() => settings()}
-                    >
-                      <Clock3 size={15} />
+                  <div className="dd-mast-actions">
+                    {active
+                      ? <button className="btn" onClick={() => safe(api.call('diaStop'))}><Square size={15} /> Stop {jobs[active.job]}</button>
+                      : <button className="btn pr" onClick={async () => {
+                          const job = tab === 'Digest' ? 'digest' : 'morning'
+                          const run = await safe(api.call('diaRun', job))
+                          if (run) toast(run.status === 'failed' ? run.text : jobs[job] + ' ready')
+                        }}><Play size={16} />{tab === 'Digest' ? 'Run digest' : brief ? 'Refresh brief' : 'Run morning brief'}</button>}
+                    <button className="btn gh" title="Schedule settings" onClick={settings}>
+                      <Clock3 size={15} />{tab === 'Digest'
+                        ? s.ai ? 'Next digest ' + when(nextAt(s.digest)) : 'Digest schedule off'
+                        : s.enabled ? 'Next brief ' + when(dueAt) : 'Brief schedule off'}
                     </button>
-                    <Typed text={motto(ai, quoteSlot)} />
                   </div>
                 </div>
               ) : (
-                <div className="dia-line">
-                  <h1>{tab}</h1>
-                  {active && (
-                    <button className="btn dn" onClick={() => api.call('diaStop')}>
-                      Stop {jobs[active.job]}
-                    </button>
-                  )}
+                <div className={'dd-section-head' + (tab === 'Plans' ? ' dd-plans-intro' : '')}>
+                  <div><h1>{tab}</h1>
+                    {tab === 'Plans' && <p>Set goals for today, or work back from a bigger milestone.</p>}
+                  </div>
+                  {active && <button className="btn dn" onClick={() => safe(api.call('diaStop'))}><Square size={15} /> Stop {jobs[active.job]}</button>}
                 </div>
               )}
-              {current?.status === 'failed' && (
-                <button className="dia-banner dia-line" onClick={() => history(current.id)}>
-                  {jobs[current.job]} · {current.text.slice(0, 150)}
-                  <ChevronRight size={15} />
+              {busy && <div className="dd-running" role="status"><RefreshCw size={15} aria-hidden="true" />{busy}</div>}
+              {['Today', 'Digest'].includes(tab) && current?.status === 'failed' && (
+                <button className="dia-banner dia-line" onClick={() => setArchive(current.id)}>
+                  <AlertCircle size={16} /> {jobs[current.job]} · {current.text.slice(0, 150)} <ChevronRight size={15} />
                 </button>
               )}
-              {state.recording && (
+              {state.recording && state.recording !== 'wake' && (
                 <div className="dia-line dia-hot">
                   <Radio size={15} /> Listening · {state.recording === 'voice' ? 'Voice' : 'Meeting'}
-                  <button className="btn dn" onClick={() => api.call('diaStopAudio')}>
-                    Stop listening
-                  </button>
+                  <button className="btn dn" onClick={() => safe(api.call('diaStopAudio'))}>Stop listening</button>
                 </div>
               )}
               {tab === 'Today' && (
-                <div className="dia-columns">
-                  <div>
-                    {brief ? (
-                      report(brief)
-                    ) : (
-                      <section className="dia-welcome">
-                        <h3>
-                          <Sunrise size={18} /> Morning brief
-                        </h3>
-                        <p>Get a short list of priorities, upcoming meetings and replies that need your attention.</p>
-                        <button className="dia-link" onClick={() => settings()}>
-                          Choose sources <ArrowRight size={14} />
-                        </button>
+                <>
+                  <DashboardStats state={state} now={now} navigate={navigate} />
+                  <div className="dia-columns dd-today-columns">
+                    <div>
+                      {brief ? report(brief) : (
+                        <section className="dia-welcome">
+                          <h3><Sunrise size={18} /> Morning brief</h3>
+                          <p>Get priorities, upcoming meetings, and replies that need your attention.</p>
+                          <button className="dia-link" onClick={settings}>Choose sources <ArrowRight size={14} /></button>
+                        </section>
+                      )}
+                      <Work compact items={state.items} morning={s.morning} refresh={<Run job="pending" title="Refresh work" />}
+                        openWork={(tag) => navigate({ tab: 'Work', filter: tag ? 'tag:' + tag : undefined })} />
+                      <section className="dia-summaries">
+                        <h3><BookOpen size={17} /> Summaries</h3>
+                        {summaryJobs.map(([job, next]) => {
+                          const last = runs.find((run) => run.job === job && run.status === 'done' && run.at <= now)
+                          return <details key={job} className="dia-summary">
+                            <summary><b>{jobs[job]}</b><small>{last ? time(last.at) : 'Not run yet'} · {s.enabled ? 'Next ' + when(next) : 'Schedule off'}</small></summary>
+                            {last ? <Body r={last} /> : <p>No summary yet.</p>}
+                            <div className="dd-actions">
+                              <Run job={job} title={'Run ' + jobs[job].toLowerCase() + ' now'} />
+                              {last && <button className="dia-link" onClick={() => setArchive(last.id)}>Open report</button>}
+                            </div>
+                          </details>
+                        })}
                       </section>
-                    )}
-                    <Tasks state={state} />
-                  </div>
-                  <div>
-                    <section className="dia-priorities">
-                      <div className="dia-line">
-                        <h3>
-                          <Target size={17} /> Today’s priorities
-                        </h3>
-                        <button className="ib" aria-label="Edit priorities" onClick={() => select('Plans')}>
-                          <ChevronRight size={16} />
-                        </button>
-                      </div>
-                      {brief?.data?.top?.length ? (
-                        brief.data.top.map((t, i) => (
-                          <div className="dia-goal" key={i}>
-                            <span>{i + 1}</span>
+                    </div>
+                    <div>
+                      <section className="dia-priorities">
+                        <div className="dia-line"><h3><Target size={17} /> Today’s priorities</h3>
+                          <button className="ib" aria-label="Edit priorities" title="Edit priorities"
+                            onClick={() => navigate({ tab: 'Plans', id: today?.id, filter: 'edit' })}><Pencil size={16} /></button>
+                        </div>
+                        {useBriefPriorities ? brief?.data?.top?.map((priority, index) => (
+                          <div className="dia-goal dd-priority" key={index}>
+                            <span>{index + 1}</span>
                             <div>
-                              {t.url ? (
-                                <button className="dia-link" onClick={() => link(t.url!)}>
-                                  {t.title}
-                                </button>
-                              ) : (
-                                t.title
-                              )}
-                              {t.why && <small>{t.why}</small>}
-                              {t.goal && (
-                                <small className="dia-goal-tag">
-                                  <Target size={12} /> {t.goal}
-                                </small>
-                              )}
+                              {priority.url ? <button className="dia-link" onClick={() => link(priority.url!)}>{priority.title}</button> : priority.title}
+                              {priority.why && <small>{priority.why}</small>}
+                              {priority.goal && <small className="dia-goal-tag"><Target size={12} /> {priority.goal}</small>}
                             </div>
+                            <button className="ib" aria-label={'Add priority to work: ' + priority.title} title="Add priority to work" onClick={() =>
+                              capture(priority.title, 'brief:' + dateKey(new Date(now)) + ':' + priority.title, priority.why, priority.url, priority.due)}><Plus size={15} /></button>
                           </div>
-                        ))
-                      ) : today ? (
-                        today.goals
-                          .split('\n')
-                          .filter(Boolean)
-                          .map((goal, i) => (
-                            <div className="dia-goal" key={i}>
-                              <span>{i + 1}</span>
-                              <div>
-                                {goal}
-                                {weekPlan && i === 0 && (
-                                  <small className="dia-goal-tag">
-                                    <Target size={12} /> Week: {weekPlan.goals.split('\n')[0]}
-                                  </small>
-                                )}
-                              </div>
-                            </div>
-                          ))
-                      ) : (
-                        <>
-                          <p>Pick your top three or let the morning brief suggest them.</p>
-                          <button className="dia-link" onClick={() => select('Plans')}>
-                            Plan the day <ArrowRight size={14} />
+                        )) : priorityGoals.length && today ? priorityGoals.map((goal, index) => (
+                          <div className="dia-goal dd-priority" key={goal}>
+                            <input type="checkbox" aria-label={goal} checked={!!today.completedGoals?.includes(goal)}
+                              onChange={(event) => safe(api.call('diaCompleteGoal', today.id, goal, event.target.checked))} />
+                            <div>{goal}{weekPlan && index === 0 && <small className="dia-goal-tag"><Target size={12} /> Week: {planGoals(weekPlan.goals)[0]}</small>}</div>
+                          </div>
+                        )) : <><p>Set priorities for the day.</p><button className="dia-link" onClick={() => navigate({ tab: 'Plans' })}>Plan the day <ArrowRight size={14} /></button></>}
+                      </section>
+                      <section>
+                        <div className="dia-line"><h3><CalendarDays size={17} /> Up next</h3>
+                          <button className="ib" aria-label="All meetings" onClick={() => navigate({ tab: 'Meetings' })}><ChevronRight size={16} /></button>
+                        </div>
+                        {upcoming.length ? upcoming.slice(0, 3).map((meeting) => (
+                          <button key={meeting.id} className="dia-event" onClick={() => navigate({ tab: 'Meetings', id: meeting.id })}>
+                            <small>{time(meeting.start)} · {Math.round((meeting.end - meeting.start) / 60000)} min</small>
+                            {meeting.title}
+                            {!meeting.prep && !meeting.prepData && <span className="dd-pill">Needs prep</span>}
                           </button>
-                        </>
-                      )}
-                    </section>
-                    <section>
-                      <div className="dia-line">
-                        <h3>
-                          <CalendarDays size={17} /> Up next
-                        </h3>
-                        <button className="ib" aria-label="All meetings" onClick={() => select('Meetings')}>
-                          <ChevronRight size={16} />
-                        </button>
-                      </div>
-                      {upcoming.length ? (
-                        upcoming.slice(0, 3).map((m) => (
-                          <button
-                            key={m.id}
-                            className="dia-event"
-                            onClick={() => {
-                              focus(m.id)
-                              select('Meetings')
-                            }}
-                          >
-                            <small>
-                              {time(m.start)} · {Math.round((m.end - m.start) / 60000)} min
-                            </small>
-                            {m.title}
-                          </button>
-                        ))
-                      ) : s.sources.includes('google-calendar') ? (
-                        <>
-                          <p>No upcoming meetings found.</p>
-                          <Run job="calendar" />
-                        </>
-                      ) : (
-                        <>
-                          <p>See your next meeting and prepare before it starts.</p>
-                          <button onClick={() => settings()} className="dia-link">
-                            Connect Calendar <ArrowRight size={14} />
-                          </button>
-                        </>
-                      )}
-                    </section>
-                    <section className="dia-summaries">
-                      <h3>
-                        <BookOpen size={17} /> Summaries
-                      </h3>
-                      {(
-                        [
-                          ['daily', lastDaily, nextAt(s.summary, (d) => d.getDay() !== s.weekly)],
-                          ['weekly', lastWeekly, nextAt(s.summary, (d) => d.getDay() === s.weekly)]
-                        ] as const
-                      ).map(([job, last, next]) => (
-                        <details key={job} className="dia-summary">
-                          <summary>
-                            <b>{jobs[job]}</b>
-                            <small>
-                              {last ? time(last.at) : 'Not run yet'} · next {s.enabled ? when(next) : 'when scheduled'}
-                            </small>
-                          </summary>
-                          {last ? <Body r={last} /> : <p className="dia-muted">Nothing yet.</p>}
-                          <Run job={job} title={'Run ' + jobs[job].toLowerCase() + ' now'} />
-                        </details>
-                      ))}
-                    </section>
+                        )) : <>
+                          <p>No upcoming meetings.</p>
+                          {s.sources.includes('google-calendar') ? <Run job="calendar" /> : <button className="dia-link" onClick={settings}>Connect Calendar <ArrowRight size={14} /></button>}
+                        </>}
+                      </section>
+                      <FocusTimer />
+                      <section className="dd-usage">
+                        <div className="dia-line"><h3><Timer size={17} /> Model usage</h3>
+                          <button className="ib" aria-label="Model allowance settings" onClick={settings}><Settings2 size={15} /></button>
+                        </div>
+                        <div className="dd-meta"><strong>{state.today.toLocaleString()}</strong><small>tokens today · {state.week.toLocaleString()} in 7 days</small></div>
+                        {s.allowance > 0 && <><progress aria-label="Daily token allowance used" value={Math.min(state.today, s.allowance)} max={s.allowance} />
+                          <small>{s.allowance.toLocaleString()} daily allowance{s.allowance <= state.today ? ' · Reached' : ''}</small></>}
+                      </section>
+                    </div>
                   </div>
-                </div>
-              )}
-              {tab === 'Work' && <Tasks state={state} />}
-              {tab === 'Meetings' && (
-                <>
-                  <div className="dia-line">
-                    <h3>
-                      <CalendarDays size={17} /> Calendar
-                    </h3>
-                    <Run job="calendar" />
-                  </div>
-                  {!s.sources.includes('google-calendar') && (
-                    <button className="btn" onClick={() => settings()}>
-                      Set up Google Calendar
-                    </button>
-                  )}
-                  {!state.meetings.length && <p>No meetings with other attendees yet.</p>}
-                  {[...state.meetings]
-                    .sort((a, b) => {
-                      const now = Date.now()
-                      return a.end < now && b.end < now ? b.end - a.end : a.end < now ? 1 : b.end < now ? -1 : a.start - b.start
-                    })
-                    .map((m) => (
-                      <MeetingCard key={m.id} m={m} state={state} />
-                    ))}
                 </>
               )}
-              {tab === 'Plans' && (
-                <>
-                  <div className="dia-plan-grid">
-                    {levels.map((level) => {
-                      const plan = state.plans.find((p) => p.level === level && p.period === period(level, new Date()))
-                      return <PlanEditor key={level} level={level} plan={plan} state={state} />
-                    })}
-                  </div>
-                  {state.plans
-                    .filter((p) => p.period !== period(p.level, new Date()))
-                    .map((p) => (
-                      <details key={p.id}>
-                        <summary>
-                          {jobs[p.level]} · {p.period}
-                        </summary>
-                        <PlanEditor plan={p} state={state} level={p.level} />
-                      </details>
-                    ))}
-                </>
-              )}
-              {tab === 'Digest' && <Digest state={state} />}
+              {tab === 'Work' && <Work key={sectionKey} items={state.items} morning={s.morning}
+                refresh={<Run job="pending" title="Refresh work" />} target={location.id} initialFilter={location.filter} />}
+              {tab === 'Meetings' && <Meetings key={sectionKey} state={state} now={now} target={location.id} initialFilter={location.filter} />}
+              {tab === 'Plans' && <Plans key={sectionKey} state={state} now={now} target={location.id}
+                editToday={location.filter === 'edit'} running={!!active} onReport={setArchive} />}
+              {tab === 'Digest' && <Digest key={sectionKey} state={state} target={location.id} initialFilter={location.filter} />}
             </>
-          )}
         </div>
       </div>
       <aside className={'dia-rail ' + (expanded ? 'expanded' : '')} aria-label="Dia tools">
-        <button
-          aria-expanded={expanded}
-          aria-label={expanded ? 'Collapse sidebar' : 'Expand sidebar'}
-          title={expanded ? 'Collapse sidebar' : 'Expand sidebar'}
-          onClick={() => {
-            localStorage.setItem('dia.sidebar', expanded ? 'closed' : 'open')
-            expand(!expanded)
-          }}
-        >
-          {expanded ? <PanelRightClose /> : <PanelRightOpen />}
-          {expanded && 'Collapse'}
+        <button aria-expanded={expanded} aria-label={expanded ? 'Collapse sidebar' : 'Expand sidebar'} title={expanded ? 'Collapse sidebar' : 'Expand sidebar'}
+          onClick={() => { localStorage.setItem('dia.sidebar', expanded ? 'closed' : 'open'); expand(!expanded) }}>
+          {expanded ? <PanelRightClose /> : <PanelRightOpen />}{expanded && 'Collapse'}
         </button>
-        <button title="History" aria-label="History" aria-haspopup="dialog" onClick={() => history()}>
-          <History />
-          {expanded && 'History'}
-        </button>
-        {!daily && (
-          <button title="Tasks" aria-label="Tasks" className="dia-rail-tasks" onClick={() => { localStorage.setItem('dia.sidebar', 'open'); expand(true) }}>
-            <ListChecks />
-            {runningTasks > 0 && <span className="dia-rail-badge">{runningTasks}</span>}
-            {expanded && 'Tasks'}
-          </button>
-        )}
-        {!daily && expanded && <DiaTaskList compact />}
-        {daily && (
-          <button title="Dia Daily settings" aria-label="Dia Daily settings" onClick={settings}>
-            <Settings2 />
-            {expanded && 'Settings'}
-          </button>
-        )}
-        {expanded && runs.length > 0 && (
-          <div className="dia-recent">
-            <small>Recent reports</small>
-            {runs.slice(0, 5).map((r) => (
-              <button key={r.id} onClick={() => history(r.id)}>
-                {jobs[r.job]}
-                <small>{time(r.at)}</small>
-              </button>
-            ))}
-          </div>
-        )}
+        <button title="History" aria-label="History" aria-haspopup="dialog" onClick={() => setArchive('')}><History />{expanded && 'History'}</button>
+        <button title="Dia Daily settings" aria-label="Dia Daily settings" onClick={settings}><Settings2 />{expanded && 'Settings'}</button>
+        {expanded && runs.length > 0 && <div className="dia-recent"><small>Recent reports</small>
+          {runs.slice(0, 5).map((run) => <button key={run.id} onClick={() => setArchive(run.id)}>{jobs[run.job]}<small>{time(run.at)}</small></button>)}
+        </div>}
       </aside>
-      <dialog
-        className="dia dia-archive"
-        aria-label="History"
-        ref={dialog}
-        onClose={() => focus(null)}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) dialog.current?.close()
-        }}
-      >
-        <div>
-          <div className="dia-archive-title">
-            <h2>History</h2>
-            <button className="ib" aria-label="Close history" onClick={() => dialog.current?.close()}>
-              <X size={18} />
-            </button>
-          </div>
-          {selected !== null && (
-            <div className="dia-body">{runs.length ? runs.map((r) => report(r, true)) : <p>Completed reports will appear here.</p>}</div>
-          )}
-        </div>
-      </dialog>
+      {archive !== null && <ReportHistory key={archive} runs={runs} selected={archive} close={() => setArchive(null)} renderReport={(run) => report(run, true)} />}
+      {searching && <DailySearch state={state} close={() => setSearching(false)} navigate={navigate} history={setArchive} />}
     </div>
   )
 }

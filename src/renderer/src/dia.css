@@ -111,8 +111,7 @@
  .dia-channels{gap:9px}
  .dia-channels button{padding:16px}
 }
-.dia-modes,.dia-plan-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:12px}
-.dia-plan-grid section{margin:0}
+.dia-modes{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:12px}
 .dia-modes button{display:flex;gap:15px;align-items:center;text-align:left;padding:18px;background:var(--pn);border:1px solid var(--ln2);border-radius:15px;cursor:pointer}
 .dia-modes button[aria-pressed=true]{background:var(--tint);border-color:var(--accent)}
 .dia-modes button[aria-pressed=true] svg{color:var(--accent)}
@@ -122,7 +121,7 @@
 .dia-share p{max-width:410px}
 .dia-share select{max-width:300px}
 .desktop-dia .dia-line small{display:flex;gap:6px;align-items:center}
-@container(max-width:810px){.dia-plan-grid{grid-template-columns:1fr}.dia-modes svg{flex-shrink:0}}
+@container(max-width:810px){.dia-modes svg{flex-shrink:0}}
 .dia-call{padding:8px 16px 12px;border-radius:12px;margin:6px 0 14px;background:var(--bg);border:1px solid var(--ln)}
 .dia-call strong{font-size:13px;display:flex;align-items:center;gap:8px}
 .dia-call .dot{background:#f0655c;box-shadow:0 0 0 4px #f0655c18}

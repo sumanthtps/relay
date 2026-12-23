@@ -1,0 +1,248 @@
+import { _electron as electron, type Page } from 'playwright'
+import axe from 'axe-core'
+import { strict as assert } from 'node:assert'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { RelayDb } from '../../src/core/db'
+import { DiaStore, day } from '../../src/core/dia/store'
+import { dateKey, period } from '../../src/shared/dia'
+
+const home = mkdtempSync(join(tmpdir(), 'dia-daily-e2e-'))
+const db = new RelayDb(join(home, 'relay.db'))
+db.saveSettings({ onboarded: true, theme: 'dark' })
+const store = new DiaStore(db)
+const now = Date.now()
+store.put('plans', {
+  id: 'prior-week', at: now - day * 7, level: 'week', period: period('week', new Date(now - day * 7)),
+  goals: 'Finish onboarding\nPublish the handbook', accepted: true, completedGoals: ['Finish onboarding']
+})
+store.put('digest', {
+  id: 'story', title: 'Local retrieval guide', source: 'Research', at: now,
+  url: 'https://example.org/local-retrieval', detail: 'A guide to indexing and retrieval with local models.',
+  topics: ['RAG'], vote: 0, score: 6, why: 'Matches RAG'
+})
+store.put('runs', {
+  id: 'report', job: 'daily', at: now - day, status: 'done', tokens: 100, late: false,
+  text: 'The project cleared the first milestone.', links: []
+})
+db.close()
+
+const launch = () => electron.launch({
+  args: ['.'],
+  env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile') }
+})
+let app = await launch()
+const errors: string[] = []
+function track(page: Page) {
+  page.setDefaultTimeout(10_000)
+  page.on('pageerror', (error) => errors.push(error.message))
+  return page
+}
+let w = track(await app.firstWindow())
+const click = (name: string) => w.getByRole('button', { name, exact: true }).first().click()
+const row = (name: string) => w.locator('.dd-task').filter({ hasText: name })
+const periods = () => w.getByRole('group', { name: 'Planning periods' })
+const plan = () => w.locator('.dd-plan-layout').getByRole('region', { name: 'Week plan', exact: true })
+const story = () => w.locator('.dd-stories article').filter({ hasText: 'Local retrieval guide' })
+const meeting = () => w.locator('.dia-meeting').filter({ hasText: 'Planning session' })
+const local = (time: number) => {
+  const date = new Date(time)
+  return new Date(time - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+
+try {
+  await click('Dia Daily')
+  await w.getByRole('heading', { name: 'Morning brief', exact: true }).waitFor()
+  await w.screenshot({ path: join(home, 'today-dark.png') })
+  await w.getByLabel('Focus duration').selectOption('15')
+  await click('Start focus')
+  await w.waitForFunction(() => {
+    const timer = document.querySelector('[role="timer"]')
+    return timer && timer.textContent !== '15:00'
+  })
+  await click('Pause')
+  await click('Work')
+  await click('Add task with details')
+  await w.getByLabel('Task title').fill('Submit quarterly review')
+  await w.getByLabel('Task notes').fill('Include the adoption figures')
+  await w.getByLabel('Due date', { exact: true }).fill(dateKey(new Date(now)))
+  await w.getByLabel('Task priority', { exact: true }).selectOption('urgent')
+  await w.getByLabel('Tags', { exact: true }).fill('Review, Quarterly')
+  await w.getByLabel('Estimate in minutes').fill('30')
+  await click('Create task')
+  const task = row('Submit quarterly review')
+  await task.getByText('30 min', { exact: true }).waitFor()
+  await task.getByRole('button', { name: 'Pin task' }).click()
+  await task.getByRole('button', { name: 'Notes', exact: true }).click()
+  await task.getByText('Include the adoption figures').waitFor()
+  await w.getByLabel('Task tag').selectOption('Review')
+  await w.getByLabel('Filter task priority').selectOption('urgent')
+  await w.getByLabel('Group tasks').selectOption('priority')
+  await w.getByRole('heading', { name: /Urgent/ }).waitFor()
+  await task.getByRole('button', { name: 'Edit task' }).click()
+  await task.getByLabel('Task notes').fill('Include adopted and active accounts')
+  await task.getByRole('button', { name: 'Save task' }).click()
+  await task.getByRole('button', { name: 'Notes', exact: true }).click()
+  await task.getByText('Include adopted and active accounts').waitFor()
+  await task.getByRole('button', { name: 'Snooze task' }).click()
+  await task.getByLabel('Custom snooze time').fill(local(now + 120 * 60_000))
+  await task.getByRole('button', { name: 'Set time' }).click()
+  await task.waitFor({ state: 'hidden' })
+  await click('Undo')
+  await task.waitFor()
+
+  await click('Select tasks')
+  await w.getByLabel('Select all visible').check()
+  await click('Complete selected')
+  await task.waitFor({ state: 'hidden' })
+  await click('Undo')
+  await task.waitFor()
+  await click('Select tasks')
+  await task.getByRole('button', { name: 'Archive task' }).click()
+  await task.waitFor({ state: 'hidden' })
+  await w.getByRole('button', { name: /^Archived/ }).click()
+  await task.getByRole('button', { name: 'Reopen' }).click()
+  await w.getByRole('button', { name: /^Open \d/ }).click()
+  await task.waitFor()
+  await w.screenshot({ path: join(home, 'work-dark.png') })
+
+  await click('Plans')
+  const dayPlan = w.getByRole('region', { name: 'Day plan', exact: true })
+  await dayPlan.getByText('Accept this plan to use its goals as priorities on the Today tab.').waitFor()
+  await w.screenshot({ path: join(home, 'plans-dark.png') })
+  await dayPlan.getByRole('button', { name: 'Add goals' }).click()
+  await dayPlan.getByRole('textbox', { name: 'Day plan' }).fill('Review the onboarding pilot')
+  await periods().getByRole('button', { name: /^This week/ }).click()
+  await plan().getByRole('button', { name: 'Carry forward unfinished goals' }).click()
+  assert.equal(await plan().getByRole('textbox', { name: 'Week plan' }).inputValue(), 'Publish the handbook')
+  await plan().getByRole('button', { name: 'Save draft' }).click()
+  await plan().getByText('Draft', { exact: true }).waitFor()
+  await plan().getByRole('button', { name: 'Accept plan' }).click()
+  await plan().getByRole('checkbox', { name: 'Publish the handbook' }).click()
+  await plan().getByText('1 of 1 complete').waitFor()
+  await plan().getByRole('button', { name: 'Add goal to work: Publish the handbook' }).click()
+  await plan().getByRole('button', { name: 'Add goal to work: Publish the handbook' }).click()
+  await w.getByText('Already in pending work').waitFor()
+  const pastPlans = w.getByRole('region', { name: 'Past plans' })
+  await pastPlans.getByRole('searchbox', { name: 'Search past plans' }).fill('Finish onboarding')
+  await pastPlans.locator('summary').filter({ hasText: 'Week plan' }).click()
+  await pastPlans.getByRole('checkbox', { name: 'Finish onboarding' }).waitFor()
+  await periods().getByRole('button', { name: /^Today/ }).click()
+  assert.equal(await dayPlan.getByRole('textbox', { name: 'Day plan' }).inputValue(), 'Review the onboarding pilot')
+  await dayPlan.getByRole('button', { name: 'Accept plan' }).click()
+  await click('Today')
+  await w.getByRole('checkbox', { name: 'Review the onboarding pilot' }).waitFor()
+  await click('Edit priorities')
+  assert.equal(await dayPlan.getByRole('textbox', { name: 'Day plan' }).inputValue(), 'Review the onboarding pilot')
+
+  await click('Meetings')
+  await click('Add local meeting')
+  await w.getByLabel('Meeting title').fill('Planning session')
+  await w.getByLabel('Meeting description').fill('Decide the next milestone')
+  await w.getByLabel('Starts').fill(local(now + 3600000))
+  await w.getByLabel('Ends').fill(local(now + 5400000))
+  await click('Create meeting')
+  await meeting().waitFor()
+  await meeting().getByRole('button', { name: 'Use notes template' }).click()
+  await meeting().getByRole('textbox', { name: 'Meeting notes', exact: true }).fill('Decide the next milestone and unblock design')
+  await meeting().getByRole('button', { name: 'Save notes' }).click()
+  await meeting().getByRole('button', { name: 'Pin meeting' }).click()
+  await click('Add local meeting')
+  await w.getByLabel('Meeting title').fill('Overlapping check-in')
+  await w.getByLabel('Starts').fill(local(now + 4200000))
+  await w.getByLabel('Ends').fill(local(now + 6000000))
+  await click('Create meeting')
+  await meeting().getByText('1 overlapping').waitFor()
+  await w.getByLabel('Filter meetings').selectOption('pinned')
+  await meeting().waitFor()
+  await w.getByRole('heading', { name: 'Overlapping check-in' }).waitFor({ state: 'hidden' })
+
+  await click('Digest')
+  await w.getByLabel('Filter by topic').selectOption('RAG')
+  await story().getByRole('button', { name: 'Bookmark' }).click()
+  await story().getByRole('button', { name: 'Mark read' }).click()
+  await click('Read')
+  await story().waitFor()
+  await story().getByRole('button', { name: 'Hide story' }).click()
+  await story().waitFor({ state: 'hidden' })
+  await click('Hidden')
+  await story().getByRole('button', { name: 'Restore story' }).click()
+  await w.getByRole('button', { name: /^Saved/ }).click()
+  await story().waitFor()
+  await click('Copy reading list')
+  await w.getByText('Reading list copied', { exact: true }).waitFor()
+  const clipboard = await app.evaluate(({ clipboard }) => clipboard.readText())
+  assert.match(clipboard, /\[x\].*Local retrieval guide/)
+
+  await click('History')
+  const history = w.getByRole('dialog', { name: 'History', exact: true })
+  await history.getByLabel('Search reports').fill('first milestone')
+  await history.getByLabel('Report type').selectOption('daily')
+  await history.getByText('The project cleared the first milestone.').waitFor()
+  await history.getByRole('button', { name: 'Pin report' }).click()
+  await history.getByRole('button', { name: 'Pinned', exact: true }).click()
+  await history.getByRole('button', { name: 'Pin report', pressed: true }).waitFor()
+  const exported = join(home, 'report.md')
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: path })
+  }, exported)
+  await history.getByRole('button', { name: 'Export report' }).click()
+  await w.getByText('Markdown saved', { exact: true }).waitFor()
+  assert.match(readFileSync(exported, 'utf8'), /# Daily summary[\s\S]*first milestone/)
+  await w.keyboard.press('Escape')
+
+  await w.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+F' : 'Control+Shift+F')
+  const search = w.getByRole('dialog', { name: 'Search Dia Daily' })
+  await search.getByLabel('Search category').selectOption('Meetings')
+  await search.getByLabel('Search tasks, meetings, plans, stories and reports').fill('unblock design')
+  await search.getByRole('button', { name: /Planning session/ }).click()
+  await meeting().getByRole('textbox', { name: 'Meeting notes', exact: true }).waitFor()
+  assert.match(await meeting().getByRole('textbox', { name: 'Meeting notes', exact: true }).inputValue(), /unblock design/)
+  await w.evaluate(() => window.relay.call('saveSettings', { theme: 'light' }))
+  await w.locator('.app.lt').waitFor()
+  await click('Today')
+  await w.getByRole('button', { name: /Due today/ }).click()
+  await w.getByLabel('Filter due date').waitFor()
+  assert.equal(await w.getByLabel('Filter due date').inputValue(), 'today')
+  await task.waitFor()
+  await click('Today')
+  await w.getByRole('button', { name: 'Resume' }).waitFor()
+  await w.screenshot({ path: join(home, 'today-light.png') })
+  await w.setViewportSize({ width: 980, height: 680 })
+  await w.evaluate(axe.source)
+  const checkAccessibility = () => w.evaluate(async () => {
+    const { axe } = window as unknown as { axe: typeof import('axe-core') }
+    const report = await axe.run('.dd-workspace', { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] } })
+    return report.violations.map(({ id, nodes }) => ({ id, elements: nodes.map((node) => node.target) }))
+  })
+  assert.deepEqual(await checkAccessibility(), [])
+  await w.screenshot({ path: join(home, 'today-compact.png') })
+  await click('Plans')
+  await dayPlan.getByRole('checkbox', { name: 'Review the onboarding pilot' }).waitFor()
+  assert.deepEqual(await checkAccessibility(), [])
+  await w.screenshot({ path: join(home, 'plans-light-compact.png') })
+
+  await app.close()
+  app = await launch()
+  w = track(await app.firstWindow())
+  await click('Dia Daily')
+  await click('Work')
+  await row('Submit quarterly review').getByRole('button', { name: 'Pin task', pressed: true }).waitFor()
+  await row('Publish the handbook').waitFor()
+  assert.equal(await row('Publish the handbook').count(), 1)
+  await click('Plans')
+  await periods().getByRole('button', { name: /^This week/ }).click()
+  await plan().getByText('1 of 1 complete').waitFor()
+  await click('Digest')
+  await w.getByRole('button', { name: /^Saved/ }).click()
+  await story().getByRole('button', { name: 'Mark unread' }).waitFor()
+  assert.deepEqual(errors, [])
+  console.log('Dia Daily workflows passed', home)
+} catch (error) {
+  await w!.screenshot({ path: join(home, 'failure.png') }).catch(() => {})
+  console.error('Dia Daily artifacts', home, errors, '\n' + await w!.locator('body').innerText().catch(() => ''))
+  throw error
+} finally {
+  await app.close()
+}

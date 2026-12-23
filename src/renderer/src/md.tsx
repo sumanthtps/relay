@@ -2,6 +2,7 @@ import { memo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
+import type { Parent, Root, RootContent } from 'mdast'
 import { openBrowser } from './Browser'
 import { looksLikePath, PathChip, openFile } from './files'
 import { api, getState, toast } from './store'
@@ -48,11 +49,26 @@ function CodeBlock({ children, ...rest }: React.HTMLAttributes<HTMLPreElement>) 
   )
 }
 
-export const Markdown = memo(function Markdown({ text, base }: { text: string; base?: string }) {
+function remarkReplyBreaks() {
+  function preserveBreaks(node: Parent): void {
+    node.children = node.children.flatMap<RootContent>((child) => {
+      if (child.type === 'text' && child.value.includes('\n')) {
+        return child.value.split('\n').flatMap<RootContent>((value, i) =>
+          i ? [{ type: 'break' }, { type: 'text', value }] : [{ type: 'text', value }]
+        )
+      }
+      if ('children' in child) preserveBreaks(child)
+      return child
+    })
+  }
+  return (tree: Root) => preserveBreaks(tree)
+}
+
+export const Markdown = memo(function Markdown({ text, base, reply }: { text: string; base?: string; reply?: boolean }) {
   return (
-    <div className="md">
+    <div className={reply ? 'md md-reply' : 'md'}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={reply ? [remarkGfm, remarkReplyBreaks] : [remarkGfm]}
         urlTransform={safeUrl}
         rehypePlugins={[[rehypeHighlight, { detect: true, ignoreMissing: true }]]}
         components={{

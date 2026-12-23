@@ -1,5 +1,6 @@
 import { diaApi } from './dia'
 import { localModelsApi } from './localModels'
+import { installedModels } from '../core/localModels'
 import { createExtension, type ExtensionDraft } from '../core/authoring'
 import { app, shell, nativeImage, clipboard as clip } from 'electron'
 import { lstat } from 'node:fs/promises'
@@ -32,6 +33,7 @@ export interface Host {
   openTerminal: (dir: string) => void
   openThreadWindow: (planId: string) => void
   openChatWindow: (sessionId: string) => void
+  openProviderSettings: () => void
   setMenuState: (st: Record<string, boolean>) => void
   openPathDefault: (p: string) => void
   saveFile: (name: string) => Promise<string | null>
@@ -80,7 +82,10 @@ export function buildApi(relay: Relay, host: Host) {
   }
   return {
     ...dia,
+    diaOpenProviderSettings: host.openProviderSettings,
     ...localModelsApi(host.emitTo),
+    installedLocalModels: () => installedModels().catch(() => []),
+    pickLocalAttachments: host.pickAnyFiles,
     browser: host.browser,
     state: () => ({
       settings: relay.getSettings(),
@@ -298,6 +303,13 @@ export function buildApi(relay: Relay, host: Host) {
       return p ? relay.setOutputFolder(sessionId, p) : relay.outputFolder(sessionId)
     },
     copyText: (text: string) => clipboard.writeText(text),
+    diaSaveMarkdown: async (name: string, body: string) => {
+      if (!/^[\w-]{1,80}$/.test(name) || body.length > 2_000_000) throw Error('Dia export is too large or has an invalid name.')
+      const file = await host.saveFile(name + '.md')
+      if (!file) return false
+      writeFileSync(file, body)
+      return true
+    },
     savePastedImage: (base64: string, mime: string) => {
       const ext = mime === 'image/jpeg' ? 'jpg' : mime === 'image/gif' ? 'gif' : mime === 'image/webp' ? 'webp' : 'png'
       const dir = join(app.getPath('userData'), 'pastes')

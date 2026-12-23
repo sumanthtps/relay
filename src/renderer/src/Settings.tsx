@@ -2,6 +2,8 @@ import { Modal } from './Modal'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { I, ConnectorIcon } from './icons'
 import { DiaSettingsPage } from './Dia'
+import { LocalModelsPage } from './LocalModels'
+import { localModelInfo, type ChatModelInfo } from '../../shared/localModels'
 import { ProviderCard } from './Providers'
 import { PluginsBody } from './Plugins'
 import { PERM_MODES } from './Composer'
@@ -19,16 +21,17 @@ export const EFFORT_OPTIONS: Option<Effort>[] = [
   { value: 'max', label: 'Max', hint: 'Slowest, heaviest on your limits' }
 ]
 
-export function modelOptions(catalog: import('../../shared/types').ModelInfo[]): Option<string>[] {
-  return catalog.map((m) => ({ value: m.id, label: m.label, group: m.engine === 'claude' ? 'Claude Code' : 'Codex', right: <span style={{ fontSize: 11.5, color: 'var(--tx3)' }}>{m.tier}</span>, icon: <span className="dot" style={{ background: m.engine === 'claude' ? 'var(--cl)' : 'var(--cx)' }} /> }))
+export function modelOptions(catalog: ChatModelInfo[]): Option<string>[] {
+  return catalog.map((m) => ({ value: m.id, label: m.label, group: m.engine === 'ollama' ? 'Ollama' : m.engine === 'claude' ? 'Claude Code' : 'Codex', right: <span style={{ fontSize: 11.5, color: 'var(--tx3)' }}>{m.engine === 'ollama' ? 'Local' : m.tier}</span>, icon: <span className="dot" style={{ background: m.engine === 'ollama' ? 'var(--ok)' : m.engine === 'claude' ? 'var(--cl)' : 'var(--cx)' }} /> }))
 }
 
-type Tab = 'dia-ai' | 'account' | 'accounts' | 'usage' | 'appearance' | 'personal' | 'permissions' | 'orchestrator' | 'notifications' | 'connectors' | 'code' | 'shortcuts'
+type Tab = 'dia-ai' | 'account' | 'accounts' | 'local-models' | 'usage' | 'appearance' | 'personal' | 'permissions' | 'orchestrator' | 'notifications' | 'connectors' | 'code' | 'shortcuts'
 
 const NAV: { label: string; items: { id: Tab; label: string; icon: string; summary: string; keys: string }[] }[] = [
   { label: 'Accounts and usage', items: [
     { id: 'account', label: 'Account', icon: 'user', summary: 'Profile, device, security, and data', keys: 'photo name call greeting work delete data reset' },
     { id: 'accounts', label: 'Claude Code and Codex', icon: 'cpu', summary: 'Provider sign-in and GitHub account', keys: 'sign out log in login linked accounts plan subscription' },
+    { id: 'local-models', label: 'Local Models', icon: 'cpu', summary: 'Manage installed Ollama models', keys: 'download on-device offline coding models inference' },
     { id: 'usage', label: 'Usage', icon: 'clock', summary: 'Provider limits and credits', keys: 'extra usage budget 5-hour weekly tokens by model' }
   ] },
   { label: 'Preferences', items: [
@@ -204,17 +207,18 @@ function Permissions({ s, save }: { s: Settings; save: (p: Partial<Settings>) =>
 
 function Orchestrator({ s, save }: { s: Settings; save: (p: Partial<Settings>) => void }) {
   const catalog = useStore((st) => st.catalog)
+  const localModels = useStore((st) => st.localModels)
   const [rules, setRules] = useState<RoutingRule[]>([])
   const [draft, setDraft] = useState<{ kind: SubtaskKind | ''; connector: string; model: string }>({ kind: '', connector: '', model: '' })
   const load = () => void api.call('rules').then(setRules)
   useEffect(load, [])
   return (
     <div>
-      <Row label="Routing for new chats" hint="Direct uses one model. Auto plans only when splitting the work saves usage. Plan always splits.">
+      <Row label="Routing for new chats" hint="Direct uses the selected model. Auto can answer simple requests with Ollama. Plan splits work into steps.">
         <Seg<OrchestratorMode> value={s.defaultMode} options={[{ v: 'off', l: 'Direct' }, { v: 'auto', l: 'Auto' }, { v: 'on', l: 'Plan' }]} onChange={(defaultMode) => save({ defaultMode })} />
       </Row>
-      <Row label="Default model" hint="Chat model, and the planner when a plan is made.">
-        <Dropdown label="Default model" align="right" value={s.defaultModel} onChange={(v) => { const m = catalog.find((x) => x.id === v); save({ defaultModel: v, defaultEngine: (m?.engine ?? s.defaultEngine) as EngineId }) }} options={modelOptions(catalog)} />
+      <Row label="Default model" hint="Model for new chats. Ollama models answer directly with text.">
+        <Dropdown label="Default model" align="right" value={s.defaultModel} onChange={(v) => { const m = catalog.find((x) => x.id === v); save({ defaultModel: v, defaultEngine: m?.engine ?? s.defaultEngine }) }} options={modelOptions([...catalog, ...localModels.map((model) => localModelInfo(model.name))])} />
       </Row>
       <Row label="Default effort" hint="Plan steps pick their own effort.">
         <Dropdown label="Default effort" align="right" value={s.defaultEffort} onChange={(defaultEffort) => save({ defaultEffort })} options={EFFORT_OPTIONS} />
@@ -489,6 +493,7 @@ export function SettingsModal() {
     switch (t) {
       case 'account': return <Account />
       case 'accounts': return <Accounts />
+      case 'local-models': return <LocalModelsPage />
       case 'dia-ai': return <DiaSettingsPage />
       case 'usage': return <UsageSettings />
       case 'appearance': return <Appearance s={s} save={save} />

@@ -31,8 +31,24 @@ export class DiaStore {
       .all()
       .map((x) => JSON.parse(String(x.body)))
   }
+  get<K extends keyof Tables>(table: K, id: string): Tables[K] | undefined {
+    const row = this.db.db.prepare('SELECT body FROM dia_' + table + ' WHERE id=?').get(id)
+    return row ? JSON.parse(String(row.body)) : undefined
+  }
   put<K extends keyof Tables>(table: K, row: Tables[K]) {
     this.db.db.prepare('INSERT OR REPLACE INTO dia_' + table + ' VALUES (?,?,?)').run(row.id, row.at, JSON.stringify(row))
+  }
+  putTaskStatuses(items: DiaItem[]) {
+    const db = this.db.db
+    db.exec('BEGIN')
+    try {
+      const statement = db.prepare('UPDATE dia_items SET at=?, body=? WHERE id=?')
+      for (const item of items) statement.run(item.at, JSON.stringify(item), item.id)
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
   }
   remove(table: keyof Tables, id: string) {
     this.db.db.prepare('DELETE FROM dia_' + table + ' WHERE id=?').run(id)
@@ -55,10 +71,10 @@ export class DiaStore {
         if (m.transcript) rmSync(m.transcript, { force: true })
         this.remove('meetings', m.id)
       }
-    for (const t of ['runs', 'digest'] as const)
-      this.db.db.prepare('DELETE FROM dia_' + t + ' WHERE at<?').run(now - (t === 'runs' ? 90 : 30) * day)
+    this.db.db.prepare("DELETE FROM dia_runs WHERE at<? AND json_extract(body,'$.pinned') IS NOT 1").run(now - 90 * day)
+    this.db.db.prepare("DELETE FROM dia_digest WHERE at<? AND json_extract(body,'$.saved') IS NOT 1").run(now - 30 * day)
     for (const i of this.all('items')) {
-      if (i.status === 'done' && i.at < now - 30 * day) this.remove('items', i.id)
+      if (i.status === 'done' && (i.completedAt ?? i.at) < now - 30 * day) this.remove('items', i.id)
     }
     this.db.db.prepare("DELETE FROM kv WHERE key LIKE 'dia:fire:%' AND CAST(value AS INTEGER)<?").run(now - 90 * day)
   }
@@ -69,6 +85,11 @@ export class DiaStore {
       )
       .all()
       .map((x) => JSON.parse(String(x.body)) as DiaRun)
+    const recentIds = new Set(runs.map((run) => run.id))
+    for (const row of this.db.db.prepare("SELECT body FROM dia_runs WHERE json_extract(body,'$.pinned')=1 ORDER BY at DESC").all()) {
+      const run = JSON.parse(String(row.body)) as DiaRun
+      if (!recentIds.has(run.id)) runs.push(run)
+    }
     const usage = (since: number) =>
       Number(this.db.db.prepare("SELECT sum(json_extract(body,'$.tokens')) AS total FROM dia_runs WHERE at>=?").get(since)?.total || 0)
     return {

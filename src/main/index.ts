@@ -343,6 +343,14 @@ else app.whenReady().then(async () => {
       if (!relay!.db.getSession(sessionId)) throw new Error('Chat not found')
       newMainWindow(sessionId)
     },
+    openProviderSettings: () => {
+      if (!win || win.isDestroyed()) createWindow()
+      const open = () => win?.webContents.send('relay:event', { type: 'menu', data: 'provider-settings' })
+      win?.show()
+      win?.focus()
+      if (win?.webContents.isLoading()) win.webContents.once('did-finish-load', open)
+      else open()
+    },
     setMenuState: (st) => { const next = { ...menuState, ...st }; if (JSON.stringify(next) !== JSON.stringify(menuState)) { menuState = next; buildMenu() } },
     emit: send,
     emitTo: (sender, type, data) => {
@@ -354,11 +362,13 @@ else app.whenReady().then(async () => {
     ipcMain.handle(`relay:${name}`, async (_e, ...args: unknown[]) => {
       if (!trusted.has(_e.sender.id) || _e.senderFrame !== _e.sender.mainFrame) return { ok: false, error: 'Unknown sender' }
       try {
-        if (name === 'diaListen') args = [args[0], args[1], _e.sender.id]
+        if (name === 'diaListen') args = [args[0], args[1], args[2], _e.sender.id]
+        if (name === 'diaStopVoice') args = [args[0], args[1], _e.sender.id]
         if (name === 'diaStopWake') args = [_e.sender.id]
         if (name === 'diaShare' || name === 'diaApply') args = [args[0], _e.sender.id]
-        if (name === 'diaInterrupt' || name === 'diaPauseIfOwner') args = [_e.sender.id]
+        if (name === 'diaInterrupt' || name === 'diaPauseIfOwner' || name === 'diaCancelAnswer') args = [_e.sender.id]
         if (name === 'diaSuggest') args = [args[0], args[1], args[2], args[3], _e.sender.id]
+        if (name === 'diaAnswer') args = [args[0], args[1], args[2], _e.sender.id]
         const localArgumentCount: Record<string, number> = { localModelPickSource: 0, localModelPickContext: 0, localModelPreviewContext: 1, localModelApply: 3, localModelApplyBatch: 1, localModelUndo: 2, localModelCheckFile: 2, localModelPull: 2, localModelChat: 3, localModelStop: 1 }
         if (Object.hasOwn(localArgumentCount, name)) {
           const count = localArgumentCount[name]

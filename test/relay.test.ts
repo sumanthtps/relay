@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { folderFailure, isFolderError } from '../src/shared/folder'
 import { Relay } from '../src/core/relay'
 import { RelayDb } from '../src/core/db'
+import { localModelInfo } from '../src/shared/localModels'
 import type { ApprovalRequest, Plan, RelayEvent } from '../src/shared/types'
 
 // These scenarios boot and run several subprocesses. Keep the runner budget
@@ -41,6 +42,7 @@ beforeEach(async () => {
   await boot()
 })
 afterEach(async () => {
+  vi.unstubAllGlobals()
   delete process.env.ANTHROPIC_API_KEY
   delete process.env.OPENAI_API_KEY
   await relay.shutdown()
@@ -257,6 +259,56 @@ describe('Thunder backend with fake CLIs', () => {
     expect(relay.db.listPlans(s.id)).toHaveLength(0)
     await relay.send(s.id, 'NOPLAN summarise my Slack')
     expect(relay.sessionDetail(s.id).messages.pop()!.content).toBe('Direct from planner')
+  })
+
+  it('uses Ollama for chat, project history, and tool-free planner steps', async () => {
+    const model = localModelInfo('example:3b')
+    const usage = { inputTokens: 20, outputTokens: 8, cacheReadTokens: 4, cacheWriteTokens: 0 }
+    const fetch = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url.endsWith('/api/tags')) return Response.json({ models: [{ name: model.label, size: 10 }] })
+      if (url.endsWith('/api/chat')) return new Response([
+        JSON.stringify({ message: { content: 'Local answer' } }),
+        JSON.stringify({ done: true, prompt_eval_count: 24, prompt_eval_cached_count: 4, eval_count: 8 })
+      ].join('\n'))
+      throw new Error(`Unexpected request: ${url}`)
+    })
+    vi.stubGlobal('fetch', fetch)
+    const chat = relay.createSession({ projectId: null, mode: 'auto', model: 'haiku' })
+    await relay.send(chat.id, 'What is a closure?')
+    expect(relay.sessionDetail(chat.id).messages.at(-1)).toMatchObject({ content: 'Local answer', meta: { engine: 'ollama', model: model.id, usage } })
+    expect(relay.db.getSession(chat.id)?.model).toBe('haiku')
+
+    const project = relay.db.addProject(dir, 'Local project')
+    relay.setProjectInstructions(project.id, 'Keep answers short.')
+    relay.setProjectMeta(project.id, { defaults: { model: model.id } })
+    const projectChat = relay.createSession({ projectId: project.id })
+    const attachment = join(dir, 'example.txt')
+    writeFileSync(attachment, 'A small example.')
+    const reference = join(dir, 'conventions.md')
+    writeFileSync(reference, 'Project conventions.')
+    relay.db.pinItem(project.id, 'file', reference)
+    await relay.send(projectChat.id, 'Explain this', { files: [attachment] })
+    let request = JSON.parse(String(fetch.mock.calls.filter(([url]) => url.endsWith('/api/chat')).at(-1)?.[1]?.body))
+    expect(request.messages[0].content).toContain('Keep answers short.')
+    expect(request.messages.at(-1).content).toContain('A small example.')
+    expect(request.messages.at(-1).content).toContain('Project conventions.')
+    await relay.send(projectChat.id, 'Could you give an example?')
+    request = JSON.parse(String(fetch.mock.calls.filter(([url]) => url.endsWith('/api/chat')).at(-1)?.[1]?.body))
+    expect(request.messages).toContainEqual({ role: 'assistant', content: 'Local answer' })
+    expect(relay.db.getSession(projectChat.id)?.nativeSessionId).toBeNull()
+
+    const planned = relay.createSession({ projectId: null, mode: 'on', model: 'haiku' })
+    await relay.send(planned.id, 'LOCAL_TEXT_PLAN')
+    await waitFor(() => relay.db.listPlans(planned.id)[0]?.status === 'done')
+    const [step] = relay.db.listPlans(planned.id)[0].rows
+    expect(step).toMatchObject({ assignment: { model: model.id }, resultSummary: 'Local answer', usage })
+    expect(relay.sessionDetail(planned.id).messages.at(-1)).toMatchObject({ meta: { engine: 'ollama', model: model.id, usage } })
+    expect(step.estimate.claude.high + step.estimate.codex.high).toBe(0)
+
+    const before = fetch.mock.calls.length
+    await relay.send(chat.id, 'NOPLAN summarise my Slack')
+    expect(relay.sessionDetail(chat.id).messages.at(-1)?.content).toBe('Direct from planner')
+    expect(fetch.mock.calls.length).toBe(before)
   })
 
   it('retries once when the planner returns an invalid plan', async () => {

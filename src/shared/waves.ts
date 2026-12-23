@@ -1,4 +1,4 @@
-import type { Plan, PlanRow, PlanSubtask } from './types'
+import type { Plan, PlanRow, PlanSubtask, Usage } from './types'
 
 type Node = Pick<PlanSubtask, 'id' | 'dependsOn'>
 
@@ -90,9 +90,13 @@ export function roleLabel(row: PlanRow): string {
   return row.kind.replaceAll('_', ' ')
 }
 
+export function usageTokens(usage?: Usage): number {
+  if (!usage) return 0
+  return (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+}
+
 export function totalTokens(row: PlanRow): number {
-  const u = row.usage
-  return u ? u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheWriteTokens : 0
+  return usageTokens(row.usage)
 }
 
 export function canSteer(plan: Plan): boolean {
