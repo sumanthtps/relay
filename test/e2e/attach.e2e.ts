@@ -9,6 +9,10 @@ import { RelayDb } from '../../src/core/db'
 const shots = process.env.SHOTS ?? join(tmpdir(), 'relay-attach-shots')
 mkdirSync(shots, { recursive: true })
 const data = mkdtempSync(join(tmpdir(), 'relay-attach-'))
+if (!process.env.RELAY_REAL_CLIPBOARD) {
+  console.error('This test replaces what is on the clipboard. Run it with RELAY_REAL_CLIPBOARD=1 when nobody is using this Mac.')
+  process.exit(2)
+}
 const files = join(data, 'files')
 mkdirSync(files)
 for (const f of ['chart.png', 'sample.pdf', 'sample.csv']) copyFileSync(join('test/fixtures/viewer', f), join(files, f))
