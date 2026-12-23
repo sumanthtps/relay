@@ -302,7 +302,7 @@ function render(event: DiaLightEvent) {
       show('Waiting for you')
       $('question').textContent = state.title
       $('what').textContent = state.say
-      $('yes').textContent = { send: 'Send', pay: 'Pay', delete: 'Delete', post: 'Post', account: 'Go ahead', other: 'Go ahead' }[state.reason]
+      $('yes').textContent = { send: 'Send', pay: 'Pay', delete: 'Delete', post: 'Post', account: 'Go ahead', replace: 'Replace', run: 'Run', install: 'Install', security: 'Go ahead', share: 'Share', agree: 'Agree', other: 'Go ahead' }[state.reason]
       if (state.x !== undefined && state.y !== undefined) fly(state.x - origin.x, state.y - origin.y)
       const x = flying ? cursor.to.x : home().x - hold.offsetWidth / 2, y = flying ? cursor.to.y + 30 : home().y + 96
       const below = y + hold.offsetHeight < innerHeight - 12

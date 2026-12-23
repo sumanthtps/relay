@@ -18,7 +18,7 @@ import { buildLogs, type LogGroup } from './logs'
 import { discoverClaude, discoverCodex, expandPrompt, type Extension } from './extensions'
 import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, readClaudeList, readCodexList, type ConnectorInventory, type ConnectorPreference, type ConnectorRow } from './connstatus'
 import { pathInside } from './policy'
-import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand } from './policy'
+import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, needsCare } from './policy'
 import { runClaudeTurn, runCodexTurn, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
 import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
 import { chatLocal } from './localModels'
@@ -883,6 +883,12 @@ export class Relay extends EventEmitter {
 
   setChatInstructions(sessionId: string, text: string): void {
     this.db.kvSet(`instructions:session:${sessionId}`, text)
+  }
+
+  // This chat asks before every step that is not plainly harmless.
+  setCareful(sessionId: string): void {
+    this.db.kvSet(`careful:${sessionId}`, true)
+    if (this.db.getSession(sessionId)?.permMode === 'full') this.updateSession(sessionId, { permMode: 'auto' })
   }
 
   chatFolder(sessionId: string): string {
@@ -2309,13 +2315,14 @@ export class Relay extends EventEmitter {
   private async decide(ctx: RunContext, tool: string, input: any): Promise<{ allow: boolean; decidedBy: string }> {
     const live = this.db.getSession(ctx.sessionId)?.permMode
     if (live) ctx.permMode = live === 'acceptEdits' ? 'auto' : live
+    const careful = !!this.db.kvGet(`careful:${ctx.sessionId}`)
     const verdict = evaluatePolicy({
       tool,
       input,
       cwd: ctx.cwd,
-      allowedTools: ctx.direct ? [] : ctx.allowedTools.length ? ctx.allowedTools : ['Read', 'Edit', 'Write', 'Bash'],
+      allowedTools: ctx.direct || careful ? [] : ctx.allowedTools.length ? ctx.allowedTools : ['Read', 'Edit', 'Write', 'Bash'],
       sessionAllowed: ctx.sessionAllowed,
-      alwaysAllowed: this.allowedFor(ctx),
+      alwaysAllowed: careful ? new Set() : this.allowedFor(ctx),
       untrustedSeen: ctx.untrustedSeen,
       writeNeedsApproval: true
     })
@@ -2341,7 +2348,9 @@ export class Relay extends EventEmitter {
       const out = session ? this.outputFolder(session.id).path : null
       if (file && out && pathInside(file, out)) { verdict.decision = 'allow'; verdict.reason = 'output folder' }
     }
-    if (verdict.decision === 'ask' && !destructive && ctx.permMode === 'auto') {
+    const care = careful && needsCare(tool, input) && !ctx.sessionAllowed.has(ruleKey(tool, input))
+    if (care && verdict.decision === 'allow') { verdict.decision = 'ask'; verdict.reason = 'needs your OK' }
+    if (verdict.decision === 'ask' && !destructive && !care && ctx.permMode === 'auto') {
       const connectorWrite = tool.startsWith('mcp__') && sideEffect === 'write'
       const outside = verdict.reason === 'file outside the project'
       const riskyAfterUntrusted = ctx.untrustedSeen && sideEffect === 'exec' && !isSafeCommand(String(input?.command ?? ''))

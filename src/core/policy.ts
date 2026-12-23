@@ -104,6 +104,14 @@ export function isDestructiveCommand(cmd: string): boolean {
   return DESTRUCTIVE.some((r) => r.test(c) || r.test(cmd)) || forcedRecursiveRemove(c)
 }
 
+// For Dia's background tasks, where nobody watches each step. Anything not plainly harmless asks first.
+export function needsCare(tool: string, input: any): boolean {
+  const effect = classifyTool(tool)
+  if (effect === 'exec') return !isSafeCommand(String(input?.command ?? ''))
+  if (!tool.startsWith('mcp__')) return effect === 'unknown'
+  return effect !== 'read' || /^(accept|approve|block|book|buy|cancel|change|disable|enable|execute|forward|grant|install|order|pay|purchase|reset|revoke|run|schedule|sign|submit|transfer|trash)(_|-|[A-Z]|$)/.test(tool.split('__').slice(2).join('__'))
+}
+
 export interface PolicyInput {
   tool: string
   input: any

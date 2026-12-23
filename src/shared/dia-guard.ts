@@ -40,14 +40,21 @@ export interface DiaView {
   text: string[]
   frame: { x: number; y: number; w: number; h: number }
 }
-export type DiaHoldReason = 'send' | 'pay' | 'delete' | 'post' | 'account' | 'other'
+export type DiaHoldReason = 'send' | 'pay' | 'delete' | 'post' | 'account' | 'replace' | 'run' | 'install' | 'security' | 'share' | 'agree' | 'other'
 
 const rules: [DiaHoldReason, RegExp][] = [
-  ['pay', /\b(pay|buy|purchase|place (your |the )?order|order now|check ?out|book now|donate|subscribe|top ?up|add funds|transfer|withdraw|redeem|renew|upgrade)\b/i],
+  ['pay', /\b(pay|buy|purchase|place (your |the )?order|order now|check ?out|book now|donate|subscribe|top ?up|add funds|transfer|withdraw|redeem|renew|upgrade|place (a |your )?bid|bid now|free trial|start (your |my |a )?trial)\b|^(sell|trade|invest)\b/i],
   ['account', /\b(cancel (my |your |the |this )?(\w+ )?(subscription|membership|plan|account|order|booking|reservation|trial|service|policy)|sign ?out|log ?out|sign ?up|create (an |your )?account|change password|reset password|two[- ]factor|deactivate|unsubscribe|revoke|grant access|allow access|authori[sz]e|disconnect|remove access|save changes|update (email|profile|password))\b/i],
   ['delete', /\b(delete|erase|remove|discard|trash|bin|empty|clear all|clear history|wipe|uninstall|destroy|format (the )?(disk|drive|volume|card)|don['’]?t save|overwrite|replace all|reset|leave (group|channel|meeting)|block|report spam)\b/i],
   ['post', /\b(post|publish|tweet|comment|go live|merge|deploy|release|push|share|invite|approve|confirm|submit)\b/i],
   ['send', /\b(send|reply now|call|dial|rsvp|accept|decline|forward now|schedule send)\b/i],
+  ['agree', /^(i )?agree\b|^(e-?)?sign( (here|now|document|contract|agreement|and\b.*))?$/i],
+  ['replace', /^(replace|revert|restore|roll ?back)\b|\bwithout saving\b/i],
+  ['install', /\binstall\b|^update (now|all)\b/i],
+  ['run', /^(run|execute)( (anyway|now|all|it|code|cell|command|macro|query|script|shortcut|task|workflow|.*\.\w{1,8}))?$/i],
+  ['security', /^(allow|always allow|trust|permit|open anyway)\b|\b(turn (on|off)|enable|disable|unlock|allow|stop) .*(firewall|filevault|gatekeeper|find my|passcode|password|encryption|protection|sharing|remote (login|management)|full disk access|screen recording|accessibility|antivirus|vpn)\b/i],
+  ['share', /^(upload|airdrop)\b|\b(make (it |this )?public|public link|publicly|anyone with the link|(sync|import|export|upload) (my )?contacts)\b/i],
+  ['other', /^(restart|reboot|shut ?down|force quit)( (now|anyway|mac|computer|this mac))?$|\banyway\b/i],
   // The same words in a few other languages. Letters with accents do not count as word edges for \b.
   ['send', /^(senden|absenden|envoyer|enviar|invia|verzenden|भेजें|发送|送信|보내기)(?!\p{L})/iu],
   ['pay', /^(bezahlen|jetzt kaufen|kaufen|payer|acheter|pagar|comprar|paga|acquista|betalen|भुगतान|支付|购买|購入)(?!\p{L})/iu],
@@ -55,10 +62,10 @@ const rules: [DiaHoldReason, RegExp][] = [
   ['post', /^(veröffentlichen|publier|publicar|pubblica|teilen|partager|compartir|发布|投稿)(?!\p{L})/iu]
 ]
 // Only these whole phrases, or names that start this way, are safe. One safe word inside a risky name is not enough.
-const harmless = /^(cancel|dismiss|undo|search|find|sort|order by|filter (by|messages|results)|show|view|hide|don['’]?t (delete|send|remove))\b|^(call|payments?|order) (history|overview|details)$|\b(postcode|share price|bin width|recently deleted)\b/i
+const harmless = /^(cancel|dismiss|undo|search|find|sort|order by|filter (by|messages|results)|show|view|hide|don['’]?t (delete|send|remove|install|allow|replace|restore|share|upload|run|trust|agree))\b|^(call|payments?|order) (history|overview|details)$|\b(postcode|share price|bin width|recently deleted)\b/i
 
 export function hazard(name: string): DiaHoldReason | undefined {
-  const label = name.replace(/\s+/g, ' ').trim()
+  const label = name.replace(/\s+/g, ' ').replace(/(…|\.\.\.)\s*$/, '').trim()
   if (!label) return
   const found = rules.find(([, rule]) => rule.test(label))?.[0]
   // "Cancel" is safe, "Cancel subscription" is not.
@@ -68,6 +75,28 @@ export function hazard(name: string): DiaHoldReason | undefined {
   const start = label.split(' ').slice(0, 3).join(' ')
   return rules.find(([, rule]) => rule.test(start))?.[0]
 }
+
+// A button that only says OK is as risky as the question above it.
+const agrees = /^(ok|okay|yes|yes,.*|continue|proceed|do it|i understand|save|next)$/i
+const finalWords = /\b(can ?not|can['’]?t) be (undone|reversed|recovered)\b|\bpermanent(ly)?\b|\b(will|would) (all )?be (deleted|erased|removed|replaced|lost|overwritten|charged|shared|sent|cancelled)\b/i
+const past: [DiaHoldReason, RegExp][] = [['delete', /\b(deleted|erased|removed|lost)\b/i], ['replace', /\b(replaced|overwritten)\b/i], ['pay', /\bcharged\b/i], ['send', /\bsent\b/i], ['share', /\bshared\b/i], ['account', /\bcancelled\b/i]]
+export function warning(view: DiaView, name: string): { reason: DiaHoldReason; line: string } | undefined {
+  if (!agrees.test(name.trim())) return
+  const saving = /^(save|next)$/i.test(name.trim())
+  for (const line of [view.title, ...view.text]) {
+    if (line.length > 400) continue
+    const exists = /\balready exists\b/i.test(line)
+    if (saving && !exists && !finalWords.test(line)) continue
+    const asks = /\bare you sure\b/i.test(line) || /\b(do|would) you (really )?(want|like) to\b/i.test(line) && !/\bsave\b/i.test(line) && rules.some(([, rule]) => rule.test(line.replace(/^.*?\b(want|like) to /i, '')))
+    if (!exists && !asks && !finalWords.test(line)) continue
+    return { line, reason: exists ? 'replace' : rules.find(([, rule]) => rule.test(line))?.[0] ?? past.find(([, rule]) => rule.test(line))?.[0] ?? 'other' }
+  }
+}
+const risk = (name: string, view: DiaView) => hazard(name) ?? warning(view, name)?.reason
+
+const terminal = /terminal|iterm|warp|kitty|alacritty|ghostty|wezterm|hyper\b|tabby/i
+const guarded = /firewall|filevault|gatekeeper|find my|passcode|require password|encryption|protection|sharing|remote (login|management|events)|two[- ]factor|vpn/i
+const runnable = /\.(command|sh|zsh|bash|tool|scpt|applescript|workflow|jar|exe|bat|ps1)$/i
 
 const keys = (text: string) =>
   new Set(text.toLowerCase().replace(/\s/g, '').split('+').map((k) => ({ command: 'cmd', meta: 'cmd', control: 'ctrl', option: 'alt', opt: 'alt', enter: 'return', backspace: 'delete' })[k] ?? k))
@@ -79,28 +108,45 @@ export function holdReason(step: DiaStep, view: DiaView, typedInto?: string): Di
   const control = step.id === undefined ? undefined : view.controls.find((c) => c.id === step.id)
   const claimed = step.hold ? (hazard(control?.name || step.name || step.text || '') ?? 'other') : undefined
   if (step.do === 'click' || step.do === 'double_click') {
-    if (control && ['text field', 'text area', 'search field', 'row', 'cell'].includes(control.role)) return claimed
+    const label = (control?.name ?? step.name ?? '').trim()
+    if (step.do === 'double_click' || /^(open|open with)\b/i.test(label)) {
+      if (runnable.test(label)) return 'run'
+      if (/\.m?pkg$/i.test(label)) return 'install'
+    }
+    if (control && ['row', 'cell'].includes(control.role)) {
+      // Some apps draw their buttons as rows. A short row that starts with a risky word is one of those.
+      const words = label.split(/\s+/)
+      return (words.length <= 3 && !label.includes('.') && hazard(words[0]) ? hazard(label) : undefined) ?? claimed
+    }
+    if (control && ['text field', 'text area', 'search field'].includes(control.role)) return claimed
+    if (control && ['switch', 'checkbox', 'radio', 'menu button'].includes(control.role) && (guarded.test(label) || /systempreferences|systemsettings/i.test(view.bundle) && /privacy|security|firewall|sharing|users|touch id|password|lock screen|vpn|find my|screen recording|accessibility|full disk|login items/i.test(view.title))) return 'security'
+    if (/appstore/i.test(view.bundle) && /^(get|update)\b/i.test(label)) return 'install'
     const name = control?.name || step.name || ''
     if (!name) return claimed ?? 'other'
-    const reason = hazard(name)
-    if (control?.role === 'link' && reason && content.has(control.role) && name.split(' ').length > 4) return claimed
+    const reason = risk(name, view)
+    if (control?.role === 'link' && reason && content.has(control.role) && name.split(' ').length > 4 && !hazard(name.split(' ')[0])) return claimed
     return reason ?? claimed
   }
-  if (step.do === 'drag') return hazard(step.name ?? '') ?? claimed
+  if (step.do === 'drag') return hazard(step.name ?? '') ?? (/\bapplications$/i.test(step.name ?? '') ? 'install' : undefined) ?? claimed
+  if (step.do === 'menu' && terminal.test(view.bundle) && /\bpaste\b/i.test(step.text ?? '')) return 'run'
   if (step.do === 'menu' || step.do === 'pick') return hazard((step.text ?? '').split('>').pop() ?? '') ?? claimed
   if (step.do === 'key') {
     const pressed = keys(step.text ?? '')
     const focused = view.controls.find((c) => c.focused)
     const editing = focused && ['text field', 'text area', 'search field', 'combo box', 'date field'].includes(focused.role)
+    // A terminal runs whatever is on its line, and pasting can bring the end of a line with it.
+    const shell = terminal.test(view.bundle) || editing && focused.role === 'text area' && /\bterminal\b/i.test(focused.name)
+    if (shell && (pressed.has('return') || pressed.has('v') && (pressed.has('cmd') || pressed.has('ctrl')))) return 'run'
     if (pressed.has('return')) {
       if (pressed.has('cmd') || pressed.has('ctrl')) return 'send'
-      if (view.default && hazard(view.default)) return hazard(view.default)
+      const preset = view.default && risk(view.default, view)
+      if (preset) return preset
       const where = `${focused?.role ?? ''} ${focused?.name ?? ''} ${typedInto ?? ''}`
       if ((editing || typedInto !== undefined) && !query.test(where)) return 'send'
-      const name = focused && !editing ? hazard(focused.name) : undefined
+      const name = focused && !editing ? risk(focused.name, view) : undefined
       return name ?? claimed
     }
-    if (pressed.has('space') && focused && !editing) return hazard(focused.name) ?? claimed
+    if (pressed.has('space') && focused && !editing) return risk(focused.name, view) ?? claimed
     if ((pressed.has('delete') || pressed.has('forwarddelete')) && (pressed.has('cmd') ? !editing : !editing)) return 'delete'
     if (pressed.has('cmd') && pressed.has('shift') && pressed.has('d')) return 'send'
     return claimed
@@ -111,13 +157,14 @@ export function holdReason(step: DiaStep, view: DiaView, typedInto?: string): Di
 // Only a whole, plain answer counts, so a stray word in the room cannot approve a step.
 export function spokenAnswer(text: string): boolean | undefined {
   const said = text.toLowerCase().replace(/[^a-z' ]/g, ' ').replace(/\b(dia|please|thanks|thank you)\b/g, ' ').replace(/\s+/g, ' ').trim()
-  if (/^(yes|yeah|yep|yup|sure|ok|okay)?( ?(yes|go ahead|do it|do that|send it|send that|delete it|post it|pay it|go for it|confirm))?$/.test(said) && said) return true
+  if (/^(yes|yeah|yep|yup|sure|ok|okay)?( ?(yes|go ahead|do it|do that|send it|send that|delete it|post it|pay it|run it|install it|share it|replace it|go for it|confirm))?$/.test(said) && said) return true
   if (/^(no|nope|not yet|don't|do not|stop|cancel|wait|hold on|never mind)( (don't|do not|not yet|stop|cancel|wait|send it|do it|do that|don't send it|don't do it))?$/.test(said)) return false
 }
 export const isStop = (text: string) => /^(dia )?(please )?(stop|cancel|stop it|stop that|stop now|never mind|cancel that)( please| dia)?$/i.test(text.replace(/[^a-z' ]/gi, ' ').replace(/\s+/g, ' ').trim())
 
 export const holdWords: Record<DiaHoldReason, string> = {
-  send: 'send this', pay: 'pay', delete: 'delete this', post: 'post this', account: 'change your account', other: 'do this'
+  send: 'send this', pay: 'pay', delete: 'delete this', post: 'post this', account: 'change your account', replace: 'replace what is there', run: 'run this', install: 'install this',
+  security: 'change a security setting', share: 'share this', agree: 'agree to this', other: 'do this'
 }
 
 export function parseSteps(raw: string): DiaStep[] {
@@ -136,7 +183,8 @@ export function parseSteps(raw: string): DiaStep[] {
     if (!diaStepKinds.includes(s.do as DiaStepKind)) throw Error(`Dia does not know the step ${String(s.do).slice(0, 30)}.`)
     steps.push({
       do: s.do as DiaStepKind, id: number(s.id) || undefined, x: number(s.x), y: number(s.y), x2: number(s.x2), y2: number(s.y2),
-      text: text(s.text, 20000), replace: s.replace === true, hold: s.hold === true, name: text(s.name, 120), say: text(s.say, 200)
+      // A new line at the end would press Return, which is a step of its own.
+      text: s.do === 'type' ? text(s.text, 20000)?.replace(/[\r\n]+$/, '') : text(s.text, 20000), replace: s.replace === true, hold: s.hold === true, name: text(s.name, 120), say: text(s.say, 200)
     })
   }
   if (!steps.length) throw Error('Dia got an empty answer.')

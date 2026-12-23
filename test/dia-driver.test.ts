@@ -54,6 +54,21 @@ describe('drive', () => {
     await drive('Reply', t.deps, new AbortController().signal)
     expect(t.act).toHaveBeenCalledWith(expect.objectContaining({ target: 5 }))
   })
+  it('looks past what is showing before saying something is not there', async () => {
+    const t = setup([{ steps: [{ do: 'done', say: 'I can’t find the guest password here.' }] }, done], [view(button(1, 'One'))])
+    expect(await drive('What is it?', t.deps, new AbortController().signal)).toMatchObject({ ok: true, say: 'Finished' })
+    expect(t.turns[1]).toContain('out of view')
+  })
+  it('shows the command and the question it is asking about', async () => {
+    const shell = { ...view({ ...button(1, 'shell'), role: 'text area', focused: true }), app: 'Terminal', bundle: 'com.apple.Terminal' }
+    const t = setup([{ steps: [{ do: 'type', id: 1, text: 'rm old.txt' }, { do: 'key', text: 'return' }] }], [shell], { approve: vi.fn(async () => false) })
+    await drive('Remove it', t.deps, new AbortController().signal)
+    expect(t.states).toContainEqual(expect.objectContaining({ phase: 'hold', reason: 'run', say: 'rm old.txt in Terminal' }))
+    const ok = setup([{ steps: [{ do: 'click', id: 1 }] }], [{ ...view(button(1, 'OK')), text: ['Are you sure you want to delete 5 files?'] }], { approve: vi.fn(async () => false) })
+    ok.deps.hand.locate = async () => ({ x: 1, y: 1, target: { name: 'OK' } })
+    await drive('Clear', ok.deps, new AbortController().signal)
+    expect(ok.states).toContainEqual(expect.objectContaining({ phase: 'hold', reason: 'delete', say: 'Are you sure you want to delete 5 files?' }))
+  })
   it('hands a password field to the user', async () => {
     const answer = vi.fn(async () => 'Typed it')
     const t = setup([{ steps: [{ do: 'type', id: 1, text: 'x' }] }, done], [view(button(1, 'Password'))], { answer })

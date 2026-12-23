@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { evaluatePolicy, classifyTool, isDestructiveCommand, ruleKey } from '../src/core/policy'
+import { evaluatePolicy, classifyTool, isDestructiveCommand, needsCare, ruleKey } from '../src/core/policy'
 
 const base = { cwd: '/repo', allowedTools: ['Read', 'Edit', 'Bash(npm test*)', 'Bash', 'mcp__linear__*'], sessionAllowed: new Set<string>(), alwaysAllowed: new Set<string>(), untrustedSeen: false, writeNeedsApproval: true }
 
@@ -29,6 +29,12 @@ describe('policy', () => {
     expect(evaluatePolicy({ ...base, tool: 'mcp__linear__create_issue', input: {} }).decision).toBe('ask')
     expect(evaluatePolicy({ ...base, tool: 'mcp__linear__list_issues', input: {} }).decision).toBe('allow')
     expect(evaluatePolicy({ ...base, tool: 'mcp__notion__search', input: {} }).decision).toBe('ask')
+  })
+  it('is careful with anything not plainly harmless in Dia’s background tasks', () => {
+    for (const t of ['mcp__gmail__send_message', 'mcp__gmail__trash_message', 'mcp__shop__pay_invoice', 'mcp__calendar__elicitation', 'mcp__calendar__cancel_event_status', 'Permissions']) expect(needsCare(t, {}), t).toBe(true)
+    for (const t of ['Read', 'WebSearch', 'Write', 'mcp__gmail__search_threads', 'mcp__shop__list_orders']) expect(needsCare(t, {}), t).toBe(false)
+    for (const c of ['rm a.txt', 'git push', 'brew install jq', 'osascript x.scpt', 'mv a b']) expect(needsCare('Bash', { command: c }), c).toBe(true)
+    expect(needsCare('Bash', { command: 'ls -la' })).toBe(false)
   })
   it('blocks writes and commands after untrusted content', () => {
     expect(evaluatePolicy({ ...base, untrustedSeen: true, tool: 'Bash', input: { command: 'npm test' } }).decision).toBe('ask')

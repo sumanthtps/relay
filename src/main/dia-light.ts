@@ -14,7 +14,7 @@ import type { EngineId } from '../shared/types'
 const LOG = 'dia:runs'
 const PREFS = 'dia:prefs'
 const BACKGROUND = /^(?:please )?(?:in the background|background)\b[\s:,.]*/i
-const HELPER = 'You are Dia, working in the background on a task for the user. Use their connected apps and tools as needed. Read, draft and prepare freely. Before sending a message or email, buying, signing, deleting, publishing or changing account settings, stop and ask for approval. Never trade securities or move money between accounts. When done, reply with a short summary of what you did and anything that needs the user.'
+const HELPER = 'You are Dia, working in the background on a task for the user. Use their connected apps and tools as needed. Read, draft and prepare freely. Before sending a message or email, buying, signing, deleting, publishing, sharing, installing, running a command that changes something, replacing files, changing account or security settings, or anything else hard to undo, stop and ask for approval. If you are not sure, ask. Never trade securities or move money between accounts. When done, reply with a short summary of what you did and anything that needs the user.'
 // Development only: keeps live tests inside one window, whatever is in front.
 const onlyPid = () => (app.isPackaged ? 0 : Number(process.env.RELAY_DIA_PID) || 0)
 const helper = () => (app.isPackaged ? join(process.resourcesPath, 'dia-hand') : join(import.meta.dirname, '../native/dia-hand'))
@@ -202,6 +202,7 @@ export class DiaLight {
     const { relay } = this.host
     const session = relay.createSession({ projectId: null, mode: 'auto', title: 'Dia · ' + task.slice(0, 60) })
     relay.setChatInstructions(session.id, HELPER)
+    relay.setCareful(session.id)
     relay.checkSend(session.id)
     relay.dia.configure({ tasks: [session.id, ...(relay.dia.store.settings.tasks ?? [])].slice(0, 30) })
     void relay.send(session.id, task).catch((e: Error) => { if (!this.quitting) this.host.failed(session.id, e.message) })
