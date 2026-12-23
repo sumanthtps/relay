@@ -55,7 +55,7 @@ const SETTINGS_ITEMS = NAV.flatMap(({ items }) => items)
 export const CODE_THEMES: Record<string, { label: string; mode: 'light' | 'dark'; vars: Record<string, string> }> = {
   'relay-paper': { label: 'Thunder Paper', mode: 'light', vars: { bg: '#F6F5F2', fg: '#24292e', kw: '#b3261e', str: '#0b6b3a', fn: '#5b3fc4', cm: '#696660', num: '#1f5fbf', bi: '#a5520b' } },
   'relay-daylight': { label: 'Thunder Daylight', mode: 'light', vars: { bg: '#FFFFFF', fg: '#1d1c1a', kw: '#3f51d8', str: '#137257', fn: '#9b3fb5', cm: '#696863', num: '#b0532a', bi: '#8f5a00' } },
-  'relay-night': { label: 'Thunder Night', mode: 'dark', vars: { bg: '#161615', fg: '#EDECE9', kw: '#F49B9B', str: '#86D9A6', fn: '#A5B4FC', cm: '#9c9992', num: '#F0C27A', bi: '#E3A17A' } },
+  'relay-night': { label: 'Thunder Night', mode: 'dark', vars: { bg: '#081216', fg: '#EDF4F5', kw: '#F49B9B', str: '#86D9A6', fn: '#A5B4FC', cm: '#8C9FA4', num: '#F0C27A', bi: '#E3A17A' } },
   'relay-ink': { label: 'Thunder Ink', mode: 'dark', vars: { bg: '#0f1117', fg: '#d8dee9', kw: '#c792ea', str: '#c3e88d', fn: '#82aaff', cm: '#929ac5', num: '#f78c6c', bi: '#ffcb6b' } }
 }
 

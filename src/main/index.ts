@@ -31,7 +31,7 @@ function openThreadWindow(planId: string): void {
     minWidth: 420,
     minHeight: 420,
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#F5F4EF',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0C181C' : '#F5F4EF',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 14 },
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true }
@@ -83,7 +83,7 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 620,
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#F5F4EF',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0C181C' : '#F5F4EF',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 14 },
     webPreferences: {
@@ -198,7 +198,7 @@ function buildMenu(): void {
 function newMainWindow(sessionId?: string): void {
   const w = new BrowserWindow({
     width: 1200, height: 820, minWidth: 960, minHeight: 620, show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#F5F4EF',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0C181C' : '#F5F4EF',
     titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 14 },
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, plugins: true }
   })
