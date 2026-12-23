@@ -179,12 +179,6 @@ export function isWork(text: string): boolean {
   return WORK_VERBS.test(t) || t.split(/\s+/).length > 30
 }
 
-export function isSimpleLocalRequest(text: string): boolean {
-  const prompt = text.trim()
-  return !!prompt && prompt.length <= 1500 && !autoDecide(prompt).plan && !isWork(prompt) &&
-    !CONNECTOR_WORDS.test(prompt) && !/mcp__|https?:\/\/|\b(?:my|our|this (?:repo|project|folder|file|codebase|app|workspace)|repo(?:sitory)?|codebase|latest|current|today|search|browse|look up|find|inspect|open|read|run|install|fix|update|create|delete|edit|deploy|check|tool|terminal)\b|\b[\w./-]+\.(?:ts|tsx|js|jsx|py|go|rs|java|rb|md|json|yml|yaml|toml|swift|kt|css|html)\b/i.test(prompt)
-}
-
 export function guessKind(text: string): SubtaskKind {
   const t = text.toLowerCase()
   if (/\b(debug|investigate|flaky|crash|why .* fail)/.test(t)) return 'debug_hard'

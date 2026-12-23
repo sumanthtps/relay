@@ -5,12 +5,4 @@
 .local-models-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .local-model-card { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--ln); }
 .local-model-card small { display: block; margin-top: 2px; }
-.local-model-card .pill { margin-inline-start: 8px; }
-.local-models select, .local-models textarea { background: var(--rs); color: inherit; border: 1px solid var(--ln); border-radius: 6px; padding: 6px; }
-.local-models textarea { display: block; width: min(100%, 850px); min-height: 90px; margin-block: 6px 8px; resize: vertical; }
-.local-model-message { padding: 10px; margin: 6px 0; background: var(--rs); border-radius: 8px; }
-.local-model-message pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .local-models .local-model-error { color: var(--bd); }
-.local-model-job { position: sticky; bottom: 4px; padding: 8px; background: var(--rs); display: flex; justify-content: space-between; gap: 8px; max-width: 850px; }
-.local-diff-remove { color: var(--bd); }
-.local-diff-add { color: var(--ok); }

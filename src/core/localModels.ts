@@ -38,11 +38,6 @@ export async function installedModels(signal = AbortSignal.timeout(4000)): Promi
   })
 }
 
-export async function automaticLocalModel(signal: AbortSignal) {
-  const models = await installedModels(AbortSignal.any([signal, AbortSignal.timeout(1200)])).catch(() => [])
-  return models.sort((a, b) => a.size - b.size || a.name.localeCompare(b.name))[0]?.name
-}
-
 async function records(response: Response, onRecord: (record: Record<string, unknown>) => void) {
   if (!response.body) throw new Error('Ollama returned an empty response.')
   const reader = response.body.getReader()

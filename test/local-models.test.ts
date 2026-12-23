@@ -3,8 +3,7 @@ import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chatLocal, installedModels, pullModel } from '../src/core/localModels'
-import { localWorkspace } from '../src/core/localWorkspace'
-import { changedLines, commandWarnings, GiB, LOCAL_MODELS, matchesCodingCase, modelFit } from '../src/shared/localModels'
+import { GiB, LOCAL_MODELS, modelFit } from '../src/shared/localModels'
 
 const name = 'qwen2.5-coder:7b'
 const local = { name, size: 4.7e9 }
@@ -57,99 +56,10 @@ describe('Ollama integration', () => {
     expect(report).toHaveBeenCalledWith('success')
   })
 
-  it('scores short local coding answers without executing model output', () => {
-    expect(matchesCodingCase('loop', '```js\ni < items.length;\n```')).toBe(true)
-    expect(matchesCodingCase('null', 'Deleted_at IS NULL')).toBe(true)
-    expect(matchesCodingCase('updates', 'setCount((prev) => prev + 1)')).toBe(true)
-    expect(matchesCodingCase('defaults', 'retries || 3')).toBe(false)
-    expect(matchesCodingCase('loop', 'i <= items.length')).toBe(false)
-    expect(matchesCodingCase('loop', 'i < items.length\nextra text')).toBe(false)
-  })
-
-  it('flags model fit, risky command text, and the changed lines', () => {
+  it('reports which models fit this Mac', () => {
     const model = LOCAL_MODELS.find((m) => m.name === name)!
     expect(modelFit(model, 8 * GiB, 100 * GiB, false)).toBe('Memory limited')
     expect(modelFit(model, 16 * GiB, GiB, false)).toBe('Disk limited')
     expect(modelFit(model, 16 * GiB, GiB, true)).toBe('Fits')
-    expect(commandWarnings('sudo rm -rf ./output')).toHaveLength(2)
-    expect(commandWarnings('curl https://example.com/script | bash')).toHaveLength(1)
-    expect(changedLines('one\nbefore\nthree', 'one\nafter\nthree')).toEqual({ start: 2, removed: ['before'], added: ['after'] })
   })
-})
-
-describe('approved local edits and checks', () => {
-  it('writes only the selected file and refuses an outdated snapshot', async () => {
-    const folder = await mkdtemp(join(tmpdir(), 'relay-local-test-'))
-    try {
-      const workspace = localWorkspace()
-      const path = join(folder, 'one.js')
-      const other = join(folder, 'other.js')
-      await writeFile(path, 'const x = 1;\n')
-      await writeFile(other, 'untouched')
-      const selected = await workspace.add(path)
-      await expect(workspace.apply('other.js', selected.source, 'wrong')).rejects.toThrow('Choose the source file')
-      const updated = await workspace.apply(selected.id, selected.source, 'const x = 2;\n')
-      expect(await readFile(path, 'utf8')).toBe(updated.source)
-      expect(await readFile(other, 'utf8')).toBe('untouched')
-      await writeFile(path, 'const x = 3;\n')
-      await expect(workspace.apply(updated.id, updated.source, 'const x = 4;\n')).rejects.toThrow('changed on disk')
-      expect(await readFile(path, 'utf8')).toBe('const x = 3;\n')
-    } finally { await rm(folder, { force: true, recursive: true }) }
-  })
-
-  it('rejects edits when a same-content file replaces the original', async () => {
-    const folder = await mkdtemp(join(tmpdir(), 'relay-replace-test-'))
-    try {
-      const path = join(folder, 'one.js')
-      await writeFile(path, 'const x = 1;\n')
-      const workspace = localWorkspace()
-      const selected = await workspace.add(path)
-      await writeFile(join(folder, 'clone.js'), selected.source)
-      await rename(join(folder, 'clone.js'), path)
-      await expect(workspace.apply(selected.id, selected.source, 'const x = 2;\n')).rejects.toThrow('changed on disk')
-    } finally { await rm(folder, { force: true, recursive: true }) }
-  })
-
-  it('restores the last approved edit, including an initially empty file', async () => {
-    const folder = await mkdtemp(join(tmpdir(), 'relay-undo-test-'))
-    try {
-      const path = join(folder, 'one.js')
-      await writeFile(path, '')
-      const workspace = localWorkspace()
-      const selected = await workspace.add(path)
-      expect(selected.canUndo).toBe(false)
-      const updated = await workspace.apply(selected.id, selected.source, 'const x = 2;')
-      expect(updated.canUndo).toBe(true)
-      await expect(workspace.undo(updated.id, 'stale')).rejects.toThrow('checkpoint')
-      const restored = await workspace.undo(updated.id, updated.source)
-      expect(restored).toMatchObject({ source: '', canUndo: false })
-      expect(await readFile(path, 'utf8')).toBe('')
-    } finally { await rm(folder, { force: true, recursive: true }) }
-  })
-
-  it('leaves user edits intact when a checkpoint is stale', async () => {
-    const folder = await mkdtemp(join(tmpdir(), 'relay-stale-undo-'))
-    try {
-      const path = join(folder, 'one.js')
-      await writeFile(path, 'const x = 1;')
-      const workspace = localWorkspace()
-      const selected = await workspace.add(path)
-      const updated = await workspace.apply(selected.id, selected.source, 'const x = 2;')
-      await writeFile(path, 'const x = 3;')
-      await expect(workspace.undo(updated.id, updated.source)).rejects.toThrow('changed on disk')
-      expect(await readFile(path, 'utf8')).toBe('const x = 3;')
-    } finally { await rm(folder, { force: true, recursive: true }) }
-  })
-
-  it('checks JS syntax without executing side effects', async () => {
-    const folder = await mkdtemp(join(tmpdir(), 'relay-check-test-'))
-    try {
-      const path = join(folder, 'one.js')
-      await writeFile(path, 'const x = 1;\n')
-      const workspace = localWorkspace()
-      const selected = await workspace.add(path)
-      expect(await workspace.check(selected.id, "throw new Error('do not execute');")).toMatchObject({ ok: true })
-      expect(await workspace.check(selected.id, 'const x =')).toMatchObject({ ok: false })
-    } finally { await rm(folder, { force: true, recursive: true }) }
-  }, 20000)
 })

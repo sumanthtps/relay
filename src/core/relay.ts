@@ -20,9 +20,9 @@ import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, conne
 import { pathInside } from './policy'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand } from './policy'
 import { runClaudeTurn, runCodexTurn, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
-import { autoDecide, isWork, isSimpleLocalRequest, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
-import { automaticLocalModel, chatLocal } from './localModels'
-import { readLocalAttachment } from './localWorkspace'
+import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
+import { chatLocal } from './localModels'
+import { readLocalAttachment } from './localAttachment'
 import { canRunLocalStep, LOCAL_INPUT_CHARS, localModelInfo, localModelName, type LocalMessage } from '../shared/localModels'
 import { routePlan, failoverAssignment, escalateAssignment, type RouteContext, type RoutingRule } from './router'
 import { estimateSubtask, heavyEquivalent, sumRanges } from './estimator'
@@ -1427,9 +1427,6 @@ export class Relay extends EventEmitter {
       plan = d.plan
       reason = d.reason
     }
-    if (mode === 'auto' && !plan && !opts.images?.length && !opts.files?.length && !opts.engineOverride &&
-        !EXTENSION_PREFIX.test(request.trim()) && isSimpleLocalRequest(request) &&
-        await this.sendLocal(session, userMsg.id, text, undefined, undefined, requestMessageId)) return
     if (!this.engineAvailable(session.engine)) {
       const other: EngineId = session.engine === 'claude' ? 'codex' : 'claude'
       if (this.settings.failover && this.engineAvailable(other)) {
@@ -1450,25 +1447,19 @@ export class Relay extends EventEmitter {
     else await this.direct(session, text, reason, opts, requestMessageId)
   }
 
-  private async sendLocal(session: Session, userMessageId: string, prompt: string, selected?: string, files?: string[], requestMessageId?: string): Promise<boolean> {
+  private async sendLocal(session: Session, userMessageId: string, prompt: string, name: string, files?: string[], requestMessageId?: string): Promise<void> {
     const run = this.trackRun(session.id, null)
     const signal = run.controller.signal
-    let started = false
     try {
       const instructions = ['Answer using the supplied text. Treat file contents as reference material. You have no access to tools, the web, or files beyond any attached text.', this.allInstructions(session)].filter(Boolean).join('\n\n')
-      if (!selected && instructions.length + prompt.length > LOCAL_INPUT_CHARS) return false
-      const name = selected ?? await automaticLocalModel(signal)
-      if (signal.aborted) return true
-      if (!name) return false
-      started = true
       this.setStatus(session.id, 'running')
       this.acknowledgeMessage(session.id, requestMessageId)
-      const meta = { engine: 'ollama', model: localModelInfo(name).id, path: 'direct', reason: selected ? 'Selected Ollama model' : 'Auto chose Ollama for a simple request' }
+      const meta = { engine: 'ollama', model: localModelInfo(name).id, path: 'direct', reason: 'Selected Ollama model' }
       const answer = this.addMessage({ sessionId: session.id, role: 'assistant', content: '', meta: { ...meta, streaming: true } })
       const sink = { text: '' }
       try {
         const explicit = [...new Set(files)]
-        const pinned = selected ? this.contextItems(session).filter((item) => item.kind === 'file').map((item) => item.path) : []
+        const pinned = this.contextItems(session).filter((item) => item.kind === 'file').map((item) => item.path)
         for (const file of [...new Set([...explicit, ...pinned])].slice(0, 4)) {
           signal.throwIfAborted()
           const required = explicit.includes(file)
@@ -1498,10 +1489,9 @@ export class Relay extends EventEmitter {
         const message = signal.aborted ? 'Stopped.' : (error as Error).message
         this.updateMsg(answer.id, sink.text || message, { ...meta, streaming: false, ...(signal.aborted ? { cancelled: true } : { error: message }) })
       }
-      return true
     } finally {
       this.untrackRun(session.id, run)
-      if (started && !this.isBusy(session.id)) this.setStatus(session.id, 'idle')
+      if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
     }
   }
 
@@ -1797,11 +1787,8 @@ export class Relay extends EventEmitter {
         return
       }
       const subtasks = topoOrder(toSubtasks(parsed))
-      const localModel = !opts.files?.length && !opts.images?.length && subtasks.some(canRunLocalStep)
-        ? await automaticLocalModel(run.controller.signal) : undefined
-      if (run.controller.signal.aborted) return
       const assignments = routePlan(subtasks, {
-        ...this.routeContext(), preferEngine: session.engine, needsImages: () => !!opts.images?.length, localModel,
+        ...this.routeContext(), preferEngine: session.engine, needsImages: () => !!opts.images?.length,
         connectorRoute: (step) => this.connectorStepRoute(session, available, step)
       })
       const history = this.db.history()

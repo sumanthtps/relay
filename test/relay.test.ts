@@ -261,7 +261,7 @@ describe('Thunder backend with fake CLIs', () => {
     expect(relay.sessionDetail(s.id).messages.pop()!.content).toBe('Direct from planner')
   })
 
-  it('uses Ollama for chat, project history, and tool-free planner steps', async () => {
+  it('uses Ollama only where it was picked: a chat, a project, or a plan step', async () => {
     const model = localModelInfo('example:3b')
     const usage = { inputTokens: 20, outputTokens: 8, cacheReadTokens: 4, cacheWriteTokens: 0 }
     const fetch = vi.fn(async (url: string, options?: RequestInit) => {
@@ -273,10 +273,15 @@ describe('Thunder backend with fake CLIs', () => {
       throw new Error(`Unexpected request: ${url}`)
     })
     vi.stubGlobal('fetch', fetch)
-    const chat = relay.createSession({ projectId: null, mode: 'auto', model: 'haiku' })
+    for (const picked of ['haiku', 'opus', 'gpt-6-luna']) {
+      const cloud = relay.createSession({ projectId: null, mode: 'auto', model: picked })
+      await relay.send(cloud.id, 'What is a closure?')
+      expect(relay.sessionDetail(cloud.id).messages.at(-1)).toMatchObject({ role: 'assistant', meta: { model: picked } })
+    }
+    expect(fetch).not.toHaveBeenCalled()
+    const chat = relay.createSession({ projectId: null, mode: 'auto', model: model.id })
     await relay.send(chat.id, 'What is a closure?')
     expect(relay.sessionDetail(chat.id).messages.at(-1)).toMatchObject({ content: 'Local answer', meta: { engine: 'ollama', model: model.id, usage } })
-    expect(relay.db.getSession(chat.id)?.model).toBe('haiku')
 
     const project = relay.db.addProject(dir, 'Local project')
     relay.setProjectInstructions(project.id, 'Keep answers short.')
@@ -297,18 +302,19 @@ describe('Thunder backend with fake CLIs', () => {
     expect(request.messages).toContainEqual({ role: 'assistant', content: 'Local answer' })
     expect(relay.db.getSession(projectChat.id)?.nativeSessionId).toBeNull()
 
+    relay.saveSettings({ autoApprove: false })
     const planned = relay.createSession({ projectId: null, mode: 'on', model: 'haiku' })
     await relay.send(planned.id, 'LOCAL_TEXT_PLAN')
+    const [draft] = relay.db.listPlans(planned.id)
+    expect(draft.rows[0].assignment.model).not.toContain('ollama')
+    relay.editPlanRow(draft.id, draft.rows[0].id, { model: model.id })
+    await relay.approvePlan(draft.id)
     await waitFor(() => relay.db.listPlans(planned.id)[0]?.status === 'done')
     const [step] = relay.db.listPlans(planned.id)[0].rows
     expect(step).toMatchObject({ assignment: { model: model.id }, resultSummary: 'Local answer', usage })
     expect(relay.sessionDetail(planned.id).messages.at(-1)).toMatchObject({ meta: { engine: 'ollama', model: model.id, usage } })
     expect(step.estimate.claude.high + step.estimate.codex.high).toBe(0)
 
-    const before = fetch.mock.calls.length
-    await relay.send(chat.id, 'NOPLAN summarise my Slack')
-    expect(relay.sessionDetail(chat.id).messages.at(-1)?.content).toBe('Direct from planner')
-    expect(fetch.mock.calls.length).toBe(before)
   })
 
   it('retries once when the planner returns an invalid plan', async () => {
