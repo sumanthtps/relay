@@ -194,6 +194,7 @@ export function Sidebar() {
   const engines = useStore((s) => s.engines)
   const page = useStore((s) => s.page)
   const currentProjectId = useStore((s) => s.currentProjectId)
+  const currentSessionId = useStore((s) => s.currentSessionId)
   const settings = useStore((s) => s.settings)
   const profile = useStore((s) => s.profile)
   const allPlans = useStore((s) => s.plans)
@@ -239,8 +240,11 @@ export function Sidebar() {
         {projects.filter((p) => !metaAll[p.id]?.archived).map((p) => {
           const projSessions = sessions.filter((s) => s.projectId === p.id)
           const threads = projSessions.flatMap((s) => (allPlans[s.id] ?? []).filter((pl) => !pl.resolvedAt).map((pl) => ({ pl, sid: s.id }))).sort((x, y) => Number(!!y.pl.pinned) - Number(!!x.pl.pinned) || y.pl.createdAt - x.pl.createdAt)
+          const shown = threads.slice(0, 12)
+          // A chat with threads is reached through them, so a task is never listed twice.
+          const chats = projSessions.filter((s) => !shown.some((t) => t.sid === s.id)).slice(0, 12)
           const isOpen = open[p.id] ?? currentProjectId === p.id
-          const active = currentProjectId === p.id && page === 'chat'
+          const active = currentProjectId === p.id && page === 'chat' && !(isOpen && chats.some((s) => s.id === currentSessionId))
           const running = threads.some((t) => t.pl.status === 'running')
           return (
             <div key={p.id} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -254,14 +258,14 @@ export function Sidebar() {
                 {running && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}</button>
                 <button type="button" className="ib more si-add" style={{ width: 24, height: 24, minWidth: 24, padding: 0 }} title={`New chat in ${p.name}`} aria-label={`New chat in ${p.name}`} onClick={(e) => { e.stopPropagation(); setOpen({ ...open, [p.id]: true }); void newChat(p.id) }}><I n="plus" s={14} /></button>
               </div>
-              {isOpen && projSessions.filter((x) => !x.parentId).slice(0, 12).map((x) => <SessionRow key={x.id} s={x} depth={2} />)}
-              {isOpen && threads.slice(0, 12).map(({ pl, sid }) => (
+              {isOpen && chats.map((x) => <SessionRow key={x.id} s={x} depth={2} />)}
+              {isOpen && shown.map(({ pl, sid }) => (
                 <button key={pl.id} type="button" className={`si ${openPlanId === pl.id ? 'on' : ''}`} style={{ paddingLeft: 40, minHeight: 28, fontSize: 13 }} title={pl.title} onClick={() => void openThread(sid, pl.id)}>
                   {pl.status === 'running' ? <span className="dot pulse" style={{ background: 'var(--ac)' }} /> : <span className="dot" style={{ background: pl.status === 'done' ? 'var(--ok)' : ['draft', 'paused'].includes(pl.status) ? 'var(--wn)' : 'var(--tx3)', opacity: 0.8 }} />}
                   <span className="tx">{pl.title}</span>
                 </button>
               ))}
-              {isOpen && threads.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)', padding: '2px 10px 4px 40px' }}>No threads yet</div>}
+              {isOpen && threads.length === 0 && chats.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)', padding: '2px 10px 4px 40px' }}>No threads yet</div>}
             </div>
           )
         })}
