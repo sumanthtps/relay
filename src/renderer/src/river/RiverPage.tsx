@@ -318,7 +318,7 @@ export function RiverPage() {
 
   return (
     <div className="river-page">
-      <header className="drag river-bar" style={{ paddingLeft: sidebarHidden ? 190 : undefined }}>
+      <header className="drag river-bar" style={{ paddingLeft: sidebarHidden ? 284 : undefined }}>
         {project ? <>
           <button type="button" className="ib nodrag" title="All projects" aria-label="All projects" onClick={() => set({ river: null, openPlanId: null })}><I n="back" s={17} /></button>
           <ProjectIcon projectId={project.id} />

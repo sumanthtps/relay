@@ -51,7 +51,7 @@ if (process.env.ROUTE) {
   console.log('reply:', reply.replace(/\s+/g, ' ').slice(0, 200))
   await win.screenshot({ path: join(shots, 'route.png') })
 }
-await win.getByRole('button', { name: 'Settings', exact: true }).first().click()
+await win.keyboard.press('Meta+,')
 await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Plugins', exact: true }).click()
 await win.getByRole('heading', { name: 'Installed library' }).waitFor({ timeout: 30000 })
 await win.locator('.conn-row .mono').first().waitFor({ timeout: 60000 })

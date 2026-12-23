@@ -23,7 +23,7 @@ const r = async (label: string, fn: () => Promise<void>) => { try { await fn(); 
 const val = (v: string) => win.evaluate((v) => getComputedStyle(document.querySelector('.app')!).getPropertyValue(v), v)
 const setting = async (k: string) => { const d = new RelayDb(join(data, 'relay.db')); const v = (d.getSettings() as any)[k]; d.close(); return v }
 const shot = async (n: string) => { await win.waitForTimeout(300); await win.screenshot({ path: join(shots, `${n}.png`) }) }
-await win.getByRole('button', { name: 'Settings', exact: true }).click()
+await win.keyboard.press('Meta+,')
 const dlg = win.getByRole('dialog', { name: 'Settings' })
 const nav = (n: string) => dlg.locator('.settings-nav').getByRole('button', { name: n, exact: true }).click()
 await dlg.waitFor()
@@ -105,7 +105,7 @@ await r('search', async () => {
 })
 await r('close and reopen keeps values', async () => {
   await dlg.getByRole('button', { name: 'Close settings' }).click()
-  await win.getByRole('button', { name: 'Settings', exact: true }).click(); await nav('Orchestrator')
+  await win.keyboard.press('Meta+,'); await nav('Orchestrator')
   await dlg.getByRole('button', { name: /Default model: Opus/ }).waitFor({ timeout: 2000 })
 })
 console.log('fails', fails, errs.join('\n'))

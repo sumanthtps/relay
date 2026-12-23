@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { localModelInfo, localModelName, type ChatModelInfo, type InstalledModel } from '../../shared/localModels'
+import type { ReviewAsk } from '../../shared/sidebar'
 import type { BriefEntry } from '../../shared/brief'
 import type { ApprovalRequest, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
 
@@ -59,12 +60,24 @@ export interface State {
   extVersion?: number
   autoApprove: Record<string, number>
   toast: string | null
+  undo?: () => void
+  unread: string[]
+  later: Record<string, number>
+  reviewAsks: ReviewAsk[]
+  attach?: { sessionId: string; paths: string[] }
   login: { engine: string; url?: string; text?: string; done?: boolean; ok?: boolean; error?: string } | null
   palette: boolean
   messageJump?: string
   profile: import('../../shared/types').Profile | null
   memories: import('../../shared/types').MemoryItem[]
   schedules: import('../../shared/types').ScheduledTask[]
+}
+
+const stored = <T>(key: string, empty: T): T => {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+    return value && typeof value === 'object' && Array.isArray(value) === Array.isArray(empty) ? value as T : empty
+  } catch { return empty }
 }
 
 let state: State = {
@@ -104,6 +117,9 @@ let state: State = {
   lanes: {},
   autoApprove: {},
   toast: null,
+  unread: stored<string[]>('thunder:unread', []).filter((x) => typeof x === 'string'),
+  later: stored<Record<string, number>>('thunder:later', {}),
+  reviewAsks: [],
   login: null,
   palette: false,
   profile: null,
@@ -156,6 +172,7 @@ function go(from: View[], to: View[]): void {
   const sid = v.sessionId
   set({ page: v.page, river: v.river, reviewId: v.reviewId, currentSessionId: sid, currentProjectId: state.sessions.find((x) => x.id === sid)?.projectId ?? null, openPlanId: v.planId })
   navigating = false
+  if (v.sessionId) setUnread(v.sessionId, false)
   if (v.sessionId && !state.messages[v.sessionId]) void loadSessionData(v.sessionId)
 }
 
@@ -175,10 +192,42 @@ export function useStore<T>(sel: (s: State) => T): T {
 export const api = window.relay
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null
-export function toast(msg: string): void {
-  set({ toast: msg })
+export function toast(msg: string, undo?: () => void): void {
+  set({ toast: msg, undo })
   if (toastTimer) clearTimeout(toastTimer)
-  if (state.settings?.popups !== 'keep') toastTimer = setTimeout(() => set({ toast: null }), 4500)
+  if (state.settings?.popups !== 'keep') toastTimer = setTimeout(() => set({ toast: null, undo: undefined }), undo ? 7000 : 4500)
+}
+
+export function setUnread(id: string, on: boolean): void {
+  if (state.unread.includes(id) === on) return
+  const unread = on ? [id, ...state.unread] : state.unread.filter((x) => x !== id)
+  localStorage.setItem('thunder:unread', JSON.stringify(unread))
+  set({ unread })
+}
+
+export function putOff(key: string, until: number | null): void {
+  const later = Object.fromEntries(Object.entries(state.later).filter(([k, at]) => k !== key && at > Date.now()))
+  if (until) later[key] = until
+  localStorage.setItem('thunder:later', JSON.stringify(later))
+  set({ later })
+}
+
+export function readStored(key: string | null): void {
+  if (key === 'thunder:unread') set({ unread: stored<string[]>(key, []) })
+  if (key === 'thunder:later') set({ later: stored<Record<string, number>>(key, {}) })
+}
+
+let reviewTimer: ReturnType<typeof setTimeout> | null = null
+export function refreshReviewAsks(wait = 0): void {
+  if (reviewTimer) clearTimeout(reviewTimer)
+  reviewTimer = setTimeout(() => {
+    void api.call('crList').then((list) => set({
+      reviewAsks: list.filter((r) => r.status === 'done' && !r.local).map((r) => ({
+        id: r.id, number: r.pr.number, repo: r.pr.repo, title: r.pr.title, at: r.createdAt,
+        comments: r.comments.filter((c) => !c.published && !c.resolved && c.disposition !== 'false-positive').map((c) => ({ id: c.id, file: c.file, line: c.line ?? null, title: c.title }))
+      }))
+    })).catch(() => {})
+  }, wait)
 }
 
 export function approveDraft(id: string): void {
@@ -217,6 +266,7 @@ export async function loadState(initialChatId?: string, restore = true): Promise
   set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, currentProjectId: firstProject })
   void refreshLocalModels()
   if (!restore) return
+  refreshReviewAsks()
   if (initialChatId && s.sessions.some((session) => session.id === initialChatId)) {
     await openSession(initialChatId)
   } else if (!state.currentSessionId) {
@@ -238,6 +288,7 @@ export async function loadDetachedThread(planId: string): Promise<Plan | null> {
 
 export async function openSession(id: string | null, options: { planId?: string | null; remember?: boolean } = {}): Promise<void> {
   const sess = state.sessions.find((x) => x.id === id)
+  if (id) setUnread(id, false)
   set({ currentSessionId: id, page: 'chat', openPlanId: options.planId ?? null, currentProjectId: sess?.projectId ?? null,
     ...(options.planId ? { pane: 'panel' as const } : {}) })
   if (id && sess && !sess.parentId && options.remember !== false) {
@@ -287,9 +338,13 @@ function upsert<T extends { id: string }>(list: T[], item: T, front = false): T[
 export function handleEvent(msg: { type: string; data: any }): void {
   const d = msg.data
   switch (msg.type) {
-    case 'session':
+    case 'session': {
+      const was = state.sessions.find((x) => x.id === d.id)?.status
+      const seen = state.currentSessionId === d.id && ['chat', 'projects'].includes(state.page)
+      if (d.status === 'idle' && (was === 'running' || was === 'planning') && !d.parentId && !seen && !(d.projectId && state.plans[d.id]?.some((x) => !x.resolvedAt)) && !location.hash.startsWith('#thread=')) setUnread(d.id, true)
       set((s) => ({ sessions: upsert(s.sessions, d as Session, !(d as Session).parentId).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt) }))
       break
+    }
     case 'message': {
       const m = d as ChatMessage
       set((s) => {
@@ -379,6 +434,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'code-review':
       set((s) => ({ crTick: (s.crTick ?? 0) + 1 }))
+      if (!location.hash.startsWith('#thread=')) refreshReviewAsks(500)
       break
     case 'extensions':
       set((s) => ({ extVersion: (s.extVersion ?? 0) + 1 }))
@@ -430,10 +486,10 @@ export function handleEvent(msg: { type: string; data: any }): void {
   }
 }
 
-export async function newChat(projectId: string | null = null): Promise<void> {
+export async function newChat(projectId: string | null = null, paths: string[] = []): Promise<void> {
   const s = await safe(api.call('createSession', { projectId }))
   if (s) {
-    set((st) => ({ sessions: upsert(st.sessions, s, true) }))
+    set((st) => ({ sessions: upsert(st.sessions, s, true), ...(paths.length ? { attach: { sessionId: s.id, paths } } : {}) }))
     await openSession(s.id)
   }
 }

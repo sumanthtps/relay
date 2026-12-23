@@ -72,7 +72,7 @@ await step('project', async () => {
   await win.getByRole('tab', { name: /Context/ }).click(); await shot('project-context')
 })
 await step('settings', async () => {
-  await win.getByRole('button', { name: 'Settings', exact: true }).click()
+  await win.keyboard.press('Meta+,')
   console.log('font before settings', await win.evaluate(() => getComputedStyle(document.querySelector('.app') as HTMLElement).fontFamily))
   for (const t of ['Account', 'Appearance', 'Your Thunder', 'Permissions', 'Orchestrator', 'Plugins', 'Shortcuts']) { await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: t, exact: true }).click(); await shot(`settings-${t.split(' ')[0].toLowerCase()}`) }
   await win.keyboard.press('Escape')
@@ -80,10 +80,10 @@ await step('settings', async () => {
 await step('pages', async () => {
   for (const p of ['Projects', 'Taxila', 'Artifacts', 'Code', 'Scheduled']) { await win.getByRole(['Artifacts', 'Code', 'Scheduled'].includes(p) ? 'tab' : 'button', { name: p, exact: true }).first().click(); await shot(`page-${p.toLowerCase()}`) }
   await win.getByRole('button', { name: 'New task' }).click(); await shot('scheduled-new')
-  await win.getByRole('button', { name: 'More' }).click(); await win.getByRole('button', { name: 'Usage', exact: true }).click(); await shot('page-usage')
+  await win.getByRole('button', { name: /account and settings/ }).click(); await win.getByRole('menuitem', { name: 'Usage' }).click(); await shot('page-usage')
 })
 await step('palette', async () => { await win.keyboard.press('Meta+k'); await shot('palette'); await win.keyboard.press('Escape') })
-await step('light', async () => { await win.locator('.si').filter({ hasText: 'hello there' }).first().click(); await win.getByRole('button', { name: 'Toggle dark and light mode' }).click(); await shot('light-chat'); await win.getByRole('button', { name: 'Toggle dark and light mode' }).click() })
+await step('light', async () => { await win.locator('.si').filter({ hasText: 'hello there' }).first().click(); await win.getByRole('button', { name: /account and settings/ }).click(); await win.getByRole('menuitem', { name: 'Light mode' }).click(); await shot('light-chat'); await win.getByRole('button', { name: /account and settings/ }).click(); await win.getByRole('menuitem', { name: 'Dark mode' }).click() })
 await step('narrow', async () => { await win.setViewportSize({ width: 1024, height: 720 }); await shot('narrow') })
 console.log('font', await win.evaluate(() => getComputedStyle(document.querySelector('.app') as HTMLElement).fontFamily))
 console.log('shots', n, 'errors', errs.length, errs.slice(0, 5).join(' | '))

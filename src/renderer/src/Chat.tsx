@@ -568,7 +568,7 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
   return (
     <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
       {!compact && !to && (
-        <header className="drag" style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: `0 10px 0 ${sidebarHidden ? 190 : 20}px` }}>
+        <header className="drag" style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: `0 10px 0 ${sidebarHidden ? 284 : 20}px` }}>
           {project ? (
             <>
               <ProjectIcon projectId={project.id} />

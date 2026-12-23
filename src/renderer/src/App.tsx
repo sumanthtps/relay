@@ -2,7 +2,8 @@ import { SkillCreator } from './SkillCreator'
 import { SharedMemory } from './SharedMemory'
 import { useEffect, useState } from 'react'
 import { BrowserPane } from './Browser'
-import { Sidebar } from './Sidebar'
+import { openPage, PAGES, Sidebar } from './Sidebar'
+import { useNeeds } from './needs'
 import { ProjectSettings } from './ProjectSettings'
 import { DiaPage } from './Dia'
 import { CodeReviewPage } from './CodeReview'
@@ -16,7 +17,7 @@ import { RiverPage } from './river/RiverPage'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
 import { FileViewer } from './files'
-import { api, approveDraft, getState, goBack, goForward, handleEvent, isTaxilaTab, loadDetachedThread, loadSessionData, loadState, newChat, openProject, orderedThreads, set, toast as toastFn, useStore, syncMenuState } from './store'
+import { api, approveDraft, getState, goBack, goForward, handleEvent, isTaxilaTab, loadDetachedThread, loadSessionData, loadState, newChat, openProject, orderedThreads, readStored, set, toast as toastFn, useStore, syncMenuState } from './store'
 import type { Settings } from '../../shared/types'
 
 function useSystem(query: string): boolean {
@@ -48,13 +49,19 @@ function appearance(s: Settings | null, sysDark: boolean, sysReduce: boolean, sy
   return { cls: cls.join(' '), style: vars as React.CSSProperties }
 }
 
+function ShowSidebar() {
+  const n = useNeeds().length
+  const text = n ? `${n} need${n === 1 ? 's' : ''} you` : 'Show sidebar'
+  return <button type="button" className={`ib nav-show${n ? ' need' : ''}`} title="Show sidebar ⌘B" aria-label={n ? `Show sidebar, ${text}` : text} aria-expanded={false} onClick={() => set({ sidebarHidden: false })}><I n="sidebar" s={16} />{text}</button>
+}
+
 function TitleNav() {
   const canBack = useStore((s) => s.canBack)
   const canForward = useStore((s) => s.canForward)
   const hidden = useStore((s) => s.sidebarHidden)
   return (
     <div className="titlenav nodrag">
-      <button type="button" className="ib" title="Toggle sidebar ⌘B" aria-label="Toggle sidebar" aria-expanded={!hidden} onClick={() => set({ sidebarHidden: !hidden })}><I n="sidebar" s={17} /></button>
+      {hidden ? <ShowSidebar /> : <button type="button" className="ib" title="Hide sidebar ⌘B" aria-label="Toggle sidebar" aria-expanded onClick={() => set({ sidebarHidden: true })}><I n="sidebar" s={17} /></button>}
       <button type="button" className="ib" title="Back ⌘[" aria-label="Back" disabled={!canBack} onClick={goBack}><I n="back" s={18} /></button>
       <button type="button" className="ib" title="Forward ⌘]" aria-label="Forward" disabled={!canForward} onClick={goForward}><I n="chevr" s={18} /></button>
     </div>
@@ -119,6 +126,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
   const page = useStore((s) => s.page)
   const sidebarHidden = useStore((s) => s.sidebarHidden)
   const toastMsg = useStore((s) => s.toast)
+  const undo = useStore((s) => s.undo)
   const session = useStore((s) => s.sessions.find((x) => x.id === s.currentSessionId))
   const sysDark = useSystem('(prefers-color-scheme: dark)')
   const sysReduce = useSystem('(prefers-reduced-motion: reduce)')
@@ -173,6 +181,12 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
         set({ settingsOpen: true })
         return
       }
+      const jump = e.metaKey && !e.altKey && !e.shiftKey && !e.ctrlKey ? PAGES[Number(e.key) - 1] : undefined
+      if (jump) {
+        e.preventDefault()
+        openPage(jump.id)
+        return
+      }
       if (e.metaKey && e.key.toLowerCase() === 'b') {
         e.preventDefault()
         set({ sidebarHidden: !getState().sidebarHidden })
@@ -196,6 +210,8 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
         if (box) box.focus()
       }
     }
+    const onStorage = (e: StorageEvent) => readStored(e.key)
+    window.addEventListener('storage', onStorage)
     window.addEventListener('keydown', onKey)
     let wide = window.innerWidth >= 1180
     const layout = new ResizeObserver(([entry]) => {
@@ -206,6 +222,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
     layout.observe(document.body)
     return () => {
       off()
+      window.removeEventListener('storage', onStorage)
       window.removeEventListener('keydown', onKey)
       layout.disconnect()
     }
@@ -225,6 +242,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
   const toast = toastMsg && (
     <div className="toast rise" role="status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
       <span style={{ flexGrow: 1 }}>{toastMsg}</span>
+      {undo && <button type="button" className="btn gh" style={{ height: 24, padding: '0 6px', color: 'var(--ac)' }} onClick={() => { set({ toast: null, undo: undefined }); undo() }}>Undo</button>}
       {settings?.popups === 'keep' && <button type="button" className="ib" style={{ minWidth: 24, height: 24 }} aria-label="Dismiss" onClick={() => set({ toast: null })}><I n="x" s={14} /></button>}
     </div>
   )

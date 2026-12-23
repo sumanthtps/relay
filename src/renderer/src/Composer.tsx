@@ -264,6 +264,12 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     }
     if (rest.length) setFiles((cur) => [...cur, ...rest.filter((p) => !cur.includes(p))])
   }
+  const given = useStore((s) => compact ? undefined : s.attach)
+  useEffect(() => {
+    if (given?.sessionId !== session.id) return
+    attach(given.paths)
+    set({ attach: undefined })
+  }, [given, session.id])
   const onPaste = async (e: React.ClipboardEvent) => {
     const items = [...e.clipboardData.files]
     const withPath = items.map((f) => window.relay.pathForFile(f)).filter(Boolean)

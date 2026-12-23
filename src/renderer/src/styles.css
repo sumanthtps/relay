@@ -592,8 +592,8 @@ button.cx-row{width:100%;gap:10px}
 :where(.settings-sidebar) .settings-search{margin:12px}
 .app>aside{max-width:40%}
 .app>main>.pane,.app>main>.file-pane,.app>main>.web-pane{max-width:max(320px,calc(100% - 355px))!important}
-.without-sidebar :is(.page-title,.dia>header){padding-left:184px!important}
-[data-fullscreen] .without-sidebar :is(.page-title,.dia>header){padding-left:112px!important}
+.without-sidebar :is(.page-title,.dia>header){padding-left:284px!important}
+[data-fullscreen] .without-sidebar :is(.page-title,.dia>header){padding-left:214px!important}
 .transcript{container:transcript / size;flex-basis:0}
 .chat-welcome{color:var(--tx3);text-align:center;margin-top:clamp(0px,calc(33cqh - 52px),180px)}
 @container transcript (height < 205px){
@@ -666,6 +666,3 @@ button.cx-row{width:100%;gap:10px}
 .cm-item kbd{font:500 11.5px var(--font);color:var(--tx3);background:none;border:0}
 .cm-item.danger,.cm-item.danger svg{color:var(--bd)!important}
 .cm-sep{height:1px;background:var(--ln);margin:4px 2px}
-.cm-sub{position:relative}
-.cm-flyout{position:absolute;left:100%;top:-5px;margin-left:4px;min-width:180px;max-height:300px;overflow:auto;padding:5px}
-.cm-empty{font-size:12px;color:var(--tx3);padding:6px 10px}

@@ -40,7 +40,7 @@ try {
   const sidebar = win.getByRole('complementary', { name: 'Navigation and chats' })
   const box = win.getByRole('textbox', { name: 'Message', exact: true })
   assert.equal(await sidebar.getByRole('button', { name: 'Local Models', exact: true }).count(), 0)
-  await sidebar.getByRole('button', { name: 'New', exact: true }).click()
+  await sidebar.getByRole('button', { name: /^New chat/ }).click()
   const modelPicker = win.getByTitle(/Chat model|Planner and chat model/).first()
   await modelPicker.click(); await crop('model')
   await win.getByLabel(/^Effort:/).click(); await crop('effort')
@@ -58,7 +58,7 @@ try {
   await box.press('Enter')
   await win.getByText('Ollama reply to Explain recursion', { exact: true }).waitFor()
 
-  await win.getByRole('button', { name: 'Settings', exact: true }).click()
+  await win.keyboard.press('Meta+,')
   const dlg = win.getByRole('dialog', { name: 'Settings' })
   await dlg.getByRole('button', { name: 'Appearance', exact: true }).click()
   await dlg.getByRole('button', { name: /Accent color/ }).click()

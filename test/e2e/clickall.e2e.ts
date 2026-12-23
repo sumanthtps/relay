@@ -49,11 +49,11 @@ async function sweep(where: string) {
   }
 }
 await sweep('chat')
-await win.getByRole('button', { name: 'Settings', exact: true }).click()
+await win.keyboard.press('Meta+,')
 for (const t of ['Account', 'Claude Code and Codex', 'Usage', 'Appearance', 'Your Thunder', 'Permissions', 'Orchestrator', 'Notifications', 'Plugins', 'Dia Daily', 'Code', 'Shortcuts']) {
   await win.getByRole('dialog', { name: 'Settings' }).locator('.settings-nav').getByRole('button', { name: t, exact: true }).click()
   await sweep(`settings/${t}`)
-  if (!(await win.getByRole('dialog', { name: 'Settings' }).count())) await win.getByRole('button', { name: 'Settings', exact: true }).click()
+  if (!(await win.getByRole('dialog', { name: 'Settings' }).count())) await win.keyboard.press('Meta+,')
 }
 await win.keyboard.press('Escape')
 for (const p of ['Projects', 'Taxila', 'Artifacts', 'Code', 'Scheduled']) {

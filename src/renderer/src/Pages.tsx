@@ -1,6 +1,7 @@
 import { Modal } from './Modal'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { DiaUsage } from './Dia'
+import { reviewLinks } from '../../shared/reviewDiff'
 import { I } from './icons'
 import { ProviderCard } from './Providers'
 import { Dropdown } from './Dropdown'
@@ -223,6 +224,12 @@ function ChatSearch() {
 
   const hits = query ? Array.isArray(result) ? result.slice(0, 30) : [] : sessions.filter((s) => !s.parentId).slice(0, 20)
   const close = () => set({ palette: false })
+  const link = /pull\/\d+/.test(query) ? reviewLinks(query).urls : []
+  const review = async () => {
+    close()
+    const started = await safe(link.length === 1 ? api.call('crStart', link[0]!) : api.call('crStartMany', link))
+    if (started) set({ page: 'review', reviewId: started.id })
+  }
   const navigate = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing || e.altKey || e.metaKey || e.ctrlKey) return
     const buttons = [...(list.current?.querySelectorAll<HTMLButtonElement>('[data-search-result]') ?? [])]
@@ -254,12 +261,13 @@ function ChatSearch() {
       <div className="card rise chat-search" onKeyDown={navigate}>
         <div className="chat-search-input">
           <I n="search" />
-          <input ref={input} autoFocus aria-label="Search chats" placeholder="Search chats and messages" value={q} onChange={(e) => updateQuery(e.target.value)} />
+          <input ref={input} autoFocus aria-label="Search chats" placeholder="Search chats, or paste a pull request link" value={q} onChange={(e) => updateQuery(e.target.value)} />
           {q && <button type="button" className="ib sm" aria-label="Clear search" title="Clear search" onClick={() => { updateQuery(''); input.current?.focus() }}><I n="x" s={14} /></button>}
         </div>
         <div ref={list} className="scroll chat-search-results">
           {!query && current && <button type="button" className="si" data-search-result onClick={() => { updateQuery('outline'); input.current?.focus() }}><I n="threads" /><span className="tx">Conversation outline</span><I n="chevr" s={14} /></button>}
-          <div className="chat-search-status" role="status">{status}</div>
+          {link.length > 0 && <button type="button" className="si" data-search-result data-chat-result onClick={() => void review()}><I n="pr" /><span className="tx">Review {link.length === 1 ? 'this pull request' : `these ${link.length} pull requests`}</span><span className="chat-search-project">{link.map((u) => u.split('/').slice(4).join(' ').replace(' pull ', ' #')).join(', ')}</span></button>}
+          {!link.length && <div className="chat-search-status" role="status">{status}</div>}
           {result === 'error' && !outline && <button type="button" className="btn gh" onClick={() => { setResult(null); setAttempt(attempt + 1); input.current?.focus() }}>Retry search</button>}
           {outline ? prompts.map((m) => (
             <button key={m.id} type="button" className="si" data-search-result onClick={() => set({ palette: false, messageJump: m.id })}>

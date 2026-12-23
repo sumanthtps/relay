@@ -26,7 +26,7 @@ try {
   await win.setViewportSize({ width: 1440, height: 900 })
   const settings = win.getByRole('dialog', { name: 'Settings', exact: true })
   const plugins = async () => {
-    await win.getByRole('button', { name: 'Settings', exact: true }).click()
+    await win.keyboard.press('Meta+,')
     await settings.getByRole('button', { name: 'Plugins', exact: true }).click()
   }
   await plugins()

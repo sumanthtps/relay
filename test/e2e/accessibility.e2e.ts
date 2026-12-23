@@ -80,7 +80,8 @@ try {
   await click('Open browser')
   await scan('browser')
   await click('Close browser')
-  await click('Settings')
+  await w.getByRole('button',{name:/account and settings/}).click()
+  await w.getByRole('menuitem',{name:'Settings'}).click()
   const settings = w.getByRole('dialog',{name:'Settings',exact:true})
   for (const item of await settings.locator('nav button').allTextContents()) {
     await settings.getByRole('button',{name:item,exact:true}).first().click()
@@ -112,7 +113,7 @@ try {
     }
   }
   await w.keyboard.press('Escape')
-  assert(await w.getByRole('button',{name:'Settings',exact:true}).first().evaluate(e => e === document.activeElement))
+  assert(await w.getByRole('button',{name:/account and settings/}).evaluate(e => e === document.activeElement))
   await w.getByText('sample-project',{exact:true}).first().click()
   await scan('project')
   await w.getByRole('tab',{name:'Context'}).click()
@@ -139,7 +140,7 @@ try {
       await w.keyboard.press('Escape')
     }
   }
-  await click('Toggle dark and light mode')
+  await w.getByRole('button',{name:/account and settings/}).click(); await w.getByRole('menuitem',{name:'Light mode'}).click()
   await w.locator('.lt').waitFor()
   assert.equal(await w.locator('.app').evaluate((el) => getComputedStyle(el).accentColor), 'rgb(23, 108, 112)')
   await w.getByTitle('New chat ⌘N').click()
@@ -147,7 +148,7 @@ try {
   await click('Shared memory')
   await scan('shared-memory')
   await click('Close memory')
-  await click('Settings')
+  await w.keyboard.press('Meta+,')
   await scan('light-settings')
   await settings.getByRole('button',{name:'Appearance',exact:true}).click()
   await settings.getByRole('button',{name:/Zoom:/}).click()
@@ -157,7 +158,7 @@ try {
   await scan('zoom-chat')
   await click('Toggle sidebar')
   await scan('zoom-no-sidebar')
-  await click('Toggle sidebar')
+  await w.getByRole('button',{name:/^Show sidebar/}).click()
   for (const page of ['Projects','Code review','Dia','Dia Daily','Taxila']) {
     await click(page)
     await scan('zoom-'+page)

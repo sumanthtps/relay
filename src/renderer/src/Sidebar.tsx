@@ -1,300 +1,291 @@
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { I } from './icons'
+import { AccountMenu, moveChat, ProjectMenu, RowMenu } from './SidebarMenus'
+import { later, NeedCard, Peek } from './SidebarCards'
+import { NewProjectModal } from './Pages'
 import { ProjectIcon } from './ProjectSettings'
 import { Resizer, usePanelWidth } from './resize'
-import { useEffect, useState } from 'react'
-import { I } from './icons'
-import { usePopover } from './popover'
-import { api, isTaxilaTab, newChat, openProjectChat, openThread, openProject, openSession, safe, set, toast, useStore } from './store'
-import type { Project, Session } from '../../shared/types'
+import { useNeeds, useNow } from './needs'
+import { isOlder, rows as listRows, STATE_WORDS, strongest, type Need, type Row, type RowState } from '../../shared/sidebar'
+import { api, isTaxilaTab, newChat, openProject, openProjectChat, openSession, openThread, safe, set, useStore, type Page } from './store'
+import type { Project } from '../../shared/types'
+import './sidebar.css'
 
-function ProjectGlyph({ p }: { p: Project }) {
-  const g = p.name.replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || 'P'
-  return <span aria-hidden="true" className="mono" style={{ width: 18, flexShrink: 0, fontSize: 10.5, fontWeight: 600, textAlign: 'center', color: 'var(--ac)' }}>{g}</span>
-}
+export const PAGES: { id: Page; label: string; icon: string }[] = [
+  { id: 'dia', label: 'Dia', icon: 'brain' },
+  { id: 'dia-ai', label: 'Dia Daily', icon: 'sun' },
+  { id: 'projects', label: 'Projects', icon: 'river' },
+  { id: 'review', label: 'Code review', icon: 'pr' },
+  { id: 'recents', label: 'Taxila', icon: 'library' }
+]
+export const openPage = (page: Page) => set(page === 'projects' ? { page, river: null } : { page })
+const SOURCE_ICON = { projects: 'river', review: 'pr', dia: 'brain', chat: 'chat' }
+const OLDER_STEP = 100
 
-function SessionRow({ s, depth = 0 }: { s: Session; depth?: number }) {
-  const current = useStore((st) => st.page === 'chat' && st.currentSessionId === s.id)
-  const [menu, setMenu] = useState(false)
-  const mref = usePopover(menu, setMenu)
-  const [renaming, setRenaming] = useState(false)
-  const [unread, setUnreadState] = useState(() => unreadChats().includes(s.id))
-  useEffect(() => {
-    const sync = () => setUnreadState(unreadChats().includes(s.id))
-    window.addEventListener('thunder-unread', sync)
-    window.addEventListener('storage', sync)
-    return () => {
-      window.removeEventListener('thunder-unread', sync)
-      window.removeEventListener('storage', sync)
+const calm = () => !!document.querySelector('.app.reduce-motion')
+
+// Rows glide to a new place, and one highlight slides to where you are.
+function useGlide(box: React.RefObject<HTMLDivElement | null>, mark: React.RefObject<HTMLDivElement | null>) {
+  const was = useRef(new Map<string, number>())
+  useLayoutEffect(() => {
+    const root = box.current!
+    const old = was.current
+    const next = new Map<string, number>()
+    const moved: [HTMLElement, Keyframe[]][] = []
+    for (const el of root.querySelectorAll<HTMLElement>('[data-k]')) {
+      const top = el.offsetTop
+      const from = old.get(el.dataset.k!)
+      next.set(el.dataset.k!, top)
+      if (!old.size || from === top) continue
+      moved.push([el, from === undefined ? [{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }] : [{ transform: `translateY(${from - top}px)` }, { transform: 'none' }]])
     }
-  }, [s.id])
-  useEffect(() => {
-    if (current && unreadChats().includes(s.id)) setUnread(s.id, false)
-  }, [current, s.id])
-  if (renaming) return <input className="inp" aria-label="Rename chat" autoFocus defaultValue={s.title}
-    onFocus={(e) => e.currentTarget.select()}
-    onBlur={() => setRenaming(false)}
-    onKeyDown={(e) => {
-      if (e.key === 'Escape') setRenaming(false)
-      if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.currentTarget.value.trim()) {
-        void safe(api.call('updateSession', s.id, { title: e.currentTarget.value.trim() }))
-        setRenaming(false)
-      }
-    }} />
-  const busy = s.status !== 'idle'
-  return (
-    <div ref={mref as React.RefObject<HTMLDivElement>} style={{ position: 'relative' }}>
-      <div className={`si ${current ? 'on' : ''}`} style={{ paddingLeft: 10 + depth * 14 }} onContextMenu={(e) => { e.preventDefault(); setMenu(true) }}>
-        <button type="button" className="row-main" title={s.title} aria-current={current ? 'page' : undefined} onClick={() => {
-          if (unread) setUnread(s.id, false)
-          void openSession(s.id)
-        }}>
-        {busy ? <span className="dot pulse" style={{ background: 'var(--ac)' }} aria-label="Working" role="img" /> : null}
-        <span className="tx" style={unread ? { fontWeight: 650 } : undefined}>{s.title}</span>{unread && <span className="dot" style={{ background: 'var(--ac)' }} aria-label="Unread" role="img" />}</button>
-        <button type="button" className="ib more" style={{ width: 24, height: 24, minWidth: 24, padding: 0 }} aria-label="Chat actions" aria-expanded={menu} onClick={(e) => { e.stopPropagation(); setMenu(!menu) }}>
-          <I n="dots" s={13} />
-        </button>
-      </div>
-      {menu && <ChatMenu s={s} close={() => setMenu(false)} rename={() => { setMenu(false); setRenaming(true) }} />}
-    </div>
-  )
-}
-
-const unreadKey = 'thunder:unread'
-function unreadChats(): string[] {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(unreadKey) ?? '[]')
-    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []
-  } catch {
-    return []
-  }
-}
-function setUnread(id: string, on: boolean) {
-  const list = unreadChats().filter((x) => x !== id)
-  localStorage.setItem(unreadKey, JSON.stringify(on ? [id, ...list] : list))
-  window.dispatchEvent(new CustomEvent('thunder-unread'))
-}
-
-function ChatMenu({ s, close, rename }: { s: Session; close: () => void; rename: () => void }) {
-  const projects = useStore((st) => st.projects)
-  const [sub, setSub] = useState<'' | 'open' | 'move'>('')
-  const gone = () => set((st) => ({ sessions: st.sessions.filter((x) => x.id !== s.id), currentSessionId: st.currentSessionId === s.id ? null : st.currentSessionId }))
-  const act = {
-    pin: () => { void safe(api.call('updateSession', s.id, { pinned: !s.pinned })); close() },
-    unread: () => { setUnread(s.id, true); close() },
-    rename,
-    link: async () => { close(); if (await safe(api.call('copyText', `thunder://chat/${s.id}`)) !== null) toast('Link copied') },
-    fork: async () => { close(); const f = await safe(api.call('forkSession', s.id)); if (f) { set((st) => ({ sessions: [f, ...st.sessions.filter((x) => x.id !== f.id)] })); void openSession(f.id) } },
-    share: async () => { close(); const f = await safe(api.call('exportChat', s.id)); if (f) toast('Saved as Markdown') },
-    copyId: async () => { close(); if (await safe(api.call('copyText', s.id)) !== null) toast('Session ID copied') },
-    archive: async () => { close(); if (await safe(api.call('updateSession', s.id, { archived: true }))) gone() },
-    remove: async () => { close(); if (confirm(`Delete “${s.title}”? This removes it from Thunder and cannot be undone. Claude Code and Codex session files stay on disk.`) && await safe(api.call('deleteSession', s.id)) !== null) gone() }
-  }
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.repeat || !(e.target instanceof HTMLElement) || !e.target.closest('.chat-menu')) return
-      const k = e.key.toLowerCase()
-      const map: Record<string, () => void> = { p: act.pin, u: act.unread, r: act.rename, c: act.link, f: () => void act.fork(), a: act.archive, backspace: act.remove, delete: act.remove }
-      if (map[k]) { e.preventDefault(); e.stopPropagation(); map[k]!() }
-    }
-    window.addEventListener('keydown', key, true)
-    return () => window.removeEventListener('keydown', key, true)
+    was.current = next
+    if (!calm()) for (const [el, frames] of moved) el.animate(frames, { duration: 300, easing: 'cubic-bezier(.2,.85,.25,1)' })
+    const on = root.querySelector<HTMLElement>('.si.on')
+    const m = mark.current!
+    m.style.opacity = on ? '1' : '0'
+    if (!on) return
+    m.style.left = on.offsetLeft + 'px'
+    m.style.width = on.offsetWidth + 'px'
+    m.style.height = on.offsetHeight + 'px'
+    m.style.transform = `translateY(${on.offsetTop}px)`
   })
-  const item = (label: string, onClick: () => void, kbd?: string, danger = false, icon?: string) => (
-    <button type="button" role="menuitem" className={'cm-item' + (danger ? ' danger' : '')} onClick={onClick}>
-      {icon && <I n={icon} s={14} />}<span>{label}</span>{kbd && <kbd>{kbd}</kbd>}
-    </button>
-  )
-  return (
-    <div className="pop rise chat-menu" role="menu" style={{ right: 4, top: 30 }}>
-      <div className="cm-sub" onMouseEnter={() => setSub('open')} onMouseLeave={() => setSub('')}>
-        <button type="button" role="menuitem" className="cm-item" aria-haspopup="menu" aria-expanded={sub === 'open'} onClick={() => setSub(sub === 'open' ? '' : 'open')}><I n="expand" s={14} /><span>Open in</span><I n="chevr" s={12} /></button>
-        {sub === 'open' && (
-          <div className="pop cm-flyout" role="menu">
-            {item('New window', () => { void api.call('openChatWindow', s.id); close() }, undefined, false, 'monitor')}
-            {item('Finder', () => { void api.call('revealChatFolder', s.id); close() }, undefined, false, 'folder')}
-          </div>
-        )}
-      </div>
-      <div className="cm-sep" />
-      {item(s.pinned ? 'Unpin' : 'Pin', act.pin, 'P', false, 'pin')}
-      {item('Mark as unread', act.unread, 'U', false, 'bell')}
-      {item('Rename', act.rename, 'R', false, 'edit')}
-      {item('Copy link', act.link, 'C', false, 'link')}
-      <div className="cm-sep" />
-      <div className="cm-sub" onMouseEnter={() => setSub('move')} onMouseLeave={() => setSub('')}>
-        <button type="button" role="menuitem" className="cm-item" aria-haspopup="menu" aria-expanded={sub === 'move'} onClick={() => setSub(sub === 'move' ? '' : 'move')}><I n="folder" s={14} /><span>Move</span><I n="chevr" s={12} /></button>
-        {sub === 'move' && (
-          <div className="pop cm-flyout" role="menu">
-            {s.projectId && item('No project', () => { void safe(api.call('updateSession', s.id, { projectId: null })).then((x) => x && set((st) => ({ sessions: st.sessions.map((y) => (y.id === s.id ? { ...y, projectId: null } : y)) }))); close() })}
-            {projects.filter((p) => p.id !== s.projectId).map((p) => item(p.name, () => { void safe(api.call('updateSession', s.id, { projectId: p.id })).then((x) => x && set((st) => ({ sessions: st.sessions.map((y) => (y.id === s.id ? { ...y, projectId: p.id } : y)) }))); close() }))}
-            {!projects.length && <div className="cm-empty">No projects yet</div>}
-          </div>
-        )}
-      </div>
-      <div className="cm-sep" />
-      {item('Fork', () => void act.fork(), 'F', false, 'reply')}
-      {item('Share', () => void act.share(), undefined, false, 'upload')}
-      {item('Copy session ID', act.copyId, undefined, false, 'copy')}
-      <div className="cm-sep" />
-      {item('Archive', act.archive, 'A', false, 'archive')}
-      {item('Delete', act.remove, '⌫', true, 'trash')}
-    </div>
-  )
 }
 
-function togglePinProject(p: Project): void {
-  void safe(api.call('updateProject', p.id, { pinned: !p.pinned })).then(() => set((st) => ({ projects: st.projects.map((x) => (x.id === p.id ? { ...x, pinned: !p.pinned } : x)) })))
-}
+const Word = ({ state }: { state: RowState }) => STATE_WORDS[state] ? <span className={`sb-state ${state}`}>{STATE_WORDS[state]}</span> : null
 
-function PinnedSection() {
-  const projects = useStore((s) => s.projects).filter((p) => p.pinned)
-  const sessions = useStore((s) => s.sessions).filter((x) => x.pinned && !x.parentId)
-  const page = useStore((s) => s.page)
-  const currentProjectId = useStore((s) => s.currentProjectId)
-  const [order, setOrder] = useState<string[]>(() => JSON.parse(localStorage.getItem('relay.pinOrder') ?? '[]'))
-  const [drag, setDrag] = useState<string | null>(null)
-  const items = [...projects.map((p) => ({ key: `p:${p.id}`, p, s: null as Session | null })), ...sessions.map((s) => ({ key: `s:${s.id}`, p: null as Project | null, s }))]
-  items.sort((a, b) => {
-    const ia = order.indexOf(a.key)
-    const ib = order.indexOf(b.key)
-    return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib)
-  })
-  if (!items.length) return null
-  const drop = (target: string) => {
-    if (!drag || drag === target) return
-    const keys = items.map((i) => i.key).filter((k) => k !== drag)
-    keys.splice(keys.indexOf(target), 0, drag)
-    setOrder(keys)
-    localStorage.setItem('relay.pinOrder', JSON.stringify(keys))
-    setDrag(null)
-  }
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 1, marginBottom: 4 }}>
-      <div className="lbl" style={{ padding: '6px 10px 2px' }}>Pinned</div>
-      {items.map((i) => (
-        <div key={i.key} draggable onDragStart={() => setDrag(i.key)} onDragOver={(e) => e.preventDefault()} onDrop={() => drop(i.key)} style={{ opacity: drag === i.key ? 0.5 : 1 }}>
-          {i.p ? (
-            <button type="button" className={`si ${currentProjectId === i.p.id && page === 'chat' ? 'on' : ''}`} onClick={() => void openProjectChat(i.p!.id)} onContextMenu={(e) => { e.preventDefault(); togglePinProject(i.p!) }} title="Right-click to unpin">
-              <ProjectGlyph p={i.p} /><span className="tx">{i.p.name}</span>
-              {sessions.some((s) => s.projectId === i.p!.id && s.status !== 'idle') && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}
-            </button>
-          ) : (
-            <SessionRow s={i.s!} />
-          )}
-        </div>
-      ))}
-    </div>
-  )
+function Heading({ id, children, action, warm }: { id: string; children: ReactNode; action?: ReactNode; warm?: boolean }) {
+  return <div className={`sb-head${warm ? ' warm' : ''}`} data-k={`h:${id}`}><h2>{children}</h2>{action}</div>
 }
 
 export function Sidebar() {
-  const metaAll = useStore((s) => s.projectMeta)
-  const [sbw, setSbw] = usePanelWidth('sidebar', 256)
+  const [width, setWidth] = usePanelWidth('sidebar', 280)
   const projects = useStore((s) => s.projects)
-  const sessions = useStore((s) => s.sessions).filter((x) => !x.parentId)
-  const engines = useStore((s) => s.engines)
+  const metas = useStore((s) => s.projectMeta)
+  const sessions = useStore((s) => s.sessions)
+  const plans = useStore((s) => s.plans)
+  const approvals = useStore((s) => s.approvals)
+  const unread = useStore((s) => s.unread)
   const page = useStore((s) => s.page)
-  const currentProjectId = useStore((s) => s.currentProjectId)
-  const currentSessionId = useStore((s) => s.currentSessionId)
-  const settings = useStore((s) => s.settings)
+  const river = useStore((s) => s.river)
+  const sessionId = useStore((s) => s.currentSessionId)
+  const planId = useStore((s) => s.openPlanId)
+  const engines = useStore((s) => s.engines)
   const profile = useStore((s) => s.profile)
-  const allPlans = useStore((s) => s.plans)
-  const openPlanId = useStore((s) => s.openPlanId)
-  const [more, setMore] = useState(false)
+  const now = useNow()
+  const box = useRef<HTMLDivElement>(null)
+  const mark = useRef<HTMLDivElement>(null)
+  const aside = useRef<HTMLElement>(null)
+  const [over, setOver] = useState(false)
   const [open, setOpen] = useState<Record<string, boolean>>({})
-  const claude = engines.find((e) => e.engine === 'claude')
-  const codex = engines.find((e) => e.engine === 'codex')
-  const theme = settings?.theme === 'system' ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : settings?.theme ?? 'dark'
-  const plans = [claude?.signedIn && claude.plan, codex?.signedIn && codex.plan].filter(Boolean).map((p) => String(p).replace(/^ChatGPT /, '')).join(' + ')
-  const loose = sessions.filter((s) => !s.projectId && !s.pinned)
-  const name = profile?.name || claude?.account?.split('@')[0] || 'You'
-  const nav = (id: string, icon: string, label: string, onClick: () => void, on: boolean, extra?: React.ReactNode) => (
-    <button key={id} type="button" aria-current={on ? "page" : undefined} className={`si ${on ? 'on' : ''}`} onClick={onClick}>
-      <I n={icon} /><span className="tx">{label}</span>{extra}
-    </button>
+  const [olderOpen, setOlderOpen] = useState(false)
+  const [olderMax, setOlderMax] = useState(OLDER_STEP)
+  const [onlyId, setOnly] = useState<string | null>(() => localStorage.getItem('thunder:only'))
+  const [menu, setMenu] = useState<string | null>(null)
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [need, setNeed] = useState<{ key: string; at: number } | null>(null)
+  const [peek, setPeek] = useState<{ key: string; at: number } | null>(null)
+  const [dropOn, setDropOn] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+  const drag = useRef<string | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  // Nothing moves under the pointer: while it is here, new questions wait and the order holds.
+  const all = useNeeds()
+  const shown = useRef(new Set<string>())
+  const waiting = over ? all.filter((n) => shown.current.has(n.key)) : all
+  const list = useMemo(() => listRows({ projects, sessions, plans, approvals, unread, now: Math.max(now, Date.now()) }), [projects, sessions, plans, approvals, unread, now])
+  const rank = useRef(new Map<string, number>())
+  const ordered = over ? [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || (rank.current.get(a.key) ?? -1) - (rank.current.get(b.key) ?? -1)) : list
+  useEffect(() => {
+    if (over) return
+    shown.current = new Set(all.map((n) => n.key))
+    rank.current = new Map(list.map((r, i) => [r.key, i]))
+  }, [over, all, list])
+  useGlide(box, mark)
+
+  const visible = projects.filter((p) => !metas[p.id]?.archived).sort((a, b) => Number(b.pinned) - Number(a.pinned))
+  const only = visible.find((p) => p.id === onlyId) ?? null
+  const showOnly = (id: string | null) => {
+    setOnly(id)
+    if (id) { localStorage.setItem('thunder:only', id); void openProjectChat(id) } else localStorage.removeItem('thunder:only')
+  }
+  const known = new Set(visible.map((p) => p.id))
+  const older = ordered.filter((r) => isOlder(r, now) && (only ? r.projectId === only.id : !r.projectId || known.has(r.projectId))).sort((a, b) => b.at - a.at)
+  const olderKeys = new Set(older.map((r) => r.key))
+  const recent = ordered.filter((r) => !olderKeys.has(r.key))
+  const loose = recent.filter((r) => !r.projectId)
+  const kidsOf = (id: string) => recent.filter((r) => r.projectId === id)
+
+  // Where you are: the chat or thread itself, or the closest row that is showing.
+  const session = sessions.find((s) => s.id === sessionId)
+  const here = page === 'chat' || page === 'projects' && river ? list.find((r) => r.id === planId) ?? (page === 'chat' ? list.find((r) => r.id === sessionId) : undefined) : undefined
+  const hereProject = page === 'projects' ? river : page === 'chat' ? session?.projectId ?? null : null
+  const isOpen = (id: string) => only?.id === id || (open[id] ?? hereProject === id)
+  const at = here && olderKeys.has(here.key) ? (olderOpen ? here.key : 'older')
+    : here && (!here.projectId || isOpen(here.projectId)) ? here.key : hereProject ? `g:${hereProject}` : `p:${isTaxilaTab(page) ? 'recents' : page}`
+  useEffect(() => { if (here && olderKeys.has(here.key)) setOlderOpen(true) }, [here?.key])
+
+  const topOf = (el: Element) => (el.getBoundingClientRect().top - aside.current!.getBoundingClientRect().top) / (Number(document.body.style.zoom) || 1) - 8
+  const shut = () => { clearTimeout(timer.current); setPeek(null); setNeed(null) }
+  const rest = (r: Row, el: Element) => {
+    clearTimeout(timer.current)
+    if (need || menu || renaming || drag.current) return
+    timer.current = setTimeout(() => setPeek({ key: r.key, at: topOf(el) }), peek ? 160 : 550)
+  }
+  const leave = () => { clearTimeout(timer.current); timer.current = setTimeout(() => setPeek(null), 260) }
+  useEffect(() => () => clearTimeout(timer.current), [])
+  useEffect(() => {
+    if (!need && !peek) return
+    const away = (e: PointerEvent) => { if (!(e.target as Element).closest('.sb-card, .sb-need')) shut() }
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      e.preventDefault()
+      const row = box.current?.querySelector<HTMLElement>(`[data-k="${CSS.escape(need ? `n:${need.key}` : peek!.key)}"] .row-main`)
+      shut()
+      row?.focus({ preventScroll: true })
+    }
+    document.addEventListener('pointerdown', away, true)
+    window.addEventListener('keydown', esc, true)
+    return () => { document.removeEventListener('pointerdown', away, true); window.removeEventListener('keydown', esc, true) }
+  }, [need, peek])
+  const openedNeed = all.find((n) => n.key === need?.key)
+  useEffect(() => {
+    if (!need || openedNeed) return
+    setNeed(null)
+    if (document.activeElement === document.body) (box.current?.querySelector<HTMLElement>('.sb-need .row-main') ?? aside.current?.querySelector<HTMLElement>('.sb-new'))?.focus({ preventScroll: true })
+  }, [need, openedNeed])
+  const peeked = !need && !menu ? list.find((r) => r.key === peek?.key) : undefined
+
+  const visit = (r: Row) => { shut(); void (r.plan ? openThread(r.session.id, r.plan.id) : openSession(r.id)) }
+  const visitProject = (p: Project) => {
+    shut()
+    if (at === `g:${p.id}`) { setOpen({ ...open, [p.id]: !isOpen(p.id) }); return }
+    setOpen({ ...open, [p.id]: true })
+    void openProjectChat(p.id)
+  }
+  const saveName = (r: Row, name: string) => {
+    setRenaming(null)
+    const title = name.trim()
+    if (title && title !== r.title) void safe<unknown>(r.plan ? api.call('updateThread', r.id, { title }) : api.call('updateSession', r.id, { title }))
+  }
+
+  const row = (r: Row, kind: 'kid' | 'own' | 'old') => {
+    const group = r.projectId ?? ''
+    if (renaming === r.key) return (
+      <div key={r.key} data-k={r.key} className={`si ${kind === 'own' ? '' : 'kid'}`}>
+        <input className="inp" aria-label={r.plan ? 'Rename thread' : 'Rename chat'} autoFocus defaultValue={r.title} onFocus={(e) => e.currentTarget.select()} onBlur={(e) => saveName(r, e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') { e.preventDefault(); setRenaming(null) }
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) saveName(r, e.currentTarget.value)
+          }} />
+      </div>
+    )
+    return (
+      <div key={r.key} data-k={r.key} data-g={group} className={`si ${kind === 'own' ? '' : 'kid'}${at === r.key ? ' on' : ''}${r.state === 'new' ? ' new' : ''}`}
+        draggable={!r.plan} onDragStart={(e) => { shut(); drag.current = r.id; e.dataTransfer.setData('application/x-thunder-chat', r.id); e.dataTransfer.effectAllowed = 'move' }} onDragEnd={() => { drag.current = null; setDropOn(null) }}
+        onContextMenu={(e) => { e.preventDefault(); shut(); setMenu(r.key) }}
+        onPointerEnter={(e) => { if (e.pointerType !== 'touch') rest(r, e.currentTarget) }} onPointerLeave={leave}>
+        <button type="button" className="row-main" aria-current={at === r.key ? 'page' : undefined} onClick={() => visit(r)}
+          onKeyDown={(e) => { if (e.key === ' ') { e.preventDefault(); setPeek({ key: r.key, at: topOf(e.currentTarget) }) } }}>
+          {kind === 'own' && <I n="chat" />}<span className="tx">{r.title}</span>
+          {r.pinned && <span className="sb-pin" role="img" aria-label="Pinned"><I n="pin" s={12} /></span>}
+          {kind === 'old' ? r.projectId && <small className="sb-state">{projects.find((p) => p.id === r.projectId)?.name}</small> : <Word state={r.state} />}
+        </button>
+        <RowMenu row={r} open={menu === r.key} setOpen={(v) => { shut(); setMenu(v ? r.key : null) }} rename={() => setRenaming(r.key)} />
+      </div>
+    )
+  }
+
+  const askRow = (n: Need) => (
+    <div key={n.key} data-k={`n:${n.key}`} className={`si sb-need${need?.key === n.key ? ' open' : ''}`}>
+      <button type="button" className="row-main" aria-haspopup="dialog" aria-expanded={need?.key === n.key} onClick={(e) => {
+        const top = topOf(e.currentTarget)
+        shut()
+        if (need?.key !== n.key) setNeed({ key: n.key, at: top })
+      }}>
+        <I n={SOURCE_ICON[n.source]} s={16} /><span className="tx"><b>{n.ask}</b><small>{n.from}</small></span>
+      </button>
+      <span className="sb-act"><button type="button" className="ib" title="Not now, ask in an hour" aria-label="Not now, ask in an hour" onClick={() => { shut(); later(n) }}><I n="clock" s={15} /></button></span>
+    </div>
   )
 
-  return (
-    <aside aria-label="Navigation and chats" style={{ width: sbw, position: 'relative', flexShrink: 0, background: 'var(--sb)', display: 'flex', flexDirection: 'column', padding: '10px 8px', gap: 2 }}>
-      <div className="drag" style={{ height: 36, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', padding: '0 6px 10px 0' }}>
-        {sbw >= 212 && <I n="logo" s={26} />}
-      </div>
-      <button type="button" className="si" style={{ background: 'var(--rs)' }} title="New chat ⌘N" onClick={() => void newChat(null)}>
-        <I n="plus" /><span className="tx">New</span><span className="kbd" aria-hidden="true">⌘N</span>
-      </button>
-      {nav('search', 'search', 'Search', () => set({ palette: true }), false, <span className="kbd" aria-hidden="true">⌘K</span>)}
-      {nav('projects', 'folder', 'Projects', () => set({ page: 'projects' }), page === 'projects')}
-      {nav('taxila', 'library', 'Taxila', () => set({ page: 'recents' }), isTaxilaTab(page))}
-      {nav('dia', 'brain', 'Dia', () => set({ page: 'dia' }), page === 'dia')}
-      {nav('dia-ai', 'sun', 'Dia Daily', () => set({ page: 'dia-ai' }), page === 'dia-ai')}
-      {nav('review', 'pr', 'Code review', () => set({ page: 'review' }), page === 'review')}
-      <button type="button" className="si" aria-expanded={more} onClick={() => setMore(!more)}><I n="dots" /><span className="tx">More</span><I n="chev" s={11} style={{ transform: more ? 'none' : 'rotate(-90deg)' }} /></button>
-      {more && (
-        <>
-          {nav('usage', 'doc', 'Usage', () => set({ page: 'usage' }), page === 'usage')}
-        </>
-      )}
+  const claude = engines.find((e) => e.engine === 'claude')
+  const codex = engines.find((e) => e.engine === 'codex')
+  const name = profile?.name || claude?.account?.split('@')[0] || 'You'
+  const plan = [claude?.signedIn && claude.plan, codex?.signedIn && codex.plan].filter(Boolean).map((p) => String(p).replace(/^ChatGPT /, '')).join(' + ')
+  const groupAt = (e: React.DragEvent) => (e.target as Element).closest<HTMLElement>('[data-g]')?.dataset.g
+  const droppable = (e: React.DragEvent) => {
+    const g = groupAt(e)
+    const files = e.dataTransfer.types.includes('Files')
+    return g !== undefined && (files ? !!g : !!drag.current) ? g : null
+  }
 
-      <div className="scroll" style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 2, marginTop: 6 }}>
-        <PinnedSection />
-        {projects.length > 0 && <div className="lbl" style={{ padding: '10px 10px 2px' }}>Projects</div>}
-        {projects.filter((p) => !metaAll[p.id]?.archived).map((p) => {
-          const projSessions = sessions.filter((s) => s.projectId === p.id)
-          const threads = projSessions.flatMap((s) => (allPlans[s.id] ?? []).filter((pl) => !pl.resolvedAt).map((pl) => ({ pl, sid: s.id }))).sort((x, y) => Number(!!y.pl.pinned) - Number(!!x.pl.pinned) || y.pl.createdAt - x.pl.createdAt)
-          const shown = threads.slice(0, 12)
-          // A chat with threads is reached through them, so a task is never listed twice.
-          const chats = projSessions.filter((s) => !shown.some((t) => t.sid === s.id)).slice(0, 12)
-          const isOpen = open[p.id] ?? currentProjectId === p.id
-          const active = currentProjectId === p.id && page === 'chat' && !(isOpen && chats.some((s) => s.id === currentSessionId))
-          const running = threads.some((t) => t.pl.status === 'running')
+  return (
+    <aside ref={aside} className="sb" aria-label="Navigation and chats" style={{ width }} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)}>
+      <div className="sb-top drag" />
+      <div className="sb-start">
+        <button type="button" className="si sb-new" title="New chat ⌘N" onClick={() => void newChat(null)}><I n="plus" /><span className="tx">New chat</span><kbd aria-hidden="true">⌘N</kbd></button>
+        <button type="button" className="si" title="Search ⌘K. Paste a pull request link to review it." onClick={() => set({ palette: true })}><I n="search" /><span className="tx">Search</span><kbd aria-hidden="true">⌘K</kbd></button>
+      </div>
+      <div ref={box} className="sb-scroll scroll" onKeyDown={(e) => {
+        if (!['ArrowDown', 'ArrowUp'].includes(e.key) || !(e.target as Element).matches('.row-main')) return
+        e.preventDefault()
+        const items = [...box.current!.querySelectorAll<HTMLElement>('.row-main')]
+        items[Math.max(0, Math.min(items.length - 1, items.indexOf(e.target as HTMLElement) + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus()
+      }}
+        onDragOver={(e) => { const g = droppable(e); setDropOn(g); if (g !== null) e.preventDefault() }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropOn(null) }}
+        onDrop={(e) => {
+          const g = droppable(e)
+          setDropOn(null)
+          if (g === null) return
+          e.preventDefault()
+          const paths = [...e.dataTransfer.files].map((f) => window.relay.pathForFile(f)).filter(Boolean)
+          if (paths.length) { setOpen({ ...open, [g]: true }); void newChat(g, paths) }
+          else if (drag.current) { if (g) setOpen({ ...open, [g]: true }); void moveChat(drag.current, g || null) }
+          drag.current = null
+        }}>
+        <div ref={mark} className="sb-mark" aria-hidden="true" />
+        <nav aria-label="Pages">
+          {PAGES.map((p, i) => <div key={p.id} data-k={`p:${p.id}`} className={`si${at === `p:${p.id}` ? ' on' : ''}`}>
+            <button type="button" className="row-main" title={`${p.label} ⌘${i + 1}`} aria-current={at === `p:${p.id}` ? 'page' : undefined} onClick={() => { shut(); openPage(p.id) }}><I n={p.icon} s={16} /><span className="tx">{p.label}</span></button>
+          </div>)}
+        </nav>
+        {waiting.length > 0 && <><Heading id="need" warm>Needs you</Heading>{waiting.map(askRow)}</>}
+        <Heading id="projects" action={!only && <button type="button" className="ib" title="Add a project" aria-label="Add a project" onClick={() => setCreating(true)}><I n="plus" s={15} /></button>}>{only ? 'Project' : 'Projects'}</Heading>
+        {only && <div className="si" data-k="all"><button type="button" className="row-main" onClick={() => showOnly(null)}><I n="back" /><span className="tx">Show all projects</span></button></div>}
+        {(only ? [only] : visible).map((p) => {
+          const kids = kidsOf(p.id)
+          const spread = isOpen(p.id)
           return (
-            <div key={p.id} style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-              <div className={`si ${active && !openPlanId ? 'on' : ''}`} onContextMenu={(e) => { e.preventDefault(); togglePinProject(p) }}>
-                <button type="button" className="ib" style={{ minWidth: 24, width: 24, height: 24, padding: 0 }} aria-label={isOpen ? 'Collapse' : 'Expand'} aria-expanded={isOpen} onClick={(e) => { e.stopPropagation(); setOpen({ ...open, [p.id]: !isOpen }) }}>
-                  <I n="chevr" s={14} style={{ transform: isOpen ? 'rotate(90deg)' : 'none', transition: 'transform .15s' }} />
+            <Fragment key={p.id}>
+              <div data-k={`g:${p.id}`} data-g={p.id} className={`si sb-project${at === `g:${p.id}` ? ' on' : ''}${dropOn === p.id ? ' over' : ''}`} onContextMenu={(e) => { e.preventDefault(); shut(); setMenu(`g:${p.id}`) }}>
+                <button type="button" className="row-main" title={p.path} aria-expanded={spread} aria-current={at === `g:${p.id}` ? 'page' : undefined} onClick={() => visitProject(p)}>
+                  <ProjectIcon projectId={p.id} size={18} /><span className="tx">{p.name}</span>
+                  {p.pinned && <span className="sb-pin" role="img" aria-label="Pinned"><I n="pin" s={12} /></span>}
+                  {!spread && <Word state={strongest(kids)} />}
                 </button>
-                <button type="button" className="row-main" title={p.path} aria-current={active && !openPlanId ? 'page' : undefined} onClick={() => void openProjectChat(p.id)}>
-                  <ProjectIcon projectId={p.id} size={18} />
-                <span className="tx">{p.name}</span>
-                {running && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}</button>
-                <button type="button" className="ib more si-add" style={{ width: 24, height: 24, minWidth: 24, padding: 0 }} title={`New chat in ${p.name}`} aria-label={`New chat in ${p.name}`} onClick={(e) => { e.stopPropagation(); setOpen({ ...open, [p.id]: true }); void newChat(p.id) }}><I n="plus" s={14} /></button>
+                <ProjectMenu p={p} open={menu === `g:${p.id}`} setOpen={(v) => { shut(); setMenu(v ? `g:${p.id}` : null) }} only={!!only} showOnly={showOnly} />
+                <span className="sb-act"><button type="button" className="ib" title={`New chat in ${p.name}`} aria-label={`New chat in ${p.name}`} onClick={() => { setOpen({ ...open, [p.id]: true }); void newChat(p.id) }}><I n="plus" s={15} /></button></span>
               </div>
-              {isOpen && chats.map((x) => <SessionRow key={x.id} s={x} depth={2} />)}
-              {isOpen && shown.map(({ pl, sid }) => (
-                <button key={pl.id} type="button" className={`si ${openPlanId === pl.id ? 'on' : ''}`} style={{ paddingLeft: 40, minHeight: 28, fontSize: 13 }} title={pl.title} onClick={() => void openThread(sid, pl.id)}>
-                  {pl.status === 'running' ? <span className="dot pulse" style={{ background: 'var(--ac)' }} /> : <span className="dot" style={{ background: pl.status === 'done' ? 'var(--ok)' : ['draft', 'paused'].includes(pl.status) ? 'var(--wn)' : 'var(--tx3)', opacity: 0.8 }} />}
-                  <span className="tx">{pl.title}</span>
-                </button>
-              ))}
-              {isOpen && threads.length === 0 && chats.length === 0 && <div style={{ fontSize: 12, color: 'var(--tx3)', padding: '2px 10px 4px 40px' }}>No threads yet</div>}
-            </div>
+              {spread && kids.map((r) => row(r, 'kid'))}
+              {spread && !kids.length && <div className="sb-none kid" data-k={`e:${p.id}`}>No recent chats</div>}
+            </Fragment>
           )
         })}
-        {loose.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 1, marginTop: 8 }}>
-            <div className="lbl" style={{ padding: '6px 10px 2px' }}>Chats</div>
-            {loose.map((s) => <SessionRow key={s.id} s={s} />)}
-          </div>
-        )}
-        {projects.length === 0 && loose.length === 0 && (
-          <button type="button" className="si" style={{ marginTop: 8 }} onClick={() => void openProject()}><I n="folder" /><span className="tx">Open a project folder</span></button>
-        )}
+        {!only && !visible.length && <div className="si" data-k="first"><button type="button" className="row-main" onClick={() => void openProject()}><I n="folder" /><span className="tx">Open a project folder</span></button></div>}
+        {!only && (loose.length > 0 || dropOn !== null) && <div data-g="" className={dropOn === '' ? 'over' : ''}><Heading id="chats">Chats</Heading></div>}
+        {!only && loose.map((r) => row(r, 'own'))}
+        {older.length > 0 && <div data-k="older" className={`si sb-older${at === 'older' ? ' on' : ''}`}><button type="button" className="row-main" aria-expanded={olderOpen} onClick={() => setOlderOpen(!olderOpen)}><I n="history" /><span className="tx">Older chats</span><span className="sb-state">{older.length}</span></button></div>}
+        {olderOpen && older.slice(0, olderMax).map((r) => row(r, 'old'))}
+        {olderOpen && older.length > olderMax && <div className="si kid" data-k="olderer"><button type="button" className="row-main" onClick={() => setOlderMax(olderMax + OLDER_STEP)}><span className="tx">Show {Math.min(OLDER_STEP, older.length - olderMax)} more</span></button></div>}
       </div>
-
-      <div style={{ borderTop: '1px solid var(--ln)', margin: '6px -8px -10px', padding: '8px 8px 10px 12px', display: 'flex', alignItems: 'center', gap: 8 }}>
-        {profile?.photo ? (
-          <img src={profile.photo} alt="" style={{ width: 26, height: 26, borderRadius: 99, objectFit: 'cover' }} />
-        ) : (
-          <span style={{ width: 26, height: 26, borderRadius: 99, background: '#6D5BD0', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600, flexShrink: 0 }} aria-hidden="true">{name.charAt(0).toUpperCase()}</span>
-        )}
-        <span style={{ flexGrow: 1, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={[claude?.account, codex?.account].filter(Boolean).join(' · ')}>
-          {name} {plans && <span style={{ color: 'var(--tx3)' }}>· {plans}</span>}
-        </span>
-        <button type="button" className="ib" style={{ minWidth: 28, height: 28 }} title={theme === 'dark' ? 'Light mode' : 'Dark mode'} aria-label="Toggle dark and light mode" onClick={() => void safe(api.call('saveSettings', { theme: theme === 'dark' ? 'light' : 'dark' }))}>
-          <I n={theme === 'dark' ? 'sun' : 'moon'} s={15} />
-        </button>
-        <button type="button" className="ib" style={{ minWidth: 28, height: 28 }} title="Settings ⌘," aria-label="Settings" onClick={() => set({ settingsOpen: true })}><I n="gear" s={15} /></button>
-      </div>
-      <Resizer side="right" label="Resize sidebar" width={sbw} setWidth={setSbw} min={200} max={() => Math.min(440, window.innerWidth * 0.4)} def={256} />
+      <AccountMenu name={name} plans={plan} title={[claude?.account, codex?.account].filter(Boolean).join(' · ')} />
+      {openedNeed && need && <NeedCard n={openedNeed} at={need.at} close={shut} />}
+      {peeked && peek && <Peek key={peeked.key} row={peeked} at={peek.at} close={shut} onEnter={() => clearTimeout(timer.current)} onLeave={leave} />}
+      {creating && <NewProjectModal close={() => setCreating(false)} />}
+      <Resizer side="right" label="Resize sidebar" width={width} setWidth={setWidth} min={260} max={() => Math.max(260, Math.min(380, window.innerWidth * 0.4))} def={280} />
     </aside>
   )
 }

@@ -236,7 +236,7 @@ export function CodeReviewPage() {
   }, [])
   return (
     <div className="cr" ref={page}>
-      <header className="cr-head drag" style={hidden ? { paddingLeft: 178 } : undefined}>
+      <header className="cr-head drag" style={hidden ? { paddingLeft: 284 } : undefined}>
         {cur ? <button className="btn gh sm nodrag" onClick={() => open(null)}><I n="back" />Code review</button> : <span className="cr-h">Code review</span>}
         {cur && <span className="cr-crumb">{cur.local ? cur.pr.repo : `${cur.pr.repo}#${cur.pr.number}`}</span>}
         <div className="cr-actions nodrag">
