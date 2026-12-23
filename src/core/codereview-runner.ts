@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { historyChecks, reviewHistory } from './reviewHistory'
 import { cleanEnv } from './env'
 import { findModel } from './catalog'
-import { checkAnnotations, commitChecks, fetchPr, ghPath, parseFindings, parsePrUrl, pullHead, trimDiff, type Finding, type PrInfo } from './review'
+import { commitChecks, fetchPr, ghPath, parsePrUrl, pullHead, trimDiff, type Finding, type PrInfo } from './review'
 import { agentsFilesFor, changedPaths, gitState, localReviewContents, reviewRules, scopedDiff } from './gitreview'
 import { ASK_SCHEMA, CONSOLIDATED_SCHEMA, CONSOLIDATED_WITH_NOTES_SCHEMA, commentBody, REVIEW_SCHEMA, WHOLE_SCHEMA, askReviewers, consolidatePrompt, inlinePlace, moveComment, newLines, parseReview, possibleReviewers, prThreads, resolveThread, defaultConfig, filterDiff, listPrs, manualReviewContext, publishComment, publishReview, publishedThreads, replyToComment, reviewMarkdown, reviewContext, reviewerPrompt, type AskedIssue, type CheckAnswer, type CodeReview, type ReviewAsk, type ReviewProof, type FindingDisposition, type ReviewComment, type ReviewConfig, type ReviewCoverage, type ReviewMode, type ReviewTarget, type ReviewerRun, prTag, tagDiff, type RelatedPr } from './codereview'
 import { byReadingOrder, mergeOrder, pickFiles, rateFiles } from '../shared/reviewRisk'
@@ -89,6 +89,20 @@ const HISTORY_CHECKS = {
 }
 
 const CHECK_GUIDANCE = 'Before reporting issues, compare relevant historical feedback with the changed code. In the private historyChecks array give up to three reusable checks you applied, each with its original sourceId, exact changed file path (including any PR prefix), and a concise check in your own words under 240 characters. Use [] when there is no relevant precedent. Keep this context out of summary and findings. Past feedback alone is never evidence of a current bug.'
+
+const wordsOf = (f: Finding) => new Set(`${f.title} ${f.detail}`.toLowerCase().match(/[a-z_]{5,}/g) ?? [])
+const alike = (a: Finding, b: Finding) => { const x = wordsOf(a), y = wordsOf(b), shared = [...x].filter((w) => y.has(w)).length; return shared >= 3 && shared / Math.min(x.size, y.size) >= 0.4 }
+
+// Two comments near the same line, in much the same words, become one.
+export function joinFindings(results: { label: string; findings: Finding[] }[]): ReviewComment[] {
+  const joined: ReviewComment[] = []
+  for (const { label, findings } of results) for (const f of findings) {
+    const same = joined.find((c) => c.file === f.file && c.line !== null && f.line !== null && Math.abs(c.line - f.line) <= 3 && !c.reviewers.includes(label) && alike(c, f))
+    if (same) same.reviewers.push(label)
+    else joined.push({ ...(f as ReviewComment), reviewers: [label] })
+  }
+  return joined
+}
 
 export class CodeReviewer {
   private running = new Map<string, AbortController>()
@@ -219,10 +233,6 @@ export class CodeReviewer {
     this.relay.emit('code-review', r)
   }
 
-  prs() {
-    return listPrs()
-  }
-
   private runConfig(mode?: ReviewMode): ReviewConfig {
     const cfg = this.config()
     return mode?.setup ? { ...cfg, ...mode.setup } : cfg
@@ -282,12 +292,6 @@ export class CodeReviewer {
     } finally {
       this.autoBusy = false
     }
-  }
-
-  estimate(diffChars: number): { model: string; tokens: number }[] {
-    const cfg = this.config()
-    const base = Math.round(diffChars / 3.6) + 3000
-    return [...cfg.reviewers.map((r) => ({ model: r.model, tokens: base })), { model: cfg.consolidator.model, tokens: 2500 + 900 * cfg.reviewers.length }]
   }
 
   delete(id: string): void {
@@ -579,11 +583,14 @@ export class CodeReviewer {
       }))
       if (ctrl.signal.aborted) throw new Error('Stopped')
       const ok = results.filter((x) => x !== null)
-      if (!readBy.size) throw new Error(cfg.reviewers.length === 1 ? 'The reviewer failed' : 'Every reviewer on your plans failed')
+      if (!ok.length) throw new Error(cfg.reviewers.length === 1 ? 'The reviewer failed' : 'Every reviewer failed')
+      const localLabels = new Set(cfg.reviewers.filter((rv) => localModelName(rv.model)).map((rv) => label(rv.model)))
+      const cloud = ok.filter((x) => !localLabels.has(x.label)).length
+      if (!cloud) for (const path of risky) readBy.add(path)
       review.files = review.files!.map((file) => ({ ...file, read: readBy.has(file.path) }))
       if (wanted.length && !review.checks) review.checks = wanted
       if (useChecks && review.history) review.history.checks = historyChecks(review, review.history.sources, d, checks.flat())
-      const merging = ok.filter((x) => x.findings.length).length > 1 || manual.length > 0
+      const merging = ok.filter((x) => x.findings.length && !localLabels.has(x.label)).length > 1 || manual.length > 0
       review.stage = merging ? `${label(cfg.consolidator.model)} is merging what they found` : 'Preparing the review'
       const cm = this.engineOf(cfg.consolidator.model)
       review.consolidator = merging ? { model: cfg.consolidator.model, effort: cfg.consolidator.effort, status: 'running', found: 0, usage: null, error: null, seconds: 0 } : null
@@ -606,11 +613,9 @@ export class CodeReviewer {
         review.consolidator.status = merged ? 'done' : 'failed'
         if (!merged) review.consolidator.error = r?.error ?? 'Could not merge; showing every reviewer’s comments'
       }
-      if (!merged) merged = { summary: ok.map((x) => x.summary).filter(Boolean).join(' '), findings: ok.flatMap((x) => x.findings.map((f) => ({ ...(f as ReviewComment), reviewers: [x.label] }))) }
+      if (!merged) merged = { summary: ok.map((x) => x.summary).filter(Boolean).join(' '), findings: joinFindings(ok.sort((a, b) => Number(localLabels.has(a.label)) - Number(localLabels.has(b.label)))) }
       const min = ORDER[cfg.minSeverity]
       const includedPaths = [...included]
-      const localLabels = new Set(cfg.reviewers.filter((rv) => localModelName(rv.model)).map((rv) => label(rv.model)))
-      const cloud = ok.filter((x) => !localLabels.has(x.label)).length
       const generated = merged.findings
         .map((finding) => ({ ...finding, file: matchPath(includedPaths, finding.file) ?? finding.file }))
         .filter((f) => ORDER[f.severity] <= min)
@@ -619,7 +624,7 @@ export class CodeReviewer {
           && (c.line === null || f.line === null || Math.abs(c.line - f.line) <= 3)))
         .map((f) => {
           const agree = Math.max(1, f.reviewers.length)
-          const aside = f.reviewers.length > 0 && f.reviewers.every((name) => localLabels.has(name))
+          const aside = cloud > 0 && f.reviewers.length > 0 && f.reviewers.every((name) => localLabels.has(name))
           const confidence = aside ? 0.3 : Math.round(Math.min(0.95, 0.45 + 0.5 * (agree / Math.max(1, cloud))) * 100) / 100
           const priority = aside ? 'P3' : f.severity === 'high' ? (agree > 1 ? 'P0' : 'P1') : f.severity === 'medium' ? 'P2' : 'P3'
           return { ...f, id: randomUUID(), published: null, confidence, priority, ...(aside && { aside }) } as ReviewComment
@@ -1199,13 +1204,6 @@ export class CodeReviewer {
     }))
   }
 
-  async annotations(id: string, target: string, checkId: number) {
-    const r = this.get(id)
-    const p = r && !r.local && [r.pr, ...(r.related ?? [])].find((p) => prTag(p) === target)
-    if (!p || !Number.isSafeInteger(checkId) || checkId < 1) throw new Error('Check not found')
-    return (await checkAnnotations(p, checkId)).map((a) => ({ ...a, path: r.related?.length ? target + '/' + a.path : a.path }))
-  }
-
   addInline(id: string, file: string, anchor: DiffAnchor, body: string): CodeReview {
     const r = this.get(id)
     if (!r || r.status !== 'done' || r.local) throw new Error('Open a completed pull request review to add an inline comment')
@@ -1279,6 +1277,11 @@ export class CodeReviewer {
   }
 
   async reply(id: string, commentId: string, text: string): Promise<CodeReview | null> {
+    const c = this.get(id)?.comments.find((x) => x.id === commentId)
+    return c?.published && (c.githubId || c.githubReviewId) ? this.hold(`reply:${commentId}`, () => this.postReply(id, commentId, text)) : this.postReply(id, commentId, text)
+  }
+
+  private async postReply(id: string, commentId: string, text: string): Promise<CodeReview | null> {
     const r = this.get(id)
     const c = r?.comments.find((x) => x.id === commentId)
     if (!r || !c || !text.trim()) return r

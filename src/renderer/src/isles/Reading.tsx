@@ -1,12 +1,12 @@
-import { memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { Code } from '../DiffView'
-import { api, safe } from '../store'
+import { api, safe, toast } from '../store'
 import type { PrThread, ReviewAsk, ReviewComment } from '../../../core/codereview'
 import { matchPath, parseDiff } from '../../../shared/reviewDiff'
 import { useRoom, type Spot } from './ctx'
 import { commentsOf, level, openComment, type Leaf } from './model'
 import { AskNote, FindingNote, LineBox, ThreadNote, Tool } from './Notes'
-import { ROW, rowAt, rowsOf, type Row } from './rows'
+import { ROW, rowAt, rowsOf, STEP, type More, type Row } from '../../../shared/reviewRows'
 
 const HEAD = 42, PAD = 8
 type Mark = { id: string; line: number | null; side: 'LEFT' | 'RIGHT'; c?: ReviewComment; t?: PrThread; a?: ReviewAsk }
@@ -15,16 +15,16 @@ export interface Reader { to: (spot: Spot, now?: boolean) => void }
 
 const language = (path: string) => { const ext = path.split('.').pop()?.toLowerCase() ?? ''; return ext === 'tsx' ? 'typescript' : ext === 'jsx' ? 'javascript' : ext }
 
-const Line = memo(function Line({ row, lang, hot, here, pick }: { row: Row; lang: string; hot: number; here: boolean; pick: ((line: number, side: 'LEFT' | 'RIGHT') => void) | null }) {
-  if (row.t === 'gap') return <div className="isle-gap" />
+const Line = memo(function Line({ row, lang, hot, here, pick, more }: { more: (gap: number) => void; row: Row; lang: string; hot: number; here: boolean; pick: ((line: number, side: 'LEFT' | 'RIGHT') => void) | null }) {
+  if (row.t === 'gap') return <button type="button" className="isle-gap" title="Show more lines" aria-label="Show more unchanged lines" onClick={() => more(row.gap!)} />
   const line = row.n ?? row.o, side = row.n === null ? 'LEFT' : 'RIGHT'
   return <div className={`isle-line${row.t === '+' ? ' a' : row.t === '-' ? ' d' : row.t === 'new' ? ' new' : ''}${row.old ? ' old' : ''}${row.cut ? ' cut' : ''}${here ? ' cur' : ''}${hot ? ` hot t${hot}` : ''}`}>
     {line === null || !pick ? <b>{line ?? ''}</b> : <button type="button" title="Ask or comment" aria-label={`Ask or comment on line ${line}`} onClick={() => pick(line, side)}>{line}</button>}
     <i>{row.t === '-' ? '−' : row.t === '+' || row.t === 'new' ? '+' : ''}</i><span><Code text={row.text || ' '} language={lang} /></span></div>
 })
 
-function FileCode({ point, leaf, rows, marks, nid, pick, box, setBox, hide, narrow }: {
-  point: number | null; leaf: Leaf; rows: Row[]; marks: Mark[]; nid: string | null; pick: (id: string) => void; box: Box | null; setBox: (b: Box | null) => void; hide: (id: string) => void; narrow: boolean
+function FileCode({ more, point, leaf, rows, marks, nid, pick, box, setBox, hide, narrow }: {
+  more: (path: string, gap: number) => void; point: number | null; leaf: Leaf; rows: Row[]; marks: Mark[]; nid: string | null; pick: (id: string) => void; box: Box | null; setBox: (b: Box | null) => void; hide: (id: string) => void; narrow: boolean
 }) {
   const room = useRoom(), review = room.isle!.review!
   const [near, setNear] = useState(false)
@@ -67,12 +67,13 @@ function FileCode({ point, leaf, rows, marks, nid, pick, box, setBox, hide, narr
   const add = room.isle!.review!.status === 'done' ? (line: number, s: 'LEFT' | 'RIGHT') => setBox({ file: leaf.path, line, side: s, start: '' }) : null
   const latest = useRef(add)
   latest.current = add
+  const widen = useMemo(() => (gap: number) => more(leaf.path, gap), [more, leaf.path])
   const click = useMemo(() => (line: number, s: 'LEFT' | 'RIGHT') => latest.current?.(line, s), [])
   return <section ref={section} className="isle-file" data-file={leaf.path} data-rows={open ? rows.length : 0} aria-label={leaf.path}>
     <header><b title={leaf.path}>{leaf.name}</b><span>{leaf.why || leaf.path}</span><small>+{leaf.added} −{leaf.removed}</small>
       {review.status === 'done' && !review.quick && !leaf.read && <button type="button" className="btn gh sm" title="No reviewer read this file. Read it now." disabled={review.asks?.some((a) => a.file === leaf.path && a.line === 0 && a.status !== 'failed')} onClick={() => void safe(api.call('crAsk', review.id, `Review ${leaf.name}`, { file: leaf.path, line: 0 }))}>Not reviewed</button>}
       <Tool icon="eye" label={read ? 'Mark as not read' : 'Mark as read'} on={read} onClick={() => room.see(leaf.path, read ? 0 : 1)} /></header>
-    {open ? <div className="isle-lines" style={{ minHeight: rows.length * ROW + PAD * 2 }} tabIndex={-1}><div>{near && rows.map((row, i) => <Line key={row.key} row={row} lang={lang} hot={hot.get(i) ?? 0} here={i === here} pick={add ? click : null} />)}</div></div>
+    {open ? <div className="isle-lines" style={{ minHeight: rows.length * ROW + PAD * 2 }} tabIndex={-1}><div>{near && rows.map((row, i) => <Line key={row.key} row={row} lang={lang} hot={hot.get(i) ?? 0} here={i === here} pick={add ? click : null} more={widen} />)}</div></div>
       : <div className="isle-skip"><button type="button" className="btn sm" onClick={() => setOpen(true)}>Show {rows.length.toLocaleString()} lines</button></div>}
     <div ref={side} className="isle-side">
       {marks.map((m) => {
@@ -90,12 +91,20 @@ export function Reading({ diff, point, nid, pick, here, narrow, ref }: { diff: s
   const room = useRoom(), isle = room.isle!, review = isle.review!
   const [box, setBox] = useState<Box | null>(null)
   const [hidden, setHidden] = useState<string[]>([])
+  const [wide, setWide] = useState<Record<string, More>>({})
   const pane = useRef<HTMLDivElement>(null)
+  const more = useCallback(async (path: string, gap: number) => {
+    const lines = wideNow.current[path]?.lines ?? await safe(api.call('crFile', review.id, path))
+    if (!lines) return toast('The rest of this file could not be loaded')
+    setWide((w) => { const was = w[path] ?? { lines, open: {} }; return { ...w, [path]: { lines, open: { ...was.open, [gap]: (was.open[gap] ?? 0) + STEP } } } })
+  }, [review.id])
+  const wideNow = useRef(wide)
+  wideNow.current = wide
   const files = useMemo(() => parseDiff(diff), [diff])
   const comments = commentsOf(isle), paths = room.leaves.map((l) => l.path)
   const fixes = comments.filter((c) => c.fix && room.shown.has(c.id))
   const shownKey = fixes.map((c) => c.id).join()
-  const rows = useMemo(() => new Map(room.leaves.map((leaf) => [leaf.path, rowsOf(files.get(leaf.path) ?? [], fixes.filter((c) => c.file === leaf.path).map((c) => ({ id: c.id, fix: c.fix! })), review.fresh?.[leaf.path] ?? (review.fresh ? [] : undefined))])), [files, room.leaves, shownKey, review.fresh])
+  const rows = useMemo(() => new Map(room.leaves.map((leaf) => [leaf.path, rowsOf(files.get(leaf.path) ?? [], fixes.filter((c) => c.file === leaf.path).map((c) => ({ id: c.id, fix: c.fix! })), review.fresh?.[leaf.path] ?? (review.fresh ? [] : undefined), wide[leaf.path])])), [files, room.leaves, shownKey, review.fresh, wide])
   const marks = useMemo(() => {
     const by = new Map<string, Mark[]>(), put = (path: string, mark: Mark) => { const at = matchPath(paths, path) ?? path; by.set(at, [...(by.get(at) ?? []), mark]) }
     const mine = new Set(comments.map((c) => c.githubId).filter(Boolean))
@@ -147,7 +156,7 @@ export function Reading({ diff, point, nid, pick, here, narrow, ref }: { diff: s
 
   return <div ref={pane} className={`isle-code scroll${narrow ? ' narrow' : ''}`} tabIndex={0} role="region" aria-label="Changes">
     {loose.length > 0 && <section className="isle-file loose" aria-label="Not on a line"><header><b>Not on a line</b></header><div className="isle-side">{loose.map((m) => m.c ? <FindingNote key={m.id} c={m.c} at={0} current={m.id === nid} pick={() => pick(m.id)} /> : m.t && <ThreadNote key={m.id} t={m.t} at={0} current={m.id === nid} pick={() => pick(m.id)} />)}</div></section>}
-    {room.leaves.map((leaf) => <FileCode key={leaf.path} leaf={leaf} point={point?.file === leaf.path ? point.line : null} rows={rows.get(leaf.path) ?? []} marks={marks.get(leaf.path) ?? NONE} nid={nid} pick={pick} narrow={narrow}
+    {room.leaves.map((leaf) => <FileCode key={leaf.path} more={more} leaf={leaf} point={point?.file === leaf.path ? point.line : null} rows={rows.get(leaf.path) ?? []} marks={marks.get(leaf.path) ?? NONE} nid={nid} pick={pick} narrow={narrow}
       box={box?.file === leaf.path ? box : null} setBox={(b) => { setBox(b); if (b) pick(null) }} hide={(id) => setHidden((x) => [...x, id])} />)}
     {!room.leaves.length && <p className="isle-none">No changed lines to show.</p>}
   </div>

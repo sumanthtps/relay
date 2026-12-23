@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CodeReviewer } from '../src/core/codereview-runner'
+import { CodeReviewer, joinFindings } from '../src/core/codereview-runner'
 import type { Relay } from '../src/core/relay'
 import * as github from '../src/core/review'
 import * as local from '../src/core/localModels'
@@ -77,6 +77,14 @@ describe('who reads what', () => {
 })
 
 describe('local reviewers', () => {
+  it('joins comments that say the same thing near the same line, and nothing else', () => {
+    const say = (line: number, title: string, detail: string) => ({ file: 'a.ts', line, severity: 'high' as const, title, detail, suggestion: null })
+    const joined = joinFindings([
+      { label: 'Luna', findings: [say(5, 'Retry creates another refund', 'Every attempt sends a different idempotency key')] },
+      { label: 'Qwen', findings: [say(6, 'Another refund on retry', 'Each attempt creates a different idempotency key'), say(5, 'Missing timeout', 'The bank call can hang forever')] }
+    ])
+    expect(joined.map((c) => [c.title, c.reviewers])).toEqual([['Retry creates another refund', ['Luna', 'Qwen']], ['Missing timeout', ['Qwen']]])
+  })
   it('keeps what only a local model said out of the review, and never swaps a failed one', async () => {
     const chat = vi.spyOn(local, 'chatLocal').mockResolvedValue({ text: '{"findings":[{"line":2,"severity":"high","title":"Odd key","detail":"x"}]}', elapsedMs: 1, tokensPerSecond: 1 })
     const { reviewer, calls, team, finish } = fixture((o) => o.jsonSchema === review.CONSOLIDATED_SCHEMA

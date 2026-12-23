@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { I } from './icons'
 import { Markdown } from './md'
+import { takeBack } from './isles/Notes'
 import { api, safe, toast } from './store'
 import { matchPath, type DLine } from '../../shared/reviewDiff'
 import type { ReviewGuidanceEntry } from '../../shared/reviewGuidance'
@@ -76,16 +77,17 @@ export function Comment({ r, c, selected, onSelect, files, inline, onResolved, m
   const changed = lines.filter((l) => l.t !== ' ')
   const affected = `${c.file}${c.line ? `:${c.line}` : ''}\n${(changed.length ? changed : lines).map((l) => `${l.t === ' ' ? ' ' : l.t} ${l.text}`).join('\n')}`
   const publish = async () => {
-    if (!target || !confirm(`Post this comment on ${target.owner}/${target.repo}#${target.number} as you?`)) return
+    if (!target) return
     setBusy(true)
+    toast('Sending as you', () => void takeBack(`${r.id}:${c.id}`))
     const url = await safe(api.call('crSend', r.id, c.id))
     setBusy(false)
     if (url) toast('Comment posted')
   }
   const sendReply = async () => {
     if (sending || !reply.trim()) return
-    if (remoteReply && !confirm('Post this reply on GitHub as you?')) return
     setSending(true)
+    if (remoteReply) toast('Sending as you', () => void takeBack(`reply:${c.id}`))
     if (await safe(api.call('crReply', r.id, c.id, reply))) setReply('')
     setSending(false)
   }

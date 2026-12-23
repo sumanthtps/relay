@@ -82,6 +82,7 @@ export function MainPane({ read }: { read: () => void }) {
   return <>
     {r.status === 'failed' ? <><h3>{r.error === 'Stopped' ? 'You stopped this review.' : 'This review stopped.'}</h3>{r.error !== 'Stopped' && <p role="alert">{r.error}</p>}</> : <h3 className={(r.summary || i.title).length > 180 ? 'long' : ''}><Words text={r.quick ? i.title : r.summary || (count ? i.title : 'Nothing stood out.')} /></h3>}
     {r.sendError && <p role="alert">{r.sendError}</p>}
+    {!r.quick && r.status === 'done' && r.reviewers.filter((x) => x.status === 'failed').map((x) => <p key={x.model} role="alert">{reviewerName(x.model, catalog)} did not read this. {x.error}</p>)}
     {since && !!since.lines && <div className="isle-new"><span>{since.lines} new {since.lines === 1 ? 'line' : 'lines'} since this was read{since.answered.length ? `. ${since.answered.length === 1 ? 'One comment was' : `${since.answered.length} comments were`} answered by a change` : ''}.</span><button type="button" className="btn sm pr" onClick={() => again(since.files)}>Read the new part</button></div>}
     <div className="isle-row">
       {r.status === 'failed' ? <button type="button" className="btn pr" onClick={() => again()}>Try again</button>

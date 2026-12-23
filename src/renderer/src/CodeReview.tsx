@@ -122,7 +122,7 @@ export function CodeReviewPage() {
     lights: commentsOf(i).filter((c) => c.published || c.resolved || openComment(c)).map((c) => ({ id: c.id, path: c.file, level: level(c), open: openComment(c) }))
   }))), [drawn, leaves, seen])
   useEffect(() => scene.current?.go(isle ? mode : 'home', isle ? key : null), [mode, key, !!isle])
-  useEffect(() => { if (scene.current) { scene.current.file = here; scene.current.light = nid; scene.current.wake() } }, [here, nid])
+  useEffect(() => { if (scene.current) { scene.current.file = tour?.spot.file ?? here; scene.current.light = nid; scene.current.wake() } }, [here, nid, tour])
 
   const stopTour = () => { voice.current?.stop(); voice.current = null; setTour(null) }
   const home = useCallback(() => { stopTour(); setMode('home'); setKey(null); setPane(''); setNid(null); set({ reviewId: undefined }) }, [])
@@ -246,7 +246,7 @@ export function CodeReviewPage() {
   const gauges = (['claude', 'codex'] as const).map((e) => ({ e, left: planLeft(engines, e) })).filter((g) => g.left !== null)
   const gauge = gauges.map((g) => `${g.e === 'claude' ? 'Claude' : 'Codex'} ${g.left}% left`).join(', ')
   const count = isle ? toLookAt(isle).length : 0, readable = leaves.filter((l) => l.kind !== 'quiet'), done = isle ? readable.filter((l) => seenIn(isle)(l.path) >= 1).length : 0
-  const team = cfg?.reviewers ?? []
+  const team = cfg?.reviewers ?? [], at = tour?.spot.file ?? here
 
   const room: Room | null = cfg && {
     isle, isles, me, leaves, threads: threads.key === key ? threads.list : [], since: since.id === review?.id ? since.value : null, cfg, setCfg, putCfg,
@@ -283,7 +283,7 @@ export function CodeReviewPage() {
 
       {room && <RoomContext.Provider value={room}>
         {mode === 'read' && isle && review && <>
-          {nav > 0 && <nav className="isle-nav scroll" aria-label="Files, in reading order">{leaves.map((l) => { const worst = commentsOf(isle).filter((c) => c.file === l.path && openComment(c) && !c.aside).sort((a, b) => level(a) - level(b))[0]; return <button key={l.path} type="button" aria-current={here === l.path} title={l.path} onClick={() => reading({ file: l.path, line: null })}><i style={{ '--k': `${room.seen(l.path) * 360}deg` } as React.CSSProperties} /><span>{l.name}</span>{worst && <Dot tone={level(worst)} />}</button> })}</nav>}
+          {nav > 0 && <nav className="isle-nav scroll" aria-label="Files, in reading order">{leaves.map((l) => { const worst = commentsOf(isle).filter((c) => c.file === l.path && openComment(c) && !c.aside).sort((a, b) => level(a) - level(b))[0]; return <button key={l.path} type="button" aria-current={at === l.path} title={l.path} onClick={() => reading({ file: l.path, line: null })}><i style={{ '--k': `${room.seen(l.path) * 360}deg` } as React.CSSProperties} /><span>{l.name}</span>{worst && <Dot tone={level(worst)} />}</button> })}</nav>}
           <section className="isle-read" aria-label="Changes"><Reading key={isle.key} ref={reader} diff={text_} point={tour?.spot ?? null} nid={nid} pick={setNid} here={setHere} narrow={narrow} />
             <footer><button type="button" className="btn" title="Back to the island" onClick={back}><I n="map" s={15} />Island</button><small>{readable.length && done === readable.length ? 'All read' : `${done} of ${readable.length} read`}</small>
               {count > 0 && <button type="button" className="btn" title="Next (J)" onClick={() => next(1)}>Next</button>}
