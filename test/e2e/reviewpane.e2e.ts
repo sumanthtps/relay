@@ -29,7 +29,7 @@ if (!process.env.REAL) {
 }
 db.close()
 const env = { ...process.env, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud') }
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['.'], env })
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env })
 const win = await app.firstWindow()
 await win.setViewportSize({ width: 1500, height: 920 })
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }

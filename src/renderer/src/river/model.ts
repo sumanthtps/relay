@@ -23,14 +23,19 @@ const DAY = 24 * 3600e3
 export const activeRow = (p: Plan): PlanRow | undefined => p.rows.find((r) => r.status === 'running') ?? p.rows.at(-1)
 const baseName = (f: string) => f.split('/').pop() ?? f
 
+// The thread this one was told to follow, while that one is still open.
+export const mergeWaits = (p: Plan, all: Plan[]): Plan | undefined => p.mergeAfter ? all.find((x) => x.id === p.mergeAfter && !x.mergedAt && !x.resolvedAt) : undefined
+
 export function threadLine(p: Plan, state: ThreadState, approvals: ApprovalRequest[], all: Plan[]): string {
   if (state === 'need') {
     const ask = threadApprovals(p, approvals)[0]
     if (ask) return ask.questions?.length ? 'Has a question' : 'Needs your OK'
     if (p.status === 'draft') return 'Start it?'
     if (p.status === 'paused') return 'Check, then go on'
-    if (p.race) return 'Compare the two'
     if (p.status === 'failed') return 'Did not finish'
+    if (p.race) return 'Compare the two'
+    const first = mergeWaits(p, all)
+    if (first) return `After ${first.title.toLowerCase()}`
     return 'Merge it?'
   }
   if (state === 'work') {

@@ -20,7 +20,7 @@ db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), cod
 db.addProject(proj, 'demo-app')
 db.close()
 const env = { ...process.env, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud'), HOME: data }
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['.'], env })
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env })
 const win = await app.firstWindow()
 const errors: string[] = []
 win.on('pageerror', (e) => errors.push(String(e)))
@@ -29,6 +29,7 @@ await win.setViewportSize({ width: 1440, height: 900 })
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 const check = (ok: boolean, m: string) => (ok ? console.log('ok', m) : fail(m))
 await win.getByText('demo-app').first().click()
+await win.getByRole('button', { name: 'Open full chat' }).click()
 const box = win.getByPlaceholder(/Ask or start a task in demo-app/)
 await box.waitFor({ timeout: 20000 })
 await box.fill('Fix the login bug in auth.ts')

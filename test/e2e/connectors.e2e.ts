@@ -17,7 +17,7 @@ db.saveSettings({
 })
 db.close()
 const app = await electron.launch({
-  args: ['.'],
+  args: ['-r', './test/e2e/helpers/quiet.cjs', '.'],
   env: { ...process.env, HOME: data, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'profile'), FAKE_CONNECTORS: '1', FAKE_MCP_LOG: join(data, 'mcp.log') }
 })
 try {

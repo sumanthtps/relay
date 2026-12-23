@@ -10,7 +10,7 @@ const db = new RelayDb(join(home, 'relay.db'))
 db.saveSettings({ onboarded: true, autoApprove: false, claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
 db.addProject(home, 'wave-project')
 db.close()
-const app = await electron.launch({ args: ['.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile') } })
+const app = await electron.launch({ args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile') } })
 const w = await app.firstWindow()
 w.setDefaultTimeout(6500)
 const errors: string[] = []
@@ -20,6 +20,7 @@ const click = (name: string) => card.getByRole('button', { name, exact: true }).
 try {
   await w.setViewportSize({ width: 1320, height: 870 })
   await w.locator('aside').getByText('wave-project').first().click()
+  await w.getByRole('button', { name: 'Open full chat' }).click()
   await w.getByRole('radio', { name: 'Plan' }).click()
   const box = w.getByPlaceholder('Ask or start a task in wave-project…')
   await box.fill('WAVE_TEST')

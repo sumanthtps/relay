@@ -10,7 +10,7 @@ const shots = process.env.SHOTS
 const db = new RelayDb(join(home, 'relay.db'))
 db.saveSettings({ onboarded: true, claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
 db.close()
-const app = await electron.launch({ args: ['.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile') } })
+const app = await electron.launch({ args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile') } })
 const errors: string[] = []
 try {
   const main = await app.firstWindow()

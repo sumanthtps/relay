@@ -1134,6 +1134,8 @@ export class Relay extends EventEmitter {
 
   private noteFrom(planId: string, res: TurnResult, sink: { text: string }): TurnResult {
     const taken = takeBrief(res.text || sink.text)
+    // A thread that could not finish says why in its error, brief included.
+    if (res.error) res = { ...res, error: takeBrief(res.error).text }
     if (!taken.note) return res
     const had = this.notes.get(planId)
     this.notes.set(planId, { decided: [...(had?.decided ?? []), ...taken.note.decided].slice(-5), open: taken.note.open })
@@ -1274,6 +1276,8 @@ export class Relay extends EventEmitter {
       this.scheduleReminder(plan)
     }
     this.savePlan(plan)
+    const project = patch.title !== undefined && this.db.getSession(plan.sessionId)?.projectId
+    if (project && this.brief(project).some((e) => e.planId === planId)) this.saveBrief(project, this.brief(project).map((e) => e.planId === planId ? { ...e, title: plan.title } : e))
     return plan
   }
 
