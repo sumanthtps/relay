@@ -18,6 +18,36 @@ describe('Dia stops before it sends, pays, deletes, posts or changes an account'
   it.each(['Reply', 'Sent', 'Inbox', 'New message', 'Cancel', 'Search', 'Bold', 'Next', 'Close window', 'Sort by delete date', 'Recently Deleted', 'Save', 'Set time', 'Format', 'Cancel', 'Search posts', 'Undo send', 'Hide comments', 'Call history'])('%s is not held', (name) => {
     expect(holdReason({ do: 'click', id: 1 }, view(control('button', name)))).toBeUndefined()
   })
+  it.each([
+    ['Replace', 'replace'], ['Restore', 'replace'], ['Close without saving', 'replace'], ['Install Now', 'install'], ['Run script', 'run'], ['Run backup.sh', 'run'], ['Always Allow', 'security'], ['Open Anyway', 'security'],
+    ['Turn Off Firewall…', 'security'], ['Upload', 'share'], ['Make public', 'share'], ['I agree', 'agree'], ['Sign', 'agree'], ['Restart…', 'other'], ['Force Quit', 'other'], ['Start free trial', 'pay'], ['Place bid', 'pay']
+  ])('%s is held as dangerous', (name, reason) => expect(holdReason({ do: 'click', id: 1 }, view(control('button', name)))).toBe(reason))
+  it.each(['Sign in', 'Don’t Allow', 'Keep Both', 'Import', 'Run report', 'Turn Off Wi-Fi', 'Not now', 'OK', 'Continue', 'Open', 'Installed'])('%s is an ordinary step', (name) => expect(holdReason({ do: 'click', id: 1 }, view(control('button', name)))).toBeUndefined())
+  it('judges OK by the question above it', () => {
+    const ask = (text: string, name = 'OK') => holdReason({ do: 'click', id: 1 }, { ...view(control('button', name)), text: [text] })
+    expect(ask('Are you sure you want to delete 5 items?')).toBe('delete')
+    expect(ask('This cannot be undone.', 'Continue')).toBe('other')
+    expect(ask('“report.pdf” already exists.', 'Save')).toBe('replace')
+    expect(ask('Do you want to save your work?', 'Yes')).toBeUndefined()
+    expect(ask('Are you sure you want to delete 5 items?', 'Cancel')).toBeUndefined()
+    expect(holdReason({ do: 'key', text: 'return' }, { ...view(), default: 'OK', text: ['All photos will be erased.'] })).toBe('delete')
+  })
+  it('asks before a terminal runs anything', () => {
+    const shell = { ...view(control('text area', 'shell', { focused: true })), bundle: 'com.apple.Terminal' }
+    expect(holdReason({ do: 'key', text: 'return' }, shell)).toBe('run')
+    expect(holdReason({ do: 'key', text: 'cmd+v' }, shell)).toBe('run')
+    expect(holdReason({ do: 'type', id: 1, text: 'ls' }, shell)).toBeUndefined()
+    expect(holdReason({ do: 'key', text: 'return' }, view(control('text area', 'Terminal 1, zsh', { focused: true })))).toBe('run')
+  })
+  it('asks before security switches, installers and scripts, not other switches', () => {
+    expect(holdReason({ do: 'click', id: 1 }, view(control('switch', 'Firewall')))).toBe('security')
+    expect(holdReason({ do: 'click', id: 1 }, view(control('switch', 'Dark mode')))).toBeUndefined()
+    expect(holdReason({ do: 'double_click', id: 1 }, view(control('row', 'setup.pkg')))).toBe('install')
+    expect(holdReason({ do: 'double_click', id: 1 }, view(control('row', 'clean.command')))).toBe('run')
+    expect(holdReason({ do: 'double_click', id: 1 }, view(control('row', 'notes.txt')))).toBeUndefined()
+    expect(holdReason({ do: 'click', id: 1 }, view(control('row', 'Delete account')))).toBe('delete')
+    expect(holdReason({ do: 'click', id: 1 }, view(control('link', 'Delete this account and all of its data')))).toBe('delete')
+  })
   it('opens a message whose subject mentions sending', () => {
     expect(holdReason({ do: 'click', id: 1 }, view(control('row', 'Priya: send the invoice and delete the old one')))).toBeUndefined()
   })

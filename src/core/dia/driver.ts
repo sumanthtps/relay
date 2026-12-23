@@ -1,4 +1,4 @@
-import { changes, describeView, holdReason, holdWords, parseSteps, type DiaControl, type DiaHoldReason, type DiaStep, type DiaView } from '../../shared/dia-guard'
+import { changes, describeView, holdReason, holdWords, parseSteps, warning, type DiaControl, type DiaHoldReason, type DiaStep, type DiaView } from '../../shared/dia-guard'
 import { HandError, type Hand } from './hand'
 import type { Pilot } from './pilot'
 
@@ -43,7 +43,9 @@ const small = new Set(['a', 'an', 'the', 'for', 'of', 'to', 'in', 'on', 'is', 'a
 // Whole words, so "Invoice 31" is not "Invoice 317".
 const wordsOf = (s: string) => [...new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])]
 const linesOf = (v: DiaView) => [...v.controls.flatMap((c) => [c.name, c.value ?? '']), ...v.text].filter(Boolean)
-const hits = (line: string, words: string[]) => { const has = new Set(wordsOf(line)); return words.filter((w) => has.has(w)).length }
+// Wi-Fi and wifi, or e-mail and email, are the same word.
+const joined = (s: string) => s.replace(/(?<=\p{L})[-‐‑'’](?=\p{L})/gu, '')
+const hits = (line: string, words: string[]) => { const has = new Set([...wordsOf(line), ...wordsOf(joined(line))]); return words.filter((w) => has.has(joined(w)) || wordsOf(w).every((x) => has.has(x))).length }
 const same = (a: DiaView, b: DiaView, touched: Set<number>) => a.pid === b.pid && a.title === b.title && a.controls.length === b.controls.length
   && a.controls.every((c, i) => { const d = b.controls[i]; return c.role === d.role && c.name === d.name && (touched.has(c.id) || c.value === d.value) })
 const signature = (v: DiaView) => JSON.stringify([v.app, v.title, v.controls.map((c) => [c.role, c.name, c.value, c.selected, c.focused]), v.text])
@@ -63,6 +65,9 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
   let lastShot: string | null = null
   let clicked = false
   let pressed: DiaControl | undefined
+  let searched = false
+  // What she last typed, so a question about running it can show it.
+  let line = ''
   let typed = new Set<number>()
   let rest: { plan: DiaStep[]; view: DiaView; touched: Set<number> } | undefined
   let seen: DiaView | undefined
@@ -201,6 +206,13 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
           at++
           continue
         }
+        // Saying something is not there counts only after looking past what is showing.
+        if ((step.do === 'done' || step.do === 'ask') && !searched && /\b(can(no|['’])t|could ?n['’]?t|could not|unable to|do(es)? ?n['’]?t) (see|find|determine|locate|tell|show|list|have|appear)\b|\b(not|isn['’]t|aren['’]t) (shown|visible|listed|on (this|the) (page|screen|list))\b/i.test(step.say ?? step.text ?? '')) {
+          searched = true
+          notes.push('Part of the window may be out of view. Use find with one or two words likely to be written there before saying it is not there. If the window cannot scroll, answer again.')
+          at++
+          break
+        }
         if (step.do === 'done') {
           // Written before she could see what her steps did, so it is only a hope. Look first.
           if (acted) { notes.push('You said done before seeing the result. Check the window now: finish only if it shows the task worked.'); at++; break }
@@ -226,12 +238,13 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
           break
         }
         if (step.do === 'find') {
+          searched = true
           const words = step.text?.trim()
           if (!words) { notes.push('find needs the words to look for in text.'); break }
           deps.onState({ phase: 'acting', say: step.say || `Looking for ${words}`, app: view.app })
           const target = view.controls.find((c) => c.id === step.id && !c.off)
           const spot = target ? { x: target.x + target.w / 2, y: target.y + target.h / 2 } : {}
-          const wanted = wordsOf(words).filter((w, _, all) => all.length === 1 || !small.has(w))
+          const wanted = [...new Set(words.toLowerCase().split(/\s+/).filter((w) => wordsOf(w).length))].filter((w, _, all) => all.length === 1 || !small.has(w))
           const close = new Map<string, number>()
           const shows = (v: DiaView) => {
             let whole = false
@@ -328,7 +341,8 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
           let held = false
           if (reason) {
             const target = step.do === 'key' ? `Press ${step.text}` : step.do === 'pick' ? step.text : step.do === 'menu' ? step.text?.split('>').pop()?.trim() : live?.name || named.name
-            const state = { phase: 'hold' as const, reason, title: `Shall I ${holdWords[reason]}?`, say: target ? `${target} in ${view.app}` : say, app: view.app, x: place.x, y: place.y }
+            const asked = warning(view, (step.do === 'key' ? view.default : target) ?? '')?.line
+            const state = { phase: 'hold' as const, reason, title: `Shall I ${holdWords[reason]}?`, say: asked ? asked.slice(0, 240) : reason === 'run' && step.do === 'key' && line ? `${line.slice(0, 240)} in ${view.app}` : target ? `${target} in ${view.app}` : say, app: view.app, x: place.x, y: place.y }
             deps.onState(state)
             if (!(await deps.approve(state, signal))) {
               signal.throwIfAborted()
@@ -355,6 +369,7 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
           // A window that has just changed can swallow the first keys. An empty field is safe to fill again.
           if (missed() && !did.value) { await sleep(200, signal); did = await hand.act({ ...move, replace: true }) }
           deps.trace?.('did', `${key} ${did.how ?? ''}`)
+          line = step.do === 'type' ? step.text ?? '' : step.do === 'key' ? line : ''
           lastDid = `${key}:${step.text ?? ''}`
           at++
           if (control) touched.add(control.id)
