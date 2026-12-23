@@ -198,7 +198,8 @@ export class RelayDb {
   deleteSession(id: string): void {
     const children = (this.db.prepare('SELECT id FROM session WHERE parent_id = ?').all(id) as any[]).map((r) => String(r.id))
     for (const sid of [id, ...children]) {
-      for (const k of [`notes:chat:${sid}`, `instructions:session:${sid}`, `cwd:session:${sid}`, `output:session:${sid}`]) this.kvDelete(k)
+      for (const k of [`notes:chat:${sid}`, `instructions:session:${sid}`, `cwd:session:${sid}`, `output:session:${sid}`, `queue:${sid}`, `handover:${sid}`, `fork:${sid}`]) this.kvDelete(k)
+      this.db.prepare('DELETE FROM kv WHERE key LIKE ?').run(`versions:${sid}:%`)
       for (const t of ['message', 'plan', 'event', 'engine_session']) this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid)
       this.db.prepare('DELETE FROM session WHERE id = ?').run(sid)
     }
@@ -250,6 +251,16 @@ export class RelayDb {
       meta: r.meta ? JSON.parse(r.meta) : null,
       createdAt: r.created_at
     }))
+  }
+
+  removeMessages(ids: string[]): void {
+    const del = this.db.prepare('DELETE FROM message WHERE id = ?')
+    for (const id of ids) del.run(id)
+  }
+
+  putBackMessages(messages: ChatMessage[]): void {
+    const add = this.db.prepare('INSERT OR REPLACE INTO message(id, session_id, role, content, meta, created_at) VALUES(?,?,?,?,?,?)')
+    for (const m of messages) add.run(m.id, m.sessionId, m.role, m.content, m.meta ? json(m.meta) : null, m.createdAt)
   }
 
   savePlan(p: Plan): void {

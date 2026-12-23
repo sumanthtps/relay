@@ -69,10 +69,20 @@ function plan(text) {
 }
 
 const rl = readline.createInterface({ input: process.stdin })
+let running = false
+const added = []
 rl.on('line', async (line) => {
   const msg = JSON.parse(line)
   const content = msg.message.content
   const text = Array.isArray(content) ? content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : String(content)
+  // Like the real one: a message that arrives mid-reply is taken in, then echoed back with its id.
+  if (running) {
+    if (text.includes('NEVER_READ')) return
+    added.push(text)
+    out({ type: 'user', uuid: msg.uuid, isReplay: true, message: msg.message })
+    return
+  }
+  running = true
   out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: ['Read', 'Bash'], mcp_servers: [{ name: 'relay', status: 'connected' }], permissionMode: 'default' })
   const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0 }
   if (process.env.FAKE_DIA && (text.startsWith('Read only ') || text.startsWith('Today ') || text.startsWith('Help with the selected window'))) {
@@ -96,6 +106,10 @@ rl.on('line', async (line) => {
   if (text.includes('LIMIT') && !text.includes('Continue this conversation')) {
     out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 3600, rateLimitType: 'five_hour' } })
     out({ type: 'result', subtype: 'success', is_error: true, result: `Claude AI usage limit reached|${Math.floor(Date.now() / 1000) + 3600}`, session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
+  if (text.startsWith('Give a second opinion')) {
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { verdict: 'partly', summary: 'Mostly right.', differences: ['The date is a day out.'] }, session_id: sessionId, usage, num_turns: 1 })
     return
   }
   if (schema) {
@@ -122,7 +136,7 @@ rl.on('line', async (line) => {
   if (text.includes('Goal: conflicting requirement')) reply = 'RELAY_DISPUTE clarify the return type'
   if (text.includes('LINKS:')) reply = 'Links:\n\n' + text.split('LINKS:')[1].trim().split(/\s+/).map((f, i) => `- [link ${i + 1}](${f})`).join('\n')
   if (text.includes('FILES:')) reply = 'Here are the files:\n\n' + text.split('FILES:')[1].trim().split(/\s+/).map((f) => '- `' + f + '`').join('\n')
-  if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, instructions: flag('--append-system-prompt'), images: content.length - 1, sessionId })
+  if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, instructions: flag('--append-system-prompt'), images: content.length - 1, sessionId, forkAt: flag('--resume-session-at'), fork: args.includes('--fork-session') })
   // "EDIT_FILE name=content" writes in the working folder, like a real worker would.
   const edits = [...text.split('Project brief from')[0].matchAll(/EDIT_FILE (\S+?)=(\S+)/g)]
   edits.forEach(([, file, body], i) => {
@@ -170,8 +184,12 @@ rl.on('line', async (line) => {
     reply += ` approval=${answer.behavior}`
     out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: answer.behavior === 'allow' ? 'done' : answer.message, is_error: answer.behavior !== 'allow' }] }, session_id: sessionId })
   }
+  if (added.length) reply += ' +added: ' + added.join(' | ')
+  const cmd = /RUN_CMD\[(.+?)\]/.exec(text)
+  if (cmd) reply += ` ran=${(await askApproval('Bash', { command: cmd[1] })).behavior}`
   for (const part of reply.match(/.{1,10}/g)) out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: part } }, session_id: sessionId, parent_tool_use_id: null })
-  out({ type: 'assistant', message: { content: [{ type: 'text', text: reply }] }, session_id: sessionId, parent_tool_use_id: null })
+  out({ type: 'assistant', uuid: randomUUID(), message: { content: [{ type: 'text', text: reply }] }, session_id: sessionId, parent_tool_use_id: null })
   out({ type: 'result', subtype: 'success', is_error: false, result: reply, session_id: sessionId, usage, total_cost_usd: 0.001, num_turns: 1, duration_ms: 5 })
+  running = false
 })
 rl.on('close', () => process.exit(0))

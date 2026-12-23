@@ -13,6 +13,7 @@ import { promisify } from 'node:util'
 import { Worker } from 'node:worker_threads'
 import { mergeArtifacts, type ClaudeImport, type scanArtifacts } from '../core/artifacts'
 import type { Relay } from '../core/relay'
+import { loadImages } from '../core/chat'
 import type { ConnectorPreference } from '../core/connstatus'
 import { addCustomServer, connect, connectorSetup, removeServers } from '../core/connectors'
 import { gitCommit, gitStage, gitRevert, gitPush, gitState, gitSwitch, openPr } from '../core/gitreview'
@@ -377,17 +378,22 @@ export function buildApi(relay: Relay, host: Host) {
     },
     externalSessions: (projectId: string | null) => relay.externalSessions(projectId),
     importSession: (e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null) => relay.importSession(e, projectId),
-    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = [], extra: { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean } = {}) => {
+    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = [], extra: { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean; when?: 'now' | 'after' } = {}) => {
+      const kept = files.filter((f) => existsSync(f))
+      if (extra.when && relay.isBusy(id)) return relay.post(id, text, { images: imagePaths, files: kept, quote, when: extra.when })
       relay.checkSend(id)
-      const images = imagePaths.map((path) => {
-        const mediaType = MIME[extname(path).toLowerCase()]
-        if (!mediaType || !statSync(path).isFile()) throw new Error(`Cannot attach ${path}`)
-        if (statSync(path).size > 20_000_000) throw new Error('Images must be 20 MB or smaller.')
-        return { path, mediaType, base64: readFileSync(path).toString('base64') }
-      })
-      relay.send(id, text, { images, forceMode, quote, files: files.filter((f) => existsSync(f)), newThread: !!extra.newThread, threadId: extra.threadId, after: extra.after, race: extra.race }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
-      return true
+      const images = loadImages(imagePaths)
+      relay.send(id, text, { images, forceMode, quote, files: kept, newThread: !!extra.newThread, threadId: extra.threadId, after: extra.after, race: extra.race }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
+      return 'sent' as const
     },
+    changeQueue: (id: string, item: string, change: 'remove' | 'first' | 'now') => relay.changeQueue(id, item, change),
+    editMessage: (id: string, messageId: string, text: string) => {
+      relay.editMessage(id, messageId, text).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
+    },
+    showVersion: (id: string, messageId: string, n: number) => relay.showVersion(id, messageId, n),
+    secondOpinion: (id: string, messageId: string) => relay.secondOpinion(id, messageId),
+    bringBack: (sideId: string, messageId: string) => relay.bringBack(sideId, messageId),
+    setHandover: (id: string, patch: { brief?: string; whole?: boolean }) => relay.setHandover(id, patch),
     stop: (id: string, planId?: string) => relay.stop(id, planId),
     configureBuild: (id: string, action: BuildAction, target?: string) => relay.configureBuild(id, action, target),
     prepareRetry: (id: string, revise?: string) => relay.prepareRetry(id, revise),

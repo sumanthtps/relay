@@ -203,7 +203,28 @@ export interface UserQuestion {
   secret: boolean
 }
 
+// A message waiting for the reply before it to finish.
+export interface QueuedMessage {
+  id: string
+  text: string
+  images: string[]
+  files: string[]
+  quote: string | null
+  at: number
+}
+
+export interface Handover {
+  brief: string
+  whole: boolean
+  words: number
+  from: string
+}
+
 export interface ApprovalRequest {
+  // Deleting, paying, sending, posting or another step that is hard to undo.
+  danger?: boolean
+  // When Thunder says yes by itself, in Auto.
+  autoAt?: number
   questions?: UserQuestion[]
   onceOnly?: boolean
   id: string

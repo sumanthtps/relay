@@ -12,6 +12,7 @@ if (args[0] === 'mcp') {
 if (args[0] !== 'app-server') process.exit(2)
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 let nextServerId = 1000
+const live = new Map()
 const waiting = new Map()
 const threads = new Map()
 let used = Number(process.env.FAKE_CODEX_USED ?? 10)
@@ -34,13 +35,21 @@ async function turn(threadId, turnId, params) {
     out({ method: 'item/started', params: { threadId, turnId, item } })
     out({ method: 'item/completed', params: { threadId, turnId, item: { ...item, exitCode: oracle ? 1 : 0 } } })
   }
-  if (params.outputSchema?.properties?.verdict) reply = JSON.stringify({ verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' })
+  if (text.startsWith('Give a second opinion')) reply = JSON.stringify({ verdict: 'agree', summary: 'Same answer.', differences: [] })
+  else if (params.outputSchema?.properties?.verdict) reply = JSON.stringify({ verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' })
   else if (params.outputSchema) reply = JSON.stringify({ title: 'Codex plan', needs_plan: true, direct_answer: null, subtasks: [{ id: 's1', title: 'Summarise', kind: 'summarize', goal: 'sum', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }] })
   if (text.includes('ASK_INPUT')) {
     const a = await ask('item/tool/requestUserInput', { threadId, turnId, questions: [{ id: 'color', question: 'Which color?', options: [{ label: 'Blue' }] }] })
     reply += ' answer=' + (a.answers.color?.answers.join(', ') ?? 'skipped')
   }
-  if (text.includes('NO_COMPLETION')) return
+  if (text.split('Earlier in this conversation')[0].includes('NO_COMPLETION')) return
+  const pause = !text.includes('MAKE_STEPS') && /SLOW_(\d+)/.exec(text)
+  if (pause) {
+    live.set(turnId, [])
+    await new Promise((r) => setTimeout(r, Number(pause[1])))
+    if (live.get(turnId).length) reply += ' +added: ' + live.get(turnId).join(' | ')
+    live.delete(turnId)
+  }
   if (text.includes('COMMENTARY_ONLY')) {
     out({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', text: 'Working on it', phase: 'commentary' } } })
     out({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } })
@@ -103,6 +112,12 @@ rl.on('line', (line) => {
     case 'thread/resume': { if (!threads.has(p.threadId)) threads.set(p.threadId, { model: p.model, total: 5000 }); return reply({ thread: { id: p.threadId, turns: [] }, model: p.model }) }
     case 'turn/start': { const turnId = randomUUID(); reply({ turn: { id: turnId, items: [], status: 'inProgress' } }); setTimeout(() => turn(p.threadId, turnId, p), 5); return }
     case 'turn/interrupt': return reply({})
+    case 'turn/steer': {
+      if (!live.has(p.expectedTurnId)) return out({ id: msg.id, error: { code: -32600, message: 'no active turn to steer' } })
+      live.get(p.expectedTurnId).push(p.input.map((i) => i.text ?? '').join(' '))
+      return reply({ turnId: p.expectedTurnId })
+    }
+    case 'thread/fork': { const id = `${p.threadId}@${p.lastTurnId}`; threads.set(id, { model: p.model, total: 5000 }); return reply({ thread: { id, turns: [] }, model: p.model }) }
     default: out({ id: msg.id, error: { code: -32601, message: 'unknown ' + msg.method } })
   }
 })
