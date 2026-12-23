@@ -26,7 +26,7 @@ await win.setViewportSize({ width: 1440, height: 900 })
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 const check = (ok: boolean, m: string) => (ok ? console.log('ok', m) : fail(m))
 await win.getByRole('button', { name: /^New/ }).first().click()
-await win.getByRole('radio', { name: 'Direct' }).click()
+await win.getByRole('radio', { name: 'Off' }).click()
 const box = win.getByPlaceholder('Ask Thunder a question or start a task…')
 await box.fill(`FILES: ${join(files, 'orders.xlsx')} ${join(files, 'sample.csv')}`)
 await box.press('Enter')

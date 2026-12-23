@@ -40,7 +40,7 @@ await box.fill('')
 if (process.env.ROUTE) {
   await win.getByTitle('Chat model').or(win.getByTitle('Planner and chat model')).first().click()
   await win.getByRole('menuitemradio', { name: /Luna/ }).first().click()
-  await win.getByRole('radio', { name: 'Direct' }).click()
+  await win.getByRole('radio', { name: 'Off' }).click()
   await box.fill('/context')
   await box.press('Escape')
   await box.press('Enter')

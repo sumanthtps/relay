@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { localModelInfo, localModelName, type ChatModelInfo, type InstalledModel } from '../../shared/localModels'
 import type { ReviewAsk } from '../../shared/sidebar'
 import type { BriefEntry } from '../../shared/brief'
-import type { ApprovalRequest, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
+import type { ApprovalRequest, Handover, QueuedMessage, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
 
 export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
 export type TaxilaTab = keyof typeof taxilaTabs
@@ -28,6 +28,8 @@ export interface State {
   catalog: ModelInfo[]
   localModels: InstalledModel[]
   approvals: ApprovalRequest[]
+  queues: Record<string, QueuedMessage[]>
+  handovers: Record<string, Handover | null>
   currentProjectId: string | null
   currentSessionId: string | null
   page: Page
@@ -91,6 +93,8 @@ let state: State = {
   catalog: [],
   localModels: [],
   approvals: [],
+  queues: {},
+  handovers: {},
   currentProjectId: null,
   currentSessionId: null,
   page: 'chat',
@@ -315,6 +319,8 @@ export async function loadSessionData(id: string): Promise<void> {
   const isSide = !!d.session.parentId || state.currentSessionId !== id
   set((st) => ({
     messages: { ...st.messages, [id]: d.messages },
+    queues: { ...st.queues, [id]: d.queue },
+    handovers: { ...st.handovers, [id]: d.handover },
     plans: { ...st.plans, [id]: d.plans },
     lanes,
     currentProjectId: isSide ? st.currentProjectId : d.session!.projectId,
@@ -390,6 +396,15 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'approval-resolved':
       set((s) => ({ approvals: s.approvals.filter((a) => a.id !== d.id) }))
+      break
+    case 'queue':
+      set((s) => ({ queues: { ...s.queues, [d.sessionId]: d.queue } }))
+      break
+    case 'handover':
+      set((s) => ({ handovers: { ...s.handovers, [d.sessionId]: d.handover } }))
+      break
+    case 'messages':
+      set((s) => ({ messages: { ...s.messages, [d.sessionId]: d.messages } }))
       break
     case 'browser':
       set({ browser: d })

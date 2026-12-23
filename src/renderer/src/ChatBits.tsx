@@ -1,0 +1,144 @@
+import { useEffect, useRef, useState } from 'react'
+import { I, ProviderLogo } from './icons'
+import { Markdown } from './md'
+import { api, getState, modelInfo, safe, set, useStore } from './store'
+import type { ApprovalRequest, ChatMessage, Session } from '../../shared/types'
+
+const label = (id: unknown) => modelInfo(String(id))?.label ?? String(id ?? '')
+
+// Messages waiting for the reply to finish.
+export function QueueList({ session, busy }: { session: Session; busy: boolean }) {
+  const list = useStore((s) => s.queues[session.id])
+  if (!list?.length) return null
+  const change = (id: string, to: 'remove' | 'first' | 'now') => void safe(api.call('changeQueue', session.id, id, to))
+  return <ol className="queue" aria-label="Sends next">
+    {list.map((m, i) => <li key={m.id}>
+      <I n="to" s={14} />
+      <span title={m.text}>{m.text}</span>
+      {(m.images.length + m.files.length) > 0 && <small>{m.images.length + m.files.length} attached</small>}
+      <button type="button" className="ib sm" title={busy ? 'Say it now' : 'Send'} aria-label={busy ? 'Say it now' : 'Send'} onClick={() => change(m.id, 'now')}><I n="send" s={14} /></button>
+      {i > 0 && <button type="button" className="ib sm" title="Move to the front" aria-label="Move to the front" onClick={() => change(m.id, 'first')}><I n="up" s={14} /></button>}
+      <button type="button" className="ib sm" title="Edit" aria-label="Edit" onClick={() => {
+        const draft = getState().drafts[session.id] ?? ''
+        change(m.id, 'remove')
+        set((s) => ({ drafts: { ...s.drafts, [session.id]: draft.trim() ? `${m.text}\n\n${draft}` : m.text } }))
+        if (m.images.length + m.files.length) set({ attach: { sessionId: session.id, paths: [...m.images, ...m.files] } })
+      }}><I n="edit" s={14} /></button>
+      <button type="button" className="ib sm" title="Remove" aria-label="Remove" onClick={() => change(m.id, 'remove')}><I n="x" s={14} /></button>
+    </li>)}
+  </ol>
+}
+
+// What the next model is told about the chat so far.
+export function HandoverCard({ session }: { session: Session }) {
+  const h = useStore((s) => s.handovers[session.id])
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState<string | null>(null)
+  if (!h) return null
+  const text = draft ?? h.brief
+  const save = () => {
+    if (draft !== null && draft !== h.brief) void safe(api.call('setHandover', session.id, { brief: draft }))
+    setDraft(null)
+  }
+  return <section className="handover rise" aria-label="Brief for the new model">
+    <div>
+      <I n="note" s={15} />
+      <button type="button" className="handover-open" aria-expanded={open} onClick={() => setOpen(!open)}>{label(session.model)} gets {h.whole ? 'the whole chat' : 'a short brief'}<I n="chev" s={12} style={{ transform: open ? 'none' : 'rotate(-90deg)' }} /></button>
+      <span className="seg sm" role="group" aria-label="What to hand over">
+        <button type="button" className={h.whole ? '' : 'on'} aria-pressed={!h.whole} title="Cheaper. The new model can still look up the rest." onClick={() => void safe(api.call('setHandover', session.id, { whole: false }))}>Brief</button>
+        <button type="button" className={h.whole ? 'on' : ''} aria-pressed={h.whole} title={`About ${h.words.toLocaleString()} words`} onClick={() => void safe(api.call('setHandover', session.id, { whole: true }))}>Whole chat</button>
+      </span>
+    </div>
+    {open && !h.whole && <textarea className="inp" aria-label="Brief" value={text} rows={Math.min(9, Math.max(4, text.split('\n').length + 1))} onChange={(e) => setDraft(e.target.value)} onBlur={save} />}
+    {open && h.whole && <p>{h.words.toLocaleString()} words go with your next message, once.</p>}
+  </section>
+}
+
+export function EditBox({ m, session, onClose }: { m: ChatMessage; session: Session; onClose: () => void }) {
+  const [text, setText] = useState(m.content)
+  const ta = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => { ta.current?.focus(); ta.current?.setSelectionRange(m.content.length, m.content.length) }, [])
+  const send = () => {
+    if (!text.trim()) return
+    onClose()
+    void safe(api.call('editMessage', session.id, m.id, text.trim()))
+  }
+  return <div className="edit-box">
+    <textarea ref={ta} aria-label="Edit message" value={text} rows={Math.min(8, text.split('\n').length + 1)} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() }
+      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
+    }} />
+    <div>
+      <button type="button" className="btn gh" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn pr" disabled={!text.trim()} title="The old wording and its replies stay as a version. Files already changed stay as they are." onClick={send}>Send again</button>
+    </div>
+  </div>
+}
+
+export function VersionNav({ m, session }: { m: ChatMessage; session: Session }) {
+  const v = m.meta?.version as { n: number; count: number } | undefined
+  if (!v || v.count < 2) return null
+  const go = (n: number) => void safe(api.call('showVersion', session.id, m.id, n))
+  const off = session.status !== 'idle'
+  return <div className="versions" role="group" aria-label="Versions of this message">
+    <button type="button" className="ib sm" title="Earlier version" aria-label="Earlier version" disabled={off || v.n === 0} onClick={() => go(v.n - 1)}><I n="back" s={14} /></button>
+    <span>{v.n + 1} of {v.count}</span>
+    <button type="button" className="ib sm" title="Later version" aria-label="Later version" disabled={off || v.n === v.count - 1} onClick={() => go(v.n + 1)}><I n="chevr" s={14} /></button>
+  </div>
+}
+
+const VERDICT: Record<string, string> = { agree: 'agrees', partly: 'partly agrees', differ: 'disagrees' }
+
+export function SecondOpinion({ m }: { m: ChatMessage }) {
+  const s = m.meta?.second as { engine: 'claude' | 'codex'; model: string; state: string; verdict?: string; summary?: string; differences?: string[]; error?: string } | undefined
+  const [open, setOpen] = useState(true)
+  if (!s) return null
+  const name = s.engine === 'claude' ? 'Claude' : 'Codex'
+  return <aside className={`second rise ${s.verdict ?? s.state}`} aria-label={`Second opinion from ${name}`}>
+    <button type="button" className="second-head" disabled={s.state !== 'done'} aria-expanded={s.state === 'done' ? open : undefined} title={label(s.model)} onClick={() => setOpen(!open)}>
+      <ProviderLogo engine={s.engine} size={16} />
+      <strong>{s.state === 'working' ? `${name} is checking` : s.state === 'failed' ? `${name} could not check this` : `${name} ${VERDICT[s.verdict ?? 'partly']}`}</strong>
+      {s.state === 'working' && <span className="dots"><i /><i /><i /></span>}
+      {s.state === 'done' && <I n="chev" s={12} style={{ transform: open ? 'none' : 'rotate(-90deg)' }} />}
+    </button>
+    {s.state === 'failed' && <p>{s.error}</p>}
+    {s.state === 'done' && open && <>
+      <p>{s.summary}</p>
+      {!!s.differences?.length && <ul>{s.differences.map((d, i) => <li key={i}>{d}</li>)}</ul>}
+    </>}
+  </aside>
+}
+
+export function SideNote({ m }: { m: ChatMessage }) {
+  const [open, setOpen] = useState(false)
+  return <aside className="side-note rise" aria-label="From a side chat">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}><I n="merge" s={15} /><strong>From the side chat</strong><span>{open ? '' : m.content.replace(/[#*`>]/g, '').slice(0, 140)}</span><I n="chev" s={12} style={{ transform: open ? 'none' : 'rotate(-90deg)' }} /></button>
+    {open && <Markdown text={m.content} />}
+  </aside>
+}
+
+export function Countdown({ a }: { a: ApprovalRequest }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    if (!a.autoAt) return
+    const t = setInterval(() => setNow(Date.now()), 250)
+    return () => clearInterval(t)
+  }, [a.autoAt])
+  if (!a.autoAt) return null
+  const left = Math.max(0, a.autoAt - now)
+  return <div className="countdown" title="This chat runs in Auto, so Thunder says yes if you don't answer.">
+    <span role="timer" aria-live="off">Goes ahead in {Math.ceil(left / 1000)}s</span>
+    <i style={{ transform: `scaleX(${left / Math.max(1, a.autoAt - a.createdAt)})` }} />
+  </div>
+}
+
+// The chat as a list of its questions.
+export function Folded({ messages, onOpen }: { messages: ChatMessage[]; onOpen: (id: string) => void }) {
+  const turns = messages.flatMap((m, i) => m.role === 'user' && m.content.trim() ? [{ m, answer: messages.slice(i + 1).find((x) => x.role === 'assistant' && x.content.trim() || x.role === 'user') }] : [])
+  return <ol className="folded" aria-label="Questions in this chat">
+    {turns.map(({ m, answer }) => <li key={m.id}><button type="button" onClick={() => onOpen(m.id)}>
+      <strong>{m.content.replace(/\s+/g, ' ').slice(0, 160)}</strong>
+      {answer?.role === 'assistant' && <span>{answer.content.replace(/[#*`>|]/g, '').replace(/\s+/g, ' ').trim().slice(0, 180)}</span>}
+    </button></li>)}
+  </ol>
+}

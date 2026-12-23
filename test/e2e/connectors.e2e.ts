@@ -85,7 +85,7 @@ try {
   await win.keyboard.press('Escape')
   await settings.waitFor({ state: 'hidden' })
   await win.getByRole('button', { name: /^New/ }).first().click()
-  await win.getByRole('radio', { name: 'Direct', exact: true }).click()
+  await win.getByRole('radio', { name: 'Off', exact: true }).click()
   const composer = win.locator('#composer')
   await composer.fill('Search in Slack for the launch notes')
   await composer.press('Enter')
