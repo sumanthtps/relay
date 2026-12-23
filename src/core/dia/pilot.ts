@@ -13,7 +13,7 @@ scroll: text is up, down, left or right and an amount, such as "down 15".
 drag: from id, or "x" and "y", to "x2" and "y2", all numbers from 0 to 1.
 menu: a menu bar item by its path in text, such as "File > Export as PDF". Good when no control on the list does the job.
 app: opens or switches to the app named in text.
-note: pins a note beside the window, for anything worth keeping in view: a list, a comparison, a draft, steps to follow. Heading in name, the note in text, one item per line, starting list items with "- ". Then give done with one short sentence.
+note: pins a note beside the window, for anything worth keeping in view: a list, a comparison, a draft, steps to follow. Heading in name, the note in text, one item per line, starting list items with "- ". Pin it once, when you have everything that goes in it, such as {"do":"note","name":"Who is coming","text":"- Asha, from 6\\n- Ben, after dinner"}. Then give done with one short sentence.
 draw: marks a control on screen, by id, to show the user where something is. text is circle, underline, arrow or box, and say is a short label. Use it when the user asks where something is or how to do something themselves, instead of clicking.
 background: hands over a longer job that does not need this screen, such as research, or work across connected apps, to a helper that runs on its own. Put the whole job in text. Only when the user says so or the job clearly needs no window.
 wait: only when the window clearly says it is loading.

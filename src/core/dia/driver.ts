@@ -109,7 +109,8 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
         const pointer = await hand.pointer()
         if (Math.hypot(pointer.x - resting.x, pointer.y - resting.y) > 8) { await handsOff(); break }
         if (step.do === 'note') {
-          if (!step.text) { notes.push('A note needs text.'); break }
+          // An empty or one-word note is a placeholder, written before she has read anything.
+          if (!step.text || step.text.replace(/[^\p{L}\p{N}]/gu, '').length < 8) { notes.push('That note was empty, so it was not shown. First find what belongs in it, then pin it once, complete.'); break }
           deps.onNote?.({ title: step.name ?? '', text: step.text, frame: view.frame })
           steps.push({ app: view.app, say: step.say || 'Left a note' })
           notes.push('The note is showing beside the window.')

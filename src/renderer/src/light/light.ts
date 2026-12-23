@@ -129,7 +129,7 @@ function type() {
   shut(true)
   tag.className = 'typing'
   say.value = ''
-  say.placeholder = 'Ask Dia to do something'
+  say.placeholder = talk && listening ? 'I’m listening' : 'Ask Dia to do something'
   say.focus()
 }
 

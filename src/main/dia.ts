@@ -193,17 +193,20 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
   // Listens for "Hey Dia" on this Mac whenever the microphone is free, whichever app is in front.
   function wakeSoon(ms = 700) {
     clearTimeout(wakeTimer)
+    if (quitting) return
     wakeTimer = setTimeout(() => {
       if (!light.prefs().wake || light.awake || child || live || wakeError || locked || mediaAccess('microphone') !== 'granted') return
       void api.diaListen('wake', '0').catch((e: Error) => { wakeError = e.message; dia.changed() })
     }, ms)
     wakeTimer.unref?.()
   }
-  let locked = false
+  let locked = false, quitting = false
+  app.on('before-quit', () => { quitting = true; clearTimeout(wakeTimer) })
   powerMonitor.on('unlock-screen', () => { locked = false; wakeError = ''; wakeSoon(1500) })
   powerMonitor.on('resume', () => { wakeError = ''; wakeSoon(2500) })
   const light: DiaLight = new DiaLight({
     relay, ...panels, openApp: (name, signal) => openApp(name, signal),
+    failed: (sessionId, message) => send('error', { sessionId, message }),
     changed: (open) => {
       if (!open) hangUp()
       if (open && dia.recording === 'wake') stopAudio()

@@ -89,9 +89,9 @@ describe('drive', () => {
   })
   it('pins notes, marks controls and hands jobs over without touching the app', async () => {
     const onNote = vi.fn(), onDraw = vi.fn(), background = vi.fn(() => true)
-    const t = setup([{ steps: [{ do: 'note', name: 'Plan', text: '- One' }, { do: 'draw', id: 1, text: 'arrow', say: 'Here' }, { do: 'background', text: 'Research' }, { do: 'done', say: 'Finished' }] }], [view(button(1, 'Delete'))], { onNote, onDraw, background })
+    const t = setup([{ steps: [{ do: 'note', name: 'Plan', text: '- One whole thing' }, { do: 'draw', id: 1, text: 'arrow', say: 'Here' }, { do: 'background', text: 'Research' }, { do: 'done', say: 'Finished' }] }], [view(button(1, 'Delete'))], { onNote, onDraw, background })
     await drive('Show me', t.deps, new AbortController().signal)
-    expect(onNote).toHaveBeenCalledWith(expect.objectContaining({ title: 'Plan', text: '- One' }))
+    expect(onNote).toHaveBeenCalledWith(expect.objectContaining({ title: 'Plan', text: '- One whole thing' }))
     expect(onDraw).toHaveBeenCalledWith({ shape: 'arrow', label: 'Here', x: 10, y: 10, w: 8, h: 8 })
     expect(background).toHaveBeenCalledWith('Research')
     expect(t.act).not.toHaveBeenCalled()

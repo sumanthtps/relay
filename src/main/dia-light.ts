@@ -24,6 +24,7 @@ export interface DiaLightHost {
   untrust: (id: number) => void
   openApp: (name: string, signal: AbortSignal) => Promise<boolean>
   changed: (open: boolean) => void
+  failed: (sessionId: string, message: string) => void
 }
 
 export class DiaLight {
@@ -39,9 +40,11 @@ export class DiaLight {
   private notes = 0
   private since = 0
   private talk = false
+  private quitting = false
 
   constructor(private host: DiaLightHost) {
-    app.on('before-quit', () => this.close())
+    // Quitting closes the database, so nothing here may read it afterwards, not even for notes.
+    app.on('before-quit', () => { this.quitting = true; this.close() })
     powerMonitor.on('suspend', () => this.stop())
     powerMonitor.on('lock-screen', () => this.close())
     host.relay.on('dia-clear', () => { this.close(); host.relay.db.kvSet(LOG, []) })
@@ -66,7 +69,8 @@ export class DiaLight {
     else this.show()
   }
 
-  show(talk = this.prefs().talk): void {
+  show(talk = !this.quitting && this.prefs().talk): void {
+    if (this.quitting) return
     if (this.awake) {
       this.focus()
       if (talk) this.mark({ kind: 'talk' })
@@ -126,7 +130,7 @@ export class DiaLight {
 
   close(): void {
     this.rest()
-    if (this.open && this.notes > 0) {
+    if (this.open && this.notes > 0 && !this.quitting) {
       this.set({ phase: 'resting' })
       this.win!.setIgnoreMouseEvents(true, { forward: true })
       this.win!.blur()
@@ -179,7 +183,7 @@ export class DiaLight {
     relay.setChatInstructions(session.id, HELPER)
     relay.checkSend(session.id)
     relay.dia.configure({ tasks: [session.id, ...(relay.dia.store.settings.tasks ?? [])].slice(0, 30) })
-    void relay.send(session.id, task).catch((e: Error) => relay.emit('error', { sessionId: session.id, message: e.message }))
+    void relay.send(session.id, task).catch((e: Error) => { if (!this.quitting) this.host.failed(session.id, e.message) })
     this.emit()
     return true
   }
@@ -275,12 +279,13 @@ export class DiaLight {
   }
 
   private save(run: DiaRun): void {
+    if (this.quitting) return
     this.host.relay.db.kvSet(LOG, [run, ...this.runs()].slice(0, 200))
     this.host.relay.emit('dia')
   }
 
   private mark(data: DiaMark): void { if (this.open) this.win!.webContents.send('relay:event', { type: 'dia-mark', data }) }
-  private emit(): void { if (this.open) this.win!.webContents.send('relay:event', { type: 'dia-light', data: this.current() }) }
+  private emit(): void { if (this.open && !this.quitting) this.win!.webContents.send('relay:event', { type: 'dia-light', data: this.current() }) }
 
   private set(state: DiaLightState): void {
     this.state = state
