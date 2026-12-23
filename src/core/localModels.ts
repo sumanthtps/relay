@@ -1,4 +1,4 @@
-import { LOCAL_OUTPUT, LOCAL_PREFS, localInputChars, type InstalledModel, type LoadedModel, type LocalFind, type LocalMessage, type LocalPrefs, type LocalStats } from '../shared/localModels'
+import { localLabel, LOCAL_OUTPUT, LOCAL_PREFS, localInputChars, type InstalledModel, type LoadedModel, type LocalFind, type LocalMessage, type LocalPrefs, type LocalStats } from '../shared/localModels'
 import type { Usage } from '../shared/types'
 
 const BASE = 'http://127.0.0.1:11434'
@@ -80,9 +80,12 @@ export async function tokenBytes(model: InstalledModel): Promise<number | undefi
 
 const keepAlive = (prefs: LocalPrefs) => prefs.keep ? -1 : '5m'
 
+const loading = new Set<string>()
 export async function loadModel(name: string, prefs: LocalPrefs, signal = AbortSignal.timeout(180_000)): Promise<void> {
   if (!validModel(name)) throw new Error('Select an installed local model.')
-  await (await request('/api/generate', signal, { model: name, stream: false, keep_alive: keepAlive(prefs), options: { num_ctx: prefs.ctx } })).json()
+  loading.add(name)
+  try { await (await request('/api/generate', signal, { model: name, stream: false, keep_alive: keepAlive(prefs), options: { num_ctx: prefs.ctx } })).json() }
+  finally { loading.delete(name) }
 }
 
 export async function unloadModel(name: string): Promise<void> {
@@ -167,6 +170,7 @@ export async function chatLocal(name: string, messages: LocalMessage[], signal: 
   const installed = (await installedModels(AbortSignal.any([signal, AbortSignal.timeout(4000)]))).find((m) => m.name === name)
   if (!installed) throw new Error('This model is not installed locally. Choose another in Settings, Local models.')
   if (messages.some((m) => m.images?.length) && !installed.images) throw new Error('This local model reads text only.')
+  if (!prefs.auto && !loading.has(name) && !(await loadedModels(AbortSignal.any([signal, AbortSignal.timeout(4000)]))).some((m) => m.name === name)) throw new Error(`${localLabel(name)} is not loaded. Load it in Settings, Local models, or let it load when needed.`)
   const start = Date.now()
   let done = false
   let text = ''

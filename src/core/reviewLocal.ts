@@ -93,7 +93,7 @@ const TRIAL = `diff --git a/src/pages.ts b/src/pages.ts
 
 export async function tryLocal(model: string, signal: AbortSignal, prefs?: LocalPrefs): Promise<{ seconds: number; found: boolean }> {
   const start = Date.now()
-  const { findings } = await reviewLocally(model, 'Show the last page', TRIAL, [], signal, () => undefined, prefs)
+  const { findings } = await reviewLocally(model, 'Show the last page', TRIAL, [], signal, () => undefined, prefs && { ...prefs, auto: true })
   return { seconds: Math.round((Date.now() - start) / 1000), found: findings.length > 0 }
 }
 
@@ -130,7 +130,8 @@ const REFUND = `diff --git a/src/refund.ts b/src/refund.ts
 const FORM = { type: 'object', required: ['name', 'cents', 'date'], properties: { name: { type: 'string' }, cents: { type: 'integer' }, date: { type: 'string' } } }
 
 // Short jobs with known answers. A finding counts only on the lines that hold the bug.
-export async function checkLocal(model: string, prefs: LocalPrefs, signal: AbortSignal, onDone: (passed: boolean[]) => void): Promise<{ passed: boolean[]; seconds: number }> {
+export async function checkLocal(model: string, saved: LocalPrefs, signal: AbortSignal, onDone: (passed: boolean[]) => void): Promise<{ passed: boolean[]; seconds: number }> {
+  const prefs = { ...saved, auto: true }
   const start = Date.now()
   const passed: boolean[] = []
   const finds = async (title: string, diff: string, from: number, to: number, words: RegExp) => {

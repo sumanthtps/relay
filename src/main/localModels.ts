@@ -85,6 +85,11 @@ export function localModelsApi(host: Host) {
     }
   }
 
+  async function load(name: string): Promise<void> {
+    for (const other of await loadedModels()) if (other.name !== name && other.name !== workingModel()) await unloadModel(other.name)
+    await loadModel(name, host.prefs(name))
+  }
+
   return {
     localModelsStatus: status,
     localDownload: shown,
@@ -92,15 +97,13 @@ export function localModelsApi(host: Host) {
     localPause: () => { if (download?.state === 'running') { download.state = 'paused'; download.perSecond = 0; download.controller.abort(); tell() } },
     localStop: () => { const job = download; download = null; job?.controller.abort(); tell() },
     localFind: (name: string) => findModelOnline(String(name)),
-    localLoad: async (name: string) => {
-      for (const other of await loadedModels()) if (other.name !== name && other.name !== workingModel()) await unloadModel(other.name)
-      await loadModel(name, host.prefs(name))
-    },
+    localLoad: load,
+    localReady: async (name: string) => ({ loaded: (await loadedModels()).some((m) => m.name === name), auto: host.prefs(name).auto }),
     localUnload: (name: string) => unloadModel(name),
     localSet: async (name: string, patch: Partial<LocalPrefs>) => {
-      const next = { ...host.prefs(name), ...(LOCAL_CONTEXTS.includes(patch.ctx ?? 0) && { ctx: patch.ctx! }), ...(typeof patch.keep === 'boolean' && { keep: patch.keep }) }
+      const next = { ...host.prefs(name), ...(LOCAL_CONTEXTS.includes(patch.ctx ?? 0) && { ctx: patch.ctx! }), ...(typeof patch.keep === 'boolean' && { keep: patch.keep }), ...(typeof patch.auto === 'boolean' && { auto: patch.auto }) }
       host.write('local-models', { ...host.read<Record<string, LocalPrefs>>('local-models'), [name]: next })
-      if ((await loadedModels().catch(() => [])).some((m) => m.name === name)) await loadModel(name, next)
+      if (patch.auto === undefined && (await loadedModels().catch(() => [])).some((m) => m.name === name)) await loadModel(name, next)
     },
     localRemove: async (name: string) => { await deleteModel(name); host.removed(name) },
     localCheck: async (name: string): Promise<LocalChecks> => {

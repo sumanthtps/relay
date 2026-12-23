@@ -145,7 +145,7 @@ export function LocalModelsPage() {
       if (fit === 'big') return { title: `${preview.name} is too big`, sub: `It needs about ${gb(preview.bytes)}. This Mac can give a model about ${gb(s.ram * 0.75)}.`, bad: true }
       return fit === 'tight' ? { title: `${preview.name} is a tight fit`, sub: `Close about ${gb(-spare)} of apps first, or it may run slowly.`, bad: true, button } : { title: `${preview.name} fits`, sub: `About ${gb(spare)} stays free.`, button }
     }
-    if (!main) return { title: 'No model is loaded', sub: 'One loads by itself when you use it.' }
+    if (!main) return { title: 'No model is loaded', sub: s.models.length && !s.models.some((m) => m.prefs.auto) ? 'Load one before you use it.' : 'One loads by itself when you need it.' }
     if (loading) return { title: `Loading ${mainLabel}`, sub: 'Only the first answer waits for this.' }
     const over = (s.used ?? 0) + held - s.ram
     const button = busy ? undefined : <button type="button" className="btn" onClick={() => void act(Promise.all(loadedNames.map((n) => api.call('localUnload', n))))}>Unload</button>
@@ -227,6 +227,8 @@ function Installed({ m, open, loaded, busy, locked, check, reader, sure, see, po
     <div className={`lm-more${open ? ' o' : ''}`} inert={!open}><div>
       <div className="lm-o"><span>Reads at once<small>More pages take more memory</small></span>
         <Choice label="Reads at once" disabled={locked} value={m.prefs.ctx} options={LOCAL_CONTEXTS.filter((c) => c === LOCAL_CONTEXT || !m.context || c <= m.context).map((c) => [c, `${localPages(c)} pages`])} pick={(ctx) => change({ ctx })} /></div>
+      <div className="lm-o"><span>Loads when needed<small>{m.prefs.auto ? 'Starts as you write to it, or when a review needs it' : 'Only loads when you press Load'}</small></span>
+        <label className="sw"><input type="checkbox" role="switch" aria-label={`${label} loads when needed`} checked={m.prefs.auto} onChange={() => change({ auto: !m.prefs.auto })} /><span className="tr"><span className="kn" /></span></label></div>
       <div className="lm-o"><span>Stays loaded</span>
         <Choice label="Stays loaded" disabled={locked} value={Number(m.prefs.keep)} options={[[0, '5 minutes'], [1, 'Until I unload it']]} pick={(v) => change({ keep: !!v })} /></div>
       <div className="lm-o"><span>Extra reader in Code review<small>{missed ? 'It missed a bug in the checks, so keep your other reviewers' : 'Never replaces your other reviewers'}</small></span>

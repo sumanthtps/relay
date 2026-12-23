@@ -21,7 +21,7 @@ function fixture(answer: (o: any) => unknown = () => ({ summary: 'Refunds retry.
   const storage = new Map<string, unknown>()
   const calls: any[] = []
   const relay = {
-    localPrefs: () => ({ ctx: 8192, keep: false }),
+    localPrefs: () => ({ ctx: 8192, keep: false, auto: true }),
     db: { kvGet: (k: string) => structuredClone(storage.get(k)), kvSet: (k: string, v: unknown) => storage.set(k, structuredClone(v)), kvDelete: (k: string) => storage.delete(k), listProjects: () => [] },
     emit: vi.fn(), catalog: () => [],
     oneShot: async (o: any) => { calls.push(o); const structured = answer(o); return structured instanceof Error ? { ok: false, error: structured.message, structured: null, text: '' } : { ok: true, structured, text: '', usage: null } }

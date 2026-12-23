@@ -216,6 +216,33 @@ function FolderRecovery({ session, onReady }: { session: Session; onReady: () =>
 
 export interface Destination { chip: React.ReactNode; race: React.ReactNode; placeholder: string; mode: () => OrchestratorMode | undefined; extra: () => { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean }; text: (value: string) => string; onText: (value: string) => void; sent: () => void }
 
+type LocalReady = 'ready' | 'waiting' | 'loading' | 'off'
+// Loads the chat's local model once you start to write, unless it is set to load only on a press.
+function useLocalReady(name: string | undefined, writing: boolean): [LocalReady, () => void] {
+  const [state, setState] = useState<LocalReady>('ready')
+  const settingsOpen = useStore((s) => s.settingsOpen)
+  const current = useRef(name)
+  current.current = name
+  const load = async (model: string, loud: boolean) => {
+    setState('loading')
+    const ok = await api.call('localLoad', model).then(() => true, (e: Error) => { if (loud) toast(e.message); return false })
+    if (current.current === model) setState(ok ? 'ready' : loud ? 'off' : 'ready')
+  }
+  useEffect(() => {
+    if (!name || settingsOpen) return
+    let live = true
+    void api.call('localReady', name).then(({ loaded, auto }) => {
+      if (!live) return
+      if (loaded) setState('ready')
+      else if (!auto) setState('off')
+      else if (writing) void load(name, false)
+      else setState('waiting')
+    }).catch(() => { if (live) setState('ready') })
+    return () => { live = false }
+  }, [name, writing, settingsOpen])
+  return [name ? state : 'ready', () => { if (name) void load(name, true) }]
+}
+
 export function Composer({ session, compact, to }: { session: Session; compact?: boolean; to?: Destination }) {
   const quotes = useStore((s) => s.quote[session.id])
   const cloudModel = useStore((s) => s.catalog.find((m) => m.id === session.model))
@@ -237,6 +264,8 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
       .map((m) => m.content)
   )
   useEffect(() => { to?.onText(text) }, [text])
+  const loadButton = useRef<HTMLButtonElement>(null)
+  const [ready, loadNow] = useLocalReady(localName, !!text.trim())
   const composerId = compact ? 'side-composer' : 'composer'
   const sending = useRef(false)
   const [images, setImages] = useState<string[]>([])
@@ -342,6 +371,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
   const message = text.trim() || (images.length || files.length ? 'See the attached files.' : '')
   const send = async () => {
     if (!message || busy || sending.current) return
+    if (ready === 'off') return loadButton.current?.focus()
     sending.current = true
     try {
       await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), quotes?.join('\n\n…\n\n') || null, files, to?.extra())
@@ -479,8 +509,8 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             )}
           </div>
         </div>
-        <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--tx3)', marginTop: 6, minHeight: compact || to ? 0 : 16, display: compact ? 'none' : 'block' }}>
-          {local ? `Runs on this Mac with ${model?.images ? 'text, images and' : 'text and'} attached source files.` : engines.every((e) => !e.signedIn) && !localModels.length ? 'Connect a provider or set up Ollama in Settings.' : session.status === 'planning' ? 'Planning…' : session.status === 'awaiting_approval' ? 'A plan is waiting for you.' : ''}
+        <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--tx3)', marginTop: 6, minHeight: compact || to ? 0 : 16, display: compact && ready !== 'off' ? 'none' : 'block' }}>
+          {ready === 'off' ? <span className="lm-hint">{model?.label} is not loaded. <button type="button" ref={loadButton} onClick={() => { loadNow(); ta.current?.focus() }}>Load it</button></span> : ready === 'loading' ? <span role="status">Loading {model?.label}. You can send now, and it answers once it is ready.</span> : local ? `Runs on this Mac with ${model?.images ? 'text, images and' : 'text and'} attached source files.` : engines.every((e) => !e.signedIn) && !localModels.length ? 'Connect a provider or set up Ollama in Settings.' : session.status === 'planning' ? 'Planning…' : session.status === 'awaiting_approval' ? 'A plan is waiting for you.' : ''}
         </div>
       </div>
     </div>

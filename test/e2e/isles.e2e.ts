@@ -78,7 +78,7 @@ try {
     fake('crFile', () => Array.from({ length: 60 }, (_, i) => `unchanged ${i + 1}`))
     fake('crPeople', () => ['maya', 'ben', 'lena'])
     for (const name of ['crAskPerson', 'crSend', 'crSendReview', 'crAnswerThread', 'crStart', 'crStartMany', 'crAsk', 'crProve', 'crFix', 'crRead', 'openExternal', 'localModelsStatus', 'crTryLocal', 'crSyncApp', 'crResolveThread']) fake(name, () => null)
-    const model = (name: string, size: number) => ({ name, size, need: size * 1.2, prefs: { ctx: 8192, keep: false }, checks: null })
+    const model = (name: string, size: number) => ({ name, size, need: size * 1.2, prefs: { ctx: 8192, keep: false, auto: true }, checks: null })
     fake('localModelsStatus', () => ({ models: [model('qwen2.5-coder:14b', 9e9), model('qwen2.5-coder:32b', 20e9)], loaded: [], download: null, working: null, opensOllama: true, error: null, ram: 24 * 1024 ** 3, used: 9e9, disk: 200e9 }))
     fake('crTryLocal', () => ({ seconds: 4, found: true }))
   }, queues)

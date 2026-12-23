@@ -74,11 +74,22 @@ describe('Ollama integration', () => {
     vi.stubGlobal('fetch', fetch)
     const ask = [{ role: 'user' as const, content: 'What is this?', images: ['aGk='] }]
     await expect(chatLocal(name, ask, signal(), () => {})).rejects.toThrow('text only')
-    await chatLocal('eyes:9b', ask, signal(), () => {}, undefined, { ctx: 32768, keep: true })
+    await chatLocal('eyes:9b', ask, signal(), () => {}, undefined, { ctx: 32768, keep: true, auto: true })
     const body = JSON.parse(fetch.mock.calls.at(-1)![1]!.body)
     expect(body).toMatchObject({ keep_alive: -1, think: false, options: { num_ctx: 32768 } })
     expect(body.messages[0].images).toEqual(['aGk='])
     expect(localInputChars(8192)).toBe(14000)
+  })
+
+  it('does not load a model that is set to load only on a press', async () => {
+    const box = { loaded: [] as string[] }
+    const fetch = vi.fn(async (url: string) => url.endsWith('/tags') ? Response.json({ models: [local] }) : url.endsWith('/ps') ? Response.json({ models: box.loaded.map((n) => ({ name: n, size: 1 })) }) : response([{ message: { content: 'ok' } }, { done: true }]))
+    vi.stubGlobal('fetch', fetch)
+    const byHand = { ctx: 8192, keep: false, auto: false }
+    await expect(chatLocal(name, [...turns], signal(), () => {}, undefined, byHand)).rejects.toThrow('is not loaded')
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/chat'))).toBe(false)
+    box.loaded = [name]
+    expect((await chatLocal(name, [...turns], signal(), () => {}, undefined, byHand)).text).toBe('ok')
   })
 
   it('works out what fits', () => {
@@ -104,7 +115,7 @@ describe('Ollama integration', () => {
     ]
     vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/tags') ? Response.json({ models: [local] }) : response([{ message: { content: JSON.stringify(answers.shift()) } }, { done: true }])))
     const steps: boolean[][] = []
-    expect((await checkLocal(name, { ctx: 8192, keep: false }, signal(), (p) => steps.push(p))).passed).toEqual([true, false, true])
+    expect((await checkLocal(name, { ctx: 8192, keep: false, auto: true }, signal(), (p) => steps.push(p))).passed).toEqual([true, false, true])
     expect(steps).toEqual([[true], [true, false], [true, false, true]])
   })
 })
@@ -117,7 +128,7 @@ describe('Downloads', () => {
     }))))
     const send = (o: object) => bodies.at(-1)!.enqueue(new TextEncoder().encode(JSON.stringify(o) + '\n'))
     const seen: any[] = []
-    const api = localModelsApi({ emit: (_t, d) => seen.push(d), prefs: () => ({ ctx: 8192, keep: false }), read: () => null, write: () => {}, removed: () => {} })
+    const api = localModelsApi({ emit: (_t, d) => seen.push(d), prefs: () => ({ ctx: 8192, keep: false, auto: true }), read: () => null, write: () => {}, removed: () => {} })
     await api.localPull(name, 100)
     await vi.waitFor(() => expect(bodies).toHaveLength(1))
     await expect(api.localPull('gemma4:12b')).rejects.toThrow('One download at a time')

@@ -4,7 +4,8 @@ export type LocalMessage = { role: 'system' | 'user' | 'assistant'; content: str
 export type InstalledModel = { name: string; size: number; context?: number; images?: boolean; thinking?: boolean; digest?: string }
 export type ChatModelInfo = ModelInfo | (Omit<ModelInfo, 'engine'> & { engine: 'ollama' })
 export type LocalStats = { elapsedMs: number; tokensPerSecond: number | null }
-export type LocalPrefs = { ctx: number; keep: boolean }
+// auto: load when something needs the model. Off means only a press on Load does.
+export type LocalPrefs = { ctx: number; keep: boolean; auto: boolean }
 export type LocalChecks = { passed: boolean[]; seconds: number; at: number }
 export type LocalDownload = { name: string; done: number; total: number; perSecond: number; state: 'running' | 'paused' | 'failed'; error?: string }
 export type LoadedModel = { name: string; bytes: number; context: number; expiresAt: string | null }
@@ -18,7 +19,7 @@ export type LocalFind = { name: string; bytes: number }
 export const GiB = 1024 ** 3
 export const LOCAL_CONTEXT = 8192
 export const LOCAL_CONTEXTS = [8192, 16384, 32768]
-export const LOCAL_PREFS: LocalPrefs = { ctx: LOCAL_CONTEXT, keep: false }
+export const LOCAL_PREFS: LocalPrefs = { ctx: LOCAL_CONTEXT, keep: false, auto: true }
 export const LOCAL_OUTPUT = 2048
 export const LOCAL_CHECKS = ['Find a wrong total', 'Find a double refund', 'Fill in a form'] as const
 

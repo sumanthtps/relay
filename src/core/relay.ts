@@ -1724,7 +1724,7 @@ export class Relay extends EventEmitter {
 
   localPrefs(name: string): LocalPrefs {
     const saved = this.db.kvGet<Record<string, Partial<LocalPrefs>>>('local-models')?.[name]
-    return { ctx: LOCAL_CONTEXTS.includes(saved?.ctx ?? 0) ? saved!.ctx! : LOCAL_PREFS.ctx, keep: saved?.keep === true }
+    return { ctx: LOCAL_CONTEXTS.includes(saved?.ctx ?? 0) ? saved!.ctx! : LOCAL_PREFS.ctx, keep: saved?.keep === true, auto: saved?.auto !== false }
   }
 
   private async sendLocal(session: Session, userMessageId: string, prompt: string, name: string, { files, images }: SendOptions, requestMessageId?: string): Promise<void> {
