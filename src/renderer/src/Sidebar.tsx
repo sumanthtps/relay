@@ -52,7 +52,13 @@ function useGlide(box: React.RefObject<HTMLDivElement | null>, mark: React.RefOb
   })
 }
 
-const Word = ({ state }: { state: RowState }) => STATE_WORDS[state] ? <span className={`sb-state ${state}`}>{STATE_WORDS[state]}</span> : null
+const MARKS: Partial<Record<RowState, string>> = { need: 'M8 4.4v4.2M8 11.4v.1', ready: 'm3.4 8.4 3 3 6.2-6.6', failed: 'm4.4 4.4 7.2 7.2m0-7.2-7.2 7.2' }
+const Word = ({ state }: { state: RowState }) => STATE_WORDS[state] ? (
+  <span className={`sb-state sb-is ${state}`}>
+    <span className="sb-word">{STATE_WORDS[state]}</span>
+    <span className="sb-dot" aria-hidden="true">{state === 'work' ? <><i /><i /><i /></> : MARKS[state] ? <svg viewBox="0 0 16 16"><path pathLength={1} d={MARKS[state]} /></svg> : <i />}</span>
+  </span>
+) : null
 
 function Heading({ id, children, action, warm }: { id: string; children: ReactNode; action?: ReactNode; warm?: boolean }) {
   return <div className={`sb-head${warm ? ' warm' : ''}`} data-k={`h:${id}`}><h2>{children}</h2>{action}</div>
