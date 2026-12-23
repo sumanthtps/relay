@@ -11,6 +11,7 @@ import { json } from '../core/dia/sources'
 import { planGoals, taskPriorities, type DiaItem, type DiaSettings, type Job, type Level, type TaskCapture, type TaskEdit, type TaskStatusChange } from '../shared/dia'
 import { wakeCommand } from '../shared/dia-control'
 import { findApplication } from '../core/dia/apps'
+import { DiaCall } from '../core/dia/realtime'
 import { cleanEnv } from '../core/env'
 import type { EngineId } from '../shared/types'
 import { diaVisionModels, type DiaAnswerTurn, type DiaVisionModel } from '../shared/dia-assistant'
@@ -93,6 +94,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     displayId = 0,
     overlay: BrowserWindow | undefined
   let voiceInput: { token: string; owner: number; submit: boolean; text: string } | undefined
+  let live: { id: string; owner: number; call: DiaCall } | undefined
   const answers = new Map<number, AbortController>()
   function addTask(input: TaskCapture) {
     const { title, url = '', captureKey, ...fields } = captureFields.parse(input)
@@ -155,7 +157,15 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     voiceInput.submit &&= submit
     stopAudio()
   }
+  function hangUp() {
+    if (!live) return
+    live.call.stop()
+    live = undefined
+    tray?.destroy()
+    tray = undefined
+  }
   function pause() {
+    hangUp()
     const priorOwner = owner
     session?.abort()
     analysis?.abort()
@@ -373,12 +383,13 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       if (voiceInput?.token === token && voiceInput.owner === senderId) stopVoice(submit === true)
     },
     diaListen: async (id: string, pid: string, token?: string, senderId?: number) => {
-      if (id === 'wake' && (session || child)) return
+      if (id === 'wake' && (session || child || live)) return
       const m = store.all('meetings').find((x) => x.id === id)
       if (
         (id === 'voice' && (!senderId || typeof token !== 'string' || token.length !== 36 || pid !== '0' || (session && owner !== senderId))) ||
         (id === 'wake' && pid !== '0') ||
         child ||
+        live ||
         !/^\d+$/.test(pid) ||
         (!m && id !== 'voice' && id !== 'wake') ||
         (m && !store.settings.transcribe)
@@ -580,6 +591,34 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     },
     diaPause: pause,
     diaPauseIfOwner: (senderId?: number) => { if (senderId !== undefined && owner === senderId) pause() },
+    diaLiveStart: async (id: string, offer: string, senderId?: number) => {
+      if (!session || senderId === undefined || senderId !== owner) throw Error('Share a window or screen from this Dia panel first.')
+      if (child || live) throw Error('Stop the other audio session first.')
+      if (typeof id !== 'string' || !id || typeof offer !== 'string' || offer.length > 65536 || !offer.includes('m=video ') || !offer.includes('m=audio ')) throw Error('Missing media tracks.')
+      const bin = relay.engines.codexCli.path
+      if (!bin) throw Error('Connect Codex to use live voice.')
+      const cwd = join(relay.dataDir, 'dia', 'live')
+      mkdirSync(cwd, { recursive: true, mode: 0o700 })
+      const active = {
+        id, owner: senderId,
+        call: new DiaCall(bin, (reason) => {
+          if (live !== active) return
+          sendTo(senderId, 'dia-live-ended', { id, reason })
+          hangUp()
+        })
+      }
+      live = active
+      tray = new Tray(nativeImage.createEmpty())
+      tray.setTitle('🔴 Dia')
+      tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Stop sharing and end call', click: pause }]))
+      try {
+        return await active.call.answer(cwd, offer)
+      } catch (err) {
+        if (live === active) hangUp()
+        throw err
+      }
+    },
+    diaLiveEnd: (id: string, senderId?: number) => { if (live?.id === id && live.owner === senderId) hangUp() },
     diaInterrupt: (senderId?: number) => {
       if (senderId === undefined || senderId !== owner) return
       analysis?.abort(); proposal = undefined; overlay?.destroy(); overlay=undefined

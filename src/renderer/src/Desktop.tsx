@@ -3,7 +3,11 @@ import { requestedApp } from '../../shared/dia-control'
 import { DiaSetup, type DiaSetupState } from './DiaSetup'
 import { DiaConversation, useDiaConversation } from './DiaConversation'
 import type { DiaVisionModel } from '../../shared/dia-assistant'
+import { LiveWindow } from './live'
 import {
+  AudioLines,
+  MicOff,
+  PhoneOff,
   MonitorUp,
   Mic,
   RefreshCw,
@@ -193,6 +197,12 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
   const [capturing, setCapturing] = useState(false)
   const captureGeneration = useRef(0)
   const captureInFlight = useRef(false)
+  const call = useRef<LiveWindow | null>(null)
+  const [phase, setPhase] = useState<'off' | 'connecting' | 'live'>('off')
+  const [voiceIntent, setVoiceIntent] = useState(false)
+  const [muted, setMuted] = useState(false)
+  const [captions, setCaptions] = useState<{ id: string; role: string; transcript: string }[]>([])
+  const [seconds, setSeconds] = useState(0)
   useEffect(() => {
     const focusInput = () => {
       if (!document.querySelector('dialog[open]') && document.activeElement === document.body) box.current?.focus()
@@ -289,6 +299,51 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
     wait(false)
     void api.call('diaInterrupt')
   }
+  const latest = useRef({ ask, reviewing: false })
+  latest.current = { ask, reviewing: !!review }
+  function endCall() {
+    call.current?.close()
+    call.current = null
+    setPhase('off')
+    setMuted(false)
+    setCaptions([])
+  }
+  function startCall() {
+    if (!stream.current || call.current) return
+    interrupt()
+    setError('')
+    setPhase('connecting')
+    setSeconds(0)
+    const connection = new LiveWindow({
+      connected: () => setPhase('live'),
+      failed: (message) => {
+        if (call.current !== connection) return
+        endCall()
+        setError(message)
+      },
+      // Talking stops an answer in progress, but never clears or accepts an action waiting for approval.
+      interrupt: () => { if (!latest.current.reviewing) interrupt() },
+      caption: (turn) => {
+        if (turn.role === 'user' && /^(stop sharing|end (the )?call|stop listening)[.!?]?$/i.test(turn.transcript.trim())) {
+          stop()
+          return
+        }
+        setCaptions((old) => [...old.filter((x) => x.id !== turn.id), turn].slice(-4))
+      },
+      delegate: async (request) => {
+        if (latest.current.reviewing && /\b(approve|apply|go ahead|yes|confirm)\b/i.test(request))
+          return 'An action is still waiting. The person has to press Apply this action on screen.'
+        const next = await latest.current.ask(request)
+        if (!next) return
+        return 'review' in next && next.review
+          ? next.explanation + ' This has not happened yet. It waits for the person to press Apply this action.'
+          : next.explanation
+      },
+      metrics: (_frames, elapsed) => setSeconds(elapsed)
+    })
+    call.current = connection
+    void connection.start(stream.current)
+  }
   function cancelVoice() {
     const active = command.current
     command.current = null
@@ -297,6 +352,7 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
   }
   function release() {
     cancelVoice()
+    endCall()
     generation.current++
     captureGeneration.current++
     setNeedAx(false)
@@ -321,6 +377,7 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
       const active = command.current
       command.current = null
       if (active) void api.call('diaStopVoice', active.token, false).catch(() => {})
+      call.current?.close()
       if (stream.current) {
         stream.current.getTracks().forEach((t) => t.stop())
         void api.call('diaPauseIfOwner')
@@ -373,6 +430,7 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
         else void talk()
       }
       if (e.type === 'dia-paused') release()
+      if (e.type === 'dia-live-ended' && call.current?.id === e.data?.id) { endCall(); setError(e.data.reason) }
       if (e.data?.token !== command.current?.token || !command.current) return
       if (e.type === 'dia-voice-ready') setMic((current) => current === 'starting' ? 'listening' : current)
       if (e.type === 'dia-voice-result') {
@@ -410,7 +468,7 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
     if (!current || current.screen !== 'granted') return false
     return !input.trim() || current[screenProvider] === 'ready'
   }
-  async function start(sourceId = id, input = text) {
+  async function start(sourceId = id, input = text, withVoice = voiceIntent) {
     if (!sourceId || captureInFlight.current || stream.current) return
     captureInFlight.current = true
     const attempt = ++captureGeneration.current
@@ -418,7 +476,7 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
     const id = sourceId
     setCapturing(true)
     try {
-      if (!await readyToShare(input) || !current()) return
+      if (!await readyToShare(withVoice ? '' : input) || !current()) return
       await stopWake()
       if (!current()) return
       await api.call('diaShare', id)
@@ -442,8 +500,10 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
       setMode('screen')
       share(true)
       request(false)
+      setVoiceIntent(false)
       box.current?.focus()
-      if (input.trim()) void ask(input)
+      if (withVoice) startCall()
+      else if (input.trim()) void ask(input)
     } catch (e) {
       if (!current()) return
       stop()
@@ -504,6 +564,28 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
     edit('')
     await conversation.ask(prompt, model)
   }
+  async function talkLive() {
+    if (call.current) { interrupt(); endCall(); box.current?.focus(); return }
+    if (starting || capturing) return
+    cancelVoice()
+    setError('')
+    const current = await recheckSetup()
+    if (current?.codex !== 'ready') { setError('Live voice uses Codex. Sign in to it in Settings → Accounts.'); return }
+    if (current.microphone !== 'granted') { setMicSetup(true); return }
+    if (stream.current) { await stopWake(); startCall(); return }
+    if (shareMode === 'screen' && current.screen === 'granted') {
+      const available = (await safe(api.call('diaWindows'))) ?? []
+      const screens = available.filter((source) => source.kind === 'screen')
+      if (screens.length === 1) {
+        list(available)
+        choose(screens[0].id)
+        await start(screens[0].id, '', true)
+        return
+      }
+    }
+    setVoiceIntent(true)
+    await begin()
+  }
   function failed(message: string) {
     wait(false)
     show(undefined)
@@ -560,7 +642,8 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
     add(logged)
     if (next.kind === 'done') {
       show(next)
-      stop()
+      if (call.current) wait(false)
+      else stop()
       return next
     }
     if (teach || next.kind === 'ask' || next.kind === 'point') { show(next); wait(false); return next }
@@ -721,6 +804,7 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
     if (capturing) stop()
     request(false)
     setLoadingSources(false)
+    setVoiceIntent(false)
     setSourceQuery('')
     choose('')
     box.current?.focus()
@@ -741,31 +825,31 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
   const waiting = capturing || busy || !!conversation.pending || launchingTask
   const Input = floating ? 'input' : 'textarea'
   const ModeIcon = modes[mode].icon
+  const talking = phase !== 'off'
+  const orb = <span className={'dl-orb-wrap ' + (busy || conversation.pending ? 'thinking' : phase === 'live' && !muted ? 'listening' : live ? 'watching' : 'idle')} aria-hidden="true">
+    <span className="dl-ring" />
+    <span className="dl-ring r2" />
+    <span className={'dl-orb' + (phase === 'live' && !muted ? ' pulsing' : '')} />
+  </span>
   const showStarters = !floating && mode === 'auto' && !live && !requested && !step && !waiting && !conversation.turns.length && !conversation.failed
   const route = !floating && !live && mode === 'auto' && text.trim() ? automaticMode(text.trim()) : undefined
   return (
     <div className={'desktop-dia ' + (floating ? 'dl-mini' : 'dl-page')}>
-      {!floating && <div className="da-intro">
-        <div className="da-emblem"><Sparkles size={23} aria-hidden="true" /></div>
-        <h1>What can I help with?</h1>
+      {!floating && <div className={'dl-welcome' + (showStarters ? '' : ' compact')}>
+        {orb}
+        <h1>How can I help?</h1>
+        <p>Tell Dia what to do. It asks before it clicks.</p>
       </div>}
       <div className={'dl-shell' + (floating ? ' drag' : '')}>
-        {!floating && <div className="da-modes" role="group" aria-label="Dia mode">
-          {Object.entries(modes).map(([key, { name, icon: Icon }]) => (
-            <button key={key} type="button" aria-pressed={mode === key} disabled={waiting || (live && key !== 'screen')}
-              onClick={() => selectMode(key as DiaMode)}><Icon size={15} />{name}</button>
-          ))}
-        </div>}
         <div className="dl-controls">
           {floating && (
             <button className="dl-close nodrag" aria-label="Close Dia" title="Close Dia" onClick={() => window.close()}>
               <X size={16} />
             </button>
           )}
-          {floating && (
-            <button className="nodrag da-floating-mode" aria-label={'Dia mode: ' + modes[mode].name} title={'Dia mode: ' + modes[mode].name}
-              aria-expanded={modeMenu} disabled={waiting || live} onClick={() => setModeMenu(!modeMenu)}><ModeIcon size={15} /></button>
-          )}
+          {floating && orb}
+          <button className="nodrag da-floating-mode" aria-label={'Dia mode: ' + modes[mode].name} title={'Dia mode: ' + modes[mode].name}
+            aria-expanded={modeMenu} disabled={waiting || live} onClick={() => setModeMenu(!modeMenu)}><ModeIcon size={15} /></button>
           {listening ? (
             <span className="dl-listening" role="status">{micStatus}</span>
           ) : (
@@ -801,16 +885,25 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
             className={'dl-mic nodrag' + (listening ? ' recording' : '')}
             aria-label={mic === 'starting' ? 'Cancel microphone' : listening ? 'Finish voice command' : 'Speak a command'}
             title={listening ? 'Stop listening · ⌘D' : 'Speak a command · ⌘D'}
-            disabled={mic === 'finishing' || starting || waiting}
+            disabled={mic === 'finishing' || starting || waiting || talking}
             onClick={() => void talk()}
           >
             {listening ? <Square size={13} fill="currentColor" /> : <Mic size={19} />}
+          </button>
+          {talking && <button className="nodrag" disabled={phase !== 'live'} aria-label={muted ? 'Unmute' : 'Mute mic'} title={muted ? 'Unmute' : 'Mute mic'} onClick={() => {
+            call.current?.setMuted(!muted)
+            setMuted(!muted)
+          }}>{muted ? <MicOff size={17} /> : <AudioLines size={17} />}</button>}
+          <button className={'dl-talk nodrag' + (talking ? ' on' : '')} aria-label={talking ? 'End live voice' : 'Start live voice'}
+            title={talking ? 'End live voice' : 'Live voice. Dia hears you and sees what you share.'}
+            disabled={!talking && (listening || starting || capturing || launchingTask)} onClick={() => void talkLive()}>
+            {talking ? <PhoneOff size={16} /> : <AudioLines size={floating ? 16 : 19} />}
           </button>
         </div>
         {route && !requested && !waiting && <p className="da-route">On send · {{
           ask: 'Answer here', app: 'Open an app', screen: 'Choose what to share', task: 'Start a background task'
         }[route]}</p>}
-        {floating && modeMenu && <div className="da-modes nodrag" role="group" aria-label="Dia mode">
+        {modeMenu && <div className="da-modes nodrag" role="group" aria-label="Dia mode">
           {Object.entries(modes).map(([key, { name, icon: Icon }]) => (
             <button key={key} type="button" aria-pressed={mode === key} onClick={() => selectMode(key as DiaMode)}><Icon size={14} />{name}</button>
           ))}
@@ -821,6 +914,26 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
         <DiaSetup setup={setup} failed={setupFailed} model={screenProvider} review={!teach && !needAx} floating={floating}
           showScreen={live || requested || mode === 'screen'} showMic={micSetup || wakeOn}
           recheck={requested ? refresh : recheckSetup} />
+        {!floating && !live && !requested && <div className="dl-sub">
+          <div className="dl-share" role="group" aria-label="Share with Dia">
+            <MonitorUp size={15} aria-hidden="true" />
+            {(['screen', 'window'] as const).map((kind) => (
+              <button key={kind} type="button" className={shareMode === kind ? 'on' : ''} aria-pressed={shareMode === kind} onClick={() => {
+                setShareMode(kind)
+                localStorage.setItem('dia:share', kind)
+              }}>{kind === 'screen' ? 'Entire screen' : 'A window'}</button>
+            ))}
+          </div>
+        </div>}
+        {talking && <div className="dia-call nodrag" role="status">
+          <div className="dia-line">
+            <strong><span className="dot" />{phase === 'connecting' ? 'Connecting…' : muted ? 'Mic muted · Dia still sees what you share' : 'Dia is listening'}</strong>
+            <small>{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</small>
+          </div>
+          {captions.slice(floating ? -2 : -4).map((turn) => (
+            <div className="dia-caption" key={turn.id}><b>{turn.role === 'user' ? 'You' : 'Dia'}</b> {turn.transcript}</div>
+          ))}
+        </div>}
         {live && (
           <div className="dl-sub">
             <span className="dl-sharing" role="status"><MonitorUp size={15} /> Sharing {windowName || (shareMode === 'screen' ? 'screen' : 'window')}
@@ -908,11 +1021,11 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
               <button onClick={closePicker}>Cancel</button>
               <button
                 className="dl-primary"
-                title={text.trim() ? 'Share and send command' : 'Start sharing'}
-                disabled={!id || capturing || loadingSources || setup?.screen !== 'granted' || (!!text.trim() && setup[screenProvider] !== 'ready')}
+                title={voiceIntent ? 'Share this and your microphone' : text.trim() ? 'Share and send command' : 'Start sharing'}
+                disabled={!id || capturing || loadingSources || setup?.screen !== 'granted' || (!voiceIntent && !!text.trim() && setup[screenProvider] !== 'ready')}
                 onClick={() => void start()}
               >
-                {capturing ? 'Starting share…' : text.trim() ? 'Share & send' : 'Share'}
+                {capturing ? 'Starting share…' : voiceIntent ? 'Go live' : text.trim() ? 'Share & send' : 'Share'}
               </button>
             </div>
           </div>
@@ -1071,10 +1184,10 @@ export function Desktop({ floating = false, openTasks }: { floating?: boolean; o
           <button type="button" onClick={() => void checkActionResult()}>Retry check</button>
         </div>}
       </div>
-      {showStarters && <div className="da-start">
-        <button onClick={() => selectMode('ask')}><MessageSquare size={18} /><span>Ask a question</span><ArrowUpRight size={14} /></button>
-        <button onClick={() => { selectMode('screen'); void begin() }}><MonitorUp size={18} /><span>Share a window or screen</span><ArrowUpRight size={14} /></button>
-        <button onClick={() => selectMode('task')}><ListChecks size={18} /><span>Start a background task</span><ArrowUpRight size={14} /></button>
+      {showStarters && <div className="dl-ideas">
+        {['Walk me through this screen', 'Help me fill in this form', 'Explain what this error means on my screen', 'Find the setting I need on this screen'].map((idea) => (
+          <button key={idea} type="button" onClick={() => { edit(idea); selectMode('screen'); void begin() }}>{idea.replace(/ on (my|this) screen$/, '')}</button>
+        ))}
       </div>}
       <DiaConversation conversation={conversation} retry={(prompt) => void conversation.ask(prompt, model)} floating={floating}
         openAccounts={setup && setup.codex !== 'ready' && setup.claude !== 'ready' ? () => {

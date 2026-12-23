@@ -364,6 +364,8 @@ else app.whenReady().then(async () => {
       try {
         if (name === 'diaListen') args = [args[0], args[1], args[2], _e.sender.id]
         if (name === 'diaStopVoice') args = [args[0], args[1], _e.sender.id]
+        if (name === 'diaLiveStart') args = [args[0], args[1], _e.sender.id]
+        if (name === 'diaLiveEnd') args = [args[0], _e.sender.id]
         if (name === 'diaStopWake') args = [_e.sender.id]
         if (name === 'diaShare' || name === 'diaApply') args = [args[0], _e.sender.id]
         if (name === 'diaInterrupt' || name === 'diaPauseIfOwner' || name === 'diaCancelAnswer') args = [_e.sender.id]

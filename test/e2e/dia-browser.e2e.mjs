@@ -53,6 +53,7 @@ try {
               claude: 'ready'
             }
             if(name==='diaRequestMicrophone'){state.opts.microphone='granted';return true}
+            if(name==='diaLiveStart')return 'answer'
             if(name==='diaListen' && args[0]==='voice'){
               state.voiceToken=args[2]
               state.emit('dia-voice-ready',{token:state.voiceToken})
@@ -96,7 +97,26 @@ try {
             if(name==='diaOpenApp')return state.opts.appOpen && args[0]==='Calculator'
           }
         }
-        Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{
+        window.RTCPeerConnection=class {
+          connectionState='connected'
+          constructor(){state.peer=this;state.sent=[]}
+          createDataChannel(){return this.events={readyState:'open',send:(data)=>state.sent.push(JSON.parse(data)),close(){}}}
+          addTrack(track){this.audio=track}
+          addTransceiver(track){this.video=track}
+          async createOffer(){return {type:'offer',sdp:'m=audio m=video '}}
+          async setLocalDescription(){}
+          async setRemoteDescription(){setTimeout(()=>this.receive({type:'session.started'}),0)}
+          getTransceivers(){return [{sender:{track:this.video},currentDirection:'sendonly'}]}
+          async getStats(){return new Map()}
+          receive(event){this.events.onmessage({data:JSON.stringify(event)})}
+          close(){this.connectionState='closed'}
+        }
+        Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async(constraints)=>{
+          if(constraints?.audio){
+            const track=new AudioContext().createMediaStreamDestination().stream
+            state.mic=track.getAudioTracks()[0]
+            return track
+          }
           state.captures++
           if(state.opts.holdCapture) await new Promise((done)=>{state.releaseCapture=done})
           if(state.opts.captureError) throw Error('Capture fixture failed')
@@ -304,6 +324,43 @@ try {
     await page.getByText('Verified updated view',{exact:true}).waitFor()
     assert.deepEqual(await count(page,'applies'),['review-1'])
   },{review:true,spoken:'Click the button in this window.'})
+  const goLive=async(page)=>{
+    await page.getByRole('button',{name:'Start live voice',exact:true}).click()
+    await page.getByRole('radio',{name:'Synthetic project'}).click()
+    await page.getByRole('button',{name:'Go live',exact:true}).click()
+    await page.getByText('Dia is listening',{exact:true}).waitFor()
+  }
+  const say=(page,text,id)=>page.evaluate(([text,id])=>window.fixture.peer.receive({type:'delegation.created',item:{id,target:'client',content:[{type:'input_text',text}]}}),[text,id])
+  await run('A live voice request waits for approval on screen and is never applied by talking', async(page)=>{
+    await goLive(page)
+    await say(page,'Click the button','one')
+    await apply(page).waitFor()
+    await page.waitForFunction(()=>window.fixture.sent.length===1)
+    assert.match(await page.evaluate(()=>window.fixture.sent[0].content[0].text),/has not happened yet/)
+    await page.evaluate(()=>window.fixture.peer.receive({type:'turn.created',turn:{id:'u',role:'user',transcript:'Yes, approve it'}}))
+    await say(page,'Approve the action','two')
+    await page.waitForFunction(()=>window.fixture.sent.length===2)
+    assert.match(await page.evaluate(()=>window.fixture.sent[1].content[0].text),/press Apply this action/)
+    assert.deepEqual(await count(page,'applies'),[])
+    await apply(page).click()
+    await page.getByText('Verified updated view',{exact:true}).waitFor()
+    assert.deepEqual(await count(page,'applies'),['review-1'])
+    await page.getByText('Dia is listening',{exact:true}).waitFor()
+  },{review:true})
+  await run('Live voice mutes, ends on request and lets go of the microphone', async(page)=>{
+    await goLive(page)
+    await page.getByRole('button',{name:'Mute mic',exact:true}).click()
+    assert.equal(await page.evaluate(()=>window.fixture.mic.enabled),false)
+    await page.getByRole('button',{name:'Unmute',exact:true}).click()
+    await page.getByRole('button',{name:'End live voice',exact:true}).click()
+    await page.getByRole('button',{name:'Start live voice',exact:true}).waitFor()
+    assert.equal(await page.evaluate(()=>window.fixture.mic.readyState),'ended')
+    assert((await count(page,'calls')).some(([name])=>name==='diaLiveEnd'))
+    await page.getByRole('button',{name:'Start live voice',exact:true}).click()
+    await page.getByText('Dia is listening',{exact:true}).waitFor()
+    await page.evaluate(()=>window.fixture.peer.receive({type:'turn.done',turn:{id:'s',role:'user',transcript:'Stop sharing.'}}))
+    await page.waitForFunction(()=>window.fixture.activeTracks===0 && window.fixture.mic.readyState==='ended')
+  })
   await run('A signed-out provider is surfaced before screen help tries to capture', async(page)=>{
     const prompt=page.getByRole('textbox',{name:'Ask Dia'})
     await prompt.fill('Show the button in this window')

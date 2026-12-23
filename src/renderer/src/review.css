@@ -567,3 +567,4 @@
 .cr-manual-list li>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;white-space:pre-wrap;line-height:1.45}
 .cr-original-note{margin-top:8px;color:var(--tx2)}
 .cr-original-note>div{margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.cr-error .linkish{margin-left:8px;font-weight:600;color:var(--tx)}

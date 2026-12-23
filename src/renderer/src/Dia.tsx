@@ -41,6 +41,7 @@ import {
   Square
 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
+import { DiaSky } from './DiaSky'
 import { api, safe, set, toast, useStore } from './store'
 import {
   dateKey,
@@ -903,6 +904,7 @@ function Digest({ state, target, initialFilter }: { state: State; target?: strin
   )
 }
 
+const isNight = (at: number) => { const hour = new Date(at).getHours(); return hour >= 18 || hour < 5 }
 function greeting() {
   const h = new Date().getHours()
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'
@@ -1032,7 +1034,8 @@ function DiaDailyPage() {
                 })}
               </nav>
               {tab === 'Today' || tab === 'Digest' ? (
-                <div className={'dd-masthead' + (tab === 'Digest' ? ' dd-reading-head' : '')}>
+                <div className={'dd-masthead' + (tab === 'Digest' || isNight(now) ? ' night' : '')}>
+                  <DiaSky night={tab === 'Digest' || isNight(now)} />
                   <div>
                     <div className="dd-date"><CalendarDays size={15} aria-hidden="true" /> {new Date(now).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</div>
                     <h1>{tab === 'Digest' ? 'Your reading list' : greeting()}</h1>

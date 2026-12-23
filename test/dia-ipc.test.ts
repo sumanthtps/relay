@@ -2,14 +2,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { randomUUID } from 'node:crypto'
+import { mkdtempSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import type { Relay } from '../src/core/relay'
 import { diaApi } from '../src/main/dia'
 
 const fake = vi.hoisted(() => ({
   open: vi.fn(async () => ''),
   resolve: vi.fn(async () => '/synthetic/Calculator.app'),
-  spawn: vi.fn()
+  spawn: vi.fn(),
+  calls: [] as { stopped: boolean; ended: (reason: string) => void }[]
 }))
+vi.mock('../src/core/dia/realtime', () => ({ DiaCall: class {
+  stopped = false
+  constructor(_bin: string, readonly ended: (reason: string) => void) { fake.calls.push(this) }
+  async answer() { return 'answer' }
+  stop() { this.stopped = true }
+} }))
 vi.mock('node:child_process', async (actual) => ({ ...await actual<typeof import('node:child_process')>(), spawn: fake.spawn }))
 vi.mock('electron', () => ({
   app: { on: vi.fn(), getPath: () => '/synthetic/home' },
@@ -24,12 +34,13 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../src/core/dia/apps', () => ({ findApplication: fake.resolve }))
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => { vi.clearAllMocks(); fake.calls.length = 0 })
 
 function controller() {
   const relay = {
     on: vi.fn(),
-    engines: { statusOf: vi.fn((_engine: string) => ({ signedIn: true })) },
+    dataDir: mkdtempSync(join(tmpdir(), 'dia-ipc-')),
+    engines: { codexCli: { path: '/synthetic/codex' }, statusOf: vi.fn((_engine: string) => ({ signedIn: true })) },
     dia: { store: { settings: {}, all: () => [] }, recording: '', changed: vi.fn() },
     oneShot: vi.fn(async (_request: { signal?: AbortSignal; tools?: boolean; prompt: string }) => ({ ok:true, text:JSON.stringify({
       kind:'open_app', value:'Calculator', explanation:'Open the test app'
@@ -76,6 +87,28 @@ describe('Dia main-process review and capture ownership', () => {
     expect(emitTo).toHaveBeenLastCalledWith(101,'dia-paused',null)
     await expect(api.diaApply(next,101)).rejects.toThrow('stale')
     expect(fake.open).not.toHaveBeenCalled()
+  })
+
+  it('lets only the sharing window start or end live voice, and ends it with the share', async () => {
+    const { api, emitTo } = controller()
+    const offer = 'm=audio m=video '
+    await expect(api.diaLiveStart('call', offer, 100)).rejects.toThrow('Share a window')
+    await api.diaShare('screen:1:0', 100)
+    await expect(api.diaLiveStart('call', offer, 101)).rejects.toThrow('Share a window')
+    await expect(api.diaLiveStart('call', 'm=audio ', 100)).rejects.toThrow('media tracks')
+    await expect(api.diaLiveStart('call', offer, 100)).resolves.toBe('answer')
+    await expect(api.diaLiveStart('again', offer, 100)).rejects.toThrow('other audio')
+    await expect(api.diaListen('voice', '0', randomUUID(), 100)).rejects.toThrow('Audio unavailable')
+    api.diaLiveEnd('call', 101)
+    expect(fake.calls[0].stopped).toBe(false)
+    api.diaPauseIfOwner(100)
+    expect(fake.calls[0].stopped).toBe(true)
+
+    await api.diaShare('screen:1:0', 100)
+    await api.diaLiveStart('next', offer, 100)
+    fake.calls[1].ended('Dropped')
+    expect(emitTo).toHaveBeenLastCalledWith(100, 'dia-live-ended', { id: 'next', reason: 'Dropped' })
+    api.diaLiveEnd('next', 100)
   })
 
   it('finalizes local speech on stop and delivers the command only to its requesting window', async () => {
