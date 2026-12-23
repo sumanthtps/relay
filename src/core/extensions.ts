@@ -14,6 +14,9 @@ export interface Extension {
   invoke: string
 }
 
+// Claude rewrites its own store each time it starts, and reading the list starts Claude. Answering those writes would never end.
+export const isExtensionChange = (file: string | null): boolean => !file || !/(^|[\\/])store[\\/]|\.(lock|tmp)(\.|$)/.test(file)
+
 const BUILTIN_CLAUDE = new Set(['compact', 'context', 'cost', 'init', 'review', 'security-review', 'pr-comments', 'release-notes', 'todos', 'usage', 'insights', 'heapdump', 'batch', 'debug', 'claude-api', 'statusline', 'extra-usage', 'output-style'])
 
 export async function discoverClaude(bin: string | null, cwd: string): Promise<Extension[]> {

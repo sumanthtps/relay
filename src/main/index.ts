@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process'
 import { wireDia } from './dia'
 import { createBrowser } from './browser'
 import { Relay } from '../core/relay'
+import { isExtensionChange } from '../core/extensions'
 import { buildApi, type RelayApi } from './api'
 import { registerScheme, handleScheme, setPreviewCache } from './preview'
 
@@ -267,7 +268,12 @@ else app.whenReady().then(async () => {
     const { watch, existsSync: ex } = await import('node:fs')
     const home = app.getPath('home')
     let t: ReturnType<typeof setTimeout> | null = null
-    const bump = () => { if (t) clearTimeout(t); t = setTimeout(() => relay?.refreshExtensions(), 3000) }
+    let last = 0
+    const bump = (_e: string, file: string | null) => {
+      if (!isExtensionChange(file)) return
+      if (t) clearTimeout(t)
+      t = setTimeout(() => { last = Date.now(); relay?.refreshExtensions() }, Math.max(3000, last + 30_000 - Date.now()))
+    }
     for (const d of ['.claude/skills', '.claude/commands', '.claude/plugins', '.claude/agents', '.codex/skills', '.codex/prompts', '.codex/plugins']) {
       const p = join(home, d)
       if (ex(p)) try { watch(p, { recursive: true }, bump) } catch { }
