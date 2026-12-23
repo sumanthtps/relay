@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest'
+import { hazard, holdReason, parseSteps, type DiaControl, type DiaView } from '../src/shared/dia-guard'
+
+const control = (role: string, name: string, extra: Partial<DiaControl> = {}): DiaControl => ({ id: 1, role, name, x: 0, y: 0, w: 10, h: 10, ...extra })
+const view = (...controls: DiaControl[]): DiaView => ({ app: 'Mail', bundle: '', pid: 1, title: '', controls, text: [], frame: { x: 0, y: 0, w: 100, h: 100 } })
+
+describe('Dia stops before it sends, pays, deletes, posts or changes an account', () => {
+  it.each([
+    ['Send', 'send'], ['Send message', 'send'], ['Pay ₹499', 'pay'], ['Buy now', 'pay'], ['Place order', 'pay'], ['Place your order', 'pay'],
+    ['Delete', 'delete'], ['Move to Trash', 'delete'], ['Move to Bin', 'delete'], ['Discard', 'delete'], ['Don’t Save', 'delete'], ['Empty Bin…', 'delete'],
+    ['Post', 'post'], ['Publish', 'post'], ['Merge pull request', 'post'], ['Submit', 'post'], ['Sign out', 'account'], ['Log Out', 'account'], ['Unsubscribe', 'account']
+  ])('%s is held', (name, reason) => {
+    expect(hazard(name)).toBe(reason)
+    expect(holdReason({ do: 'click', id: 1 }, view(control('button', name)))).toBe(reason)
+  })
+  it.each(['Reply', 'Sent', 'Inbox', 'New message', 'Cancel', 'Search', 'Bold', 'Next', 'Close window', 'Sort by delete date', 'Recently Deleted'])('%s is not held', (name) => {
+    expect(holdReason({ do: 'click', id: 1 }, view(control('button', name)))).toBeUndefined()
+  })
+  it('opens a message whose subject mentions sending', () => {
+    expect(holdReason({ do: 'click', id: 1 }, view(control('row', 'Priya: send the invoice and delete the old one')))).toBeUndefined()
+  })
+  it('holds what the model marks, whatever the label says', () => {
+    expect(holdReason({ do: 'click', id: 1, hold: true }, view(control('button', 'Go')))).toBe('other')
+  })
+  it('holds a click on something with no name', () => {
+    expect(holdReason({ do: 'click', x: 0.5, y: 0.5 }, view())).toBe('other')
+    expect(holdReason({ do: 'click', x: 0.5, y: 0.5, name: 'Bold' }, view())).toBeUndefined()
+  })
+  it('checks menus and shortcuts', () => {
+    expect(holdReason({ do: 'menu', text: 'Message > Send' }, view())).toBe('send')
+    expect(holdReason({ do: 'menu', text: 'File > Export as PDF…' }, view())).toBeUndefined()
+    expect(holdReason({ do: 'key', text: 'cmd+return' }, view())).toBe('send')
+    expect(holdReason({ do: 'key', text: 'Command + Shift + D' }, view())).toBe('send')
+    expect(holdReason({ do: 'key', text: 'cmd+backspace' }, view(control('row', 'report.pdf', { focused: true })))).toBe('delete')
+    expect(holdReason({ do: 'key', text: 'delete' }, view(control('text area', 'Body', { focused: true })))).toBeUndefined()
+  })
+  it('holds Return in a message box, not in a search box', () => {
+    expect(holdReason({ do: 'key', text: 'return' }, view(control('text area', 'Message Priya', { focused: true })))).toBe('send')
+    expect(holdReason({ do: 'key', text: 'return' }, view(control('search field', 'Search', { focused: true })))).toBeUndefined()
+    expect(holdReason({ do: 'key', text: 'return' }, view(control('text field', 'Address and search bar', { focused: true })))).toBeUndefined()
+    expect(holdReason({ do: 'key', text: 'enter' }, view(), 'text area Message')).toBe('send')
+  })
+  it('holds Return when it would press a risky default button', () => {
+    expect(holdReason({ do: 'key', text: 'return' }, { ...view(), default: 'Delete' })).toBe('delete')
+  })
+})
+describe('parseSteps', () => {
+  it('reads one or many steps and refuses unknown ones', () => {
+    expect(parseSteps('```json\n{"steps":[{"do":"click","id":3,"say":"Opening"}]}\n```')).toMatchObject([{ do: 'click', id: 3, hold: false }])
+    expect(parseSteps('{"do":"done","say":"Finished"}')).toMatchObject([{ do: 'done' }])
+    expect(() => parseSteps('{"steps":[{"do":"shell","text":"rm"}]}')).toThrow('does not know')
+    expect(() => parseSteps('I cannot')).toThrow()
+  })
+})

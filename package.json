@@ -91,6 +91,10 @@
         {
           "from": "out/native/dia-listen",
           "to": "dia-listen"
+        },
+        {
+          "from": "out/native/dia-hand",
+          "to": "dia-hand"
         }
       ]
     },
