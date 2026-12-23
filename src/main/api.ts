@@ -32,10 +32,31 @@ import { sheetNames, readSheet } from './sheets'
 
 const run = promisify(execFile)
 
+// The tabs open in Chrome and Safari. Only their names and addresses come over, and only when asked.
+async function outsideTabs(): Promise<{ app: string; title: string; url: string }[]> {
+  const script = `
+    const out = []
+    for (const app of ['Google Chrome', 'Safari']) {
+      const a = Application(app)
+      if (!a.running()) continue
+      for (const w of a.windows()) {
+        try { for (const t of w.tabs()) out.push({ app, title: app === 'Safari' ? t.name() : t.title(), url: t.url() }) } catch (e) {}
+      }
+    }
+    JSON.stringify(out)`
+  let text = ''
+  try { text = (await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 90_000 })).stdout }
+  catch (e) {
+    if (/-1743|not auth/i.test((e as Error).message)) throw new Error('macOS did not allow this. Turn it on in System Settings, under Privacy & Security, Automation.')
+    throw new Error('Could not read the open tabs.')
+  }
+  return (JSON.parse(text) as { app: string; title: string; url: string }[]).filter((t) => /^https?:/i.test(t.url)).slice(0, 60)
+}
+
 export interface Host {
   trust: (id: number) => void
   untrust: (id: number) => void
-  browser: (action: import('../shared/types').BrowserAction) => Promise<string | void>
+  browser: (action: import('../shared/types').BrowserAction) => Promise<unknown>
   openTerminal: (dir: string) => void
   openThreadWindow: (planId: string) => void
   openChatWindow: (sessionId: string) => void
@@ -94,6 +115,13 @@ export function buildApi(relay: Relay, host: Host) {
     installedLocalModels: () => installedModels().catch(() => []),
     pickLocalAttachments: host.pickAnyFiles,
     browser: host.browser,
+    chores: () => relay.chores(),
+    saveChore: (c: Parameters<Relay['saveChore']>[0]) => relay.saveChore(c),
+    deleteChore: (id: string) => relay.deleteChore(id),
+    runChore: (id: string) => relay.runChore(id, undefined),
+    outsideTabs: () => outsideTabs(),
+    webSites: () => relay.webSites(),
+    setWebSite: (site: string, patch: Partial<import('../shared/types').WebSite>) => relay.setWebSite(site, patch),
     state: () => ({
       settings: relay.getSettings(),
       projects: relay.db.listProjects(),

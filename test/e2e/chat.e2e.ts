@@ -22,6 +22,7 @@ const check = (ok: boolean, m: string) => { if (ok) console.log('ok', m); else {
 const shot = (n: string) => win.screenshot({ path: join(shots, `${n}.png`) })
 const sees = (l: ReturnType<typeof win.locator>, m: string, ms = 8000) => l.first().waitFor({ timeout: ms }).then(() => check(true, m), () => check(false, m))
 try {
+  await win.getByText('Max + Plus').first().waitFor()
   await win.getByRole('button', { name: /^New/ }).first().click()
   await win.getByRole('radio', { name: 'Off' }).click()
   const box = win.locator('#composer')

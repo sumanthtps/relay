@@ -48,6 +48,26 @@ async function askApproval(toolName, input) {
   return JSON.parse(res.result.content[0].text)
 }
 
+async function useWeb(name, args) {
+  const cfg = JSON.parse(readFileSync(mcpPath, 'utf8'))
+  if (!cfg.mcpServers.thunder) return 'no browser'
+  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
+  const res = await (await fetch(cfg.mcpServers.thunder.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: args } }) })).json()
+  return res.result.content.map((c) => c.text ?? `(${c.mimeType} ${c.data.length > 2000 ? 'picture' : 'empty'})`).join('\n')
+}
+
+// Runs WEB[name {"json"}] in order. In the values, @Label becomes that item's number on the last page read.
+async function browse(text) {
+  let page = ''
+  for (const [, name, json] of text.matchAll(/WEB\[(\w+) (\{.*?\})\]/g)) {
+    const args = JSON.parse(json.replace(/"@(.+?)"/g, (_, l) => new RegExp(`\\[(\\d+) \\w+ "${l}"`).exec(page)?.[1] ?? '0'))
+    const got = await useWeb(name, args)
+    if (got.includes('<page>')) page = got
+    else page = page + '\n' + got
+  }
+  return page
+}
+
 function plan(text) {
   if (text.includes('LOCAL_TEXT_PLAN')) return { title: 'Explain a closure', needs_plan: true, subtasks: [
     { id: 'answer', title: 'Explain a closure', kind: 'answer', goal: 'Explain a closure.', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }
@@ -186,6 +206,8 @@ rl.on('line', async (line) => {
   }
   if (added.length) reply += ' +added: ' + added.join(' | ')
   const cmd = /RUN_CMD\[(.+?)\]/.exec(text)
+  if (text.includes('WEB[')) reply = (/REPLY\[([^]*?)\]END/.exec(text)?.[1] ?? '') + (text.includes('SHOW_PAGE') ? await browse(text) : (await browse(text), ''))
+  reply ||= 'ok'
   if (cmd) reply += ` ran=${(await askApproval('Bash', { command: cmd[1] })).behavior}`
   for (const part of reply.match(/.{1,10}/g)) out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: part } }, session_id: sessionId, parent_tool_use_id: null })
   out({ type: 'assistant', uuid: randomUUID(), message: { content: [{ type: 'text', text: reply }] }, session_id: sessionId, parent_tool_use_id: null })

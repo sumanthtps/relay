@@ -1,6 +1,7 @@
 import { UsageMenu } from './UsagePopover'
 import { HandoverCard, QueueList } from './ChatBits'
 import { ApprovalCard } from './Chat'
+import { TabPicker } from './Browser'
 import { navigateGroup } from './navigation'
 import { useEffect, useId, useRef, useState } from 'react'
 import { folderFailure, isFolderError } from '../../shared/folder'
@@ -251,8 +252,9 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     }).catch(() => { if (current) setExts([]) })
     return () => { current = false }
   }, [session.id, contextVersion, extVersion])
+  const chores = useStore((s) => s.chores)
   const slashQ = recalling ? undefined : /^[/$]([\w:.-]*)$/.exec(text)?.[1]
-  const slashList = slashQ !== undefined && dismissedSlash !== text ? exts.filter((e) => e.kind !== 'plugin' && (e.invoke.startsWith(text[0]!) || text[0] === '/') && (e.name.toLowerCase().includes(slashQ.toLowerCase()) || e.description.toLowerCase().includes(slashQ.toLowerCase()))).slice(0, 40) : []
+  const slashList = slashQ !== undefined && dismissedSlash !== text ? [...(isProject ? [] : chores.filter((c) => c.kind === 'steps' && `/${c.name}` !== text).map((c): (typeof exts)[number] => ({ id: c.id, kind: 'command', engine: session.engine, name: c.name, description: 'Repeats what you showed in the browser', invoke: `/${c.name}`, source: 'Thunder', plugin: null } as unknown as (typeof exts)[number]))), ...exts].filter((e) => e.kind !== 'plugin' && (e.invoke.startsWith(text[0]!) || text[0] === '/') && (e.name.toLowerCase().includes(slashQ.toLowerCase()) || e.description.toLowerCase().includes(slashQ.toLowerCase()))).slice(0, 40) : []
   const activeSlash = Math.min(slashIdx, slashList.length - 1)
   const activeSlashId = activeSlash >= 0 ? `${slashId}-${activeSlash}` : undefined
   const pickSlash = (i: number) => { const e = slashList[i]; if (!e) return; setText(e.invoke.endsWith(' ') ? e.invoke : `${e.invoke} `); setSlashIdx(0); ta.current?.focus() }
@@ -366,6 +368,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
       <div style={{ width: '100%', maxWidth: 'var(--tw)', minWidth: 0 }}>
         {(blocked || failed) && <FolderRecovery session={session} onReady={folderReady} />}
         {!compact && !local && <LimitBanner session={session} isProject={isProject} />}
+        {!compact && <TabPicker />}
         <HandoverCard key={session.model} session={session} />
         <QueueList session={session} busy={busy} />
         <div className="scroll" style={{ maxHeight: '16vh' }}>{quotes?.map((quote, i) => (
@@ -456,6 +459,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
                     <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickImages')); if (picked?.length) attach(picked) }}><I n="image" />Images</button>
                     <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId ?? `chat:${session.parentId ?? session.id}`)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
                     <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ settingsOpen: true, settingsTab: 'connectors' }) }}><I n="plug" />Connectors</button>
+                    {!isProject && <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ tabPicker: true }) }}><I n="browser" />A tab from Chrome or Safari</button>}
                   </>}
                 </div>
               )}

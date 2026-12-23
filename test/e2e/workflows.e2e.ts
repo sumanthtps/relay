@@ -187,6 +187,7 @@ try {
   await address.press('Enter')
   await w.getByRole('alert').filter({ hasText: 'Couldn’t load the page' }).waitFor()
   assert.equal(await address.inputValue(), retryUrl)
+  await btn('More browser actions').click()
   assert(await btn('Copy page address').isDisabled())
   allowRetry = true
   await btn('Retry page').click()
@@ -198,6 +199,7 @@ try {
     ipcMain.removeHandler('relay:openExternal')
     ipcMain.handle('relay:openExternal', (_event, url) => { Reflect.set(globalThis, 'testBrowserExternalUrl', url); return { ok: true } })
   })
+  await btn('More browser actions').click()
   await btn('Open in default browser').click()
   assert.equal(await app.evaluate(() => Reflect.get(globalThis, 'testBrowserExternalUrl')), retryUrl)
   const isolated = await app.evaluate(async ({ webContents }) => {

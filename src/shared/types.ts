@@ -419,6 +419,27 @@ export interface Profile {
   photo: string | null
 }
 
-export type BrowserAction = { kind: 'navigate'; url: string } |
+export type BrowserAction = { sid: string } & ({ kind: 'navigate'; url: string; fresh?: boolean } |
   { kind: 'bounds'; x: number; y: number; width: number; height: number } |
-  { kind: 'hide' | 'close' | 'back' | 'forward' | 'reload' | 'stop' | 'quote' | 'devtools' }
+  { kind: 'tab' | 'close-tab'; tab: number } | { kind: 'shot'; n: number } | { kind: 'teach'; on: boolean } |
+  { kind: 'hide' | 'close' | 'back' | 'forward' | 'reload' | 'stop' | 'quote' | 'devtools' | 'phone' | 'point' | 'give' | 'forget' })
+
+export type WebAccess = 'use' | 'read' | 'no'
+export interface WebSite { access: WebAccess; signIn: boolean }
+export interface WebTab { id: number; url: string; title: string; loading: boolean; back: boolean; forward: boolean; error: string; failedUrl: string; lamp: '' | 'work' | 'done' | 'need'; guest: boolean }
+export interface WebStep { do: 'press' | 'fill'; kind: string; label: string; url: string; text?: string; secret?: boolean }
+export interface Chore {
+  id: string
+  name: string
+  kind: 'steps' | 'watch'
+  sessionId: string
+  url: string
+  steps: WebStep[]
+  every: 'daily' | 'monthly' | null
+  time: string
+  day?: number
+  lastRun: number | null
+  nextRun: number | null
+  lastError: string | null
+}
+export interface WebState { tabs: WebTab[]; active: number | null; held: boolean; why: string; phone: boolean; shots: number; taught: WebStep[] | null }

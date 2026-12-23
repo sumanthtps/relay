@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { localModelInfo, localModelName, type ChatModelInfo, type InstalledModel } from '../../shared/localModels'
 import type { ReviewAsk } from '../../shared/sidebar'
 import type { BriefEntry } from '../../shared/brief'
-import type { ApprovalRequest, Handover, QueuedMessage, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
+import type { ApprovalRequest, Chore, WebSite, WebState, Handover, QueuedMessage, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
 
 export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
 export type TaxilaTab = keyof typeof taxilaTabs
@@ -19,7 +19,10 @@ export interface State {
   noteDialog?: { sessionId: string; text?: string }
   creator?: 'skill' | 'command' | 'record'
   browsing: boolean
-  browser: { url: string; loading: boolean; back: boolean; forward: boolean; error: string; failedUrl?: string }
+  web: Record<string, WebState>
+  webSites: Record<string, WebSite>
+  chores: Chore[]
+  tabPicker?: boolean
   ready: boolean
   settings: Settings | null
   projects: Project[]
@@ -84,7 +87,9 @@ const stored = <T>(key: string, empty: T): T => {
 
 let state: State = {
   browsing: false,
-  browser: { url: '', loading: false, back: false, forward: false, error: '' },
+  web: {},
+  webSites: {},
+  chores: [],
   ready: false,
   settings: null,
   projects: [],
@@ -156,6 +161,7 @@ export function set(patch: Partial<State> | ((s: State) => Partial<State>)): voi
   const before = viewOf(state)
   state = { ...state, ...p }
   if (state.page !== 'review') state.reviewId = undefined
+  if (p.currentSessionId && !('browsing' in p) && !state.web[p.currentSessionId]?.tabs.length) state = { ...state, browsing: false }
   if (p.openPlanId || p.sideChat) state = { ...state, browsing: false }
   const after = viewOf(state)
   if (!navigating && state.ready && !same(before, after) && (before.sessionId || before.page !== 'chat')) {
@@ -267,6 +273,7 @@ export async function loadState(initialChatId?: string, restore = true): Promise
     set((st) => ({ plans: { ...by, ...st.plans } }))
   })
   void api.call('schedules').then((schedules) => set({ schedules }))
+  void api.call('chores').then((chores) => set({ chores }))
   set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, currentProjectId: firstProject })
   void refreshLocalModels()
   if (!restore) return
@@ -406,8 +413,17 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'messages':
       set((s) => ({ messages: { ...s.messages, [d.sessionId]: d.messages } }))
       break
-    case 'browser':
-      set({ browser: d })
+    case 'web':
+      set((s) => ({ web: { ...s.web, [d.sid]: d.state } }))
+      break
+    case 'chores':
+      set({ chores: d })
+      break
+    case 'web-sites':
+      set({ webSites: d })
+      break
+    case 'web-show':
+      if (state.currentSessionId === d.sid && state.page === 'chat') set({ browsing: true, viewer: null })
       break
     case 'brief':
       set((s) => ({ briefs: { ...s.briefs, [d.projectId]: d.entries } }))

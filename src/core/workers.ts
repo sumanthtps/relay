@@ -46,6 +46,8 @@ export interface TurnRequest {
   noTools?: boolean
   // Ask for the model's own step list.
   steps?: boolean
+  // Offer Thunder's own browser.
+  web?: boolean
   persist?: boolean
   mcpServers?: Record<string, unknown>
   sandbox?: 'read-only' | 'workspace-write'
@@ -95,7 +97,7 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   const token = deps.approvals.newRunToken()
   if (!req.noTools) deps.registerRun(token, req.ctx)
   const dir = deps.configDir ?? join(tmpdir(), 'relay-mcp')
-  const mcpPath = deps.approvals.writeMcpConfig(dir, token, req.mcpServers ?? {})
+  const mcpPath = deps.approvals.writeMcpConfig(dir, token, { ...req.mcpServers, ...(req.web ? { thunder: { type: 'http', url: deps.approvals.webUrl(token) } } : {}) })
   const proc = new ClaudeProcess({
     bin: deps.bin,
     cwd: req.cwd,
@@ -107,7 +109,7 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     addDirs: req.addDirs,
     jsonSchema: req.jsonSchema ?? null,
     tools: req.noTools ? [''] : req.ctx.readOnly ? ['ToolSearch'] : null,
-    allowedTools: req.noTools || req.ctx.readOnly ? [] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite'],
+    allowedTools: req.noTools || req.ctx.readOnly ? [] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', ...(req.web ? ['mcp__thunder__*'] : [])],
     mcpConfigPath: mcpPath,
     strictMcpConfig: !!req.noTools,
     disableSlashCommands: !!req.noTools,

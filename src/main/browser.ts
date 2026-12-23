@@ -1,5 +1,9 @@
-import { Menu, WebContentsView, type BrowserWindow } from 'electron'
-import type { BrowserAction } from '../shared/types'
+import { Menu, WebContentsView, session, type BrowserWindow, type Session } from 'electron'
+import { existsSync } from 'node:fs'
+import { basename, extname, join } from 'node:path'
+import type { BrowserAction, WebState, WebStep, WebTab } from '../shared/types'
+import { siteOf, type PressFacts, type WebHost, type WebPage } from '../core/web'
+import PAGE from './page.js?raw'
 
 export function webAddress(input: string): string {
   let raw = input.trim()
@@ -11,57 +15,171 @@ export function webAddress(input: string): string {
   return url.href
 }
 
-export function createBrowser(win: BrowserWindow, send: (type: string, data: unknown) => void) {
-  let view: WebContentsView | undefined
-  let error = ''
-  let failedUrl = ''
-  function notify() {
-    if (!view || view.webContents.isDestroyed()) return
+// Splits “the page” from “these words on it”.
+export function splitWords(url: string): { url: string; words: string } {
+  const at = url.indexOf('#')
+  const hash = at < 0 ? '' : url.slice(at + 1)
+  const m = /(?::~:)text=([^&]+)/.exec(hash)
+  if (!m) return { url, words: '' }
+  let words = m[1]!
+  try { words = decodeURIComponent(words) } catch { /* Written by hand, so take it as it is. */ }
+  const left = hash.slice(0, m.index)
+  return { url: url.slice(0, at) + (left ? `#${left}` : ''), words }
+}
+
+const WORLD = 7
+const KEEP = 'persist:thunder-web'
+const GUEST = 'thunder-web-guest'
+const MAX_TABS = 8
+const MAX_SHOTS = 40
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+const within = <T>(p: Promise<T>, ms: number, otherwise: T) => Promise.race([p, wait(ms).then(() => otherwise)])
+
+interface Tab extends WebTab { view: WebContentsView; working: boolean; errors: string[]; saved: string[]; words: string }
+interface Chat { tabs: Tab[]; active: number | null; held: boolean; lent: boolean; why: string; phone: boolean; shots: { image: string; text: string; tab: number; title: string }[]; taught: WebStep[] | null; busy: boolean; waiting: (() => void)[] }
+type Bounds = { x: number; y: number; width: number; height: number }
+
+export interface BrowserDeps {
+  send: (type: string, data: unknown) => void
+  // Where files from a page go when Claude or Codex asked for them.
+  folder: (sessionId: string) => string | null
+}
+
+export type Browser = { act: (action: BrowserAction) => Promise<unknown>; host: WebHost }
+
+export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
+  const chats = new Map<string, Chat>()
+  let shown: { sid: string; bounds: Bounds } | null = null
+  let last = 0
+
+  const chat = (sid: string): Chat => {
+    let c = chats.get(sid)
+    if (!c) chats.set(sid, (c = { tabs: [], active: null, held: false, lent: false, why: '', phone: false, shots: [], taught: null, busy: false, waiting: [] }))
+    return c
+  }
+  const tabOf = (sid: string, id: number | null | undefined) => chats.get(sid)?.tabs.find((t) => t.id === id)
+  const owner = (id: number) => [...chats].flatMap(([sid, c]) => c.tabs.map((t) => ({ sid, c, t }))).find((x) => x.t.view.webContents.id === id)
+  const live = (t: Tab) => !t.view.webContents.isDestroyed()
+
+  let queued = new Set<string>()
+  function notify(sid: string) {
+    if (!queued.size) setTimeout(() => {
+      const all = queued
+      queued = new Set()
+      for (const id of all) if (!win.isDestroyed()) deps.send('web', { sid: id, state: state(id) })
+    }, 30)
+    queued.add(sid)
+  }
+  function state(sid: string): WebState {
+    const c = chat(sid)
+    return {
+      tabs: c.tabs.filter(live).map((t) => {
+        const wc = t.view.webContents
+        return { id: t.id, url: wc.getURL(), title: wc.getTitle(), loading: wc.isLoading(), back: wc.navigationHistory.canGoBack(), forward: wc.navigationHistory.canGoForward(), error: t.error, failedUrl: t.failedUrl, lamp: t.lamp, guest: t.guest }
+      }),
+      active: c.active, held: c.held, why: c.why, phone: c.phone, shots: c.shots.length, taught: c.taught
+    }
+  }
+
+  function place() {
+    for (const [sid, c] of chats) for (const t of c.tabs) {
+      const on = shown?.sid === sid && c.active === t.id && !t.error
+      const b = shown?.bounds ?? { x: 0, y: 0, width: 1100, height: 800 }
+      const width = c.phone ? Math.min(390, b.width) : on ? b.width : Math.max(900, b.width)
+      t.view.setBounds({ x: b.x + (c.phone ? Math.round((b.width - width) / 2) : 0), y: b.y, width, height: on ? b.height : 800 })
+      t.view.setVisible(on)
+    }
+  }
+
+  const ready = new WeakSet<Session>()
+  function prepare(s: Session) {
+    if (ready.has(s)) return
+    ready.add(s)
+    s.setPermissionRequestHandler((_web, _perm, callback) => callback(false))
+    s.setPermissionCheckHandler(() => false)
+    s.on('will-download', (_e, item, wc) => {
+      const o = wc && owner(wc.id)
+      const dir = o?.t.working ? deps.folder(o.sid) : null
+      if (!o || !dir) return
+      const name = basename(item.getFilename()).replace(/^\.+/, '') || 'download'
+      const ext = extname(name)
+      let path = join(dir, name)
+      for (let i = 2; existsSync(path); i++) path = join(dir, `${name.slice(0, name.length - ext.length)} ${i}${ext}`)
+      item.setSavePath(path)
+      item.once('done', (_ev, how) => { if (how === 'completed') o.t.saved.push(path) })
+    })
+  }
+
+  const run = <T>(t: Tab, call: string): Promise<T> => t.view.webContents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `${PAGE}\n;__thunder.${call}` }]) as Promise<T>
+  const js = JSON.stringify
+
+  function add(sid: string, guest: boolean): Tab {
+    const c = chat(sid)
+    while (c.tabs.length >= MAX_TABS) shut(sid, (c.tabs.find((t) => t.id !== c.active) ?? c.tabs[0]!).id)
+    const s = session.fromPartition(guest ? GUEST : KEEP)
+    prepare(s)
+    const view = new WebContentsView({ webPreferences: { session: s, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: false } })
+    const t: Tab = { id: ++last, url: '', title: '', loading: false, back: false, forward: false, error: '', failedUrl: '', lamp: '', guest, view, working: false, errors: [], saved: [], words: '' }
+    c.tabs.push(t)
+    c.active = t.id
+    win.contentView.addChildView(view)
+    place()
     const wc = view.webContents
-    send('browser', { url: wc.getURL(), loading: wc.isLoading(), back: wc.navigationHistory.canGoBack(), forward: wc.navigationHistory.canGoForward(), error, failedUrl })
-  }
-  function close() {
-    const old = view
-    view = undefined
-    if (!old) return
-    if (!win.isDestroyed()) win.contentView.removeChildView(old)
-    if (!old.webContents.isDestroyed()) old.webContents.close()
-    error = ''
-    failedUrl = ''
-  }
-  win.once('closed', close)
-  function create() {
-    const v = new WebContentsView({ webPreferences: {
-      partition: 'relay-browser', nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true
-    } })
-    v.setVisible(false)
-    win.contentView.addChildView(v)
-    const wc = v.webContents
-    wc.session.setPermissionRequestHandler((_web, _perm, callback) => callback(false))
-    wc.session.setPermissionCheckHandler(() => false)
+    const tell = () => { if (tabOf(sid, t.id)) notify(sid) }
     wc.setWindowOpenHandler(({ url }) => {
-      if (/^https?:\/\//i.test(url)) void navigate(url).catch(() => {})
+      if (/^https?:\/\//i.test(url)) void go(sid, add(sid, t.guest), url).catch(() => {})
       return { action: 'deny' }
     })
-    wc.on('will-navigate', (e) => { if (!/^https?:\/\//i.test(e.url)) e.preventDefault() })
-    wc.on('will-redirect', (e) => { if (!/^https?:\/\//i.test(e.url)) e.preventDefault() })
-    wc.on('did-start-loading', () => { error = ''; failedUrl = ''; notify() })
-    wc.on('did-stop-loading', notify)
-    wc.on('did-navigate', notify)
-    wc.on('did-navigate-in-page', notify)
-    wc.on('did-fail-load', (_event, code, description, url, mainFrame) => {
-      if (view !== v || code === -3 || !mainFrame) return
-      error = description
-      failedUrl = url
-      notify()
+    const web = (e: { preventDefault: () => void; url: string }) => { if (!/^https?:\/\//i.test(e.url)) e.preventDefault() }
+    wc.on('will-navigate', web)
+    wc.on('will-redirect', web)
+    wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) { t.errors = []; t.error = ''; t.failedUrl = ''; place() } })
+    wc.on('did-start-loading', tell)
+    wc.on('page-title-updated', tell)
+    wc.on('did-navigate', tell)
+    wc.on('did-navigate-in-page', tell)
+    wc.on('did-stop-loading', () => {
+      tell()
+      const words = t.words
+      t.words = ''
+      if (words) void run(t, `glowText(${js(words)})`).catch(() => {})
+      if (chat(sid).taught) void run(t, 'teach(true)').catch(() => {})
     })
-    const toggleDevTools = () => (wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools({ mode: 'detach', activate: true }))
+    wc.on('did-fail-load', (_event, code, description, url, mainFrame) => {
+      if (code === -3 || !mainFrame) return
+      t.error = description
+      t.failedUrl = url
+      place()
+      tell()
+    })
+    wc.on('console-message', (e) => {
+      const m = e.message
+      const steps = chat(sid).taught
+      if (steps && m.startsWith('thunder-taught:')) {
+        // The page can print too, so take only the shape expected and show every step before it is kept.
+        try {
+          const s = JSON.parse(m.slice(15)) as WebStep
+          if ((s.do === 'press' || s.do === 'fill') && steps.length < 40) {
+            steps.push({ do: s.do, kind: String(s.kind).slice(0, 20), label: String(s.label).slice(0, 120), url: String(s.url).slice(0, 500), ...(s.do === 'fill' ? { text: s.secret ? '' : String(s.text ?? '').slice(0, 500), secret: !!s.secret } : {}) })
+            tell()
+          }
+        } catch { /* Not one of ours. */ }
+      } else if (e.level === 'error' && t.errors.length < 20) t.errors.push(m.slice(0, 300))
+    })
+    // Touching the page while it is being used takes it over.
+    wc.on('input-event', (_e, input) => {
+      const cc = chat(sid)
+      if (!t.working || !cc.busy || cc.held || !['mouseDown', 'rawKeyDown', 'keyDown'].includes(input.type)) return
+      cc.held = true
+      void run(t, 'off()').catch(() => {})
+      tell()
+    })
     wc.on('before-input-event', (e, input) => {
       if (input.type !== 'keyDown') return
       const k = input.key.toLowerCase()
       if ((input.meta && input.alt && k === 'i') || input.key === 'F12') {
         e.preventDefault()
-        toggleDevTools()
+        devtools(t)
       } else if (input.meta && input.alt && k === 'c') {
         e.preventDefault()
         wc.openDevTools({ mode: 'detach', activate: true })
@@ -69,10 +187,10 @@ export function createBrowser(win: BrowserWindow, send: (type: string, data: unk
     })
     wc.on('context-menu', (_e, params) => {
       const items: Electron.MenuItemConstructorOptions[] = []
-      if (params.linkURL && /^https?:/i.test(params.linkURL)) items.push({ label: 'Open link', click: () => void navigate(params.linkURL).catch(() => {}) }, { type: 'separator' })
+      if (params.linkURL && /^https?:/i.test(params.linkURL)) items.push({ label: 'Open Link in New Tab', click: () => void go(sid, add(sid, t.guest), params.linkURL).catch(() => {}) }, { type: 'separator' })
       if (params.selectionText) items.push({ label: 'Copy', role: 'copy' })
       if (params.isEditable) items.push({ label: 'Cut', role: 'cut' }, { label: 'Paste', role: 'paste' })
-      if (items.length && items[items.length - 1].type !== 'separator') items.push({ type: 'separator' })
+      if (items.length && items[items.length - 1]!.type !== 'separator') items.push({ type: 'separator' })
       items.push(
         { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
         { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
@@ -83,49 +201,285 @@ export function createBrowser(win: BrowserWindow, send: (type: string, data: unk
       Menu.buildFromTemplate(items).popup({ window: win })
     })
     wc.on('render-process-gone', () => {
-      if (view !== v) return
-      error = 'The page stopped responding.'
-      failedUrl = wc.getURL()
-      notify()
+      if (!tabOf(sid, t.id)) return
+      t.error = 'The page stopped responding.'
+      t.failedUrl = live(t) ? wc.getURL() : ''
+      place()
+      tell()
     })
-    return v
+    return t
   }
-  async function navigate(input: string) {
-    const url = webAddress(input)
-    const v = view ??= create()
-    try { await v.webContents.loadURL(url) }
+
+  const devtools = (t: Tab) => { const wc = t.view.webContents; if (wc.isDevToolsOpened()) wc.closeDevTools(); else wc.openDevTools({ mode: 'detach', activate: true }) }
+
+  function shut(sid: string, id: number) {
+    const c = chat(sid)
+    const i = c.tabs.findIndex((t) => t.id === id)
+    if (i < 0) return
+    const [t] = c.tabs.splice(i, 1)
+    if (!win.isDestroyed()) win.contentView.removeChildView(t!.view)
+    if (live(t!)) t!.view.webContents.close()
+    if (c.active === id) c.active = (c.tabs[i] ?? c.tabs[i - 1])?.id ?? null
+    if (!c.tabs.length) release(c)
+    place()
+    notify(sid)
+  }
+
+  function release(c: Chat) {
+    c.held = false
+    c.lent = false
+    c.why = ''
+    c.waiting.splice(0).forEach((f) => f())
+  }
+
+  win.once('closed', () => { for (const [sid, c] of chats) for (const t of [...c.tabs]) shut(sid, t.id); chats.clear() })
+
+  async function go(sid: string, t: Tab, input: string): Promise<void> {
+    const { url, words } = splitWords(webAddress(input))
+    t.words = words
+    chat(sid).active = t.id
+    place()
+    try { await t.view.webContents.loadURL(url) }
     catch (e) {
-      if (v !== view || (e as { code?: string }).code === 'ERR_ABORTED') return
-      if (failedUrl) return
-      error = (e as Error).message
-      failedUrl = url
-      notify()
+      if (!tabOf(sid, t.id) || (e as { code?: string }).code === 'ERR_ABORTED' || t.error) return
+      t.error = (e as Error).message
+      t.failedUrl = url
+      place()
+      notify(sid)
     }
   }
-  return async (action: BrowserAction): Promise<string | void> => {
-    if (action.kind === 'close') return close()
-    if (action.kind === 'hide') return view?.setVisible(false)
-    if (action.kind === 'navigate') return navigate(action.url)
-    const v = view ??= create()
-    const wc = v.webContents
+
+  async function settle(t: Tab) {
+    await wait(250)
+    for (let i = 0; i < 60 && live(t) && t.view.webContents.isLoadingMainFrame(); i++) await wait(150)
+    await wait(200)
+  }
+
+  async function picture(t: Tab, quality?: number): Promise<string> {
+    const d = t.view.webContents.debugger
+    try { if (!d.isAttached()) d.attach('1.3') } catch { return '' }
+    const shot = d.sendCommand('Page.captureScreenshot', { format: quality ? 'jpeg' : 'png', ...(quality ? { quality } : {}) }).then((r: { data: string }) => r.data, () => '')
+    const data = await within(shot, 3000, '')
+    try { d.detach() } catch { /* The page went away. */ }
+    return data
+  }
+
+  const need = (sid: string, id: number): Tab => {
+    const t = tabOf(sid, id)
+    if (!t || !live(t)) throw new Error('That tab is closed.')
+    return t
+  }
+  const work = (sid: string, t: Tab, lamp: WebTab['lamp'] = 'work') => {
+    const c = chat(sid)
+    c.busy = true
+    t.working = true
+    t.lamp = lamp
+    c.active = t.id
+    place()
+    notify(sid)
+  }
+
+  const host: WebHost = {
+    current: (sid) => chats.get(sid)?.active ?? null,
+    async where(sid, id) {
+      const t = tabOf(sid, id)
+      if (!t || !live(t)) return null
+      const url = t.view.webContents.getURL() || t.failedUrl
+      const signedIn = !t.guest && /^https?:/.test(url) && (await t.view.webContents.session.cookies.get({ url })).length > 0
+      return { url, guest: t.guest, signedIn }
+    },
+    async open(sid, url, o) {
+      const c = chat(sid)
+      const same = tabOf(sid, o.tab) ?? c.tabs.find((x) => live(x) && x.guest === o.guest && x.view.webContents.getURL().split('#')[0] === webAddress(url).split('#')[0])
+      if (!c.busy) c.shots = []
+      const t = same && same.guest === o.guest ? same : add(sid, o.guest)
+      work(sid, t)
+      if (!o.quiet) deps.send('web-show', { sid })
+      await within(go(sid, t, url), 20_000, undefined)
+      await settle(t)
+      if (t.error) throw new Error(`The page did not open. ${t.error}`)
+      return t.id
+    },
+    async read(sid, id) {
+      const t = need(sid, id)
+      work(sid, t)
+      const p = await run<Omit<WebPage, 'tab' | 'guest'>>(t, 'read()')
+      const saved = t.saved.splice(0)
+      return { ...p, tab: id, guest: t.guest, ...(saved.length ? { saved } : {}) }
+    },
+    about: (sid, id, ref) => run<PressFacts | null>(need(sid, id), `about(${Number(ref)})`),
+    async free(sid, id, signal) {
+      const c = chat(sid)
+      while (c.held && !signal.aborted) {
+        const t = tabOf(sid, id)
+        if (t && t.lamp !== 'need') { t.lamp = 'need'; notify(sid) }
+        await new Promise<void>((r) => { c.waiting.push(r); signal.addEventListener('abort', () => r(), { once: true }) })
+      }
+      if (signal.aborted) throw new Error('Stopped.')
+      work(sid, need(sid, id))
+    },
+    async press(sid, id, ref, label) {
+      const t = need(sid, id)
+      const c = chat(sid)
+      await run(t, `glow(${Number(ref)})`)
+      await wait(420)
+      if (c.held) return 'The user has just taken the page. Read it again.'
+      const err = await within(run<string>(t, `click(${Number(ref)},${js(label)})`).catch(() => ''), 5000, '')
+      await settle(t)
+      return err
+    },
+    async fill(sid, id, ref, text, enter) {
+      const t = need(sid, id)
+      await run(t, `glow(${Number(ref)})`)
+      await wait(300)
+      const err = await within(run<string>(t, `fill(${Number(ref)},${js(text)},${enter})`).catch(() => ''), 5000, '')
+      if (enter) await settle(t)
+      return err
+    },
+    async warn(sid, id, ref) {
+      const t = need(sid, id)
+      t.lamp = 'need'
+      notify(sid)
+      await run(t, `glow(${Number(ref)},true)`)
+    },
+    async look(sid, id, phone) {
+      const t = need(sid, id)
+      const c = chat(sid)
+      work(sid, t)
+      const was = c.phone
+      c.phone = phone
+      place()
+      notify(sid)
+      await run(t, 'off()')
+      await wait(350)
+      const png = await picture(t)
+      if (was !== phone) setTimeout(() => { c.phone = was; place(); notify(sid) }, 900)
+      return { png, errors: [...t.errors] }
+    },
+    async lend(sid, id, why) {
+      const t = need(sid, id)
+      const c = chat(sid)
+      const url = t.view.webContents.getURL()
+      if (t.guest && (await run<WebPage>(t, 'read()')).signIn) {
+        // Signing in happens where it is remembered.
+        const mine = add(sid, false)
+        const at = c.tabs.indexOf(t)
+        c.tabs.splice(c.tabs.indexOf(mine), 1)
+        c.tabs.splice(at, 1, mine)
+        win.contentView.removeChildView(t.view)
+        t.view.webContents.close()
+        mine.id = t.id
+        c.active = t.id
+        await within(go(sid, mine, url), 20_000, undefined)
+      } else await run(t, 'off()')
+      Object.assign(c, { held: true, lent: true, why })
+      need(sid, id).lamp = 'need'
+      deps.send('web-show', { sid })
+      notify(sid)
+    },
+    giveBack(sid) { release(chat(sid)); notify(sid) },
+    async find(sid, id, kind, label) {
+      const t = need(sid, id)
+      // Pages often draw their buttons a moment after they load.
+      for (let i = 0; i < 12; i++) {
+        const n = await run<number>(t, `named(${js(kind)},${js(label)})`)
+        if (n) return n
+        await wait(250)
+      }
+      return 0
+    },
+    async tabs(sid) {
+      const c = chats.get(sid)
+      return Promise.all((c?.tabs ?? []).filter((t) => live(t) && !t.error).map(async (t) => {
+        const w = await host.where(sid, t.id)
+        return { tab: t.id, url: w?.url ?? '', title: t.view.webContents.getTitle(), guest: t.guest, signedIn: !!w?.signedIn, active: c!.active === t.id }
+      }))
+    },
+    async note(sid, id, text) {
+      const t = tabOf(sid, id)
+      const c = chat(sid)
+      if (!t || !live(t)) return
+      const image = await picture(t, 55)
+      if (image) c.shots.push({ image: `data:image/jpeg;base64,${image}`, text, tab: id, title: t.view.webContents.getTitle() })
+      if (c.shots.length > MAX_SHOTS) c.shots.shift()
+      notify(sid)
+    },
+    done(sid) {
+      const c = chats.get(sid)
+      if (!c?.busy) return
+      c.busy = false
+      release(c)
+      for (const t of c.tabs) {
+        if (t.working) t.lamp = t.error ? '' : 'done'
+        t.working = false
+        if (live(t)) void run(t, 'off()').catch(() => {})
+      }
+      notify(sid)
+    }
+  }
+
+  async function act(action: BrowserAction): Promise<unknown> {
+    const { sid } = action
+    const c = chat(sid)
+    const t = tabOf(sid, c.active)
     switch (action.kind) {
       case 'bounds': {
         const { x, y, width, height } = action
-        v.setBounds({ x, y, width, height })
-        v.setVisible(true)
-        notify()
-        break
+        shown = { sid, bounds: { x, y, width, height } }
+        place()
+        return notify(sid)
       }
-      case 'back': if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); break
-      case 'forward': if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward(); break
-      case 'reload': wc.reload(); break
-      case 'devtools': wc.isDevToolsOpened() ? wc.closeDevTools() : wc.openDevTools({ mode: 'detach', activate: true }); break
-      case 'stop': wc.stop(); break
+      case 'hide': if (shown?.sid === sid) shown = null; return place()
+      case 'close': for (const x of [...c.tabs]) shut(sid, x.id); c.shots = []; c.taught = null; return
+      case 'tab': if (tabOf(sid, action.tab)) c.active = action.tab; place(); return notify(sid)
+      case 'close-tab': return shut(sid, action.tab)
+      case 'navigate': {
+        const target = splitWords(webAddress(action.url))
+        const open = c.tabs.find((x) => live(x) && x.view.webContents.getURL().split('#')[0] === target.url.split('#')[0])
+        if (action.fresh && open) {
+          c.active = open.id
+          place()
+          notify(sid)
+          if (target.words) await run(open, `glowText(${js(target.words)})`)
+          return
+        }
+        return go(sid, action.fresh || !t || t.guest ? add(sid, false) : t, action.url)
+      }
+      case 'give': if (!c.lent) release(c); return notify(sid)
+      case 'phone': c.phone = !c.phone; place(); return notify(sid)
+      case 'shot': return c.shots[action.n] && { image: c.shots[action.n]!.image, text: c.shots[action.n]!.text }
+      case 'teach': {
+        const steps = c.taught
+        c.taught = action.on ? [] : null
+        for (const x of c.tabs) if (live(x)) void run(x, `teach(${action.on})`).catch(() => {})
+        notify(sid)
+        return steps
+      }
+    }
+    if (!t) return
+    const wc = t.view.webContents
+    switch (action.kind) {
+      case 'back': if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); return
+      case 'forward': if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward(); return
+      case 'reload': return wc.reload()
+      case 'stop': return wc.stop()
+      case 'devtools': return devtools(t)
+      case 'point': wc.focus(); return run(t, 'pick()')
+      case 'forget': {
+        const { origin, hostname } = new URL(wc.getURL())
+        for (const s of [session.fromPartition(KEEP), session.fromPartition(GUEST)]) {
+          for (const k of await s.cookies.get({})) if (k.domain && `.${hostname}`.endsWith(`.${k.domain.replace(/^\./, '')}`)) await s.cookies.remove(`http${k.secure ? 's' : ''}://${k.domain.replace(/^\./, '')}${k.path ?? '/'}`, k.name)
+          await s.clearStorageData({ origin })
+        }
+        return wc.reload()
+      }
       case 'quote': {
-        const selection = await wc.executeJavaScriptInIsolatedWorld(1, [{ code: 'String(window.getSelection()).trim().slice(0, 4000)' }])
+        const selection = await wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: 'String(window.getSelection()).trim().slice(0, 4000)' }])
         if (selection) return `${selection}\nSource: ${wc.getURL()}`
         throw new Error('Select text on the page first.')
       }
     }
   }
+  return { act, host }
 }
+export { siteOf }

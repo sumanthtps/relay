@@ -78,23 +78,28 @@ function Questions({ a }: { a: ApprovalRequest }) {
 
 export function ApprovalCard({ a }: { a: ApprovalRequest }) {
   if (a.questions) return <Questions a={a} />
-  const danger = a.sideEffect === 'exec' || a.sideEffect === 'write'
+  const own = a.tool.startsWith('mcp__thunder__') ? a.tool.slice(14) : ''
+  const input = a.input as { host?: string; label?: string; filled?: string[]; signIn?: boolean } | undefined
+  const name = a.engine === 'claude' ? 'Claude' : 'Codex'
+  const title = own === 'press' ? `Press “${input?.label || 'an unnamed button'}” on ${input?.host}?` : own === 'use_sign_in' ? `Let ${name} use your sign-in on ${input?.host}?` : own === 'your_turn' ? a.summary : ''
+  const detail = own === 'press' ? input?.filled?.join('\n') : own === 'use_sign_in' ? 'It sees that site as you do, from now on. You can turn this off beside the address.' : own === 'your_turn' ? `The page is yours. ${name} waits.${input?.signIn ? ' After you sign in, it can use that sign-in on this site.' : ''}` : ''
+  const danger = own === 'press' || a.sideEffect === 'exec' || a.sideEffect === 'write'
   const decide = (d: 'allow_once' | 'allow_session' | 'always' | 'deny') => void safe(api.call('resolveApproval', a.id, d))
   return (
     <div className="card rise" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10, borderColor: danger ? 'var(--wn)' : 'var(--ln)' }} role="group" aria-label="Permission request">
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
         <I n="shield" s={16} style={{ color: danger ? 'var(--wn)' : 'var(--ac)', marginTop: 2 }} />
         <div style={{ flexGrow: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 600, fontSize: 13.5 }}>{a.engine === 'claude' ? 'Claude Code' : 'Codex'} wants to {a.sideEffect === 'exec' ? 'run a command' : a.sideEffect === 'write' ? 'make a change' : 'use a tool'}</div>
-          <div className="mono" style={{ color: 'var(--tx2)', wordBreak: 'break-word', marginTop: 2 }}>{a.summary}</div>
+          <div style={{ fontWeight: 600, fontSize: 13.5 }}>{title || (`${a.engine === 'claude' ? 'Claude Code' : 'Codex'} wants to ${a.sideEffect === 'exec' ? 'run a command' : a.sideEffect === 'write' ? 'make a change' : 'use a tool'}`)}</div>
+          {own ? detail && <div style={{ color: 'var(--tx2)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginTop: 2 }}>{detail}</div> : <div className="mono" style={{ color: 'var(--tx2)', wordBreak: 'break-word', marginTop: 2 }}>{a.summary}</div>}
           <Countdown a={a} />
         </div>
       </div>
       <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-        <button type="button" className="btn dn" onClick={() => decide('deny')}>Deny</button>
+        <button type="button" className="btn dn" onClick={() => decide('deny')}>{own === 'your_turn' ? 'Not now' : own ? 'No' : 'Deny'}</button>
         {!a.onceOnly && <><button type="button" className="btn gh" onClick={() => decide('always')} title="Always allow this in this project">Always</button>
         <button type="button" className="btn gh" onClick={() => decide('allow_session')}>This chat</button></>}
-        <button type="button" className="btn pr" onClick={() => decide('allow_once')}>Allow</button>
+        <button type="button" className="btn pr" onClick={() => decide('allow_once')}>{own === 'press' ? 'Press it' : own === 'your_turn' ? 'Done' : 'Allow'}</button>
       </div>
     </div>
   )
@@ -103,8 +108,9 @@ export function ApprovalCard({ a }: { a: ApprovalRequest }) {
 export function StepsRow({ events, title = 'Activity', live = false, answered = false }: { events: RelayEvent[]; title?: string; live?: boolean; answered?: boolean }) {
   const [chosen, setChosen] = useState<boolean | null>(null)
   const list = useRef<HTMLDivElement>(null)
-  const actions = events.filter((e) => ['tool_call', 'diff', 'error'].includes(e.kind) ||
-    (e.kind === 'status' && ['escalated', 'rerouted', 'failed'].includes(String(e.payload.state))))
+  // Thunder's browser writes its own steps, in plain words.
+  const actions = events.filter((e) => ['tool_call', 'diff', 'error'].includes(e.kind) && !String(e.payload.tool ?? '').startsWith('mcp__thunder__') ||
+    (e.kind === 'status' && ['web', 'escalated', 'rerouted', 'failed'].includes(String(e.payload.state))))
   const open = chosen ?? (live && !answered)
   useLayoutEffect(() => {
     if (live && list.current) list.current.scrollTop = list.current.scrollHeight
@@ -120,6 +126,7 @@ export function StepsRow({ events, title = 'Activity', live = false, answered = 
       {open && <div ref={list} className="timeline" aria-label="Latest activity" role="list">
         {actions.map((e) => {
           const p = e.payload
+          if (p.state === 'web') return <div role="listitem" key={e.id}><div className="timeline-label"><I n="browser" s={15} /><span>{String(p.message)}</span></div></div>
           const result = e.kind === 'tool_call' ? events.find((r) => r.kind === 'tool_result' && r.subtaskId === e.subtaskId && r.at >= e.at && r.payload.id === p.id) : null
           const failed = !!result?.payload.isError || e.kind === 'error' || p.state === 'failed'
           const pending = live && e.kind === 'tool_call' && !result
@@ -625,7 +632,7 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
           {canFold && <button type="button" className={`ib nodrag ${folded ? 'on' : ''}`} title={folded ? 'Show everything ⌘E' : 'Show only my questions ⌘E'} aria-label="Fold to questions" aria-pressed={folded} onClick={() => setFolded(!folded)}><I n="lines" s={16} /></button>}
           <button className="ib nodrag" title="Shared memory" aria-label="Shared memory" onClick={() => openMemory(session.id)}><I n="brain" s={17} /></button>
           {project && <button type="button" className="ib nodrag" title="Project settings" aria-label="Project settings" onClick={() => set({ projectSettings: project.id })}><I n="gear" s={16} /></button>}
-          <button className={`ib nodrag ${browsing ? 'on' : ''}`} title="Open Chromium browser" aria-pressed={browsing} aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
+          <button className={`ib nodrag ${browsing ? 'on' : ''}`} title="Browser" aria-pressed={browsing} aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
           <button type="button" className={`ib nodrag ${pane && !browsing ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-expanded={!!pane && !browsing} aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, pane: getState().browsing ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
         </header>
       )}

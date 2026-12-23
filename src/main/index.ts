@@ -3,13 +3,13 @@ import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { wireDia } from './dia'
-import { createBrowser } from './browser'
+import { createBrowser, type Browser } from './browser'
 import { Relay } from '../core/relay'
 import { isExtensionChange } from '../core/extensions'
 import { buildApi, type RelayApi } from './api'
 import { registerScheme, handleScheme, setPreviewCache } from './preview'
 
-let browser: ReturnType<typeof createBrowser> | undefined
+let browser: Browser | undefined
 let win: BrowserWindow | null = null
 let relay: Relay | null = null
 
@@ -100,7 +100,8 @@ function createWindow(): void {
   mainWindow.on('enter-full-screen', syncTitleBar)
   mainWindow.on('leave-full-screen', syncTitleBar)
   mainWindow.webContents.on('did-finish-load', syncTitleBar)
-  browser = createBrowser(win, send)
+  browser = createBrowser(win, { send, folder: (sid) => { try { return relay?.outputFolder(sid).path ?? null } catch { return null } } })
+  relay?.setWebHost(browser.host)
   win.once('ready-to-show', () => win?.show())
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url)
@@ -282,11 +283,12 @@ else app.whenReady().then(async () => {
   }
   // macOS registers both current and legacy thread links from the app bundle.
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['dia', 'code-review', 'extensions', 'project-meta', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  for (const ev of ['dia', 'code-review', 'extensions', 'project-meta', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
+  relay.setWebHost(browser?.host ?? null)
   const api: RelayApi = buildApi(relay, {
-    browser: async (action) => browser?.(action),
+    browser: async (action) => browser?.act(action),
     pickFolder: async () => {
       const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'] })
       return r.canceled ? null : r.filePaths[0]

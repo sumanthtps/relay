@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
+import { WEB_TOOLS, type WebResult, type WebTool } from './web'
 
 export const APPROVAL_SERVER_NAME = 'relay'
 export const APPROVAL_TOOL = `mcp__${APPROVAL_SERVER_NAME}__approve`
@@ -24,6 +25,9 @@ export class ApprovalServer {
   private server: Server | null = null
   private tokens = new Set<string>()
   port = 0
+
+  // Set once the app has a browser to offer.
+  web: ((token: string, tool: WebTool, args: Record<string, unknown>, signal: AbortSignal) => Promise<WebResult>) | null = null
 
   constructor(private resolver: ApprovalResolver) {}
 
@@ -57,6 +61,10 @@ export class ApprovalServer {
 
   urlFor(token: string): string {
     return `http://127.0.0.1:${this.port}/mcp/${token}`
+  }
+
+  webUrl(token: string): string {
+    return `http://127.0.0.1:${this.port}/web/${token}`
   }
 
   writeMcpConfig(dir: string, token: string, extraServers: Record<string, unknown> = {}): string {
@@ -97,9 +105,31 @@ export class ApprovalServer {
     return mcp
   }
 
+  private buildWeb(token: string, signal: AbortSignal): McpServer {
+    const mcp = new McpServer({ name: 'thunder', version: '0.1.0' })
+    const tab = z.number().optional().describe('Tab number. The current tab if left out.')
+    const ref = z.number().describe('The number in front of the item, from the page text.')
+    const about: Record<WebTool, [string, Record<string, z.ZodType>]> = {
+      open_page: ['Open a web page beside the chat and read it. Opens a new tab, or give tab to reuse one.', { url: z.string(), tab }],
+      read_page: ['Read a tab again.', { tab, find: z.string().optional().describe('Only the lines around these words.'), from: z.number().optional().describe('Read on from this character.') }],
+      press: ['Press a link or button. Thunder checks with the user before anything that sends, pays, posts, deletes or signs in.', { ref, tab }],
+      fill: ['Type into a field, or choose from a list.', { ref, text: z.string(), enter: z.boolean().optional().describe('Press Enter after.'), tab }],
+      look: ['See a picture of the page, and its errors. For checking a page being made.', { phone: z.boolean().optional().describe('In phone size.'), tab }],
+      hand_over: ['Let the user do a part themselves, such as signing in or paying. Waits until they are done.', { why: z.string().describe('What they should do, in a few words.'), tab }]
+    }
+    for (const name of WEB_TOOLS) {
+      const [description, inputSchema] = about[name]
+      mcp.registerTool(name, { description, inputSchema, annotations: { readOnlyHint: name === 'read_page' || name === 'open_page' || name === 'look' } }, async (args: Record<string, unknown>) => {
+        const r = await this.web!(token, name, args, signal).catch((e: Error): WebResult => ({ text: e.message, error: true }))
+        return { isError: !!r.error, content: [{ type: 'text' as const, text: r.text }, ...(r.png ? [{ type: 'image' as const, data: r.png, mimeType: 'image/png' }] : [])] }
+      })
+    }
+    return mcp
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const m = req.url?.match(/^\/mcp\/([a-f0-9]+)\/?$/)
-    if (!m || !this.tokens.has(m[1])) {
+    const m = req.url?.match(/^\/(mcp|web)\/([a-f0-9]+)\/?$/)
+    if (!m || !this.tokens.has(m[2]!) || m[1] === 'web' && !this.web) {
       res.writeHead(404).end()
       return
     }
@@ -107,7 +137,8 @@ export class ApprovalServer {
       res.writeHead(405, { Allow: 'POST' }).end()
       return
     }
-    const token = m[1]
+    const token = m[2]!
+    const gone = new AbortController()
     const chunks: Buffer[] = []
     for await (const c of req) chunks.push(c as Buffer)
     let body: unknown
@@ -117,9 +148,10 @@ export class ApprovalServer {
       res.writeHead(400).end()
       return
     }
-    const mcp = this.buildMcp(token)
+    const mcp = m[1] === 'web' ? this.buildWeb(token, gone.signal) : this.buildMcp(token)
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     res.on('close', () => {
+      gone.abort()
       void transport.close()
       void mcp.close()
     })

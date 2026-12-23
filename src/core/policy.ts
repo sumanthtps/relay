@@ -7,7 +7,7 @@ export { unwrapShell }
 
 export type SideEffect = 'read' | 'write' | 'exec' | 'unknown'
 
-const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'Task', 'NotebookRead', 'ToolSearch'])
+const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'Task', 'NotebookRead', 'ToolSearch', 'mcp__thunder__open_page', 'mcp__thunder__read_page', 'mcp__thunder__look'])
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const EXEC_TOOLS = new Set(['Bash', 'BashOutput', 'KillShell', 'PowerShell'])
 
@@ -237,6 +237,7 @@ export function summarizeToolInput(tool: string, input: any): string {
   if (tool === 'Bash') return `Run: ${unwrapShell(String(input.command ?? '')).replace(/\s+/g, ' ').slice(0, 300)}`
   if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') return `${tool === 'Write' ? 'Write' : 'Edit'} ${input.file_path ?? ''}`
   if (tool === 'WebFetch') return `Fetch ${input.url ?? ''}`
+  if (tool === 'mcp__thunder__press') return `Press “${input.label || 'an unnamed button'}” on ${input.host}${input.filled?.length ? `\n${input.filled.join('\n')}` : ''}`
   if (tool.startsWith('mcp__')) {
     const [, server, name] = tool.split('__')
     return `${server}: ${name}`
