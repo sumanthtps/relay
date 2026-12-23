@@ -62,6 +62,7 @@ export class DiaLight {
     const next = { ...this.prefs(), ...patch }
     this.host.relay.db.kvSet(PREFS, next)
     if (patch.engine) this.rest()
+    if (patch.voice !== undefined) this.emit()
     return next
   }
 
@@ -181,7 +182,7 @@ export class DiaLight {
   hit(over: boolean): void { if (this.open) this.win!.setIgnoreMouseEvents(!over, { forward: true }) }
   current(): DiaLightEvent {
     const { x, y } = this.win?.getBounds() ?? { x: 0, y: 0 }
-    return { state: this.state, task: this.task, origin: { x, y }, drops: this.drops(), talk: this.talk, live: this.host.relay.engines.statusOf('codex').signedIn }
+    return { state: this.state, task: this.task, origin: { x, y }, drops: this.drops(), talk: this.talk, live: this.host.relay.engines.statusOf('codex').signedIn, voice: this.prefs().voice }
   }
 
   private drops(): DiaDrop[] {
