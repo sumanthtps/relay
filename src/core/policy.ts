@@ -72,7 +72,7 @@ function writesOrRuns(p: string): boolean {
 }
 
 export function isSafeCommand(cmd: string): boolean {
-  const c = unwrapShell(cmd).replace(/\s*(2>&1|2?>\s*\/dev\/null)/g, '')
+  const c = unwrapShell(cmd).replace(/\s*(2>&1|2?>\s*\/dev\/null)(?=$|[\s;|&)])/g, '')
   if (!c || /[>`]|\$\(|<\(/.test(c)) return false
   if (/\b(node|python3?)\b\s+(-e|-c)\b/.test(c)) return false
   // A newline or a single & starts another command, just like ; does.

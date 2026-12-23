@@ -53,9 +53,9 @@ db.kvSet('cr:diff:done', prefixDiffPaths(queue, 'ledger-api#491') + prefixDiffPa
 db.close()
 const row = (repo: string, number: number, title: string, author: string, kind: string, reviewers: unknown[] = []) => ({ number, title, url: `https://github.com/acme/${repo}/pull/${number}`, updatedAt: new Date(Date.now() - number * 60000).toISOString(), author, repo: `acme/${repo}`, kind, added: number, removed: 12, files: 4, reviewers })
 const queues = {
-  requested: [row('payments', 214, 'Retry failed refunds', 'maya', 'requested', [{ name: 'sumanth', state: 'waiting', at: null }]), row('search', 77, 'Rank by freshness', 'noor', 'requested', [{ name: 'sumanth', state: 'waiting', at: null }])],
-  awaiting: [row('travel', 31, 'Offline maps', 'sumanth', 'awaiting', [{ name: 'maya', state: 'approved', at: new Date().toISOString() }, { name: 'ben', state: 'changes', at: new Date().toISOString() }, { name: 'noor', state: 'waiting', at: null }])],
-  reviewed: [row('payments', 200, 'Round to cents', 'maya', 'reviewed', [{ name: 'sumanth', state: 'approved', at: new Date().toISOString() }])]
+  requested: [row('payments', 214, 'Retry failed refunds', 'maya', 'requested', [{ name: 'sam', state: 'waiting', at: null }]), row('search', 77, 'Rank by freshness', 'noor', 'requested', [{ name: 'sam', state: 'waiting', at: null }])],
+  awaiting: [row('travel', 31, 'Offline maps', 'sam', 'awaiting', [{ name: 'maya', state: 'approved', at: new Date().toISOString() }, { name: 'ben', state: 'changes', at: new Date().toISOString() }, { name: 'noor', state: 'waiting', at: null }])],
+  reviewed: [row('payments', 200, 'Round to cents', 'maya', 'reviewed', [{ name: 'sam', state: 'approved', at: new Date().toISOString() }])]
 }
 const app = await electron.launch({ args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile'), PATH: '/usr/bin:/bin', THUNDER_UNDO_MS: '1500' } })
 const errors: string[] = []

@@ -67,6 +67,11 @@ describe('shell wrappers', () => {
 })
 
 describe('commands that only look read-only', () => {
+  it('asks before writing to a file whose name only starts like a harmless one', async () => {
+    const { isSafeCommand } = await import('../src/core/policy')
+    for (const c of ['echo data > /dev/nullfile', 'echo data >/dev/null.txt', 'echo data 2> /dev/null/../x', 'echo data > /dev/null"x"', 'echo data > /dev/null\\x', 'echo data > /dev/null$X', 'ls 2>&1file', 'ls > /dev/null > out']) expect(isSafeCommand(c), c).toBe(false)
+    for (const c of ['ls > /dev/null', 'ls >/dev/null 2>&1', 'ls 2>/dev/null; pwd', 'ls 2>/dev/null|wc -l', 'ls 2>/dev/null&&pwd']) expect(isSafeCommand(c), c).toBe(true)
+  })
   it('asks when a safe-looking command runs another program or writes a file', async () => {
     const { isSafeCommand } = await import('../src/core/policy')
     for (const c of [
