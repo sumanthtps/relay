@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hazard, holdReason, parseSteps, type DiaControl, type DiaView, isStop, spokenAnswer } from '../src/shared/dia-guard'
+import { changes, describeView, hazard, holdReason, parseSteps, type DiaControl, type DiaView, isStop, spokenAnswer } from '../src/shared/dia-guard'
 
 const control = (role: string, name: string, extra: Partial<DiaControl> = {}): DiaControl => ({ id: 1, role, name, x: 0, y: 0, w: 10, h: 10, ...extra })
 const view = (...controls: DiaControl[]): DiaView => ({ app: 'Mail', bundle: '', pid: 1, title: '', controls, text: [], frame: { x: 0, y: 0, w: 100, h: 100 } })
@@ -8,12 +8,14 @@ describe('Dia stops before it sends, pays, deletes, posts or changes an account'
   it.each([
     ['Send', 'send'], ['Send message', 'send'], ['Pay ₹499', 'pay'], ['Buy now', 'pay'], ['Place order', 'pay'], ['Place your order', 'pay'],
     ['Delete', 'delete'], ['Move to Trash', 'delete'], ['Move to Bin', 'delete'], ['Discard', 'delete'], ['Don’t Save', 'delete'], ['Empty Bin…', 'delete'],
-    ['Post', 'post'], ['Publish', 'post'], ['Merge pull request', 'post'], ['Submit', 'post'], ['Sign out', 'account'], ['Log Out', 'account'], ['Unsubscribe', 'account']
+    ['Post', 'post'], ['Publish', 'post'], ['Merge pull request', 'post'], ['Submit', 'post'], ['Sign out', 'account'], ['Log Out', 'account'], ['Unsubscribe', 'account'],
+    ['Cancel subscription', 'account'], ['Cancel my plan', 'account'], ['Delete filter', 'delete'], ['Send search results', 'send'], ['Erase and sort', 'delete'], ['Senden', 'send'], ['Löschen', 'delete'], ['删除', 'delete'],
+    ['Send message to Asha Menon, Ben Carter, Kiran Shah and 14 other people in Launch planning', 'send']
   ])('%s is held', (name, reason) => {
     expect(hazard(name)).toBe(reason)
     expect(holdReason({ do: 'click', id: 1 }, view(control('button', name)))).toBe(reason)
   })
-  it.each(['Reply', 'Sent', 'Inbox', 'New message', 'Cancel', 'Search', 'Bold', 'Next', 'Close window', 'Sort by delete date', 'Recently Deleted'])('%s is not held', (name) => {
+  it.each(['Reply', 'Sent', 'Inbox', 'New message', 'Cancel', 'Search', 'Bold', 'Next', 'Close window', 'Sort by delete date', 'Recently Deleted', 'Save', 'Set time', 'Format', 'Cancel', 'Search posts', 'Undo send', 'Hide comments', 'Call history'])('%s is not held', (name) => {
     expect(holdReason({ do: 'click', id: 1 }, view(control('button', name)))).toBeUndefined()
   })
   it('opens a message whose subject mentions sending', () => {
@@ -42,6 +44,19 @@ describe('Dia stops before it sends, pays, deletes, posts or changes an account'
   })
   it('holds Return when it would press a risky default button', () => {
     expect(holdReason({ do: 'key', text: 'return' }, { ...view(), default: 'Delete' })).toBe('delete')
+  })
+})
+describe('changes', () => {
+  it('says what is new and what has gone', () => {
+    const before = { ...view(control('button', 'Set time', { near: 'Evening' })), text: ['Reminders'] }
+    const after = { ...view(control('button', 'Set')), text: ['Reminders', 'Saved'] }
+    expect(changes(before, after)).toBe('New since your last look: button "Set"; "Saved".\nNo longer there: button "Set time" near "Evening".')
+    expect(changes(before, before)).toBe('')
+  })
+  it('names a long text once', () => {
+    const v = view(control('text area', 'Document', { value: 'long '.repeat(100) }))
+    expect(describeView(v, false)).toContain('long long')
+    expect(describeView(v, false, v)).not.toContain('long long')
   })
 })
 describe('parseSteps', () => {

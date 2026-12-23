@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, ChevronRight, CornerDownRight, Mic, RotateCcw, Search, Settings2, Trash2, X } from 'lucide-react'
+import { ArrowUp, ChevronRight, CornerDownRight, Mic, RotateCcw, Search, Settings2, Trash2, Volume2, VolumeX, X } from 'lucide-react'
 import type { Api } from '../../preload/api'
 import type { DiaRun } from '../../shared/dia-light'
 import { DROPS, fragment, vertex } from './light/shader'
@@ -137,7 +137,8 @@ export function DiaHome() {
   }, [runs, query])
   return (
     <div className="dia-home scroll">
-      <header className="drag"><button className="ib nodrag" aria-label="Dia settings" title="Dia settings" onClick={() => set({ settingsOpen: true, settingsTab: 'dia' })}><Settings2 size={16} /></button></header>
+      <header className="drag">{prefs && <button className="ib nodrag" aria-label="Dia’s voice" aria-pressed={prefs.voice} title={prefs.voice ? 'Mute her voice' : 'Turn her voice on'} onClick={() => void safe(api.call('diaSetPrefs', { voice: !prefs.voice }))}>{prefs.voice ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>}
+        <button className="ib nodrag" aria-label="Dia settings" title="Dia settings" onClick={() => set({ settingsOpen: true, settingsTab: 'dia' })}><Settings2 size={16} /></button></header>
       <main>
         <Light />
         <form className="dh-ask" onSubmit={(e) => { e.preventDefault(); ask(text, after?.id) }}>
@@ -203,11 +204,11 @@ export function DiaAssistantSettings() {
   const [clearing, setClearing] = useState(false)
   if (!prefs || !setup) return null
   const change = (patch: Parameters<Api['diaSetPrefs']>[0]) => void safe(api.call('diaSetPrefs', patch))
-  const toggle = (key: 'wake' | 'talk', name: string, why: string) => (
+  const toggle = (key: 'wake' | 'talk' | 'voice', name: string, why: string) => (
     <label className="dh-set"><span>{name}<small>{why}</small></span>
       <span className="sw"><input type="checkbox" aria-label={name} checked={prefs[key]} onChange={async (e) => {
         const on = e.target.checked
-        if (on && setup.microphone !== 'granted' && !(await safe(api.call('diaRequestMicrophone')))) { void api.call('diaOpenMicrophoneSettings'); return }
+        if (on && key !== 'voice' && setup.microphone !== 'granted' && !(await safe(api.call('diaRequestMicrophone')))) { void api.call('diaOpenMicrophoneSettings'); return }
         change({ [key]: on })
       }} /><span className="tr"><span className="kn" /></span></span></label>
   )
@@ -215,6 +216,7 @@ export function DiaAssistantSettings() {
     <div className="dh-settings">
       {toggle('wake', 'Wake with “Hey Dia”', prefs.error || 'She listens on this Mac only. Nothing is sent until you wake her.')}
       {toggle('talk', 'Start listening when she opens', setup.codex === 'ready' ? 'Her live voice uses your Codex plan.' : 'Sign in to Codex for her live voice. Until then she uses your Mac’s.')}
+      {toggle('voice', 'Speak out loud', 'When off, she still hears you, and her words and questions show on screen.')}
       <label className="dh-set"><span>Works through<small>Automatic picks the plan with room left.</small></span>
         <select value={prefs.engine} onChange={(e) => change({ engine: e.target.value as Prefs['engine'] })}>
           <option value="auto">Automatic</option>

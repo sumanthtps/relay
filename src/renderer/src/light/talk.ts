@@ -3,6 +3,8 @@ type Call = (name: string, ...args: unknown[]) => Promise<any>
 export interface TalkEvents {
   ready(): void
   words(text: string): void
+  // Dia's own words, for when her voice is off.
+  reply(text: string): void
   // The user's own finished sentence, and what Dia was doing when they began it.
   said(text: string, before: string): void
   work(text: string): void
@@ -19,12 +21,15 @@ export class Talk {
   private meters: AnalyserNode[] = []
   private microphone?: MediaStream
   private player = new Audio()
+  private voice?: AnalyserNode
   private closed = false
   private timer?: number
   private waiting: string[] | undefined = []
   private turns = new Map<string, { text: string; before: string }>()
 
-  constructor(private call: Call, private on: TalkEvents) {}
+  constructor(private call: Call, private on: TalkEvents, private muted = false) { this.player.muted = muted }
+
+  mute(muted: boolean) { this.muted = this.player.muted = muted }
 
   async start() {
     try {
@@ -40,7 +45,7 @@ export class Talk {
         if (e.track.kind !== 'audio' || this.closed) return
         const voice = new MediaStream([e.track])
         this.player.srcObject = voice
-        this.meter(voice)
+        this.voice = this.meter(voice)
         void this.player.play().catch(() => this.fail('Could not play Dia’s voice.'))
       }
       this.events.onmessage = (e) => { if (!this.closed) this.receive(JSON.parse(e.data)) }
@@ -62,7 +67,7 @@ export class Talk {
 
   level() {
     const data = new Uint8Array(256)
-    return Math.min(1, Math.max(0, ...this.meters.map((m) => {
+    return Math.min(1, Math.max(0, ...this.meters.filter((m) => !this.muted || m !== this.voice).map((m) => {
       m.getByteTimeDomainData(data)
       return Math.sqrt(data.reduce((sum, v) => sum + ((v - 128) / 128) ** 2, 0) / data.length) * 5
     })))
@@ -73,6 +78,7 @@ export class Talk {
     meter.fftSize = 256
     this.sound.createMediaStreamSource(stream).connect(meter)
     this.meters.push(meter)
+    return meter
   }
 
   private receive(e: any) {
@@ -86,6 +92,7 @@ export class Talk {
     if (e.type === 'turn.done') {
       const turn = this.turns.get(e.turn.id)
       this.turns.delete(e.turn.id)
+      if (e.turn.role === 'assistant' && this.muted && e.turn.transcript?.trim()) this.on.reply(e.turn.transcript.trim())
       if (turn) this.on.said((e.turn.transcript || turn.text).trim(), turn.before)
     }
     if (e.type === 'delegation.created' && e.item?.target === 'client') {
