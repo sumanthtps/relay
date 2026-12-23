@@ -5,6 +5,7 @@ import { fileIcon, openFile } from '../files'
 import { I, ProviderLogo } from '../icons'
 import { Markdown } from '../md'
 import { MergeBar, mergePlan, ThreadChanges } from '../ThreadChanges'
+import { Limits, SpendList, useSpend } from '../UsagePopover'
 import { threadColor } from '../Thread'
 import { api, approveDraft, modelInfo, safe, set, toast, useStore } from '../store'
 import { hideBrief, relativeTo, type BriefEntry } from '../../../shared/brief'
@@ -91,25 +92,18 @@ export function planLeft(engines: ReturnType<typeof useEngines>, engine: string)
 }
 export const useEngines = () => useStore((s) => s.engines)
 
-export function PlanView({ back }: { back: () => void }) {
-  const engines = useEngines()
+export function PlanView({ back, projectId, sessionId }: { back: () => void; projectId: string; sessionId: string }) {
   const settings = useStore((s) => s.settings)
+  const report = useSpend(projectId, sessionId)
   return (
-    <div className="rv2-view scroll" tabIndex={0} role="region" aria-label="Plan left">
-      <Head title="Plan left" back={back} />
-      {engines.filter((e) => e.signedIn && e.engine !== ('ollama' as string)).map((e) => (
-        <section key={e.engine} className="rv2-plan">
-          <h3><ProviderLogo engine={e.engine} size={15} />{e.engine === 'claude' ? 'Claude' : 'Codex'}</h3>
-          {e.windows.length ? e.windows.map((w) => {
-            const left = Math.max(0, Math.round(100 - w.usedPercent))
-            return <div key={w.label}><span>{w.label}</span><b>{w.exact ? '' : '≈'}{left}%</b><span className="rv2-meter"><i style={{ width: `${left}%` }} /></span>{w.resetsAt && <small>Resets {new Date(w.resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</small>}</div>
-          }) : <small>Not reported yet</small>}
-        </section>
-      ))}
+    <div className="rv2-view scroll up" tabIndex={0} role="region" aria-label="Usage">
+      <Head title="Usage" back={back} />
+      <Limits />
       <label className="sw" title="New threads start on the provider with at least 10% more left">
         <input type="checkbox" checked={settings?.balancePlans !== false} onChange={(e) => void safe(api.call('saveSettings', { balancePlans: e.target.checked }))} />
         <span className="tr"><span className="kn" /></span>Start new work on the fuller plan
       </label>
+      <SpendList report={report} title="Threads" />
     </div>
   )
 }

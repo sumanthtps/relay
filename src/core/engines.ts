@@ -229,7 +229,7 @@ export class EngineManager extends EventEmitter {
     const lt = info.limitType ?? 'five_hour'
     const label = lt === 'five_hour' ? '5-hour' : lt.startsWith('seven_day') ? `Weekly${lt.length > 9 ? ' ' + lt.slice(10).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : ''}` : lt.includes('week') ? 'Weekly' : lt
     const pct = info.status === 'rejected' ? 100 : info.utilization !== null ? (info.utilization <= 1 ? info.utilization * 100 : info.utilization) : info.status === 'allowed_warning' ? Math.max(this.opts.nearLimitPercent, this.claudeLimits.windows.get(label)?.usedPercent ?? 0) : (this.claudeLimits.windows.get(label)?.usedPercent ?? 0)
-    const w: LimitWindow = { label, usedPercent: Math.round(pct), resetsAt: info.resetsAt ?? Date.now() + (label.startsWith('Weekly') ? 10080 : 300) * 60_000, windowMins: label.startsWith('Weekly') ? 10080 : 300, exact: info.utilization !== null }
+    const w: LimitWindow = { label, usedPercent: Math.round(pct), resetsAt: info.resetsAt ?? Date.now() + (label.startsWith('Weekly') ? 10080 : 300) * 60_000, windowMins: label.startsWith('Weekly') ? 10080 : 300, exact: info.utilization !== null, ...(info.resetsAt ? {} : { resetGuessed: true }) }
     this.claudeLimits.windows.set(label, w)
     if (info.status === 'rejected') this.claudeLimits.exhaustedUntil = info.resetsAt ?? Date.now() + 30 * 60_000
     if (w.exact && label === '5-hour') this.calibrators.claude.observePercent(w.usedPercent)
@@ -258,7 +258,7 @@ export class EngineManager extends EventEmitter {
       w.usedPercent = Math.min(100, w.usedPercent + heavyEq / this.calibrators.claude.value)
       this.status.claude.windows = [...this.claudeLimits.windows.values()]
     } else if (!w) {
-      this.claudeLimits.windows.set('5-hour', { label: '5-hour', usedPercent: heavyEq / this.calibrators.claude.value, resetsAt: Date.now() + 300 * 60_000, windowMins: 300, exact: false })
+      this.claudeLimits.windows.set('5-hour', { label: '5-hour', usedPercent: heavyEq / this.calibrators.claude.value, resetsAt: Date.now() + 300 * 60_000, windowMins: 300, exact: false, resetGuessed: true })
       this.status.claude.windows = [...this.claudeLimits.windows.values()]
     }
     this.recompute('claude')

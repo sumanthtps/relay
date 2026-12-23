@@ -233,7 +233,8 @@ export function parseClaudeLine(raw: any): ClaudeStreamEvent[] {
             inputTokens: u.input_tokens ?? 0,
             outputTokens: u.output_tokens ?? 0,
             cacheReadTokens: u.cache_read_input_tokens ?? 0,
-            cacheWriteTokens: u.cache_creation_input_tokens ?? 0
+            cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
+            ...(u.cache_creation?.ephemeral_1h_input_tokens ? { cacheWriteLongTokens: u.cache_creation.ephemeral_1h_input_tokens } : {})
           },
           costUsd: typeof raw.total_cost_usd === 'number' ? raw.total_cost_usd : null,
           structured: raw.structured_output ?? null,

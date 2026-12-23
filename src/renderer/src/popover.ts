@@ -8,6 +8,7 @@ const CLOSE_OTHERS = 'relay:close-popovers'
 function placePopup(popup: HTMLElement, anchor: HTMLElement) {
   const above = !!popup.style.bottom
   const right = !!popup.style.right || popup.classList.contains('txl-options')
+  const tallest = 'tall' in popup.dataset ? 560 : 360
   popup.popover = 'manual'
   popup.showPopover()
   const position = () => {
@@ -15,12 +16,12 @@ function placePopup(popup: HTMLElement, anchor: HTMLElement) {
     const rect = anchor.getBoundingClientRect()
     const before = rect.top - 12
     const after = window.innerHeight - rect.bottom - 12
-    const height = Math.min(popup.scrollHeight + 2, 360) * zoom
+    const height = Math.min(popup.scrollHeight + 2, tallest) * zoom
     const up = above ? before >= height || before > after : after < height && before > after
     const left = right ? rect.right - popup.offsetWidth * zoom : rect.left
     popup.style.left = Math.max(6, Math.min(left, window.innerWidth - popup.offsetWidth * zoom - 6)) / zoom + 'px'
     popup.style.right = 'auto'
-    popup.style.maxHeight = Math.max(72, Math.min(360, (up ? before : after) / zoom)) + 'px'
+    popup.style.maxHeight = Math.max(72, Math.min(tallest, (up ? before : after) / zoom)) + 'px'
     popup.style.top = up ? 'auto' : (rect.bottom + 4) / zoom + 'px'
     popup.style.bottom = up ? (window.innerHeight - rect.top + 4) / zoom + 'px' : 'auto'
   }

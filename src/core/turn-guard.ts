@@ -16,6 +16,7 @@ export function addUsage(a: Usage, b: Usage): void {
   a.outputTokens += b.outputTokens
   a.cacheReadTokens += b.cacheReadTokens
   a.cacheWriteTokens += b.cacheWriteTokens
+  if (b.cacheWriteLongTokens) a.cacheWriteLongTokens = (a.cacheWriteLongTokens ?? 0) + b.cacheWriteLongTokens
 }
 
 function backoff(ms: number, signal?: AbortSignal): Promise<void> {
@@ -40,7 +41,7 @@ interface GuardOptions {
 
 export async function guardedTurn(req: TurnRequest, options: GuardOptions): Promise<TurnResult> {
   const minutes = Math.max(2, options.stallMinutes ?? 8)
-  const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
+  const usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
   let retriedStall = false
   for (let attempt = 0; ; attempt++) {
     if (req.signal?.aborted) return { ...failed('Stopped.'), cancelled: true, usage }

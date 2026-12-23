@@ -32,6 +32,8 @@ export interface Usage {
   outputTokens: number
   cacheReadTokens: number
   cacheWriteTokens: number
+  // The part of cacheWriteTokens kept for an hour, which costs more.
+  cacheWriteLongTokens?: number
 }
 
 export interface LimitWindow {
@@ -40,6 +42,8 @@ export interface LimitWindow {
   resetsAt: number | null
   windowMins: number | null
   exact: boolean
+  // The provider did not say when it resets, so resetsAt is Thunder's own guess.
+  resetGuessed?: boolean
 }
 
 export type EngineState = 'available' | 'near_limit' | 'exhausted' | 'signed_out' | 'missing'

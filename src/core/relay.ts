@@ -1,3 +1,4 @@
+import { addSpend, allTokens, noSpend, type Spend, type SpendReport, type SpendRow } from '../shared/prices'
 import { Dia } from './dia/jobs'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
@@ -155,7 +156,7 @@ export class Relay extends EventEmitter {
       overrides: safeOverrides(this.settings),
       nearLimitPercent: this.settings.nearLimitPercent,
       initialTokensPerPercent: tpp,
-      onLimitSnapshot: (engine, w) => this.db.addLimitSnapshot(engine, w.label, w.usedPercent, w.resetsAt, w.exact)
+      onLimitSnapshot: (engine, w) => this.db.addLimitSnapshot(engine, w.label, w.usedPercent, w.resetGuessed ? null : w.resetsAt, w.exact)
     })
     this.engines.on('catalog', (models) => this.emit('catalog', models))
     this.engines.on('status', (s) => this.emit('status', s))
@@ -1535,6 +1536,7 @@ export class Relay extends EventEmitter {
       output: usage.outputTokens,
       cacheRead: usage.cacheReadTokens,
       cacheWrite: usage.cacheWriteTokens,
+      cacheWriteLong: usage.cacheWriteLongTokens,
       heavyEq: heq,
       role
     })
@@ -2806,12 +2808,45 @@ export class Relay extends EventEmitter {
     }
   }
 
-  usageReport(): { since: number; rows: ReturnType<RelayDb['usageSummary']>; savedVsHeavy: number | null } {
+  usageReport(): { since: number; rows: ReturnType<RelayDb['usageSummary']>; savedVsHeavy: number | null; spend: Record<string, Spend> } {
     const since = Date.now() - 7 * 24 * 3600_000
     const rows = this.db.usageSummary(since)
     const actual = rows.reduce((a, r) => a + r.heavyEq, 0)
     const allHeavy = rows.reduce((a, r) => a + r.heavyEq / (r.tier === 'light' ? 1 / 40 : r.tier === 'mid' ? 0.5 : 1), 0)
-    return { since, rows, savedVsHeavy: allHeavy > 0 ? 1 - actual / allHeavy : null }
+    const spend: Record<string, Spend> = {}
+    for (const r of this.db.usageRows(since)) addSpend(spend[`${r.engine}-${r.model}`] ??= noSpend(), r.engine, r.model, r.tokens)
+    return { since, rows, savedVsHeavy: allHeavy > 0 ? 1 - actual / allHeavy : null, spend }
+  }
+
+  // The last 7 days of one project, or of one chat, by thread. Most dollars first.
+  spendReport(where: { projectId?: string | null; sessionId: string }): SpendReport {
+    const since = Date.now() - 7 * 24 * 3600_000
+    const rows = new Map<string, SpendRow>()
+    const total = noSpend()
+    const project = where.projectId ? { projectId: where.projectId } : { sessionId: where.sessionId }
+    const chats = new Map<string, { title: string; running: boolean; plans: Map<string, Plan> }>()
+    const chat = (id: string) => {
+      if (!chats.has(id)) {
+        const s = this.db.getSession(id)
+        chats.set(id, { title: s?.title ?? 'Deleted chat', running: false, plans: new Map(this.db.listPlans(id).map((p) => [p.id, p])) })
+        const c = chats.get(id)!
+        // A chat also says it is running while one of its threads is.
+        c.running = s?.status === 'planning' || (s?.status === 'running' && ![...c.plans.values()].some((p) => p.status === 'running'))
+      }
+      return chats.get(id)!
+    }
+    for (const u of this.db.usageRows(since, project)) {
+      const c = chat(u.sessionId)
+      const plan = u.planId ? c.plans.get(u.planId) : undefined
+      const id = u.planId ? (plan ? plan.id : 'deleted') : u.sessionId
+      if (!rows.has(id)) rows.set(id, { ...noSpend(), id, planId: plan?.id ?? null, sessionId: u.sessionId, title: plan?.title ?? (u.planId ? 'Deleted threads' : c.title), running: plan ? plan.status === 'running' : !u.planId && c.running, engines: [] })
+      const row = rows.get(id)!
+      if (!row.engines.includes(u.engine)) row.engines.push(u.engine)
+      addSpend(row, u.engine, u.model, u.tokens)
+      addSpend(total, u.engine, u.model, u.tokens)
+    }
+    if (where.projectId && chats.size === 1) for (const r of rows.values()) if (r.id === r.sessionId) r.title = 'Main chat'
+    return { since, rows: [...rows.values()].sort((a, b) => b.usd - a.usd || allTokens(b.tokens) - allTokens(a.tokens)), total }
   }
 }
 
