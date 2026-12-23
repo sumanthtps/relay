@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { I, ConnectorIcon } from './icons'
 import { DiaSettingsPage } from './Dia'
 import { DiaAssistantSettings } from './DiaHome'
-import { LocalModelsPage } from './LocalModels'
+import { LocalDownloadMark, LocalModelsPage } from './LocalModels'
 import { localModelInfo, type ChatModelInfo } from '../../shared/localModels'
 import { ProviderCard } from './Providers'
 import { PluginsBody } from './Plugins'
@@ -32,7 +32,7 @@ const NAV: { label: string; items: { id: Tab; label: string; icon: string; summa
   { label: 'Accounts and usage', items: [
     { id: 'account', label: 'Account', icon: 'user', summary: 'Profile, device, security, and data', keys: 'photo name call greeting work delete data reset' },
     { id: 'accounts', label: 'Claude Code and Codex', icon: 'cpu', summary: 'Provider sign-in and GitHub account', keys: 'sign out log in login linked accounts plan subscription' },
-    { id: 'local-models', label: 'Local Models', icon: 'cpu', summary: 'Manage installed Ollama models', keys: 'download on-device offline coding models inference' },
+    { id: 'local-models', label: 'Local Models', icon: 'cpu', summary: 'Models that run on this Mac, through Ollama', keys: 'download on-device offline coding models inference memory load unload remove' },
     { id: 'usage', label: 'Usage', icon: 'clock', summary: 'Provider limits and credits', keys: 'extra usage budget 5-hour weekly tokens by model' }
   ] },
   { label: 'Preferences', items: [
@@ -216,7 +216,7 @@ function Orchestrator({ s, save }: { s: Settings; save: (p: Partial<Settings>) =
   useEffect(load, [])
   return (
     <div>
-      <Row label="Routing for new chats" hint="Direct uses the selected model. Auto can answer simple requests with Ollama. Plan splits work into steps.">
+      <Row label="Routing for new chats" hint="Direct uses the selected model. Auto plans only when splitting the work saves usage. Plan splits work into steps.">
         <Seg<OrchestratorMode> value={s.defaultMode} options={[{ v: 'off', l: 'Direct' }, { v: 'auto', l: 'Auto' }, { v: 'on', l: 'Plan' }]} onChange={(defaultMode) => save({ defaultMode })} />
       </Row>
       <Row label="Default model" hint="Model for new chats. Ollama models answer directly with text.">
@@ -532,7 +532,7 @@ export function SettingsModal() {
                   <div className="settings-group-label">{group.label}</div>
                   {group.items.map((item) => (
                     <button key={item.id} type="button" aria-current={!query && tab === item.id ? 'page' : undefined} className={`si ${!query && tab === item.id ? 'on' : ''}`} onClick={() => choose(item.id)}>
-                      <I n={item.icon} s={16} /><span className="tx">{item.label}</span>
+                      <I n={item.icon} s={16} /><span className="tx">{item.label}</span>{item.id === 'local-models' && <LocalDownloadMark />}
                     </button>
                   ))}
                 </div>

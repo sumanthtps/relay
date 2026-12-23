@@ -440,6 +440,7 @@ function MessageView({ m, session, plans, until, links, before }: { m: ChatMessa
       {text ? <Markdown text={text} reply /> : streaming ? null : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
       {meta.error && meta.error !== text && !streaming && <div style={{ color: 'var(--bd)', fontSize: 12.5 }}>{String(meta.error).slice(0, 400)}</div>}
       {streaming && <ActivityLine events={(lane?.events ?? []).filter((e) => e.at >= m.createdAt)} engine={meta.engine} />}
+      {!streaming && !!meta.leftOut && <p className="left-out">The first {meta.leftOut === 1 ? 'message' : `${meta.leftOut} messages`} of this chat did not fit, so this model has not read {meta.leftOut === 1 ? 'it' : 'them'}. <button type="button" onClick={() => set({ settingsOpen: true, settingsTab: 'local-models' })}>Let it read more</button></p>}
       {!streaming && text && <MsgActions text={m.content} session={session} m={m} />}
       <SecondOpinion m={m} />
       <Reactions m={m} session={session} align="start" />

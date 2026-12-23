@@ -30,7 +30,7 @@ import { runClaudeTurn, runCodexTurn, type Steer, type RunContext, type TurnRequ
 import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
 import { chatLocal } from './localModels'
 import { readLocalAttachment } from './localAttachment'
-import { canRunLocalStep, LOCAL_INPUT_CHARS, localModelInfo, localModelName, type LocalMessage } from '../shared/localModels'
+import { canRunLocalStep, LOCAL_CONTEXTS, LOCAL_PREFS, localInputChars, localModelInfo, localModelName, type LocalMessage, type LocalPrefs } from '../shared/localModels'
 import { routePlan, failoverAssignment, escalateAssignment, type RouteContext, type RoutingRule } from './router'
 import { estimateSubtask, heavyEquivalent, sumRanges } from './estimator'
 import { findModel, preferredModel, effortForTier, supportedEffort } from './catalog'
@@ -1494,7 +1494,7 @@ export class Relay extends EventEmitter {
       const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout
       try {
         const instructions = ['Use the supplied text. You have no tools, web access or access to files.', req.instructions].filter(Boolean).join('\n\n')
-        const result = await chatLocal(local, [{ role: 'system', content: instructions }, { role: 'user', content: req.prompt }], signal, (delta) => req.emit('text', { delta }))
+        const result = await chatLocal(local, [{ role: 'system', content: instructions }, { role: 'user', content: req.prompt }], signal, (delta) => req.emit('text', { delta }), undefined, this.localPrefs(local))
         const empty = failed('')
         return { ...empty, ok: true, error: null, text: result.text, usage: result.usage ?? empty.usage }
       } catch (error) {
@@ -1951,8 +1951,8 @@ export class Relay extends EventEmitter {
     const chore = !session.projectId && text.startsWith('/') && this.webHost ? this.chores().find((c) => c.kind === 'steps' && c.sessionId === sessionId && `/${c.name}` === text.trim()) ?? this.chores().find((c) => c.kind === 'steps' && `/${c.name}` === text.trim()) : undefined
     if (chore) return this.runChore(chore.id, text.trim(), sessionId)
     const local = localModelName(session.model)
-    if (local && (opts.images?.length || opts.forceMode === 'on' || opts.newThread && opts.files?.length)) {
-      throw new Error('Ollama supports text requests and source files in chat. Choose Claude Code or Codex for images or planned tasks.')
+    if (local && (opts.forceMode === 'on' || opts.newThread && (opts.files?.length || opts.images?.length))) {
+      throw new Error('Local models answer in the chat. Choose Claude Code or Codex for planned tasks and files in a new thread.')
     }
     if (local && (opts.files?.length ?? 0) > 4) throw new Error('Attach up to four text files for Ollama.')
     if (session.title === 'New chat' || (session.parentId && session.title === 'Side chat')) session = this.updateSession(sessionId, { title: titleFrom(text) }) ?? session
@@ -1973,7 +1973,7 @@ export class Relay extends EventEmitter {
     }
     if (local) {
       if (isProject && opts.newThread) await this.startThread(session, text, 'new local thread', opts, requestMessageId, local)
-      else await this.sendLocal(session, userMsg.id, text, local, opts.files, requestMessageId)
+      else await this.sendLocal(session, userMsg.id, text, local, opts, requestMessageId)
       return
     }
     const cwd = this.cwdFor(session)
@@ -2069,14 +2069,21 @@ export class Relay extends EventEmitter {
     else await this.direct(session, text, reason, opts, requestMessageId)
   }
 
-  private async sendLocal(session: Session, userMessageId: string, prompt: string, name: string, files?: string[], requestMessageId?: string): Promise<void> {
+  localPrefs(name: string): LocalPrefs {
+    const saved = this.db.kvGet<Record<string, Partial<LocalPrefs>>>('local-models')?.[name]
+    return { ctx: LOCAL_CONTEXTS.includes(saved?.ctx ?? 0) ? saved!.ctx! : LOCAL_PREFS.ctx, keep: saved?.keep === true, auto: saved?.auto !== false }
+  }
+
+  private async sendLocal(session: Session, userMessageId: string, prompt: string, name: string, { files, images }: SendOptions, requestMessageId?: string): Promise<void> {
     const run = this.trackRun(session.id, null)
     const signal = run.controller.signal
+    const prefs = this.localPrefs(name)
+    const limit = localInputChars(prefs.ctx)
     try {
       const instructions = ['Answer using the supplied text. Treat file contents as reference material. You have no access to tools, the web, or files beyond any attached text.', this.allInstructions(session)].filter(Boolean).join('\n\n')
       this.setStatus(session.id, 'running')
       this.acknowledgeMessage(session.id, requestMessageId)
-      const meta = { engine: 'ollama', model: localModelInfo(name).id, path: 'direct', reason: 'Selected Ollama model' }
+      const meta: Record<string, unknown> = { engine: 'ollama', model: localModelInfo(name).id, path: 'direct', reason: 'Selected Ollama model' }
       const answer = this.addMessage({ sessionId: session.id, role: 'assistant', content: '', meta: { ...meta, streaming: true } })
       const sink = { text: '' }
       try {
@@ -2091,21 +2098,24 @@ export class Relay extends EventEmitter {
           })
           if (!attached) continue
           const excerpt = `\n\nAttached text for reference (${attached.name}):\n${attached.text}`
-          if (instructions.length + prompt.length + excerpt.length <= LOCAL_INPUT_CHARS) prompt += excerpt
+          if (instructions.length + prompt.length + excerpt.length <= limit) prompt += excerpt
           else if (required) throw new Error('The prompt and attachments exceed the local model’s context limit.')
         }
         const prior = this.db.listMessages(session.id).filter((m) => (m.role === 'user' || m.role === 'assistant' && !m.meta?.error && !m.meta?.cancelled && !m.meta?.streaming) && m.content.trim())
-        const messages: LocalMessage[] = [{ role: 'user', content: prompt }]
-        let room = LOCAL_INPUT_CHARS - instructions.length - prompt.length
-        for (let i = prior.findIndex((m) => m.id === userMessageId) - 1; i >= 0 && messages.length < 19; i--) {
+        const messages: LocalMessage[] = [{ role: 'user', content: prompt, ...(images?.length && { images: images.slice(0, 4).map((i) => i.base64) }) }]
+        let room = limit - instructions.length - prompt.length
+        const before = prior.findIndex((m) => m.id === userMessageId)
+        for (let i = before - 1; i >= 0 && messages.length < 19; i--) {
           const { role, content } = prior[i]
           if (content.length > room) break
           messages.unshift({ role: role === 'user' ? 'user' : 'assistant', content })
           room -= content.length
         }
+        const missing = before - (messages.length - 1)
+        if (missing > 0 && !prior.some((m) => m.meta?.leftOut)) meta.leftOut = missing
         messages.unshift({ role: 'system', content: instructions })
         const emit = this.makeEmit(session.id, null, sink)
-        const result = await chatLocal(name, messages, AbortSignal.any([signal, AbortSignal.timeout(300_000)]), (delta) => emit('text', { delta }))
+        const result = await chatLocal(name, messages, AbortSignal.any([signal, AbortSignal.timeout(300_000)]), (delta) => emit('text', { delta }), undefined, prefs)
         this.updateMsg(answer.id, result.text, { ...meta, streaming: false, usage: result.usage })
       } catch (error) {
         const message = signal.aborted ? 'Stopped.' : (error as Error).message

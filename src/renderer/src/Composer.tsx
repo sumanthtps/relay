@@ -84,10 +84,10 @@ export function ModelPicker({ session, onPick, label, includeLocal }: { session:
                       <span className="pop-check">{m.id === session.model && <I n="check" s={13} />}</span>
                     </button>
                   ))}
-                {g.engine === 'ollama' && !localModels.length && <button type="button" role="menuitem" onClick={() => {
+                {g.engine === 'ollama' && <button type="button" role="menuitem" onClick={() => {
                   setOpen(false)
                   set({ settingsOpen: true, settingsTab: 'local-models' })
-                }}>Manage local models</button>}
+                }}>{localModels.length ? 'Load, check or get models' : 'Get a local model'}</button>}
               </div>
             )
           })}
@@ -157,6 +157,10 @@ function LimitBanner({ session, isProject }: { session: Session; isProject: bool
   const engines = useStore((s) => s.engines)
   const catalog = useStore((s) => s.catalog)
   const relevant = engines.filter((e) => e.signedIn && (isProject || e.engine === session.engine))
+  const localModels = useStore((s) => s.localModels)
+  const out = relevant.some((e) => e.state === 'exhausted')
+  useEffect(() => { if (out) void refreshLocalModels() }, [out])
+  const onMac = [...localModels].sort((a, b) => b.size - a.size)[0]
   const t = (ms: number | null) => (ms ? new Date(ms).toLocaleString([], ms - Date.now() > 20 * 3600_000 ? { weekday: 'short', hour: 'numeric', minute: '2-digit' } : { hour: 'numeric', minute: '2-digit' }) : 'later')
   const name = (e: string) => (e === 'claude' ? 'Claude' : 'Codex')
   for (const e of relevant) {
@@ -169,6 +173,7 @@ function LimitBanner({ session, isProject }: { session: Session; isProject: bool
           <I n="shield" s={15} />
           <span style={{ flexGrow: 1 }}>{name(e.engine)} has reached its limit. Resets {t(e.resetsAt)}.{alt ? ` New messages go to ${alt.label} on ${name(alt.engine)}.` : ' Wait for the reset.'}</span>
           {alt && session.engine === e.engine && <button type="button" className="btn gh" style={{ height: 26 }} onClick={() => void safe(api.call('updateSession', session.id, { model: alt.id }))}>Switch now</button>}
+          {onMac && session.engine === e.engine && <button type="button" className="btn gh" style={{ height: 26 }} title="Runs on this Mac and uses no plan. It answers in text only, without tools." onClick={() => void safe(api.call('updateSession', session.id, { model: localModelInfo(onMac.name).id, effort: 'low' }))}>Carry on with {localModelInfo(onMac.name).label} on this Mac</button>}
         </div>
       )
     }
@@ -218,6 +223,33 @@ function FolderRecovery({ session, onReady }: { session: Session; onReady: () =>
 
 export interface Destination { chip: React.ReactNode; race: React.ReactNode; placeholder: string; mode: () => OrchestratorMode | undefined; extra: () => { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean }; text: (value: string) => string; onText: (value: string) => void; sent: () => void }
 
+type LocalReady = 'ready' | 'waiting' | 'loading' | 'off'
+// Loads the chat's local model once you start to write, unless it is set to load only on a press.
+function useLocalReady(name: string | undefined, writing: boolean): [LocalReady, () => void] {
+  const [state, setState] = useState<LocalReady>('ready')
+  const settingsOpen = useStore((s) => s.settingsOpen)
+  const current = useRef(name)
+  current.current = name
+  const load = async (model: string, loud: boolean) => {
+    setState('loading')
+    const ok = await api.call('localLoad', model).then(() => true, (e: Error) => { if (loud) toast(e.message); return false })
+    if (current.current === model) setState(ok ? 'ready' : loud ? 'off' : 'ready')
+  }
+  useEffect(() => {
+    if (!name || settingsOpen) return
+    let live = true
+    void api.call('localReady', name).then(({ loaded, auto }) => {
+      if (!live) return
+      if (loaded) setState('ready')
+      else if (!auto) setState('off')
+      else if (writing) void load(name, false)
+      else setState('waiting')
+    }).catch(() => { if (live) setState('ready') })
+    return () => { live = false }
+  }, [name, writing, settingsOpen])
+  return [name ? state : 'ready', () => { if (name) void load(name, true) }]
+}
+
 export function Composer({ session, compact, to }: { session: Session; compact?: boolean; to?: Destination }) {
   const quotes = useStore((s) => s.quote[session.id])
   const cloudModel = useStore((s) => s.catalog.find((m) => m.id === session.model))
@@ -225,7 +257,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
   const localModels = useStore((s) => s.localModels)
   const localName = localModelName(session.model)
   const local = !!localName
-  const model = localName ? localModelInfo(localName) : cloudModel
+  const model = localName ? localModelInfo(localName, localModels.find((m) => m.name === localName)?.images) : cloudModel
   const project = useStore((s) => s.projects.find((p) => p.id === session.projectId))
   const isProject = !!project && !session.parentId
   const replyingLocally = useStore((s) => (s.messages[session.id] ?? []).some((m) => m.meta?.engine === 'ollama' && m.meta.streaming))
@@ -239,6 +271,8 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
       .map((m) => m.content)
   )
   useEffect(() => { to?.onText(text) }, [text])
+  const loadButton = useRef<HTMLButtonElement>(null)
+  const [ready, loadNow] = useLocalReady(localName, !!text.trim())
   const composerId = compact ? 'side-composer' : 'composer'
   const sending = useRef(false)
   const [images, setImages] = useState<string[]>([])
@@ -266,7 +300,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
   const attach = (paths: string[]) => {
     const imgs = paths.filter((p) => IMG.test(p))
     const rest = paths.filter((p) => !IMG.test(p))
-    if (imgs.length && local) toast('Choose Claude Code or Codex to attach images.')
+    if (imgs.length && local && !model?.images) toast('This local model reads text only.')
     else if (imgs.length) {
       if (model && !model.images) toast(`${model.label} does not read images; they go only to models that do.`)
       setImages((cur) => [...cur, ...imgs.filter((p) => !cur.includes(p))])
@@ -354,6 +388,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
   const asks = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id && !a.subtaskId)
   const send = async (when: 'now' | 'after' = 'now') => {
     if (!message || (busy && isProject) || sending.current) return
+    if (ready === 'off') return loadButton.current?.focus()
     sending.current = true
     try {
       const how = await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), joinQuotes(quotes), files, { ...to?.extra(), ...(isProject || local ? {} : { when }) })
@@ -475,7 +510,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
               <button type="button" className="ib" title="Add" aria-label="Add images" aria-haspopup="menu" aria-expanded={plus} onClick={() => setPlus(!plus)}><I n="plus" s={16} /></button>
               {plus && (
                 <div className="pop rise" role="menu" style={{ bottom: 36, left: 0 }}>
-                  {local ? <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickLocalAttachments')); if (picked?.length) attach(picked) }}><I n="doc" />Attach text files</button> : <>
+                  {local ? <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickLocalAttachments')); if (picked?.length) attach(picked) }}><I n="doc" />Attach {model?.images ? 'images or text files' : 'text files'}</button> : <>
                     <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickImages')); if (picked?.length) attach(picked) }}><I n="image" />Images</button>
                     <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId ?? `chat:${session.parentId ?? session.id}`)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
                     <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ settingsOpen: true, settingsTab: 'connectors' }) }}><I n="plug" />Connectors</button>
@@ -507,8 +542,8 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             {(!busy || message && !local) && <button type="button" className="ib" style={{ width: 32, height: 32, background: message ? 'var(--sendb)' : 'var(--hv2)', color: message ? 'var(--sendf)' : 'var(--tx3)', borderRadius: 9 }} title={busy ? 'Say it now ↵' : 'Send ↵'} aria-label={busy ? 'Say it now' : 'Send'} disabled={!message} onClick={() => void send('now')}><I n="send" s={16} w={2.2} /></button>}
           </div>
         </div>
-        <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--tx3)', marginTop: 6, minHeight: compact || to ? 0 : 16, display: compact ? 'none' : 'block' }}>
-          {local ? 'Runs on this Mac with text and attached source files.' : engines.every((e) => !e.signedIn) && !localModels.length ? 'Connect a provider or set up Ollama in Settings.' : session.status === 'planning' ? 'Planning…' : session.status === 'awaiting_approval' ? 'A plan is waiting for you.' : ''}
+        <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--tx3)', marginTop: 6, minHeight: compact || to ? 0 : 16, display: compact && ready !== 'off' ? 'none' : 'block' }}>
+          {ready === 'off' ? <span className="lm-hint">{model?.label} is not loaded. <button type="button" ref={loadButton} onClick={() => { loadNow(); ta.current?.focus() }}>Load it</button></span> : ready === 'loading' ? <span role="status">Loading {model?.label}. You can send now, and it answers once it is ready.</span> : local ? `Runs on this Mac with ${model?.images ? 'text, images and' : 'text and'} attached source files.` : engines.every((e) => !e.signedIn) && !localModels.length ? 'Connect a provider or set up Ollama in Settings.' : session.status === 'planning' ? 'Planning…' : session.status === 'awaiting_approval' ? 'A plan is waiting for you.' : ''}
         </div>
       </div>
     </div>
