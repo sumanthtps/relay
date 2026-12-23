@@ -7,6 +7,7 @@ import { ManualReviewComments } from './ManualReviewComments'
 import { removeReviewLink, reviewLinks } from '../../shared/reviewDiff'
 import type { ReviewMode } from '../../core/codereview'
 import type { ManualReviewComment } from '../../shared/reviewNotes'
+import { GITHUB_SIGNED_OUT } from '../../shared/github'
 import type { MergeCursor, PullQueueItem, PullQueueKind } from '../../core/pullQueues'
 import './review.css'
 import { api, safe, set, toast, useStore } from './store'
@@ -127,12 +128,23 @@ export function CodeReviewPage() {
   }
   const loadPrs = () => { for (const kind of ['requested', 'awaiting', 'reviewed'] as const) void loadQueue(kind) }
   useEffect(loadPrs, [])
+  const signedOut = Object.values(queueErrors).includes(GITHUB_SIGNED_OUT)
+  const settingsOpen = useStore((s) => s.settingsOpen)
+  const settingsWasOpen = useRef(settingsOpen)
+  useEffect(() => {
+    if (settingsWasOpen.current && !settingsOpen && signedOut) retryQueues()
+    settingsWasOpen.current = settingsOpen
+  }, [settingsOpen])
   const restartMerges = () => {
     mergeCursor.current = null
     setMergeRows([])
     setMergeStatus({ checked: 0, done: false, loading: true })
     setQueueErrors((errors) => ({ ...errors, merged: undefined }))
     setMergeJob((job) => job + 1)
+  }
+  const retryQueues = () => {
+    loadPrs()
+    if (queueErrors.merged) restartMerges()
   }
   useEffect(() => {
     if (tab === 'Merged' && !mergeJob) restartMerges()
@@ -326,8 +338,11 @@ export function CodeReviewPage() {
                   {savedName && <button type="button" className="btn gh sm" onClick={() => { saveViews(views.filter((v) => v.name !== savedName)); selectView(''); setViewName('') }}>Delete view</button>}
                 </form>
               </div>}
+              {signedOut && tab !== 'History' && <div className="cr-error" role="alert">
+                GitHub is signed out, so your pull requests can’t load. <button className="linkish" onClick={() => set({ settingsOpen: true, settingsTab: 'accounts' })}>Sign in</button> <button className="linkish" onClick={retryQueues}>Retry</button>
+              </div>}
               {queueTabs.map(([filter, title, kind]) => {
-                if (tab !== 'All' && tab !== filter) return null
+                if (signedOut || (tab !== 'All' && tab !== filter)) return null
                 const list = requests.filter((p) => p.kind === kind).sort((a, b) => Number(pins.includes(b.url)) - Number(pins.includes(a.url)) || b.updatedAt.localeCompare(a.updatedAt))
                 const limit = renderLimit[kind] ?? 40
                 const groups = new Map<string, Pr[]>()

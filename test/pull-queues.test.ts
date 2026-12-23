@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { listPullQueue, mergesByViewer } from '../src/core/pullQueues'
+import { GITHUB_SIGNED_OUT } from '../src/shared/github'
 import * as github from '../src/core/review'
 
 const pr = { number: 8, title: 'Discount rules', url: 'https://github.com/orbit/checkout/pull/8', updatedAt: '2026-09-02', author: { login: 'pat' }, repository: { nameWithOwner: 'orbit/checkout' } }
@@ -46,5 +47,14 @@ describe('GitHub pull request lists', () => {
     expect(cli.mock.calls[1]?.[0].at(-1)).toContain('after: "within-repo"')
     expect((await mergesByViewer(second.cursor)).cursor).toBeNull()
     expect(cli.mock.calls[2]?.[0].at(-1)).toContain('after: "next-repos"')
+  })
+
+  it('explains a gh failure without showing the command', () => {
+    const fail = (stderr: string) => github.ghFailure(Object.assign(new Error('Command failed: gh api graphql -f query={ author { login } }'), { stderr }))
+    expect(fail('To get started with GitHub CLI, please run:  gh auth login')).toBe(GITHUB_SIGNED_OUT)
+    expect(fail('gh: Bad credentials (HTTP 401)')).toBe(GITHUB_SIGNED_OUT)
+    expect(fail('error connecting to api.github.com')).toBe('Could not reach GitHub. Check your connection.')
+    expect(fail('gh: Something went wrong (HTTP 502)')).toBe('GitHub request failed. gh: Something went wrong (HTTP 502)')
+    expect(fail('')).toBe('GitHub request failed.')
   })
 })

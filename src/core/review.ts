@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
+import { GITHUB_SIGNED_OUT } from '../shared/github'
 import { promisify } from 'node:util'
 import { EventEmitter } from 'node:events'
 import { cleanEnv, findOnPath, searchPath } from './env'
@@ -113,10 +114,20 @@ export async function fetchPr(ref: PrRef): Promise<{ info: PrInfo; diff: string 
   }
 }
 
+// Reads only what gh printed: the command itself holds the query, which mentions logins and authors.
+export function ghFailure(error: unknown): string {
+  const { stderr, killed } = error as { stderr?: string; killed?: boolean }
+  const text = String(stderr ?? '').trim()
+  if (/gh auth login|GH_TOKEN|HTTP 401|bad credentials|authentication/i.test(text)) return GITHUB_SIGNED_OUT
+  if (killed) return 'GitHub took too long to answer. Try again.'
+  if (/error connecting|could not resolve|dial tcp|no such host|network/i.test(text)) return 'Could not reach GitHub. Check your connection.'
+  return 'GitHub request failed.' + (text ? ' ' + text.split('\n')[0].slice(0, 180) : '')
+}
+
 export async function githubJson<T>(args: string[]): Promise<T> {
   const gh = ghPath()
   if (!gh) throw new Error('GitHub CLI (gh) is not installed')
-  const { stdout } = await run(gh, args, { env: ghEnv(), timeout: 30000, maxBuffer: 8 * 1024 * 1024 })
+  const { stdout } = await run(gh, args, { env: ghEnv(), timeout: 30000, maxBuffer: 8 * 1024 * 1024 }).catch((error) => { throw new Error(ghFailure(error)) })
   return JSON.parse(stdout) as T
 }
 
