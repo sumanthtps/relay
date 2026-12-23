@@ -8,7 +8,7 @@ export type DriverState =
   | { phase: 'hold'; reason: DiaHoldReason; title: string; say: string; app: string; x?: number; y?: number }
   | { phase: 'ask' | 'done' | 'error' | 'stopped'; say: string }
 
-export interface DiaNote { title: string; text: string; frame: { x: number; y: number; w: number; h: number } }
+export interface DiaNote { title: string; text: string; daily?: boolean; frame: { x: number; y: number; w: number; h: number } }
 export interface DiaInk { shape: 'circle' | 'underline' | 'arrow' | 'box'; label: string; x: number; y: number; w: number; h: number }
 export interface DriverDeps {
   hand: Hand

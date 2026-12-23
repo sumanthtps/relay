@@ -46,6 +46,7 @@ export interface DiaSettings {
   watch?: string
   every?: number
   tasks?: string[]
+  note?: boolean
 }
 export const defaults: DiaSettings = {
   enabled: false,
@@ -69,13 +70,14 @@ export const defaults: DiaSettings = {
   feeds: ['https://techcrunch.com/feed/', 'https://www.theverge.com/rss/index.xml'],
   channels: [],
   categories: ['cs.AI', 'cs.CL', 'cs.LG', 'cs.CV'],
-  count: 15,
+  count: 5,
   videoSearch: false,
   login: false,
   notes: '',
   watch: '',
   every: 3,
-  tasks: []
+  tasks: [],
+  note: true
 }
 export interface Entry {
   id: string
@@ -98,6 +100,12 @@ export interface DiaItem extends Entry {
   estimate?: number
   captureKey?: string
   dueOverride?: boolean
+  // Set when Dia picks this for a day. It floats, with a reason and sometimes a reply ready to send.
+  day?: string
+  why?: string
+  draft?: string
+  // Dia thinks this is finished. Only the person can agree.
+  proof?: { text: string; url?: string; refused?: boolean }
 }
 export const taskPriorities = ['low', 'normal', 'high', 'urgent'] as const
 export type TaskPriority = (typeof taskPriorities)[number]
@@ -121,7 +129,7 @@ export interface TaskStatusChange {
   until?: number
   completedAt?: number
 }
-export interface Ref { title: string; why?: string; url?: string; source?: string; goal?: string; owner?: string; due?: number }
+export interface Ref { title: string; why?: string; url?: string; source?: string; goal?: string; owner?: string; due?: number; draft?: string; item?: string }
 export interface RunData {
   glance?: string
   top?: Ref[]
@@ -134,6 +142,7 @@ export interface RunData {
   done?: string[]
   slipped?: string[]
   next?: string[]
+  goals?: string[]
 }
 export interface Meeting extends Entry {
   start: number
@@ -146,6 +155,8 @@ export interface Meeting extends Entry {
   prepData?: RunData
   recapData?: RunData
   pinned?: boolean
+  // How much of the transcript the recap already covers.
+  caught?: number
 }
 export interface DigestItem extends Entry {
   topics: string[]
@@ -190,6 +201,8 @@ export interface DiaState {
   digest: DigestItem[]
   today: number
   week: number
+  // Finished work by day, kept after the items themselves expire.
+  days: Record<string, number>
 }
 export function dateKey(d: Date) {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-')

@@ -10,6 +10,8 @@ export function quiet(s: DiaSettings, d: Date) {
     to = at(d, s.quietEnd)
   return from <= to ? +d >= from && +d < to : +d >= from || +d < to
 }
+// Meetings have their own lane, so a digest that is still running never holds up a prep.
+export const lane = (job: string): 'meeting' | 'day' => (['calendar', 'prep', 'after', 'invite'].includes(job) ? 'meeting' : 'day')
 export type Fire = { job: Job | 'invite'; time: number; key: string; meeting?: string }
 export function schedule(s: DiaSettings, now: Date, meetings: Meeting[]): Fire[] {
   const out: Fire[] = []
@@ -41,8 +43,9 @@ export function schedule(s: DiaSettings, now: Date, meetings: Meeting[]): Fire[]
       const add = (job: Fire['job'], time: number) => out.push({ job, time, meeting: m.id, key: job + ':' + m.id })
       if (+now < m.start && !m.prep) add('prep', m.start - s.lead * minute)
       if (s.transcribe && +now < m.end && !m.consent) add('invite', m.start)
-      if (!m.recap && m.end >= at(now, '00:00')) add('after', m.end + 5 * minute)
+      // A recap needs something that was said or written. Dia follows a transcript live, so that one is due at once.
+      if (!m.recap && m.end >= at(now, '00:00') && (m.transcript || m.notes.trim())) add('after', m.end + (m.transcript ? 0 : 5 * minute))
     }
   }
-  return out.sort((a, b) => a.time - b.time)
+  return out.sort((a, b) => a.time - b.time || Number(lane(a.job) === 'day') - Number(lane(b.job) === 'day'))
 }

@@ -1,0 +1,194 @@
+import { dateKey, period, planGoals, taskPriority, type DiaItem, type DiaState, type DigestItem, type Meeting, type Ref } from './dia'
+
+// Everything the day page and the spoken summary work out from Dia's data, with no window and no model.
+const minute = 60000
+const hour = 60 * minute
+type Day = Pick<DiaState, 'settings' | 'items' | 'meetings' | 'plans' | 'digest' | 'runs' | 'days'>
+
+export const plain = (glance: string) => glance.replace(/\[\d+\|([^\]]*)\]/g, '$1')
+// "needs [0|an owner]" becomes text, and a part that points at the first pick.
+export function glanceParts(glance: string): { text: string; pick?: number }[] {
+  const out: { text: string; pick?: number }[] = []
+  let end = 0
+  for (const m of glance.matchAll(/\[(\d+)\|([^\]]*)\]/g)) {
+    if (m.index > end) out.push({ text: glance.slice(end, m.index) })
+    out.push({ text: m[2], pick: Number(m[1]) })
+    end = m.index + m[0].length
+  }
+  if (end < glance.length) out.push({ text: glance.slice(end) })
+  return out
+}
+export const at = (day: number, time: string) => {
+  const d = new Date(day), [h, m] = time.split(':').map(Number)
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate(), h, m).getTime()
+}
+export const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+const words = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']
+export const count = (n: number) => words[n] ?? String(n)
+export const Count = (n: number) => count(n).replace(/^./, (c) => c.toUpperCase())
+const sameDay = (a: number, b: number) => dateKey(new Date(a)) === dateKey(new Date(b))
+// A due date with no time of its own is kept as the last minute of that day.
+export const endOfDay = (t: number) => new Date(t).setHours(23, 59, 0, 0)
+
+export function dueLabel(item: Pick<DiaItem, 'due' | 'source' | 'status' | 'until'>, now: number, source = item.source) {
+  if (item.status === 'snoozed' && item.until) return 'Back ' + dayWord(item.until, now)
+  if (!item.due) return source
+  const timed = item.due !== endOfDay(item.due)
+  if (sameDay(item.due, now)) return timed ? (item.due < now ? 'Was due ' : 'Due ') + clock(item.due) : 'Due today'
+  return item.due < now ? 'Overdue' : 'Due ' + dayWord(item.due, now)
+}
+export function dayWord(t: number, now: number) {
+  const days = Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400000)
+  if (days === 0) return 'today'
+  if (days === 1) return 'tomorrow'
+  if (days === -1) return 'yesterday'
+  return new Date(t).toLocaleDateString(undefined, days > 1 && days < 7 ? { weekday: 'long' } : { day: 'numeric', month: 'short' })
+}
+
+const weight = { urgent: 3, high: 2, normal: 1, low: 0 }
+export function ranked(items: DiaItem[]) {
+  return items.filter((i) => i.status === 'open').sort((a, b) =>
+    Number(!!b.pinned) - Number(!!a.pinned) || weight[taskPriority(b)] - weight[taskPriority(a)] || (a.due ?? Infinity) - (b.due ?? Infinity) || a.first - b.first)
+}
+export const finishedToday = (i: DiaItem, now: number) => i.status === 'done' && sameDay(i.completedAt ?? i.at, now)
+// Three things at most. Dia's picks for today keep their place once done; only pressing work fills a gap.
+export function floating(items: DiaItem[], now: number): DiaItem[] {
+  const today = dateKey(new Date(now))
+  const picked = items.filter((i) => i.day === today && (i.status === 'open' || finishedToday(i, now))).sort((a, b) => a.first - b.first || a.id.localeCompare(b.id)).slice(0, 3)
+  const rest = ranked(items).filter((i) => !picked.includes(i))
+  const pressing = rest.filter((i) => i.pinned || weight[taskPriority(i)] > 1 || (i.due !== undefined && i.due <= endOfDay(now)))
+  return [...picked, ...(picked.length ? pressing : [...pressing, ...rest.filter((i) => !pressing.includes(i))])].slice(0, 3)
+}
+export const todaysBrief = (state: Pick<Day, 'runs'>, now: number) => state.runs.find((r) => r.job === 'morning' && r.status === 'done' && sameDay(r.at, now))
+export const meetingsOn = (state: Pick<Day, 'meetings'>, t: number) =>
+  state.meetings.filter((m) => sameDay(m.start, t) && m.end - m.start < 10 * hour).sort((a, b) => a.start - b.start)
+
+export type View = 'brief' | 'read' | 'prep' | 'live' | 'recap' | 'free' | 'close' | 'night'
+export interface Stop { id: string; at: number; label: string }
+export interface Timeline { from: number; to: number; stops: Stop[]; meetings: Meeting[]; brief: number; read?: number; close: number }
+
+export function freeAfter(meetings: Meeting[], t: number, end: number) {
+  let from = t
+  for (const m of meetings) if (m.end > from) { if (m.start - from >= hour) return { from, to: m.start }; from = Math.max(from, m.end) }
+  return end - from >= hour ? { from, to: end } : undefined
+}
+function longestFree(meetings: Meeting[], from: number, end: number) {
+  let best: { from: number; to: number } | undefined
+  for (let gap = freeAfter(meetings, from, end); gap; gap = gap.to < end ? freeAfter(meetings, gap.to, end) : undefined) if (!best || gap.to - gap.from > best.to - best.from) best = gap
+  return best
+}
+export function timeline(state: Day, now: number): Timeline {
+  const { settings: s } = state, meetings = meetingsOn(state, now)
+  const brief = at(now, s.morning), close = Math.max(at(now, s.summary), brief + hour), read = s.ai ? Math.max(at(now, s.digest), brief + 45 * minute) : undefined
+  const stops: Stop[] = [{ id: 'brief', at: brief, label: 'Brief' }]
+  if (read) stops.push({ id: 'read', at: read, label: 'Read' })
+  for (const m of meetings) stops.push({ id: m.id, at: m.start + Math.min(m.end - m.start, hour) / 2, label: m.title })
+  const free = longestFree(meetings, Math.max(at(now, '10:00'), (read ?? brief) + 30 * minute), close)
+  if (free) stops.push({ id: 'free', at: Math.min(free.from + 20 * minute + (free.to - free.from) / 4, free.to - 20 * minute), label: free.to === close ? 'Free' : 'Free until ' + clock(free.to) })
+  stops.push({ id: 'close', at: close, label: 'Close' })
+  const edge = (t: number, h: number, way: -1 | 1) => way < 0 ? Math.min(at(now, String(h) + ':00'), t - 30 * minute) : Math.max(at(now, String(h) + ':00'), t + 60 * minute)
+  const midnight = new Date(now).setHours(0, 0, 0, 0)
+  return {
+    from: Math.max(midnight, edge(Math.min(brief, meetings[0]?.start ?? brief), 7, -1)),
+    to: Math.min(midnight + 24 * hour - minute, edge(Math.max(close, ...meetings.map((m) => m.end)), 20, 1)),
+    stops: stops.sort((a, b) => a.at - b.at), meetings, brief, read, close
+  }
+}
+export const hasNotes = (m: Meeting) => !!(m.recap || m.recapData || m.transcript || m.notes.trim())
+export function viewAt(day: Timeline, t: number, now: number, lead: number): { view: View; meeting?: Meeting } {
+  const live = day.meetings.findLast((m) => m.start <= t && m.end > t)
+  if (live) return { view: 'live', meeting: live }
+  const next = day.meetings.find((m) => m.start > t && m.start - Math.max(lead, 30) * minute <= t)
+  if (next) return { view: 'prep', meeting: next }
+  if (t >= day.close - 20 * minute) return { view: t > Math.max(day.close + 75 * minute, day.to - 30 * minute) ? 'night' : 'close' }
+  const last = day.meetings.findLast((m) => m.end <= t && t < m.end + hour && m.end <= now)
+  if (last && hasNotes(last)) return { view: 'recap', meeting: last }
+  if (t < day.brief + 30 * minute) return { view: 'brief' }
+  if (day.read && t >= day.read - 15 * minute && t < day.read + 30 * minute) return { view: 'read' }
+  return { view: 'free' }
+}
+
+// The last delivery only, with an end. Everything kept stays findable.
+export function todaysStories(state: Pick<Day, 'digest' | 'settings' | 'runs'>): DigestItem[] {
+  const run = state.runs.find((r) => r.job === 'digest' && r.status === 'done')
+  const from = run ? run.at - 60 : (state.digest[0]?.at ?? 0) - 60
+  return state.digest.filter((d) => d.at >= from && !d.dismissed && !d.topics.some((t) => state.settings.topics[t] < 0)).slice(0, state.settings.count)
+}
+
+export interface Line { text: string; at?: number; item?: string }
+const sentence = (t: string) => { const s = t.trim().replace(/^./, (c) => c.toUpperCase()); return /[.!?]$/.test(s) ? s : s + '.' }
+const first = (t = '') => /^.*?[.!?](?=\s|$)/.exec(t.trim())?.[0] ?? t.trim()
+const spokenClock = (t: number) => clock(t).replace(/:00(?=\D|$)/, '')
+function itemLine(i: DiaItem, now: number): Line {
+  const due = i.due && sameDay(i.due, now) && i.due !== endOfDay(i.due) ? (i.due < now ? 'It was due at ' : 'Due at ') + spokenClock(i.due) + '.' : ''
+  return { text: [sentence(i.title), i.why ? sentence(first(i.why)) : due, i.draft ? 'A reply is ready.' : ''].filter(Boolean).join(' '), item: i.id, at: i.due && sameDay(i.due, now) && i.due > now ? i.due : undefined }
+}
+// Only what is left from this moment on, in about half a minute.
+export function spoken(state: Day, now: number): Line[] {
+  const day = timeline(state, now), left = floating(state.items, now).filter((i) => i.status === 'open'), done = state.items.filter((i) => finishedToday(i, now)).length
+  const tomorrow = meetingsOn(state, now + 86400000)[0]
+  if (now >= day.close - 20 * minute) return [
+    { text: done ? `${Count(done)} done today.` : 'Nothing was ticked off today.' },
+    ...left.map((i) => ({ text: sentence(i.title) + ' That is still open.', item: i.id })),
+    { text: tomorrow ? `Tomorrow starts at ${spokenClock(tomorrow.start)} with ${tomorrow.title}.` : 'Nothing is booked for tomorrow yet.' }
+  ]
+  const out: Line[] = [], early = new Date(now).getHours() < 12
+  const settled = day.meetings.findLast((m) => m.end <= now && m.recapData?.glance)
+  if (settled) out.push({ text: `From ${settled.title}: ${sentence(plain(settled.recapData!.glance!))}` })
+  out.push({ text: (early ? 'Good morning. ' : '') + (left.length ? `${Count(left.length)} ${left.length > 1 ? 'things matter' : 'thing matters'} ${early ? 'today' : 'now'}.` : 'Nothing urgent is left today.'), at: now })
+  out.push(...left.map((i) => itemLine(i, now)))
+  const ahead = day.meetings.filter((m) => m.end > now)
+  for (const m of ahead.slice(0, 2)) out.push({ text: m.start <= now ? `${sentence(m.title)} It runs until ${spokenClock(m.end)}.` : `${sentence(m.title)} That is at ${spokenClock(m.start)}.`, at: Math.max(m.start, now) })
+  if (ahead.length > 2) out.push({ text: `Then ${count(ahead.length - 2)} more ${ahead.length > 3 ? 'meetings' : 'meeting'}.` })
+  const free = freeAfter(day.meetings, now, day.close)
+  if (free) out.push(free.from <= now + minute
+    ? { text: ahead.length ? `You are free until ${spokenClock(free.to)}.` : 'The rest of the day is yours.', at: free.from + hour }
+    : { text: `You are free from ${spokenClock(free.from)} to ${spokenClock(free.to)}.`, at: free.from })
+  return out
+}
+export function spokenPlan(state: Day, level: 'week' | 'month' | 'quarter', now: number): Line[] {
+  const plan = state.plans.find((p) => p.level === level && p.period === period(level, new Date(now)))
+  const goals = planGoals(plan?.goals ?? ''), left = goals.filter((g) => !plan?.completedGoals?.includes(g))
+  if (!goals.length) return [{ text: `There are no goals for this ${level} yet.` }]
+  return [
+    { text: left.length ? `${Count(goals.length - left.length)} of ${count(goals.length)} goals done this ${level}.` : `Every goal for this ${level} is done.` },
+    ...left.slice(0, 3).map((g) => ({ text: sentence(g) })),
+    ...(plan!.accepted ? [] : [{ text: 'These are a draft. Keep them, or change them.' }])
+  ]
+}
+export const asksForDay = (text: string) => /^\s*(?:(?:hey |ok |okay )?dia[,. ]+)?(?:please )?(?:what(?:'|’)?s (?:on )?(?:my|today(?:'|’)s) (?:day|plan)(?: like| look like)?|what is my day(?: like)?|how(?:'|’)?s my day(?: look(?:ing)?)?|how does my day look|brief me|read me my (?:day|brief)|(?:sum up|summari[sz]e) my day)(?: today)?\s*[?.!]*\s*$/i.test(text)
+
+const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+// "Design sync tomorrow 3-4pm" gives a title, a day, and times when there are any.
+export function parseEntry(input: string, now: number): { title: string; due?: number; start?: number; end?: number } {
+  let title = input.trim().replace(/\s+/g, ' '), day: number | undefined, start: number | undefined, end: number | undefined
+  const time = /\s(?:(?:at|from|by)\s)?(\d{1,2})(?::(\d{2}))?\s?(am|pm)?(?:\s?(?:-|–|to)\s?(\d{1,2})(?::(\d{2}))?\s?(am|pm)?)?(?=\s|$)/gi
+  const date = /\s(?:(?:on|by|due)\s)?(today|tonight|tomorrow|(?:next\s)?(?:sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?)(?=\s|$)/i
+  const d = date.exec(title)
+  if (d) {
+    const word = d[1].toLowerCase(), base = new Date(now)
+    base.setHours(0, 0, 0, 0)
+    if (word === 'tomorrow') base.setDate(base.getDate() + 1)
+    else if (!word.startsWith('to') || word.startsWith('tu')) {
+      const name = word.replace('next ', ''), want = weekdays.findIndex((w) => w.startsWith(name.slice(0, 3)))
+      base.setDate(base.getDate() + ((want - base.getDay() + 7) % 7 || 7))
+    }
+    day = +base
+  }
+  for (const m of title.matchAll(time)) {
+    // A bare number is part of the title: "Read chapter 4".
+    if (!m[2] && !m[3] && !m[6] && !/\s(?:at|from|by)\s/i.test(m[0]) ) continue
+    const to24 = (h: string, half?: string) => { const n = Number(h); return half ? (n % 12) + (/pm/i.test(half) ? 12 : 0) : n < 7 ? n + 12 : n }
+    const h = to24(m[1], m[3] ?? (m[4] && Number(m[1]) <= Number(m[4]) ? m[6] : undefined)), base = day ?? new Date(now).setHours(0, 0, 0, 0)
+    if (h > 23 || Number(m[2] ?? 0) > 59) continue
+    start = new Date(base).setHours(h, Number(m[2] ?? 0), 0, 0)
+    if (day === undefined && start < now) start += 86400000
+    if (m[4]) { const stop = new Date(start).setHours(to24(m[4], m[6]), Number(m[5] ?? 0), 0, 0); if (stop > start) end = stop }
+    title = title.replace(m[0], '')
+    break
+  }
+  if (d) title = title.replace(d[0], '')
+  title = title.trim() || input.trim()
+  return { title: title.replace(/^./, (c) => c.toUpperCase()), due: start ?? (day === undefined ? undefined : endOfDay(day)), start, end: start && (end ?? start + 30 * minute) }
+}
+export const refItem = (items: DiaItem[], ref?: Ref) => ref && items.find((i) => i.id === ref.item)

@@ -24,7 +24,7 @@ export function json(text: string) {
 const instructions = {
   'google-calendar':
     'Today and tomorrow timed non-cancelled events with other attendees. Include stable event id, attendees and description, start and end.',
-  gmail: 'Unread and starred mail from the past 24 hours and threads waiting for my reply.',
+  gmail: 'Unread and starred mail from the past 24 hours, threads waiting for my reply, and replies I sent since then with detail starting "I replied".',
   slack: 'Mentions, DMs, announcements and unanswered threads.',
   notion: 'Pages I own or am mentioned in with changes.',
   linear: 'Assigned issues with changes, open projects and shipped issues.',
@@ -90,10 +90,10 @@ export async function collect(
 ): Promise<Entry[]> {
   if (source === 'github') {
     const results = await Promise.all(
-      ['--review-requested=@me', '--author=@me', '--author=@me --checks=failure'].map(async (filter) => {
+      ['--review-requested=@me --state=open', '--author=@me --state=open', '--author=@me --checks=failure --state=open', '--author=@me --merged --sort=updated'].map(async (filter) => {
         const { stdout } = await promisify(execFile)(
           'gh',
-          ['search', 'prs', ...filter.split(' '), '--state=open', '--limit=25', '--json', 'title,url,updatedAt,commentsCount'],
+          ['search', 'prs', ...filter.split(' '), '--limit=25', '--json', 'title,url,updatedAt,commentsCount'],
           { env: cleanEnv(), timeout: 15000, signal }
         )
         return JSON.parse(stdout).map((x: any) =>
@@ -101,7 +101,7 @@ export async function collect(
             'github',
             x.title,
             x.url,
-            (filter.includes('failure') ? 'Failing checks' : filter.startsWith('--review') ? 'Review requested' : 'Your PR') +
+            (filter.includes('merged') ? 'Merged' : filter.includes('failure') ? 'Failing checks' : filter.startsWith('--review') ? 'Review requested' : 'Your PR') +
               ' · ' +
               x.commentsCount +
               ' comments',

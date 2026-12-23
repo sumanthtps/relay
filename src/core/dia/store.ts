@@ -1,5 +1,5 @@
 import type { RelayDb } from '../db'
-import { defaults, type DiaSettings, type DiaItem, type DiaPlan, type DiaRun, type Meeting, type DigestItem } from '../../shared/dia'
+import { dateKey, defaults, type DiaSettings, type DiaItem, type DiaPlan, type DiaRun, type Meeting, type DigestItem } from '../../shared/dia'
 import { at } from './scheduler'
 import { rmSync } from 'node:fs'
 
@@ -21,6 +21,19 @@ export class DiaStore {
       .all()
       .map((x) => JSON.parse(String(x.body)) as DiaRun))
       this.put('runs', { ...r, status: 'failed', text: 'Interrupted by restart', ended: Date.now() })
+    this.settle()
+  }
+  // Fifteen stories was a feed. Anyone still on that old default gets five; a number they chose stays.
+  settle() {
+    if (this.db.kvGet('dia:five')) return
+    const saved = this.db.kvGet<DiaSettings>('dia:settings')
+    if (saved?.count === 15) this.db.kvSet('dia:settings', { ...saved, count: defaults.count })
+    this.db.kvSet('dia:five', 1)
+  }
+  private finished(items = this.all('items')) {
+    const days: Record<string, number> = {}
+    for (const i of items) if (i.status === 'done') { const key = dateKey(new Date(i.completedAt ?? i.at)); days[key] = (days[key] ?? 0) + 1 }
+    return days
   }
   get settings() {
     return { ...defaults, ...this.db.kvGet<DiaSettings>('dia:settings') }
@@ -73,9 +86,11 @@ export class DiaStore {
       }
     this.db.db.prepare("DELETE FROM dia_runs WHERE at<? AND json_extract(body,'$.pinned') IS NOT 1").run(now - 90 * day)
     this.db.db.prepare("DELETE FROM dia_digest WHERE at<? AND json_extract(body,'$.saved') IS NOT 1").run(now - 30 * day)
-    for (const i of this.all('items')) {
-      if (i.status === 'done' && (i.completedAt ?? i.at) < now - 30 * day) this.remove('items', i.id)
-    }
+    const old = this.all('items').filter((i) => i.status === 'done' && (i.completedAt ?? i.at) < now - 30 * day)
+    const kept = this.db.kvGet<Record<string, number>>('dia:days') ?? {}
+    for (const [key, n] of Object.entries(this.finished(old))) kept[key] = (kept[key] ?? 0) + n
+    this.db.kvSet('dia:days', kept)
+    for (const i of old) this.remove('items', i.id)
     this.db.db.prepare("DELETE FROM kv WHERE key LIKE 'dia:fire:%' AND CAST(value AS INTEGER)<?").run(now - 90 * day)
   }
   state(now = new Date()) {
@@ -92,10 +107,14 @@ export class DiaStore {
     }
     const usage = (since: number) =>
       Number(this.db.db.prepare("SELECT sum(json_extract(body,'$.tokens')) AS total FROM dia_runs WHERE at>=?").get(since)?.total || 0)
+    const items = this.all('items')
+    const days = { ...this.db.kvGet<Record<string, number>>('dia:days') }
+    for (const [key, n] of Object.entries(this.finished(items))) days[key] = (days[key] ?? 0) + n
     return {
       settings: this.settings,
       runs,
-      items: this.all('items'),
+      items,
+      days,
       meetings: this.all('meetings'),
       plans: this.all('plans'),
       digest: this.all('digest'),

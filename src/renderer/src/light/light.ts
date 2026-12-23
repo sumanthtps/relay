@@ -163,6 +163,11 @@ function pin(id: string, note: DiaNote, origin: { x: number; y: number }) {
     el.textContent = (item ? item[1] : line).replace(/\*\*/g, '')
     if (item) { if (!list) body.append((list = document.createElement('ul'))); list.append(el) } else { list = undefined; body.append(el) }
   }
+  if (note.daily) {
+    const open = button('Open Dia daily', 'go', () => { card.remove(); counted(); void bridge.call('diaOpenDaily') })
+    open.textContent = 'Open the day'
+    body.append(open)
+  }
   card.id = 'n' + id
   card.style.zIndex = String(++top)
   card.append(bar, body)

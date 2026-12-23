@@ -7,6 +7,7 @@ import { drive, type DriverState } from '../core/dia/driver'
 import { openHand, type Hand } from '../core/dia/hand'
 import { claudePilot, codexPilot, warmUp, type Pilot } from '../core/dia/pilot'
 import { isStop, type DiaView } from '../shared/dia-guard'
+import { asksForDay, spoken } from '../shared/dia-day'
 import { diaPrefs, type DiaDrop, type DiaLightEvent, type DiaLightState, type DiaMark, type DiaPrefs, type DiaRun } from '../shared/dia-light'
 import type { EngineId } from '../shared/types'
 
@@ -87,6 +88,26 @@ export class DiaLight {
       this.wake()
       return
     }
+    this.state = { phase: 'idle' }
+    this.create(true)
+    this.wake()
+  }
+
+  // Puts a note under the light and nothing else: no focus taken, no microphone, no key caught.
+  remind(title: string, text: string): void {
+    if (this.quitting) return
+    const { bounds } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+    const note = { title, text, daily: true, frame: { x: bounds.x + bounds.width / 2 - 164, y: bounds.y, w: 0, h: 0 } }
+    const show = () => this.mark({ kind: 'note', id: randomUUID(), note })
+    if (this.open) { show(); return }
+    this.state = { phase: 'resting' }
+    this.talk = false
+    // Counted before it is drawn, so the window does not close itself first.
+    this.notes = 1
+    this.create(false).webContents.once('did-finish-load', () => setTimeout(show, 300))
+  }
+
+  private create(focus: boolean): BrowserWindow {
     const { bounds } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
     // A panel takes typing without bringing Thunder in front of the app Dia works in.
     const win = (this.win = new BrowserWindow({
@@ -109,11 +130,10 @@ export class DiaLight {
     })
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.webContents.on('will-navigate', (e) => e.preventDefault())
-    win.once('ready-to-show', () => { win.setBounds(bounds); win.showInactive(); win.focus(); this.emit() })
+    win.once('ready-to-show', () => { win.setBounds(bounds); win.showInactive(); if (focus) win.focus(); this.emit() })
     if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL + '/light.html')
     else void win.loadFile(join(import.meta.dirname, '../renderer/light.html'))
-    this.state = { phase: 'idle' }
-    this.wake()
+    return win
   }
 
   private wake(): void {
@@ -225,6 +245,10 @@ export class DiaLight {
       // Anything said while she works joins the task instead of starting over.
       this.heard.push(task)
       this.approve(false)
+      return
+    }
+    if (asksForDay(task)) {
+      this.set({ phase: 'done', say: spoken(this.host.relay.dia.store.state(), Date.now()).map((l) => l.text).join(' ') })
       return
     }
     if (BACKGROUND.test(task)) {

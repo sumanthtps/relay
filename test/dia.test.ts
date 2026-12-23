@@ -1,9 +1,10 @@
 import { it, expect, describe, vi, afterEach } from 'vitest'
-import { mkdtempSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Relay } from '../src/core/relay'
-import { defaults, period, type Meeting } from '../src/shared/dia'
+import { dateKey, defaults, period, type Meeting } from '../src/shared/dia'
+import { floating } from '../src/shared/dia-day'
 import { quiet, schedule, minute } from '../src/core/dia/scheduler'
 import { parseItems, collect } from '../src/core/dia/sources'
 import { entry, parseFeed, rank } from '../src/core/dia/digest'
@@ -27,7 +28,10 @@ describe('Dia clock', () => {
     const fri = new Date(2026, 11, 18, 9, 52)
     const fires = schedule(settings, fri, [meeting])
     expect(fires.find((x) => x.job === 'prep')?.time).toBe(meeting.start - 15 * minute)
-    expect(fires.find((x) => x.job === 'after')?.time).toBe(meeting.end + 5 * minute)
+    expect(fires.some((x) => x.job === 'after')).toBe(false)
+    const recap = (m: Partial<Meeting>) => schedule(settings, fri, [{ ...meeting, ...m }]).find((x) => x.job === 'after')?.time
+    expect(recap({ notes: 'Ship it' })).toBe(meeting.end + 5 * minute)
+    expect(recap({ transcript: '/tmp/x' })).toBe(meeting.end)
     expect(fires.filter((x) => x.job === 'morning')).toHaveLength(1)
     expect(fires.find((x) => x.job === 'weekly')?.time).toBe(+new Date(2026, 11, 18, 18))
     expect(fires.find((x) => x.job === 'daily')?.time).toBe(+new Date(2026, 11, 19, 18))
@@ -184,7 +188,6 @@ it('runs each report, preserves plan ancestry, and ranks only known stories', as
   expect(model.mock.calls.find(([x]) => x.prompt.includes('Summarize decisions'))?.[0].prompt).toContain('Bring designs')
   expect(d.store.all('digest').map((x) => x.title)).toEqual(['RAG paper'])
   expect(d.store.all('meetings')[0].recap).toBe('Report')
-  expect(d.store.all('items').some((x) => x.url === meeting.url)).toBe(true)
   relay.db.close()
 })
 
@@ -199,5 +202,103 @@ it('never resurrects a report after clearing data mid-run', async () => {
   d.clear()
   await run
   expect(d.store.all('runs')).toEqual([])
+  relay.db.close()
+})
+
+const answer = (body: unknown) => ({
+  ok: true, text: JSON.stringify(body), structured: null, usage: { inputTokens: 40, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 },
+  nativeId: null, cancelled: false, limitReached: null, error: null
+})
+const item = (id: string, more = {}) => ({ ...entry('gmail', id, 'https://example.org/' + id), id, status: 'open' as const, first: 1, ...more })
+
+it('prepares a meeting while the digest is still running', async () => {
+  const relay = new Relay(mkdtempSync(join(tmpdir(), 'dia-')))
+  const d = relay.dia
+  d.store.put('meetings', meeting)
+  let release = () => {}
+  const held = new Promise<void>((r) => { release = r })
+  vi.spyOn(relay, 'oneShot').mockImplementation(async ({ prompt }) => {
+    if (prompt.includes('Summarize today')) await held
+    return answer({ text: 'Done' })
+  })
+  const slow = d.run('daily')
+  expect((await d.run('prep', meeting.id)).status).toBe('done')
+  expect(d.store.all('runs').find((r) => r.job === 'daily')?.status).toBe('running')
+  await expect(d.run('morning')).rejects.toThrow('already running')
+  release()
+  expect((await slow).status).toBe('done')
+  relay.db.close()
+})
+
+it('floats the picks of the brief with a reason and a draft, and lets go of earlier picks', async () => {
+  const relay = new Relay(mkdtempSync(join(tmpdir(), 'dia-')))
+  const d = relay.dia, today = dateKey(new Date())
+  d.store.put('items', item('lease', { source: 'Manual' }))
+  d.store.put('items', item('old', { day: today }))
+  d.store.put('items', item('finished', { status: 'done', completedAt: Date.now() }))
+  vi.spyOn(relay, 'oneShot').mockImplementation(async ({ prompt }) => {
+    const rows = JSON.parse(prompt.slice(prompt.indexOf('\n') + 1, prompt.lastIndexOf('</data>')))
+    return answer({ text: 'Brief', data: { glance: 'The [0|lease] is due.', top: [{ title: 'Answer the landlord', why: 'It lapses today.', draft: 'Yes please.', index: rows.findIndex((r: any) => r.id === 'lease') }, { title: 'Call Leah', index: null }] } })
+  })
+  const run = await d.run('morning')
+  expect(run.data?.top?.map((t) => t.item)).toEqual(['lease', d.store.all('items').find((i) => i.title === 'Call Leah')!.id])
+  expect(d.store.get('items', 'lease')).toMatchObject({ day: today, why: 'It lapses today.', draft: 'Yes please.', title: 'lease' })
+  expect(d.store.get('items', 'old')?.day).toBeUndefined()
+  expect(floating(d.store.all('items'), Date.now()).map((i) => i.title).sort()).toEqual(['Call Leah', 'lease'])
+  relay.db.close()
+})
+
+it('suggests work is done with a source and never finishes it alone', async () => {
+  const relay = new Relay(mkdtempSync(join(tmpdir(), 'dia-')))
+  const d = relay.dia
+  d.store.put('items', item('leah'))
+  vi.spyOn(await import('../src/core/dia/sources'), 'local').mockReturnValue([entry('gmail', 'I replied', 'https://example.org/sent')])
+  const model = vi.spyOn(relay, 'oneShot').mockResolvedValue(answer({ text: 'Checked', done: [{ item: 0, proof: 'You replied at 10:12', index: 0 }, { item: 9, proof: 'Nothing', index: 0 }, { item: 0, proof: 'No source', index: 40 }] }))
+  await d.run('pending')
+  expect(model.mock.calls[0][0].prompt).toContain('"openWork":[{"item":0,"title":"leah"')
+  expect(d.store.get('items', 'leah')).toMatchObject({ status: 'open', proof: { text: 'You replied at 10:12', url: 'https://example.org/sent' } })
+  d.store.put('items', { ...d.store.get('items', 'leah')!, proof: { text: 'You replied', url: 'https://example.org/sent', refused: true } })
+  await d.run('pending')
+  expect(d.store.get('items', 'leah')?.proof?.refused).toBe(true)
+  relay.db.close()
+})
+
+it('writes the recap while people talk and has it ready when they stop', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dia-')), relay = new Relay(dir), d = relay.dia, path = join(dir, 'talk.txt')
+  writeFileSync(path, 'You: We launch on Thursday.\n'.repeat(20))
+  d.store.put('meetings', { ...meeting, transcript: path })
+  const seen: string[] = []
+  vi.spyOn(relay, 'oneShot').mockImplementation(async ({ prompt }) => {
+    seen.push(prompt)
+    return answer({ glance: 'You launch on Thursday.', decisions: seen.length > 1 ? ['Launch on Thursday', 'Ravi writes the notes'] : ['Launch on Thursday'] })
+  })
+  expect(await d.catchUp(meeting.id)).toBe(false)
+  expect(d.store.get('meetings', meeting.id)).toMatchObject({ recapData: { decisions: ['Launch on Thursday'] } })
+  expect(d.store.get('meetings', meeting.id)?.recap).toBeUndefined()
+  await d.catchUp(meeting.id)
+  expect(seen).toHaveLength(1)
+  appendFileSync(path, 'Others: Ravi writes the notes.\n')
+  expect(await d.catchUp(meeting.id, true)).toBe(true)
+  expect(seen[1]).toContain('Ravi writes the notes')
+  expect(seen[1].match(/We launch on Thursday/g)).toBeNull()
+  expect(d.store.get('meetings', meeting.id)).toMatchObject({ recap: 'You launch on Thursday.' })
+  expect(d.store.all('runs').filter((r) => r.job === 'after')).toHaveLength(1)
+  relay.db.close()
+})
+
+it('remembers how much was finished after the work itself expires, and moves the old fifteen stories to five', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dia-')), relay = new Relay(dir), store = relay.dia.store, then = Date.now() - 40 * day
+  store.put('items', item('gone', { status: 'done', completedAt: then }))
+  store.put('items', item('now', { status: 'done', completedAt: Date.now() }))
+  store.prune(Date.now())
+  expect(store.all('items').map((i) => i.id)).toEqual(['now'])
+  expect(store.state().days).toEqual({ [dateKey(new Date(then))]: 1, [dateKey(new Date())]: 1 })
+  relay.db.kvDelete('dia:five')
+  relay.db.kvSet('dia:settings', { ...defaults, count: 15 })
+  store.settle()
+  expect(store.settings.count).toBe(5)
+  relay.dia.configure({ count: 15 })
+  store.settle()
+  expect(store.settings.count).toBe(15)
   relay.db.close()
 })
