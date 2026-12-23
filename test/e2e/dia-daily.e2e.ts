@@ -64,7 +64,7 @@ async function open(dir: string, hour?: number) {
     }, at(Math.floor(hour), (hour % 1) * 60) - Date.now())
     await w.reload()
   }
-  await w.setViewportSize({ width: 1240, height: 860 })
+  await w.setViewportSize({ width: 1264, height: 860 })
   await w.getByRole('button', { name: 'Dia Daily', exact: true }).first().click()
   await w.locator('.day-scene').waitFor()
   return { app, w }
@@ -208,7 +208,7 @@ try {
   await button('Quarter').click(); await snap(w, 'quarter-light'); await button('Day').click()
   await w.setViewportSize({ width: 960, height: 640 })
   await snap(w, 'small'); assert(await fits(w), 'small')
-  await w.setViewportSize({ width: 1240, height: 860 })
+  await w.setViewportSize({ width: 1264, height: 860 })
 
   await button('Close').click()
   await read.locator('.day-li').filter({ hasText: 'lease' }).getByRole('button', { name: 'Drop' }).click()
