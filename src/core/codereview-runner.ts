@@ -557,7 +557,7 @@ export class CodeReviewer {
         }
         if (localName) {
           try {
-            const { findings, usage } = await reviewLocally(localName, info.title, mine, asks, ctrl.signal, (count, total) => { runRow.progress = count / total; this.save(review) })
+            const { findings, usage } = await reviewLocally(localName, info.title, mine, asks, ctrl.signal, (count, total) => { runRow.progress = count / total; this.save(review) }, this.relay.localPrefs(localName))
             if (ctrl.signal.aborted) return null
             done(findings, usage)
             return { label: label(rv.model), summary: '', findings }
@@ -951,7 +951,7 @@ export class CodeReviewer {
   async tryLocal(model: string) {
     const name = localModelName(model)
     if (!name) throw new Error('Choose a local model.')
-    return tryLocal(name, AbortSignal.timeout(240_000))
+    return tryLocal(name, AbortSignal.timeout(240_000), this.relay.localPrefs(name))
   }
 
   private setApp(repo: string, change: (app: AppContext) => AppContext): ReviewConfig {

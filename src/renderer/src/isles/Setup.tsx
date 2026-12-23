@@ -1,9 +1,9 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { EffortPicker } from '../Composer'
 import { I } from '../icons'
-import { api, safe, toast, useStore } from '../store'
+import { api, safe, set, toast, useStore } from '../store'
 import { modelName } from '../ReviewSettings'
-import { GiB, LOCAL_MODELS, localModelInfo, localModelName, modelFit } from '../../../shared/localModels'
+import { localModelInfo, localModelName, modelFit, type LocalStatus } from '../../../shared/localModels'
 import type { Effort } from '../../../shared/types'
 import type { CheckAnswer } from '../../../core/codereview'
 import { useRoom } from './ctx'
@@ -47,16 +47,13 @@ function MyChecks({ repo }: { repo: string | null }) {
       <div><select aria-label="Where it applies" value={scope} onChange={(e) => setScope(e.target.value)}><option value="">Every app</option>{repos.map((r) => <option key={r}>{r}</option>)}</select><button className="btn sm pr" disabled={!text.trim()}>Add</button></div></form></>
 }
 
-type Status = Awaited<ReturnType<typeof api.call<'localModelsStatus'>>>
 function ThisMac() {
   const { cfg, setCfg } = useRoom()
-  const [status, setStatus] = useState<Status | null>(null)
+  const [status, setStatus] = useState<LocalStatus | null>(null)
   const [busy, setBusy] = useState<Record<string, string>>({})
   const [missed, setMissed] = useState<string[]>([])
-  const [job, setJob] = useState<{ id: string; name: string; text: string } | null>(null)
-  const load = () => void safe(api.call('localModelsStatus')).then(setStatus)
-  useEffect(load, [])
-  useEffect(() => api.on(({ type, data }) => { if (type === 'local-model-progress' && data?.id === job?.id && typeof data?.status === 'string') setJob((j) => j && { ...j, text: data.status }) }), [job?.id])
+  const settings = useStore((s) => s.settingsOpen)
+  useEffect(() => { if (!settings) void safe(api.call('localModelsStatus')).then((s) => s && setStatus(s)) }, [settings])
   if (!status) return null
   const chosen = (id: string) => cfg.reviewers.some((r) => r.model === id)
   const put = (id: string, on: boolean) => setCfg({ reviewers: on ? [...cfg.reviewers, { model: id, effort: 'low' }] : cfg.reviewers.filter((r) => r.model !== id) })
@@ -69,19 +66,15 @@ function ThisMac() {
     if (!result) return
     if (result.found) put(id, true); else setMissed((m) => [...m, id])
   }
-  const get = async (name: string) => { const id = crypto.randomUUID(); setJob({ id, name, text: 'Starting' }); await safe(api.call('localModelPull', id, name)); setJob(null); load() }
-  const names = [...new Set([...status.models.map((m) => m.name), ...LOCAL_MODELS.filter((m) => m.ram >= 16).map((m) => m.name)])]
   return <><h4>On this Mac</h4>
     {status.error && <p>{status.error}</p>}
-    {names.map((name) => {
-      const known = LOCAL_MODELS.find((m) => m.name === name), have = status.models.some((m) => m.name === name), id = localModelInfo(name).id, label = localModelInfo(name).label
-      const small = have && !known && status.models.find((m) => m.name === name)!.size * 1.4 > status.ram * 0.75
-      const fit = known ? modelFit(known, status.ram, status.disk, have) : small ? 'Memory limited' : 'Fits'
-      if (fit === 'Memory limited') return <Item key={name} dim lead={<Dot local />} title={label} sub={known ? `Needs ${known.ram} GB of memory. This Mac has ${Math.round(status.ram / GiB)}.` : 'Too large for the memory of this Mac.'} />
-      if (!have) return <Item key={name} lead={<Dot local />} title={label} sub={job?.name === name ? job.text : fit === 'Fits' ? 'Fits this Mac' : fit === 'Disk limited' ? 'Not enough free disk space' : fit}>{job?.name === name ? <button type="button" className="btn sm" onClick={() => void api.call('localModelStop', job.id)}>Stop</button> : <button type="button" className="btn sm" disabled={!!job || fit !== 'Fits' || !!status.error} onClick={() => void get(name)}>Get, {(known!.bytes / 1e9).toFixed(1)} GB</button>}</Item>
-      return <Item key={name} lead={<Dot local />} title={label} sub={busy[id] ?? (missed.includes(id) && !chosen(id) ? 'It missed the bug in a short test' : chosen(id) ? 'Reads one file at a time, uses no plan' : 'Installed, and fits this Mac')}>
+    {status.models.map((m) => {
+      const { id, label } = localModelInfo(m.name)
+      if (!chosen(id) && modelFit(m.need, status.ram, null) === 'big') return <Item key={m.name} dim lead={<Dot local />} title={label} sub="Too big for the memory of this Mac" />
+      return <Item key={m.name} lead={<Dot local />} title={label} sub={busy[id] ?? (missed.includes(id) && !chosen(id) ? 'It missed the bug in a short test' : chosen(id) ? 'Reads one file at a time, uses no plan' : 'Uses no plan')}>
         {missed.includes(id) && !chosen(id) ? <button type="button" className="btn sm" onClick={() => put(id, true)}>Use anyway</button> : <Switch on={chosen(id)} label={label} disabled={!!busy[id]} flip={() => void flip(id)} />}</Item>
     })}
+    <div className="isle-more"><button type="button" className="btn sm" onClick={() => set({ settingsOpen: true, settingsTab: 'local-models' })}>Get or check local models</button></div>
     {cfg.reviewers.some((r) => localModelName(r.model)) && <p>What only a local model says stays out of your review until you add it.</p>}</>
 }
 

@@ -2,6 +2,7 @@ import { addSpend, noSpend, type Spend } from '../shared/prices'
 import { diaApi } from './dia'
 import { localModelsApi } from './localModels'
 import { installedModels } from '../core/localModels'
+import { localModelInfo } from '../shared/localModels'
 import { createExtension, type ExtensionDraft } from '../core/authoring'
 import { app, shell, nativeImage, clipboard as clip } from 'electron'
 import { lstat } from 'node:fs/promises'
@@ -23,7 +24,7 @@ import type { AppNote } from '../shared/reviewApps'
 import { listPullQueue, mergesByViewer, type MergeCursor, type PullQueueKind } from '../core/pullQueues'
 import { INSTALL_COMMANDS } from '../core/env'
 import { ghLogin, ghStatus } from '../core/review'
-import type { ApprovalDecision, Effort, StepEdit, BuildAction, EngineId, OrchestratorMode, Profile, Settings } from '../shared/types'
+import { DEFAULT_SETTINGS, type ApprovalDecision, type Effort, type StepEdit, type BuildAction, type EngineId, type OrchestratorMode, type Profile, type Settings } from '../shared/types'
 import { hostname, platform, release, arch, homedir } from 'node:os'
 import type { RoutingRule } from '../core/router'
 import { fileUrl, isQuickLook, previewUrl, quickLook, VIDEO, AUDIO } from './preview'
@@ -89,7 +90,18 @@ export function buildApi(relay: Relay, host: Host) {
   return {
     ...dia,
     diaOpenProviderSettings: host.openProviderSettings,
-    ...localModelsApi(host.emitTo),
+    ...localModelsApi({
+      emit: host.emit,
+      prefs: (name) => relay.localPrefs(name),
+      read: (key) => relay.db.kvGet(key),
+      write: (key, value) => relay.db.kvSet(key, value),
+      removed: (name) => {
+        const id = localModelInfo(name).id
+        const cfg = reviewer.config()
+        if (cfg.reviewers.some((r) => r.model === id)) reviewer.setConfig({ reviewers: cfg.reviewers.filter((r) => r.model !== id) })
+        if (relay.getSettings().defaultModel === id) relay.saveSettings({ defaultModel: DEFAULT_SETTINGS.defaultModel, defaultEngine: DEFAULT_SETTINGS.defaultEngine })
+      }
+    }),
     installedLocalModels: () => installedModels().catch(() => []),
     pickLocalAttachments: host.pickAnyFiles,
     browser: host.browser,

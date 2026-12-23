@@ -1,4 +1,5 @@
 import { chatLocal } from './localModels'
+import { LOCAL_PREFS, type LocalPrefs } from '../shared/localModels'
 import { parseDiff } from '../shared/reviewDiff'
 import type { Finding } from './review'
 import type { Usage } from '../shared/types'
@@ -60,7 +61,7 @@ function answers(text: string, file: string, lines: Set<number>): Finding[] {
   }))
 }
 
-export async function reviewLocally(model: string, title: string, diff: string, asks: string[], signal: AbortSignal, onPiece: (done: number, total: number) => void): Promise<{ findings: Finding[]; usage: Usage }> {
+export async function reviewLocally(model: string, title: string, diff: string, asks: string[], signal: AbortSignal, onPiece: (done: number, total: number) => void, prefs: LocalPrefs = LOCAL_PREFS): Promise<{ findings: Finding[]; usage: Usage }> {
   return inTurn(async () => {
     const pieces = localPieces(diff)
     const usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
@@ -69,7 +70,7 @@ export async function reviewLocally(model: string, title: string, diff: string, 
       signal.throwIfAborted()
       const said = asks.length ? `\nThe person asked: ${asks.join(' ').slice(0, 1000)}` : ''
       const result = await chatLocal(model, [{ role: 'system', content: SYSTEM }, { role: 'user', content: `Pull request: ${title.slice(0, 200)}${said}\nFile: ${piece.file}\n\n${piece.text}` }],
-        AbortSignal.any([signal, AbortSignal.timeout(180_000)]), () => undefined, SCHEMA)
+        AbortSignal.any([signal, AbortSignal.timeout(180_000)]), () => undefined, SCHEMA, prefs)
       findings.push(...answers(result.text, piece.file, piece.lines))
       if (result.usage) for (const key of Object.keys(usage) as (keyof Usage)[]) usage[key] = (usage[key] ?? 0) + (result.usage[key] ?? 0)
       onPiece(i + 1, pieces.length)
@@ -90,8 +91,64 @@ const TRIAL = `diff --git a/src/pages.ts b/src/pages.ts
  }
 `
 
-export async function tryLocal(model: string, signal: AbortSignal): Promise<{ seconds: number; found: boolean }> {
+export async function tryLocal(model: string, signal: AbortSignal, prefs?: LocalPrefs): Promise<{ seconds: number; found: boolean }> {
   const start = Date.now()
-  const { findings } = await reviewLocally(model, 'Show the last page', TRIAL, [], signal, () => undefined)
+  const { findings } = await reviewLocally(model, 'Show the last page', TRIAL, [], signal, () => undefined, prefs)
   return { seconds: Math.round((Date.now() - start) / 1000), found: findings.length > 0 }
+}
+
+const TOTAL = `diff --git a/src/cart.ts b/src/cart.ts
+--- a/src/cart.ts
++++ b/src/cart.ts
+@@ -1,5 +1,8 @@
+ type Line = { cents: number; quantity: number }
+ export function total(lines: Line[]) {
+-  return lines.reduce((sum, line) => sum + line.cents * line.quantity, 0)
++  let sum = 0
++  for (let i = 1; i < lines.length; i++) {
++    sum += lines[i].cents * lines[i].quantity
++  }
++  return sum
+ }
+`
+const REFUND = `diff --git a/src/refund.ts b/src/refund.ts
+--- a/src/refund.ts
++++ b/src/refund.ts
+@@ -1,6 +1,11 @@
+ export async function refund(order: Order) {
+   if (order.refunded) return
+-  await payments.refund(order.id, order.cents)
+-  await orders.markRefunded(order.id)
++  try {
++    await payments.refund(order.id, order.cents)
++  } catch {
++    await payments.refund(order.id, order.cents)
++  }
++  await orders.markRefunded(order.id)
+ }
+`
+const FORM = { type: 'object', required: ['name', 'cents', 'date'], properties: { name: { type: 'string' }, cents: { type: 'integer' }, date: { type: 'string' } } }
+
+// Short jobs with known answers. A finding counts only on the lines that hold the bug.
+export async function checkLocal(model: string, prefs: LocalPrefs, signal: AbortSignal, onDone: (passed: boolean[]) => void): Promise<{ passed: boolean[]; seconds: number }> {
+  const start = Date.now()
+  const passed: boolean[] = []
+  const finds = async (title: string, diff: string, from: number, to: number, words: RegExp) => {
+    const { findings } = await reviewLocally(model, title, diff, [], signal, () => undefined, prefs)
+    return findings.some((f) => f.line !== null && f.line >= from && f.line <= to && words.test(`${f.title} ${f.detail}`))
+  }
+  const jobs = [
+    () => finds('Add up the cart', TOTAL, 3, 7, /first|skip|index|start|miss|\b0\b|\b1\b/i),
+    () => finds('Retry a failed refund', REFUND, 3, 8, /twice|double|duplicate|two refunds|second refund|again|already|idempoten/i),
+    () => inTurn(async () => {
+      const { text } = await chatLocal(model, [{ role: 'user', content: 'Fill in the form from this note. Write the date as YYYY-MM-DD.\n\nNote: Priya Nair paid 48.50 for the train on 3 February 2026.' }], signal, () => undefined, FORM, prefs)
+      const form = JSON.parse(text)
+      return /priya nair/i.test(form.name) && form.cents === 4850 && form.date === '2026-02-03'
+    })
+  ]
+  for (const job of jobs) {
+    passed.push(await job().catch((error) => { if (signal.aborted || !(error instanceof SyntaxError)) throw error; return false }))
+    onDone([...passed])
+  }
+  return { passed, seconds: Math.round((Date.now() - start) / 1000) }
 }

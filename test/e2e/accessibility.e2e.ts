@@ -13,6 +13,14 @@ db.saveSettings({ theme: 'dark', claudePathOverride: resolve('test/fakes/fake-cl
 db.addProject(home, 'sample-project')
 db.close()
 const app = await electron.launch({ args: ['-r', resolve('test/e2e/helpers/quiet.cjs'), '.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: home, RELAY_USER_DATA: join(home, 'profile'), FAKE_DIA: '1' } })
+await app.evaluate(() => {
+  const request = globalThis.fetch
+  globalThis.fetch = async (input, options) => {
+    const url = String(input instanceof Request ? input.url : input)
+    if (!url.startsWith('http://127.0.0.1:11434')) return request(input, options)
+    return Response.json(url.endsWith('/api/tags') ? { models: [{ name: 'test-model:3b', size: 2e9, capabilities: ['completion'] }] } : { models: [] })
+  }
+})
 const w = await app.firstWindow()
 w.setDefaultTimeout(5500)
 const shots = process.env.SHOTS ?? home
