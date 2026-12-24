@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { localModelInfo, localModelName, type ChatModelInfo, type InstalledModel } from '../../shared/localModels'
+import type { LearnAsk } from '../../shared/learn'
 import type { ReviewAsk } from '../../shared/sidebar'
 import type { BriefEntry } from '../../shared/brief'
 import { splitQuote } from '../../shared/quotes'
@@ -76,6 +77,8 @@ export interface State {
   filesVersion: number
   tidies: Record<string, TidyPlan | null>
   repeats: Record<string, Repeat | null>
+  // One suggestion at a time, in the chat whose work brought it.
+  learnAsk: { sessionId: string; ask: LearnAsk } | null
   behind: Record<string, { id: string; text: string }[]>
   login: { engine: string; url?: string; text?: string; done?: boolean; ok?: boolean; error?: string } | null
   palette: boolean
@@ -98,6 +101,7 @@ let state: State = {
   filesVersion: 0,
   tidies: {},
   repeats: {},
+  learnAsk: null,
   behind: {},
   web: {},
   webSites: {},
@@ -435,6 +439,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'behind':
       set((s) => ({ behind: { ...s.behind, [d.sessionId]: d.list } }))
+      break
+    case 'learned':
+      set({ learnAsk: d })
       break
     case 'repeat':
       set((s) => ({ repeats: { ...s.repeats, [d.sessionId]: d } }))

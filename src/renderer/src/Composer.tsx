@@ -6,6 +6,7 @@ import { QuoteList } from './ChatBits'
 import { TabPicker } from './Browser'
 import { FILE_DRAG } from './FilesPane'
 import { RepeatCard } from './Skills'
+import { LearnCard } from './LearnCard'
 import { navigateGroup } from './navigation'
 import { useEffect, useId, useRef, useState } from 'react'
 import { folderFailure, isFolderError } from '../../shared/folder'
@@ -427,6 +428,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
         {(blocked || failed) && <FolderRecovery session={session} onReady={folderReady} />}
         {!compact && !local && <LimitBanner session={session} isProject={isProject} />}
         {!compact && <TabPicker />}
+        {!compact && !busy && <LearnCard sessionId={session.id} />}
         {!compact && !isProject && !busy && <RepeatCard key={`repeat${session.id}`} session={session} />}
         <HandoverCard key={session.model} session={session} />
         <Behind session={session} />

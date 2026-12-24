@@ -320,6 +320,8 @@ export interface Settings {
   notifyApproval: boolean
   scanCodexOutputs: boolean
   keepAwake: 'never' | 'power' | 'always'
+  // Auto compares models on this Mac's own results, and asks before it changes one.
+  learnModels: boolean
   // How much Thunder may spend each time you agree to use credits: dollars for Claude, credits for Codex.
   creditCap: Record<EngineId, number>
 }
@@ -364,6 +366,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifyApproval: true,
   scanCodexOutputs: false,
   balancePlans: true,
+  learnModels: true,
   keepAwake: 'power',
   creditCap: { claude: 5, codex: 100 }
 }

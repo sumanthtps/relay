@@ -2,6 +2,7 @@ import { addSpend, noSpend, type Spend } from '../shared/prices'
 import { diaApi } from './dia'
 import { localModelsApi } from './localModels'
 import { z } from 'zod'
+import type { LearnGroup } from '../shared/learn'
 import type { JobId } from '../shared/jobModels'
 import { installedModels } from '../core/localModels'
 import { localModelInfo } from '../shared/localModels'
@@ -171,6 +172,9 @@ export function buildApi(relay: Relay, host: Host) {
     saveSettings: (patch: Partial<Settings>) => relay.saveSettings(patch),
     limitPace: () => relay.limitPace(),
     jobModels: () => relay.jobModels(),
+    learned: () => relay.learned(),
+    answerLearned: (group: LearnGroup, model: string, yes: boolean) => relay.answerLearned(group, z.string().max(100).parse(model), z.boolean().parse(yes)),
+    forgetLearned: () => relay.forgetLearned(),
     setJobModel: (id: JobId, model: string | null) => relay.setJobModel(z.enum(['quick', 'edits', 'bugs', 'review']).parse(id), model),
     openProject: async () => {
       const path = await host.pickFolder()

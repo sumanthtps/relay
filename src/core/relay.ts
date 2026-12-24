@@ -35,6 +35,8 @@ import { chatLocal } from './localModels'
 import { readLocalAttachment } from './localAttachment'
 import { canRunLocalStep, LOCAL_CONTEXTS, LOCAL_PREFS, localInputChars, localModelInfo, localModelName, type LocalMessage, type LocalPrefs } from '../shared/localModels'
 import { JOBS, jobRule, type JobId, type JobModel } from '../shared/jobModels'
+import { findBetter, groupName, groupOf, LEARN_DAYS, type LearnAsk, type LearnGroup, type LearnView } from '../shared/learn'
+import { countOf, usdFor } from '../shared/prices'
 import { routePlan, routeSubtask, failoverAssignment, escalateAssignment, type RouteContext, type RoutingRule } from './router'
 import { estimateSubtask, heavyEquivalent, sumRanges } from './estimator'
 import { findModel, preferredModel, effortForTier, supportedEffort } from './catalog'
@@ -537,7 +539,7 @@ export class Relay extends EventEmitter {
   async deleteAllLocalData(): Promise<void> {
     this.dia.clear()
     for (const s of this.db.listSessions({})) this.stop(s.id)
-    for (const t of ['message', 'plan', 'event', 'usage', 'engine_session', 'limit_snapshot', 'routing_rule', 'allow_rule', 'tool_call', 'kv', 'pinned_item', 'session', 'project']) this.db.db.exec(`DELETE FROM ${t}`)
+    for (const t of ['message', 'plan', 'event', 'usage', 'outcome', 'engine_session', 'limit_snapshot', 'routing_rule', 'allow_rule', 'tool_call', 'kv', 'pinned_item', 'session', 'project']) this.db.db.exec(`DELETE FROM ${t}`)
     for (const d of ['project-files', 'workspaces', 'outputs']) rmSync(join(this.dataDir, d), { recursive: true, force: true })
     this.settings = this.db.getSettings()
     this.syncInstructions()
@@ -1502,9 +1504,69 @@ export class Relay extends EventEmitter {
     const ctx = this.routeContext(), ids = new Set(ctx.rules.map((r) => r.id))
     return JOBS.map((job) => ({
       id: job.id,
-      model: routeSubtask({ id: 's1', title: '', kind: job.kinds[0], goal: '', inputs: [], dependsOn: [], toolsNeeded: [], difficulty: job.hard, acceptance: '', suggestedTier: 'mid' }, ctx).model,
+      model: this.sampleModel(job.kinds[0], job.hard, ctx),
       yours: job.kinds.some((kind) => ids.has(jobRule(kind)))
     }))
+  }
+
+  private sampleModel(kind: SubtaskKind, difficulty: number, ctx: RouteContext): string {
+    return routeSubtask({ id: 's1', title: '', kind, goal: '', inputs: [], dependsOn: [], toolsNeeded: [], difficulty, acceptance: '', suggestedTier: 'mid' }, ctx).model
+  }
+
+  private learnChoices(): Partial<Record<LearnGroup, string>> {
+    return this.db.kvGet<Partial<Record<LearnGroup, string>>>('learn:choices') ?? {}
+  }
+
+  // Counts how a step ended. Limits, stops and connection faults say nothing about the model, so they never get here.
+  private learnFrom(key: string, row: PlanRow, usage: Usage, ok: boolean): void {
+    const group = row.role === 'evaluator' || row.role === 'oracle' || row.dispute ? null : groupOf(row.kind, row.difficulty)
+    const usd = usdFor(row.assignment.engine, row.assignment.model, countOf(usage))
+    if (!this.settings.learnModels || !group || !usd || localModelName(row.assignment.model)) return
+    this.db.addOutcome(key, { group, model: row.assignment.model, ok, usd })
+  }
+
+  learned(): LearnView {
+    const list = this.db.outcomes(Date.now() - LEARN_DAYS * 86_400_000), choices = this.learnChoices(), catalog = this.catalog()
+    const refused = this.db.kvGet<Record<string, number>>('learn:refused') ?? {}
+    const asks: LearnAsk[] = []
+    if (this.settings.learnModels) {
+      const ctx = this.routeContext()
+      for (const job of JOBS) for (const [group, difficulty] of [[job.id, Math.min(job.hard, 3)], [`${job.id}-hard`, 4]] as [LearnGroup, number][]) {
+        // A model you chose yourself stays.
+        if (ctx.rules.some((r) => r.match.kind && (job.kinds as readonly SubtaskKind[]).includes(r.match.kind))) continue
+        const models = catalog.filter((m) => this.engines.statusOf(m.engine).state === 'available').map((m) => m.id)
+        const better = findBetter(list, group, this.sampleModel(job.kinds[0], difficulty, ctx), models, (m, tries) => tries < (refused[`${group}|${m}`] ?? 0))
+        if (better) asks.push(better)
+      }
+    }
+    return {
+      on: this.settings.learnModels, count: list.length, ask: asks.sort((a, b) => b.less - a.less)[0] ?? null,
+      choices: (Object.entries(choices) as [LearnGroup, string][]).map(([group, model]) => ({ group, name: groupName(group), model }))
+    }
+  }
+
+  // Yes uses the model from now on. No keeps the current one until there are 20 more results.
+  answerLearned(group: LearnGroup, model: string, yes: boolean): LearnView {
+    if (yes) {
+      const ask = this.learned().ask
+      if (ask?.group !== group || ask.model !== model) throw new Error('This suggestion has changed. Look again in Settings, Models.')
+      this.db.kvSet('learn:choices', { ...this.learnChoices(), [group]: model })
+    } else {
+      const { [group]: chosen, ...rest } = this.learnChoices()
+      if (chosen === model) this.db.kvSet('learn:choices', rest)
+      const tries = this.db.outcomes(Date.now() - LEARN_DAYS * 86_400_000).filter((o) => o.group === group && o.model === model).length
+      this.db.kvSet('learn:refused', { ...this.db.kvGet<Record<string, number>>('learn:refused'), [`${group}|${model}`]: tries + 20 })
+    }
+    this.emit('learned', null)
+    return this.learned()
+  }
+
+  forgetLearned(): LearnView {
+    this.db.clearOutcomes()
+    this.db.kvSet('learn:choices', {})
+    this.db.kvSet('learn:refused', {})
+    this.emit('learned', null)
+    return this.learned()
   }
 
   // Null gives the choice back to Thunder.
@@ -1551,7 +1613,9 @@ export class Relay extends EventEmitter {
   }
 
   private routeContext(): RouteContext {
+    const learned = this.settings.learnModels ? this.learnChoices() : {}
     return {
+      learned: (s) => { const g = groupOf(s.kind, s.difficulty); return (g && learned[g]) || null },
       catalog: this.catalog(),
       engines: this.engines.getStatus().map((s) => ({ engine: s.engine, state: s.state, usedPercent: Math.max(0, ...s.windows.map((w) => w.usedPercent)) })),
       rules: this.db.listRules(),
@@ -2760,7 +2824,7 @@ export class Relay extends EventEmitter {
     if (!plan || (plan.status !== 'failed' && plan.status !== 'cancelled')) throw new Error('Only failed or interrupted plans can be reopened.')
     const revise = plan.rows.find((r) => r.id === reviseId)
     if (reviseId && (!revise || revise.status !== 'done' || revise.kind === 'connector_write')) throw new Error('Cannot revise this step.')
-    const reset = new Set<string>()
+    const reset = new Set<string>(), sentBack = revise && stepKey(plan, revise)
     const feedback = plan.rows.filter((r) => r.status === 'failed').map((r) => r.resultSummary).join('\n').slice(0, 1500)
     for (const row of waves(plan.rows).flat()) {
       if (row.status === 'skipped') continue
@@ -2780,6 +2844,7 @@ export class Relay extends EventEmitter {
       delete row.finishedAt
     }
     if (!reset.size) throw new Error('No failed work to retry.')
+    if (sentBack) this.db.sentBack(sentBack)
     plan.revision = (plan.revision ?? 0) + 1
     plan.status = 'draft'
     plan.autoApprove = false
@@ -2981,6 +3046,8 @@ export class Relay extends EventEmitter {
     plan.status = anyFailed ? 'failed' : 'done'
     this.saveProgress(plan)
     this.writeBrief(plan, session)
+    const ask = this.learned().ask
+    if (ask) this.emit('learned', { sessionId: session.id, ask })
   }
 
   private async runRow(session: Session, plan: Plan, row: PlanRow): Promise<void> {
@@ -3053,6 +3120,8 @@ export class Relay extends EventEmitter {
           row.resultSummary = 'The provider interrupted this step.'
           break
         }
+        // Once it answered, how it ended is down to the model.
+        if (raw.ok) this.learnFrom(key, row, res.usage, res.ok)
         if (res.ok) {
           row.status = 'done'
           row.resultSummary = plan.rows.length === 1 ? text : text.slice(0, 3000)
@@ -3074,6 +3143,8 @@ export class Relay extends EventEmitter {
           return
         }
         if (res.retryBlocked || row.kind === 'connector_write' || isFolderError(res.error) || /Cannot attach|cannot read images|disconnected/i.test(res.error ?? '')) break
+        // Giving up counts against the model. A connection or service fault does not.
+        if (!raw.ok && !/network|connect|time[d -]*out|overload|unavailable|sign.?in|log.?in|auth|\b[45]\d\d\b/i.test(res.error ?? '')) this.learnFrom(key, row, res.usage, false)
         const up = row.attempts < MAX_ATTEMPTS ? escalateAssignment(row.assignment, this.routeContext()) : null
         if (!up) break
         this.emitEvent(session.id, key, 'status', { state: 'escalated', from: row.assignment.model, model: up.model, reason: row.resultSummary.slice(0, 200) })

@@ -1,3 +1,4 @@
+import type { Outcome } from '../shared/learn'
 import type { TokenCount } from '../shared/prices'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
@@ -28,6 +29,7 @@ CREATE TABLE IF NOT EXISTS limit_snapshot (id TEXT PRIMARY KEY, engine TEXT NOT 
 CREATE TABLE IF NOT EXISTS routing_rule (id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS allow_rule (key TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS tool_call (id TEXT PRIMARY KEY, session_id TEXT, subtask_id TEXT, engine TEXT, tool TEXT NOT NULL, side_effect TEXT, decision TEXT NOT NULL, decided_by TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS outcome (key TEXT PRIMARY KEY, grp TEXT NOT NULL, model TEXT NOT NULL, ok INTEGER NOT NULL, usd REAL NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pinned_item (id TEXT PRIMARY KEY, project_id TEXT, kind TEXT NOT NULL, path TEXT NOT NULL, created_at INTEGER NOT NULL);
 `
@@ -326,6 +328,18 @@ export class RelayDb {
       .prepare('INSERT INTO usage(id, session_id, project_id, subtask_id, kind, engine, model, tier, input, output, cache_read, cache_write, cache_write_long, heavy_eq, role, at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .run(randomUUID(), u.sessionId, u.projectId, u.subtaskId, u.kind, u.engine, u.model, u.tier, u.input, u.output, u.cacheRead, u.cacheWrite, u.cacheWriteLong ?? 0, u.heavyEq, u.role, Date.now())
   }
+
+  // How a step ended, for Auto to learn from. The key is the step and the model that did it.
+  addOutcome(key: string, o: Outcome): void {
+    this.db.prepare('INSERT OR REPLACE INTO outcome(key, grp, model, ok, usd, at) VALUES(?,?,?,?,?,?)').run(`${key}|${o.model}`, o.group, o.model, o.ok ? 1 : 0, o.usd, Date.now())
+  }
+  sentBack(key: string): void {
+    this.db.prepare('UPDATE outcome SET ok = 0 WHERE key >= ? AND key < ?').run(`${key}|`, `${key}}`)
+  }
+  outcomes(sinceMs: number): Outcome[] {
+    return (this.db.prepare('SELECT grp, model, ok, usd FROM outcome WHERE at >= ? ORDER BY at DESC, rowid DESC').all(sinceMs) as any[]).map((r) => ({ group: r.grp, model: r.model, ok: !!r.ok, usd: r.usd }))
+  }
+  clearOutcomes(): void { this.db.exec('DELETE FROM outcome') }
 
   history(): HistorySample[] {
     return (this.db.prepare("SELECT kind, model, project_id, SUM(heavy_eq) AS h FROM usage WHERE role = 'worker' AND kind IS NOT NULL GROUP BY subtask_id, session_id, engine, model ORDER BY MAX(at) DESC LIMIT 5000").all() as any[]).map((r) => ({

@@ -16,6 +16,8 @@ import { ProviderCard } from '../Providers'
 import { api, safe, set, toast, useStore } from '../store'
 import { EFFORT_OPTIONS, modelOptions, Toggle } from './kit'
 import { tankOf, type DiaTime } from './stages'
+import { learnLine } from '../LearnCard'
+import type { LearnView } from '../../../shared/learn'
 
 export type Page = 'permissions' | 'dia' | 'models' | 'plans' | 'local' | 'conn' | 'you' | 'look' | 'mac'
 // Every setting is one entry, so its page, search and "changed by you" all show the same control.
@@ -84,6 +86,8 @@ export function useSettingsData(saved: Settings) {
   const [allow, setAllow] = useState<string[]>([])
   const [rules, setRules] = useState<RoutingRule[]>([])
   const [jobs, setJobs] = useState<JobModel[]>([])
+  const [learned, setLearned] = useState<LearnView | null>(null)
+  const learnAsk = useStore((st) => st.learnAsk)
   const [pace, setPace] = useState<WindowPace[]>([])
   const [github, setGithub] = useState<Awaited<ReturnType<typeof api.call<'githubStatus'>>> | null>(null)
   const [connected, setConnected] = useState<{ on: number; rows: { id: string; label: string; via: EngineId[] }[] } | null>(null)
@@ -103,6 +107,7 @@ export function useSettingsData(saved: Settings) {
       setConnected({ on: list.filter((r) => r.via.length).length, rows: list })
     }).catch(() => undefined)
   }, [signedIn])
+  useEffect(() => { void api.call('learned').then(setLearned).catch(() => undefined); void api.call('jobModels').then(setJobs).catch(() => undefined) }, [learnAsk, saved.learnModels, engines])
   useEffect(() => { loadRules(); void api.call('limitPace').then(setPace).catch(() => undefined) }, [engines, catalog, loadRules])
   useEffect(() => {
     const timer = setInterval(() => { if (!document.hidden) void api.call('limitPace').then(setPace).catch(() => undefined) }, 60_000)
@@ -128,7 +133,7 @@ export function useSettingsData(saved: Settings) {
   return {
     s: { ...saved, ...draft } as Settings, live, save, done: (k: keyof Settings) => { if (k in held.current) void save({ [k]: held.current[k] }) },
     dia: dia ? ({ ...dia.settings, ...diaDraft } as DiaSettings) : null, liveDia, saveDia, doneDia: (k: keyof DiaSettings) => { if (k in diaHeld.current) void saveDia({ [k]: diaHeld.current[k] }) },
-    prefs, setup, runs, engines, catalog, projects, profile, memories, locals, login, allow, loadAllow, rules, loadRules, jobs, setJobs, pace, github, connected, setConnected, ask, setAsk, dialog, setDialog
+    prefs, setup, runs, engines, catalog, projects, profile, memories, locals, login, allow, loadAllow, rules, loadRules, jobs, setJobs, learned, setLearned, pace, github, connected, setConnected, ask, setAsk, dialog, setDialog
   }
 }
 
@@ -281,6 +286,17 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
       c: <button type="button" className="btn" onClick={() => void safe(api.call('deleteRule', r.id)).then(d.loadRules)}>Remove</button> })
   })
   add({ p: 'models', id: 'rules', h: d.rules.some((r) => !r.id.startsWith('job-')) ? undefined : 'Your rules', t: 'A model for one connector', d: 'For example, Slack always uses Haiku.', w: 'routing rule', full: ask === 'rule', c: ask === 'rule' ? <ConnectorRule d={d} /> : <button type="button" className="btn" onClick={() => setAsk('rule')}>Add</button> })
+
+  const L = d.learned
+  if (L) {
+    const label = (id: string) => d.catalog.find((m) => m.id === id)?.label ?? id
+    const act = (p: Promise<LearnView>) => void safe(p).then((r) => { if (r) { d.setLearned(r); void api.call('jobModels').then(d.setJobs) } })
+    add({ p: 'models', id: 'learn', h: 'Learning', t: 'Learn which model to use', d: !s.learnModels ? 'Off. Thunder uses its usual models.' : L.count ? `From ${L.count === 1 ? '1 step' : `${L.count} steps`} on this Mac. It asks before it changes anything.` : 'From work done on this Mac. It asks before it changes anything.', w: 'auto learn cheapest least usage smart routing', back: base('learnModels'),
+      c: <Toggle label="Learn which model to use" on={s.learnModels} onChange={(learnModels) => void save({ learnModels })} /> })
+    if (L.ask) { const a = L.ask; add({ p: 'models', id: 'learn-ask', t: `Use ${label(a.model)} for ${a.name.toLowerCase()}?`, d: learnLine(a, label), w: 'learn suggestion', c: <><button type="button" className="btn" onClick={() => act(api.call('answerLearned', a.group, a.model, false))}>Keep {label(a.over)}</button><button type="button" className="btn pr" onClick={() => act(api.call('answerLearned', a.group, a.model, true))}>Use {label(a.model)}</button></> }) }
+    if (s.learnModels) for (const c of L.choices) add({ p: 'models', id: `learnt-${c.group}`, t: `${c.name} go to ${label(c.model)}`, d: 'You agreed to this.', w: 'learned', c: <button type="button" className="btn" aria-label={`Undo: ${c.name}`} onClick={() => act(api.call('answerLearned', c.group, c.model, false))}>Undo</button> })
+    if (L.count || L.choices.length) add({ p: 'models', id: 'learn-reset', t: ask === 'learn-reset' ? 'Forget all of it?' : 'Start learning again', d: 'Forgets what it counted and what you agreed to.', w: 'reset forget learned', c: sure('learn-reset', 'Forget', () => act(api.call('forgetLearned')), <button type="button" className="btn" onClick={() => setAsk('learn-reset')}>Reset</button>) })
+  }
 
   /* Plans */
   for (const e of ['claude', 'codex'] as const) {

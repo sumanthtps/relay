@@ -15,6 +15,12 @@ db.saveSettings({ onboarded: true, theme: 'dark', claudePathOverride: resolve('t
 db.addLimitSnapshot('codex', '5-hour', 30, now + 3 * 3_600_000, true)
 db.db.prepare('UPDATE limit_snapshot SET read_at = ?').run(now - 30 * 60_000)
 db.close()
+const learnt = () => {
+  const d = new RelayDb(join(data, 'relay.db'))
+  for (const [model, usd] of [['sonnet', 0.1], ['gpt-6.2-sol', 0.04]] as const) for (let i = 0; i < 12; i++) d.addOutcome(`p${i}/s1`, { group: 'edits', model, ok: true, usd })
+  d.close()
+}
+learnt()
 const app = await electron.launch({ args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env: { ...process.env, FAKE_CODEX_USED: '70', HOME: data, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud') } })
 const w = await app.firstWindow(), errors: string[] = []
 w.on('pageerror', (e) => errors.push(String(e)))
@@ -78,6 +84,20 @@ try {
   await set.getByRole('button', { name: 'Everyday edits' }).click()
   await set.getByRole('button', { name: 'Let Thunder choose' }).click()
   await until(async () => ((await call('jobModels')) as any[]).every((j) => !j.yours), 'the choice goes back to Thunder')
+
+  // Auto has compared two models. Nothing changes before the press, and it can be undone or forgotten.
+  const model = async () => ((await call('jobModels')) as any[]).find((j) => j.id === 'edits').model
+  assert.equal(await model(), 'sonnet')
+  await set.getByText(/finished 12 of 12, for about 60% less than Sonnet/).waitFor()
+  await set.getByText(/finished 12 of 12, for about/).scrollIntoViewIfNeeded()
+  await shot('learn')
+  await set.getByRole('button', { name: /^Use .*Sol/ }).click()
+  await until(async () => (await model()) === 'gpt-6.2-sol', 'edits go to Sol after a yes')
+  await set.getByRole('button', { name: 'Undo: Everyday edits' }).click()
+  await until(async () => (await model()) === 'sonnet', 'undone')
+  await row('Start learning again').getByRole('button', { name: 'Reset' }).click()
+  await set.getByRole('button', { name: 'Forget', exact: true }).click()
+  await set.getByText(/^From work done on this Mac/).waitFor()
 
   await page('Plans')
   await set.getByRole('heading', { name: /Codex runs out at/ }).waitFor()
@@ -162,6 +182,23 @@ try {
   }
   await page('Plans'); await shot('small-plans')
   await page('Dia'); await shot('small-dia')
+  // The same question in the chat whose work brought it.
+  await w.setViewportSize({ width: 1320, height: 880 })
+  await call('saveSettings', { theme: 'dark', autoApprove: true, autoApproveDelaySec: 0 })
+  await w.keyboard.press('Escape')
+  await set.waitFor({ state: 'detached' })
+  learnt()
+  await w.getByRole('button', { name: /^New chat/ }).first().click()
+  await w.getByRole('radio', { name: 'On', exact: true }).click()
+  await w.locator('#composer').fill('fix REL-1')
+  await w.locator('#composer').press('Enter')
+  const card = w.getByRole('region', { name: 'Model suggestion' })
+  for (let i = 0; i < 100 && !(await card.count()); i++) { const ok = w.getByRole('button', { name: /^Allow once/ }).first(); if (await ok.count()) await ok.click({ timeout: 500 }).catch(() => undefined); await w.waitForTimeout(100) }
+  await card.waitFor()
+  await shot('learn-card')
+  await card.getByRole('button', { name: /^Keep/ }).click()
+  await card.waitFor({ state: 'detached' })
+  assert.equal(await model(), 'sonnet')
   assert.deepEqual(errors, [])
   console.log('Settings: nine pages, pictures, risk switch, jobs, run-out times, credit limits, search and putting back all work')
 } catch (error) {
