@@ -29,7 +29,8 @@ try {
   await w.keyboard.press('Meta+2')
   const box = w.locator('.day input[type="text"], .day input:not([type]), .day textarea').last()
   await box.waitFor()
-  await w.locator('.day-work h3').getByText('Saved without notes').waitFor()
+  // In the evening the page shows a count instead of the list.
+  await w.getByText(/^(Saved without notes|1 to-do)$/).first().waitFor()
   await w.waitForTimeout(300)
   assert.equal(await w.locator('.sb').count(), 1, 'the window is still there')
   // One added here must be whole when it is saved, and still open the page afterwards.

@@ -141,6 +141,7 @@ export function Peek({ row, at, close, onEnter, onLeave }: { row: Row; at: numbe
     if (!t) return
     const sent = await safe<unknown>(plan ? api.call('steerThread', plan.id, t) : api.call('send', session.id, t))
     if (sent === null) return
+    setText(undefined)
     toast(`Sent to ${row.title}`)
     close()
   }

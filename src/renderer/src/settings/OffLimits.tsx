@@ -15,9 +15,9 @@ export function OffLimits({ apps, save }: { apps: DiaApp[]; save: (apps: DiaApp[
   const left = useMemo(() => (all ?? []).filter((a) => !apps.some((x) => x.id === a.id) && a.name.toLowerCase().includes(query.trim().toLowerCase())), [all, apps, query])
   const close = () => { setAdding(false); setQuery('') }
   return <div className="st-off">
-    <div role="list" aria-label="Apps she never touches">
-      {apps.map((a) => <span key={a.id} role="listitem">{picture(a)}{a.name}
-        <button type="button" className="ib" aria-label={`Let her use ${a.name} again`} title="Remove" onClick={() => save(apps.filter((x) => x.id !== a.id))}><X size={13} /></button></span>)}
+    <div>
+      {apps.length > 0 && <div role="list" aria-label="Apps she never touches">{apps.map((a) => <span key={a.id} role="listitem">{picture(a)}{a.name}
+        <button type="button" className="ib" aria-label={`Let her use ${a.name} again`} title="Remove" onClick={() => save(apps.filter((x) => x.id !== a.id))}><X size={13} /></button></span>)}</div>}
       {!adding && <button type="button" className="btn" onClick={() => setAdding(true)}><Plus size={14} />Add an app</button>}
     </div>
     {adding && <section onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close() } }}>
