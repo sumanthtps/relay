@@ -223,5 +223,6 @@ export function parseEntry(input: string, now: number): Entered {
 }
 // What a to-do made from those words keeps.
 export const captured = (e: Entered) => ({ title: e.title.slice(0, 500), due: e.due, start: e.by ? undefined : e.start, repeat: e.repeat, tags: e.tags, estimate: e.minutes })
-export const asksSomething = (text: string) => /\?\s*$/.test(text) || /^\s*(?:what|when|which|who|why|how|where|am i|do i|did i|can you|could you|should i|help me|suggest|plan (?:(?:my|the|this|next) (?:day|week|month|quarter|morning|afternoon|evening)|today|tomorrow|out)|prioriti[sz]e my|move (?:all|everything)|clear my)\b/i.test(text)
+export const asksSomething = (text: string) => /\?\s*$/.test(text) || /^\s*(?:what|when|which|who|why|how|where|am i|do i|did i|can you|could you|should i|help me|suggest|plan (?:(?:my|the|this|next) (?:day|week|month|quarter|morning|afternoon|evening)|today|tomorrow|out)|prioriti[sz]e my|move (?:all|everything)|clear my|any(?:thing)?)\b/i.test(text)
+  || /^\s*(?:read|check|show|search|summari[sz]e|look (?:at|in|through)|go through|catch me up on)\b.*\b(?:e?-?mails?|gmail|inbox|calendar|slack|notion|linear|github|apps)\b/i.test(text)
 export const refItem = (items: DiaItem[], ref?: Ref) => ref && items.find((i) => i.id === ref.item)

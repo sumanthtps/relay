@@ -147,7 +147,7 @@ it('waits for an app to be ready before reading it, and says when it needs a sig
   vi.stubEnv('FAKE_SIGNED_OUT', 'claude.ai Google Calendar')
   // The page may still say connected from its last look. The read itself has to notice.
   const none = () => {}
-  await expect(collect(relay, 'google-calendar', 0, new AbortController().signal, none)).rejects.toThrow('Google Calendar needs you to sign in. Open Connectors in Settings and press Sign in.')
+  await expect(collect(relay, 'google-calendar', 0, new AbortController().signal, none)).rejects.toThrow('Google Calendar needs you to sign in.')
   await relay.connectorStatus(null, true)
   await expect(collect(relay, 'google-calendar', 0, new AbortController().signal, none)).rejects.toThrow('Google Calendar needs you to sign in')
   vi.unstubAllEnvs()

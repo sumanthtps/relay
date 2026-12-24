@@ -218,6 +218,10 @@ export interface DiaPlan {
   at: number
   completedGoals?: string[]
 }
+// An app she could not read, why, and what puts it right.
+export interface Unread { source: Source; why: string; fix: 'connect' | 'choose' | 'retry' }
+// The last time each app was read, and what went wrong if the last try failed.
+export type Reads = Partial<Record<Source, { at?: number; tried: number; found?: number; trouble?: Unread }>>
 export interface DiaRun {
   id: string
   job: Job
@@ -233,6 +237,7 @@ export interface DiaRun {
   links: Entry[]
   data?: RunData
   skipped?: string[]
+  unread?: Unread[]
   asked?: string
   applied?: boolean
   pinned?: boolean
@@ -249,6 +254,7 @@ export interface DiaState {
   today: number
   week: number
   spend?: { today: DiaSpend; week: DiaSpend }
+  reads?: Reads
   // Finished work by day, kept after the items themselves expire.
   days: Record<string, number>
 }

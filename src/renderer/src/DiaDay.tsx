@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowUpRight, AudioLines, CalendarClock, Check, Copy, Download, Pencil, Plus, Settings2, Sparkles, Square, X } from 'lucide-react'
+import { ArrowUpRight, AudioLines, CalendarClock, Check, CircleAlert, Copy, Download, Inbox, Pencil, Plus, Settings2, Sparkles, Square, X } from 'lucide-react'
 import { dateKey, period, sources, type DiaItem, type DiaRun, type Job, type Meeting, type RunData, type Source } from '../../shared/dia'
 import {
   asksSomething, captured, Count, clock, count, dayWord, dueLabel, endOfDay, finishedToday, floating, freeAfter, glanceParts, meetingsOn, parseEntry, plain, ranked, refItem, spoken, spokenPlan, timeline, todaysBrief, todaysStories, viewAt,
@@ -11,6 +11,7 @@ import { copyText, openLink, recapText, reportText, saveText, sourceName } from 
 import { Due, Icon, Row, Two, Words, type PageProps, type State } from './day/bits'
 import { about, Answer, Period, Plan, Todo, type Asked } from './day/plan'
 import { openRun as runJob } from './day/run'
+import { Apps, troubles } from './day/apps'
 import { slots, things } from '../../shared/dia-plan'
 import { api, safe, set, toast, useAssistant, useStore, useKept } from './store'
 import './dia-day.css'
@@ -52,6 +53,7 @@ function Day({ state }: { state: State }) {
   // Which week, month or quarter is shown when it is not this one.
   const [span, setSpan] = useState<number | null>(null)
   const [planning, setPlanning] = useState(false)
+  const [apps, setApps] = useState(false)
   const [editing, edit] = useState('')
   const [asked, setAsked] = useState<Asked>()
   const [focused, focus] = useState(false)
@@ -142,7 +144,7 @@ function Day({ state }: { state: State }) {
     scene.current!.wander()
     setVoice(undefined)
   }
-  const clear = () => { hush(); setPlanning(false); setAsked(undefined); setSpan(null) }
+  const clear = () => { hush(); setPlanning(false); setApps(false); setAsked(undefined); setSpan(null) }
   function go(t: number, still = false) { clear(); follow(still); setZoom('day'); setOther(null); scene.current?.go(t) }
   function look(z: Zoom) { clear(); setZoom(z); setOther(null); scene.current?.show(z); if (z === 'day' && following) scene.current?.put(now) }
   function visit(t: number) {
@@ -156,7 +158,7 @@ function Day({ state }: { state: State }) {
     scene.current?.show(z, same ? null : t)
   }
   async function ask(text: string) {
-    hush(); setSheet(false); setQuery(''); setAsked({ text })
+    hush(); setSheet(false); setQuery(''); setApps(false); setAsked({ text })
     const run = await safe(api.call('diaAsk', text.slice(0, 2000)))
     setAsked((a) => (a?.text !== text || a.run ? a : run ? { text, run } : undefined))
   }
@@ -222,10 +224,11 @@ function Day({ state }: { state: State }) {
   const pane = chosen && <Work key={chosen.id} item={chosen} now={now} acts={acts} edit={edit} />
   const page: PageProps = { state, now, day, work, chosen, pane, acts, change, add, go, setPick: (id) => setPick(id), pick: chosen?.id, ripple: (x, f) => scene.current?.ripple(x, f), look, place, edit, ask: (text) => void ask(text), visit, said: (text, back) => setUndo({ text, back }) }
   const todo = state.items.find((i) => i.id === editing), future = other !== null && other > now, asks = asksSomething(query)
-  const byHour = !asked && !voice && zoom === 'day' && (planning || future)
+  const unread = troubles(s, state.reads)
+  const byHour = !asked && !voice && !apps && zoom === 'day' && (planning || future)
 
   return (
-    <div className={'day' + (byHour || (!asked && !voice && (zoom === 'week' || zoom === 'month')) ? ' planning' : '')} ref={refs.page}>
+    <div className={'day' + (byHour || (!asked && !voice && !apps && (zoom === 'week' || zoom === 'month')) ? ' planning' : '')} ref={refs.page}>
       <section className="day-scene" ref={refs.box} aria-label="The day" data-view={zoom === 'day' && other === null ? shown : ''}
         onClick={(e) => { if (zoom === 'day' || (e.target as HTMLElement).closest('button,[role=slider]')) return; visit(scene.current!.dayAt(e.clientX)) }}>
         <canvas ref={refs.gl} aria-hidden="true" /><canvas ref={refs.arc} aria-hidden="true" />
@@ -233,6 +236,7 @@ function Day({ state }: { state: State }) {
           <button ref={refs.when} className="day-pill" title="Back to now" onClick={() => { go(Date.now(), true) }} />
           <button className="day-pill" aria-pressed={!!voice} onClick={listen}><AudioLines size={17} />{voice ? 'Stop' : 'Listen'}</button>
           {zoom === 'day' && other === null && <button className="day-pill" aria-pressed={planning} onClick={() => { const on = !planning; clear(); setPlanning(on) }}><CalendarClock size={16} />Plan</button>}
+          {s.sources.length > 0 && <button className={'day-pill' + (unread.length ? ' warn whole' : '')} aria-pressed={apps} onClick={() => { const on = !apps; clear(); setApps(on) }}>{unread.length ? <CircleAlert size={16} /> : <Inbox size={16} />}{unread.length === 1 ? `Couldn’t read ${sourceName(unread[0].source)}` : unread.length ? `Couldn’t read ${unread.length} apps` : 'Apps'}</button>}
           {running && <button className="day-pill busy" title="Stop" onClick={() => void safe(api.call('diaStop', running.job))}>{working[running.job]}<Square size={11} fill="currentColor" /></button>}
           {!running && failed?.status === 'failed' && failed.id !== failedAway && failed.text !== 'Run stopped.' && (
             <span className="day-pill warn" title={failed.text}><button onClick={() => void runJob(failed.job, failed.meeting)}>{working[failed.job]} did not work. Try again</button><button aria-label="Dismiss" onClick={() => dismiss(failed.id)}><X size={14} /></button></span>
@@ -261,6 +265,7 @@ function Day({ state }: { state: State }) {
       <section className="day-read" aria-live={voice ? 'off' : 'polite'}>
         {voice ? <Spoken voice={voice} pane={voice.lines[voice.line]?.item ? pane : null} />
           : asked ? <Answer key={asked.run?.id ?? asked.text} {...page} asked={asked} close={() => setAsked(undefined)} />
+          : apps ? <Apps s={s} reads={state.reads} running={state.runs.find((r) => r.status === 'running' && r.job === 'pending')} now={now} close={() => setApps(false)} />
           : byHour ? <Plan key={dateKey(new Date(other ?? now))} {...page} when={other ?? now} back={other === null ? undefined : () => look('day')} detail={(m) => <MeetingMore m={m} state={state} now={now} add={add} />} />
           : other !== null ? <OtherDay {...page} when={other} back={() => look('day')} />
           : zoom !== 'day' ? <Period key={zoom + (span ?? '')} {...page} level={zoom} at={span ?? now} turn={(t, z) => turn(z ?? zoom, t)} report={(run) => <Report run={run} />} />

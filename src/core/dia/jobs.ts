@@ -21,17 +21,19 @@ import {
   type DiaPlan,
   type RunData,
   type DiaItem,
-  type Ref
+  type Ref,
+  type Reads,
+  type Unread
 } from '../../shared/dia'
 import { DiaStore, day } from './store'
 import { DIA_LIGHT, pickDia, type DiaPick } from './model'
 import { findModel, preferredModel } from '../catalog'
-import { schedule, quiet, minute, lane } from './scheduler'
+import { schedule, quiet, minute, lane, type Fire } from './scheduler'
 import { clock, plain } from '../../shared/dia-day'
 import { reminders } from '../../shared/dia-plan'
 import { readChanges } from './changes'
 import { addSpend, countOf, noSpend } from '../../shared/prices'
-import { collect, SourceError, local, hash, tokens, json, type Spent } from './sources'
+import { aboutApps, collect, home, names, SourceError, local, hash, tokens, json, type Spent } from './sources'
 import { feeds, rank } from './digest'
 
 export const caps: Record<Job, number> = {
@@ -47,7 +49,7 @@ export const caps: Record<Job, number> = {
   week: 30000,
   day: 30000,
   digest: 25000,
-  ask: 30000
+  ask: 60000
 }
 const tasks: Record<Job, string> = {
   calendar: '',
@@ -63,7 +65,7 @@ const tasks: Record<Job, string> = {
   week: 'Size commitments to free calendar hours. Account for unfinished commitments.',
   day: 'Pick the top three from the week and pending work due today.',
   digest: 'Rank the best stories for these interests. Give a one sentence takeaway per selection in picks.',
-  ask: 'You are my assistant. Answer request, which is from me, using only what data holds. Say so plainly when data does not hold the answer. When I ask for a plan or a change, put each step in changes and say in answer what you suggest. Never say something was changed: I decide first. Fit work around meetings and what is already planned, keep days realistic, and give nothing a time that has passed.'
+  ask: 'You are my assistant. Answer request, which is from me, using only what data holds. Say so plainly when data does not hold the answer. foundJustNow counts what was found in each app opened just now for this request. couldNotRead names apps that could not be opened just now: never say they hold nothing. When I ask for a plan or a change, put each step in changes and say in answer what you suggest. Never say something was changed: I decide first. Fit work around meetings and what is already planned, keep days realistic, and give nothing a time that has passed.'
 }
 const reply = z.object({
   text: z.string(),
@@ -249,7 +251,7 @@ export class Dia {
         return this.wake(Math.min(Math.min(f.time, soon, ...snooze) - +now + 50, check))
       }
       const key = 'dia:fire:' + f.key
-      if (db.kvGet(key) || (f.meeting && f.meeting === this.recording) || state.today >= s.allowance) continue
+      if ((db.kvGet(key) && !this.again(f, state.runs, +now)) || (f.meeting && f.meeting === this.recording) || state.today >= s.allowance) continue
       // The rest of the day reads the calendar too, so it waits for that instead of reading it twice.
       if (this.busy[lane(f.job)] || (lane(f.job) === 'day' && this.busy.meeting?.job === 'calendar') || (f.job === 'after' && this.catching)) continue
       db.kvSet(key, +now)
@@ -268,6 +270,16 @@ export class Dia {
       return
     }
     this.wake(minute)
+  }
+  // A check that could not open an app gets one more try in its hours, also after a restart. Signing in is up to you, so that is not retried.
+  private again(f: Fire, runs: DiaRun[], now: number) {
+    if (f.job !== 'pending' || now - f.time > 3 * 60 * minute) return false
+    const last = runs.find((r) => r.job === 'pending')
+    if (!last?.skipped?.length || last.status === 'running' || now - last.at < 30 * minute || (last.unread && !last.unread.some((u) => u.fix === 'retry'))) return false
+    const key = 'dia:again:' + f.key
+    if (this.relay.db.kvGet(key)) return false
+    this.relay.db.kvSet(key, now)
+    return true
   }
   // At the time you gave a to-do. You asked for this one, so quiet hours and meetings do not hold it back.
   private remind(items: DiaItem[], now: number) {
@@ -396,10 +408,33 @@ export class Dia {
       if (!ctrl.signal.aborted) this.store.put('runs', r)
     }
     const missed: string[] = []
-    let why: string | undefined
+    const unread: Unread[] = [], justRead: Record<string, number> = {}
     this.store.put('runs', r)
     this.changed()
     const meeting = () => this.store.all('meetings').find((m) => m.id === meetingId)
+    // What the page says about each app, until the next try.
+    const note = (source: Source, found: number | null, trouble?: Unread) => {
+      const reads = db.kvGet<Reads>('dia:reads') ?? {}
+      db.kvSet('dia:reads', { ...reads, [source]: { ...reads[source], tried: Date.now(), trouble, ...(found === null ? {} : { at: Date.now(), found }) } })
+    }
+    const troubled = (source: Source | 'youtube', e: unknown) => {
+      if (signal.aborted) return
+      missed.push(source)
+      if (source === 'youtube') return
+      const u: Unread = { source, why: e instanceof SourceError ? e.message : `${names[source]} couldn’t be read this time.`, fix: e instanceof SourceError ? e.fix : 'retry' }
+      unread.push(u)
+      note(source, null, u)
+    }
+    // A question looks in the apps it is about, there and then.
+    const look = async (source: Source) => {
+      try {
+        const found = await collect(this.relay, source, r.at - day, signal, usage, '', asked)
+        signal.throwIfAborted()
+        note(source, found.length)
+        justRead[names[source]] = found.length
+        return found.map((x) => 'start' in x ? { ...x, detail: JSON.stringify({ detail: x.detail, start: new Date(x.start as number).toString(), end: new Date((x as Meeting).end).toString() }) } : x)
+      } catch (e) { troubled(source, e); return [] }
+    }
     const read = async (source: Source | 'youtube', topic = '') => {
       const key = source + topic,
         cache = this.cache.get(key)
@@ -413,6 +448,7 @@ export class Dia {
         signal.throwIfAborted()
         this.cache.set(key, { rows, until: r.at + (source === 'google-calendar' ? 25 : 15) * minute })
         db.kvSet('dia:since:' + key, r.at)
+        if (source !== 'youtube') note(source, rows.length)
         if (source === 'google-calendar') {
           for (const old of this.store.all('meetings'))
             if (old.source === 'google-calendar' && old.start > r.at && !old.notes && !old.transcript && !old.pinned && !rows.some((x) => x.id === old.id))
@@ -424,8 +460,7 @@ export class Dia {
         }
         return rows
       } catch (e) {
-        if (e instanceof SourceError) why ??= e.message
-        missed.push(source)
+        troubled(source, e)
         return []
       }
     }
@@ -478,7 +513,7 @@ export class Dia {
         if (!connected.includes('google-calendar')) throw Error('Choose Google Calendar in Settings first.')
         rows = await read('google-calendar')
         signal.throwIfAborted()
-        if (missed.length) throw Error(why ?? 'Google Calendar couldn’t be read. Dia tries again next time.')
+        if (missed.length) throw Error(unread[0]?.why ?? 'Google Calendar couldn’t be read this time.')
         r.text = rows.length + ' meetings'
       } else {
         const selected = job === 'prep' ? connected.filter((x) => x !== 'google-calendar').slice(0, 2) : job === 'after' || job === 'ask' ? [] : connected
@@ -514,9 +549,13 @@ export class Dia {
                   return { id, title, source, url, detail, at, due, estimate, tags, repeat, planned: start && new Date(start).toString(), priority, urgent: priority === 'urgent' }
                 })
             )
-          // A question is answered from what is already here, so it is quick and reads no app again.
+          // A question is answered from what is already here, and from the apps it is about.
           if (job === 'ask') {
-            for (const c of this.cache.values()) rows.push(...c.rows.filter((x) => x.source !== 'google-calendar'))
+            const apps = aboutApps(asked, s.sources)
+            for (const source of apps.closed) unread.push({ source, why: `You haven’t let me read ${names[source]}.`, fix: 'choose' })
+            rows.push(...(await Promise.all(apps.read.map(look))).flat())
+            signal.throwIfAborted()
+            for (const c of this.cache.values()) rows.push(...c.rows.filter((x) => x.source !== 'google-calendar' && !rows.some((y) => y.id === x.id)))
             for (const m of state.meetings) if (m.end > r.at - 30 * day && m.start < r.at + 100 * day)
               rows.push({ id: m.id, title: m.title, source: 'Meeting', url: m.url, at: m.start, detail: JSON.stringify({ start: new Date(m.start), end: new Date(m.end), notes: m.notes.slice(0, 600) || undefined, settled: m.recapData?.glance, decisions: m.recapData?.decisions, actions: m.recapData?.actions?.map((a) => a.title) }) })
             for (const i of state.items) if (i.status === 'snoozed') rows.push({ id: i.id, title: i.title, source: i.source, url: i.url, at: i.at, detail: 'Put off until ' + new Date(i.until ?? r.at).toString(), due: i.due })
@@ -558,6 +597,8 @@ export class Dia {
             ? { transcript }
             : {
                 plans: state.plans.slice(0, 8), notes: s.notes, tellMeAbout: s.watch || undefined,
+                foundJustNow: Object.keys(justRead).length ? justRead : undefined,
+                couldNotRead: unread.length ? unread.map((u) => u.why) : undefined,
                 openWork: openWork.length ? openWork.map((i, item) => ({ item, title: i.title, url: i.url || undefined })) : undefined
               }
         const prefix =
@@ -619,7 +660,7 @@ export class Dia {
         if (job === 'pending') {
           for (const action of result.actions || []) {
             const ref = action.index != null ? input[action.index] : undefined
-            const id = hash(ref?.url || action.title.toLowerCase())
+            const id = hash(ref?.url && ref.url !== home[ref.source] ? ref.url : action.title.toLowerCase())
             const old = this.store.get('items', id)
             if (old && old.status !== 'open') continue
             const urgent = !!(action.urgent || ref?.urgent)
@@ -697,6 +738,7 @@ export class Dia {
           : (e as Error).message
     } finally {
       if (missed.length) r.skipped = missed
+      if (unread.length) r.unread = unread
       if (r.tokens > cap) r.text += '\n\nProvider returned more tokens than budgeted.'
       r.ended = Date.now()
       if (this.store.hasRun(r.id)) this.store.put('runs', r)

@@ -1,5 +1,5 @@
 import type { RelayDb } from '../db'
-import { dateKey, defaults, type DiaSettings, type DiaItem, type DiaPlan, type DiaRun, type Meeting, type DiaSpend, type DigestItem } from '../../shared/dia'
+import { dateKey, defaults, type DiaSettings, type DiaItem, type DiaPlan, type DiaRun, type Meeting, type DiaSpend, type DigestItem, type Reads } from '../../shared/dia'
 import { joinSpend, noSpend, type Spend } from '../../shared/prices'
 import { at } from './scheduler'
 import { rmSync } from 'node:fs'
@@ -140,6 +140,7 @@ export class DiaStore {
       meetings: this.all('meetings'),
       plans: this.all('plans'),
       digest: this.all('digest'),
+      reads: this.db.kvGet<Reads>('dia:reads') ?? {},
       today: usage(at(now, '00:00')),
       week: usage(+now - 7 * day),
       spend: { today: spend(at(now, '00:00')), week: spend(+now - 7 * day) }

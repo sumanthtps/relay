@@ -7,6 +7,7 @@ import { api, openRun, safe } from './run'
 import { openLink, sourceName } from './text'
 import { useKept } from '../store'
 import { Icon, Row, setTask, Two, Words, type PageProps } from './bits'
+import { Unreads } from './apps'
 
 const minute = 60000
 const hour = 60 * minute
@@ -245,10 +246,10 @@ export function Answer({ asked, state, now, ask, close, said, ripple }: PageProp
   if (!run) return <Two left={<><p>{asked.text}</p><Words text="Let me look." /><div className="day-row"><button className="btn" onClick={() => { void safe(api.call('diaStop', 'ask')); close() }}>Stop</button></div></>} />
   if (run.status !== 'done') return <Two left={<><p>{asked.text}</p><Words text="That did not work." /><p>{run.text}</p><div className="day-row"><button className="btn pr" onClick={() => ask(asked.text)}>Try again</button><button className="btn" onClick={close}>Close</button></div></>} />
   return <Two left={<><p>{asked.text}</p><Words text={(run.data?.glance ?? run.text).replace(/[[\]|]/g, '')} /><div className="day-row"><button className={'btn' + (changes.length ? '' : ' pr')} onClick={close}>Close</button></div></>}
-    right={changes.length > 0 && <><h3>{run.applied ? 'Changed' : 'Shall I?'}</h3>
+    right={(changes.length > 0 || !!run.unread?.length) && <>{changes.length > 0 && <><h3>{run.applied ? 'Changed' : 'Shall I?'}</h3>
       {changes.map((c, n) => <Row key={n} title={run.applied ? c.title : <button className={'day-goal' + (off.includes(n) ? '' : ' yes')} role="checkbox" aria-checked={!off.includes(n)} onClick={() => setOff(off.includes(n) ? off.filter((x) => x !== n) : [...off, n])}><i>{!off.includes(n) && <Check size={12} strokeWidth={3} />}</i>{c.title}</button>} sub={say(c, now)} />)}
       {!run.applied && <div className="day-row"><button className="btn pr" disabled={!picks.length} onClick={async () => {
         const n = await safe(api.call('diaApply', run.id, picks))
         if (n) { ripple(0.5, 1); said(n > 1 ? `${Count(n)} changes made` : 'Done', () => void safe(api.call('diaUnapply', run.id))) }
-      }}>{picks.length > 1 ? `Do these ${count(picks.length)}` : 'Do it'}</button></div>}</>} />
+      }}>{picks.length > 1 ? `Do these ${count(picks.length)}` : 'Do it'}</button></div>}</>}{!!run.unread?.length && <Unreads rows={run.unread} />}</>} />
 }

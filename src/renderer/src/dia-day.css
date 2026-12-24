@@ -11,6 +11,7 @@
 .day-pill[aria-pressed=true]{background:var(--sendb);color:var(--sendf)}
 .day-pill.busy{background-image:linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--ac) 26%,transparent) 50%,transparent 70%);background-size:240% 100%;animation:day-wait 1.9s linear infinite}
 @keyframes day-wait{from{background-position:120% 0}to{background-position:-120% 0}}
+.day-pill.whole{padding:0 14px!important}.day-pill.whole[aria-pressed=true]{color:var(--sendf)}
 .day-pill.warn{color:var(--warm);padding:0 6px 0 14px;max-width:100%}.day-pill.warn button{background:none;overflow:hidden;text-overflow:ellipsis}.day-pill.warn button+button{display:grid;place-items:center;width:26px;height:26px;flex:none}
 .day-zoom{right:14px;gap:0;background:var(--glass);border-radius:19px;padding:3px}
 .day-zoom button{height:32px;padding:0 12px;border-radius:16px;background:none;color:var(--tx2)}.day-zoom button:hover{color:var(--tx)}.day-zoom button[aria-pressed=true]{background:var(--sendb);color:var(--sendf)}
