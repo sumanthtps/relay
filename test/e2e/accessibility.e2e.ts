@@ -180,6 +180,24 @@ try {
     await click(page)
     await scan('zoom-'+page)
   }
+  await click('Dia Daily')
+  const sun = w.locator('.day-sun')
+  for (const zoom of ['1.5', '1']) {
+    await w.evaluate((z) => { document.body.style.setProperty('zoom', z) }, zoom)
+    await sun.focus()
+    for (let i = 0; i < 60; i++) await w.keyboard.press('ArrowLeft')
+    const hidden: string[] = []
+    for (let i = 0; i < 60; i++) {
+      await w.waitForTimeout(40)
+      const bad = await sun.evaluate((el) => {
+        const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2
+        return [[0, 0], [0, -14], [0, 14], [-14, 0], [14, 0]].some(([a, b]) => document.elementFromPoint(x + a!, y + b!) !== el) ? el.getAttribute('aria-valuetext') : null
+      })
+      if (bad) hidden.push(bad)
+      await w.keyboard.press('ArrowRight')
+    }
+    if (hidden.length) errors.push(`The sun is covered at zoom ${zoom}: ${hidden.join(', ')}`)
+  }
 } finally {
   await app.close()
   if (errors.length) {

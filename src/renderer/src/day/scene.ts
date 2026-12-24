@@ -180,10 +180,13 @@ export class Scene {
     this.page = c.slice(0, 3).map((v) => v / 255)
     this.dark = this.page[0] < 0.5 ? 1 : 0
   }
+  private clear = 80
   private size() {
     const { box, gl, arc } = this.el
     this.W = box.clientWidth || 1
     this.H = box.clientHeight || 1
+    const buttons = box.querySelector<HTMLElement>('.day-left')
+    this.clear = (buttons ? buttons.offsetTop + buttons.offsetHeight : 48) + 32
     this.ratio = Math.min(devicePixelRatio || 1, 1.5)
     for (const c of [gl, arc]) { c.width = this.W * this.ratio; c.height = this.H * this.ratio }
     this.water = 0
@@ -193,7 +196,8 @@ export class Scene {
   private x(day: number) { return ((day - this.cam.a) / (this.cam.b - this.cam.a)) * this.W }
   private geom(d: number) {
     const x0 = this.x(d + 0.03), x1 = this.x(d + 0.97)
-    return { x0, x1, h: Math.min(this.water * (this.W < 620 ? 0.62 : 0.79), 86 + (x1 - x0) * 0.725) }
+    // At noon the sun stays below the buttons at the top, so it can always be seen and dragged.
+    return { x0, x1, h: Math.min(this.water * (this.W < 620 ? 0.62 : 0.79), Math.max(this.water - this.clear, 40), 86 + (x1 - x0) * 0.725) }
   }
   private point(g: { x0: number; x1: number; h: number }, f: number): Point { return [mix(g.x0, g.x1, f), this.water - g.h * Math.sin(Math.PI * clamp(f, 0, 1)) ** 0.75] }
   private part(t: number) { return clamp((t - this.data.from) / (this.data.to - this.data.from), 0, 1) }
