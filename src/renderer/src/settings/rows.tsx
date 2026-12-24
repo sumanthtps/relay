@@ -11,6 +11,7 @@ import type { RoutingRule } from '../../../core/router'
 import { access, allowed, useDiaData } from '../DiaHome'
 import { DiaRunNow, DiaSources } from '../Dia'
 import { useDia } from '../DiaDay'
+import { TimeField } from '../When'
 import { Dropdown } from '../Dropdown'
 import { ConnectorIcon, ProviderLogo } from '../icons'
 import { ProviderCard } from '../Providers'
@@ -245,7 +246,7 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
         voice('voice', 'Speak out loud', 'When off, her words show on screen.')
       )
     }
-    const time = (k: DiaTime, t: string, w: string): Entry => ({ p: 'dia', id: `time-${k}`, off: true, t, w, back: diaBase(k), c: <input type="time" className="inp" style={{ width: 120 }} aria-label={t} key={dia[k]} defaultValue={dia[k]} onBlur={(e) => { if (e.target.value && e.target.value !== dia[k]) void saveDia({ [k]: e.target.value }) }} /> })
+    const time = (k: DiaTime, t: string, w: string): Entry => ({ p: 'dia', id: `time-${k}`, off: true, t, w, back: diaBase(k), c: <span style={{ width: 120, display: 'inline-flex' }}><TimeField label={t} value={dia[k]} onChange={(v) => void saveDia({ [k]: v })} /></span> })
     const every = dia.every ?? 3
     add(
       { p: 'dia', id: 'assistant', h: assistant, t: 'Assistant name', d: `Whose assistant this is. The page is called “${assistant}”.`, w: 'dia daily rename call title', back: s.assistantName ? () => void save({ assistantName: '' }) : undefined,

@@ -1,5 +1,5 @@
-import { useRef, type CSSProperties, type ReactNode } from 'react'
-import { CalendarDays } from 'lucide-react'
+import { DateField } from '../When'
+import { type CSSProperties, type ReactNode } from 'react'
 import { dateKey, type DiaItem, type DiaState } from '../../../shared/dia'
 import { endOfDay, glanceParts, type Entered, type Timeline } from '../../../shared/dia-day'
 import { api, safe } from '../store'
@@ -36,8 +36,4 @@ export const Row = ({ title, sub, children }: { title: ReactNode; sub?: ReactNod
 export const Icon = ({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) => <button type="button" className="ib" title={label} aria-label={label} onClick={onClick}>{children}</button>
 export const Two = ({ left, right }: { left: ReactNode; right?: ReactNode }) => <><div className="a">{left}</div><div className="b">{right}</div></>
 export const setTask = (id: string, patch: Parameters<typeof api.call<'diaEditTask'>>[2]) => void safe(api.call('diaEditTask', id, patch))
-export function Due({ item }: { item: DiaItem }) {
-  const input = useRef<HTMLInputElement>(null)
-  return <span className="day-due"><Icon label={item.due ? 'Change the due date' : 'Set a due date'} onClick={() => input.current?.showPicker()}><CalendarDays size={16} /></Icon>
-    <input ref={input} type="date" tabIndex={-1} aria-label="Due" value={item.due ? dateKey(new Date(item.due)) : ''} onChange={(e) => setTask(item.id, { due: e.target.value ? endOfDay(+new Date(e.target.value + 'T12:00')) : null })} /></span>
-}
+export const Due = ({ item }: { item: DiaItem }) => <DateField icon label={item.due ? 'Change the due date' : 'Set a due date'} value={item.due ? dateKey(new Date(item.due)) : ''} onChange={(d) => setTask(item.id, { due: d ? endOfDay(+new Date(d + 'T12:00')) : null })} />

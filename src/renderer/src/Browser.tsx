@@ -49,6 +49,8 @@ export function BrowserPane() {
     back: () => pane.current?.querySelector<HTMLElement>('[aria-expanded=true]'),
     late: true
   })
+  const menu = useStore((s) => !!s.webMenu)
+  useAway(menu, { el: () => pane.current, holds: () => false, close: () => void act({ kind: 'menu-close' }) })
   const site = sites[host] ?? { access: 'use' as WebAccess, signIn: false }
   const canShare = !!pageUrl && !loading && !tab?.error && !submitted
   const address = draft ?? submitted ?? (tab?.failedUrl || pageUrl)

@@ -34,7 +34,8 @@ const onDown = (e: Event) => {
   shut(out.filter((l) => !l.late))
 }
 const onUp = () => { const list = waiting; waiting = []; if (list.length) setTimeout(() => shut(list)) }
-const onFocus = (e: Event) => shut(outsideOf(elementOf(e)).filter((l) => l.leaves))
+// A press on plain words moves the keyboard to the panel around them, which is not leaving.
+const onFocus = (e: Event) => shut(outsideOf(elementOf(e)).filter((l) => l.leaves && !elementOf(e)?.contains(l.el())))
 // A press in a framed file never reaches this page. The keyboard moving into it does.
 const onBlur = () => shut(outsideOf(null).filter((l) => l.leaves || document.activeElement instanceof HTMLIFrameElement))
 const onEscape = (e: KeyboardEvent) => {
@@ -130,8 +131,10 @@ export function usePopover(open: boolean, setOpen: (v: boolean) => void) {
     if (!open || !root) return
     shut(outsideOf(root).filter((l) => l.leaves))
     const popup = root.querySelector<HTMLElement>('.pop')
-    const trigger = root.querySelector<HTMLButtonElement>('button[aria-expanded=true]') ?? root.querySelector('button')
+    const trigger = root.querySelector<HTMLButtonElement | HTMLInputElement>(':is(button,input)[aria-expanded=true]') ?? root.querySelector('button')
     const cleanup = popup && trigger ? placePopup(popup, trigger) : null
+    // A press on an empty part keeps the keyboard in the menu, not on a panel around it, which would count as leaving.
+    if (popup && popup.tabIndex < 0) popup.tabIndex = -1
     const list = popup?.querySelector('[role=listbox]') || popup?.matches('[role=listbox]')
     if (popup && !list) {
       const first = popup.querySelector<HTMLElement>('[aria-checked=true]:enabled') ?? popup.querySelector<HTMLElement>('button:enabled,input,textarea')
@@ -151,11 +154,17 @@ export function usePopover(open: boolean, setOpen: (v: boolean) => void) {
       }
     }
     // Looked up each time, because a menu can swap itself for another, like Share.
-    const holds = (n: Element) => root.contains(n) && (!popup || !!trigger?.contains(n) || !!n.closest('.pop'))
+    // The words of a label are part of the button they name.
+    const names = () => [...trigger?.labels ?? []]
+    const holds = (n: Element) => root.contains(n) && (!popup || !!trigger?.contains(n) || !!n.closest('.pop')) || names().some((l) => l.contains(n))
+    // Inside a label, a press on an empty part of the menu would press the button again.
+    const still = (e: Event) => { if (names().length && e.target instanceof Element && e.target.closest('.pop') && !e.target.closest('button,input,textarea,a,.pop label')) e.preventDefault() }
+    root.addEventListener('click', still)
     const drop = addLayer({ el: () => root, holds, close, back: () => trigger, leaves: true })
     document.addEventListener('keydown', onKey)
     return () => {
       drop()
+      root.removeEventListener('click', still)
       document.removeEventListener('keydown', onKey)
       cleanup?.()
       if (popup?.contains(document.activeElement) && trigger?.isConnected) trigger.focus({ preventScroll: true })

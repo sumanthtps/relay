@@ -244,10 +244,7 @@ function Retry({ plan }: { plan: Plan }) {
   const [revise, setRevise] = useState('')
   const completed = plan.rows.filter((r) => r.status === 'done' && r.kind !== 'connector_write')
   return <div className="build-options">
-    {completed.length > 0 && <select className="inp" value={revise} aria-label="Steps to retry" onChange={(e) => setRevise(e.target.value)}>
-      <option value="">Retry unfinished work only</option>
-      {completed.map((r) => <option key={r.id} value={r.id}>Also redo {r.title} and its dependents</option>)}
-    </select>}
+    {completed.length > 0 && <Dropdown className="fill" label="Steps to retry" value={revise} onChange={setRevise} options={[{ value: '', label: 'Retry unfinished work only' }, ...completed.map((r) => ({ value: r.id, label: `Also redo ${r.title} and its dependents` }))]} />}
     <button className="btn gh" onClick={() => void safe(api.call('prepareRetry', plan.id, revise || undefined))}>Review retry</button>
   </div>
 }

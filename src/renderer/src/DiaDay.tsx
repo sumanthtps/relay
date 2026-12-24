@@ -13,6 +13,7 @@ import { about, Answer, Period, Plan, Todo, type Asked } from './day/plan'
 import { openRun as runJob } from './day/run'
 import { slots, things } from '../../shared/dia-plan'
 import { api, safe, set, toast, useAssistant, useStore, useKept } from './store'
+import { Dropdown } from './Dropdown'
 import { useAway } from './popover'
 import './dia-day.css'
 
@@ -473,7 +474,7 @@ function Live({ state, now, meeting: m, ripple }: PageProps & { meeting: Meeting
       : <Words text={early ? `${m.title} starts at ${clock(m.start)}.` : ended ? `${m.title} ended at ${clock(m.end)}.` : `${m.title}, until ${clock(m.end)}.`} />}
     <div className="day-row">
       {listening ? <button className="btn pr" onClick={() => { void safe(api.call('diaStopAudio')); setApps(undefined) }}>Stop taking notes</button>
-        : !ended && !early && <>{apps && <select aria-label="Listen to" className="btn" value={pid} onChange={(e) => choose(e.target.value)}><option value="0">Microphone only</option>{apps.map((a) => <option key={a.pid} value={a.pid}>{a.name} and microphone</option>)}</select>}
+        : !ended && !early && <>{apps && <Dropdown label="Listen to" value={String(pid)} onChange={(v) => choose(v)} options={[{ value: '0', label: 'Microphone only' }, ...apps.map((a) => ({ value: String(a.pid), label: `${a.name} and microphone` }))]} />}
           <button className="btn pr" disabled={!!state.recording && state.recording !== 'wake'} onClick={() => void begin()}>{apps ? 'Start' : 'Take notes'}</button></>}
       {m.url && !ended && <button className="btn" onClick={() => openLink(m.url)}>Open the invite</button>}
     </div>

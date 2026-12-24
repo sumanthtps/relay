@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { Contain } from './Contain'
 import './styles.css'
+import './fields.css'
 import './workspace.css'
 import { api } from './store'
 

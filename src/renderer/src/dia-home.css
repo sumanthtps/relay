@@ -30,5 +30,5 @@
 .dh-try .dh-main{display:block;width:100%;padding-left:34px}.dh-try .dh-main:hover{background:var(--hv)}
 .dh-settings h3{font-size:14px;font-weight:600;margin:26px 0 4px;color:var(--tx2)}
 .dh-set{display:flex;align-items:center;gap:18px;padding:11px 0;border-bottom:1px solid var(--ln)}.dh-set>span:first-child{flex:1;font-size:14px}.dh-set small{display:block;color:var(--tx3);font-size:13px;margin-top:1px}
-.dh-set select{height:32px;min-width:120px;border-radius:9px;border:0;background:var(--hv2);padding:0 10px}.dh-ok{color:var(--ok);font-size:13px}.dh-pair{display:flex;gap:6px}
+.dh-ok{color:var(--ok);font-size:13px}.dh-pair{display:flex;gap:6px}
 @media (max-width:620px){.dia-home main{padding:0 14px 56px}}

@@ -6,6 +6,7 @@ import { DiaUsage } from './Dia'
 import { reviewLinks } from '../../shared/reviewDiff'
 import { I } from './icons'
 import { ProviderCard } from './Providers'
+import { TimeField } from './When'
 import { Dropdown } from './Dropdown'
 import { modelOptions, EFFORT_OPTIONS } from './Settings'
 import { useOpener } from './useOpener'
@@ -261,7 +262,7 @@ export function ScheduledTasks() {
           <textarea className="inp" style={{ height: 80, padding: 8 }} aria-label="Task instructions" placeholder="What should run, e.g. Summarise unread messages in #eng-updates" value={draft.prompt} onChange={(e) => setDraft({ ...draft, prompt: e.target.value })} />
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <Dropdown label="How often" value={draft.every} onChange={(every) => setDraft({ ...draft, every: every as any })} options={[{ value: 'hourly', label: 'Every hour' }, { value: 'daily', label: 'Every day' }, { value: 'weekdays', label: 'Weekdays' }]} />
-            <input className="inp" style={{ width: 100 }} type="time" value={draft.time} onChange={(e) => setDraft({ ...draft, time: e.target.value })} aria-label="Time" />
+            <span style={{ width: 110, display: 'inline-flex' }}><TimeField label="Time" value={draft.time} onChange={(time) => setDraft({ ...draft, time })} /></span>
             <Dropdown label="Project" value={draft.projectId ?? ''} onChange={(v) => setDraft({ ...draft, projectId: v || null })} options={[{ value: '', label: 'No project' }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} />
             <Dropdown label="Model" value={draft.model} onChange={(model) => setDraft({ ...draft, model })} options={modelOptions(catalog)} />
             <Dropdown label="Effort" value={draft.effort} onChange={(effort) => setDraft({ ...draft, effort })} options={EFFORT_OPTIONS} />
