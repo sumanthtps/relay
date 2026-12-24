@@ -205,6 +205,8 @@ function tryJson(text: string): unknown {
 
 const RESET = 'reset'
 
+const claudeNames = (rows: ConnectorRow[]) => rows.flatMap((row) => row.claude.state === 'connected' && row.claude.name ? [row.claude.name] : [])
+
 export class Relay extends EventEmitter {
   readonly dia: Dia
   readonly db: RelayDb
@@ -2147,6 +2149,7 @@ export class Relay extends EventEmitter {
         }
         const matched = connectorRowsForTools(rows, worker.toolsNeeded)
         if (req.engine === 'claude') {
+          req.waitFor = claudeNames(matched)
           req.ctx.allowedTools = req.ctx.allowedTools.flatMap((tool) => {
             const row = connectorRowsForTools(matched, [tool])[0]
             const server = row?.claude.name?.replace(/[^\w-]/g, '_')
@@ -3094,6 +3097,7 @@ export class Relay extends EventEmitter {
     this.acknowledgeMessage(session.id, requestMessageId)
     let ov = opts.engineOverride ?? null
     let connectorApps: TurnRequest['connectorApps']
+    let waitFor: string[] | undefined
     try {
       if (!ov && !handoff && /\bmcp__|\b(?:use|using|via|in|on|from|check|search|read|list|post to|send to|publish to|look up|connector)\b/i.test(text)) {
         const said = text.split(/\n\n(?:Attached files|Earlier|This is a side chat)/)[0]!
@@ -3110,6 +3114,7 @@ export class Relay extends EventEmitter {
           ov = { engine: route.engine, model: model.id, label: model.label, connector: rows.map((row) => row.id).sort().join(',') }
           reason = `${route.label} on ${engineName(route.engine)}`
         }
+        waitFor = claudeNames(rows)
         if ((route?.engine ?? session.engine) === 'codex') connectorApps = rows.flatMap((row) => row.codex.appId && row.codex.name ? [{ id: row.codex.appId, name: row.codex.name }] : [])
       }
     } catch (error) {
@@ -3172,6 +3177,7 @@ export class Relay extends EventEmitter {
         cwd: ctx.cwd,
         prompt: [this.memoryPreamble(session, text), web && await this.openPages(session), prompt].filter(Boolean).join('\n\n'),
         connectorApps,
+        waitFor,
         images: opts.images,
         resumeId,
         forkAt: at,

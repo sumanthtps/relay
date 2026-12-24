@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
-import { buildRows, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, parseClaudeList, parseCodexList, readCodexList } from '../src/core/connstatus'
+import { buildRows, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, parseClaudeList, parseCodexList, readClaudeList, readCodexList } from '../src/core/connstatus'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -32,6 +32,23 @@ describe('connector status', () => {
     expect(rows[2]?.state).toBe('unverified')
     expect(rows[4]).toMatchObject({ name: 'linear', target: 'https://mcp.linear.app/mcp', state: 'needs_auth', account: false })
     expect(parseClaudeList('api: https://example.test - ✓ Disabled')[0]?.state).toBe('disabled')
+  })
+  it('believes a started Claude over the list, which calls an app connected before it is signed in to', async () => {
+    const bin = resolve('test/fakes/fake-claude.mjs')
+    process.env.FAKE_DIA = '1'
+    process.env.FAKE_SIGNED_OUT = 'claude.ai Gmail'
+    process.env.FAKE_SLOW_APPS = '800'
+    try {
+      const { servers, failed } = await readClaudeList(bin, tmpdir())
+      expect(failed).toBe(false)
+      expect(Object.fromEntries(servers.map((s) => [s.name, s.state]))).toMatchObject({ 'claude.ai Gmail': 'needs_auth', 'claude.ai Google Calendar': 'connected' })
+      expect(servers[0]).toMatchObject({ name: 'claude.ai Linear', target: 'https://mcp.linear.app/mcp', account: true })
+    } finally { for (const k of ['FAKE_DIA', 'FAKE_SIGNED_OUT', 'FAKE_SLOW_APPS']) delete process.env[k] }
+  }, 30_000)
+  it('names the app that needs a sign-in, and understands "my calendar"', () => {
+    const rows = buildRows([{ name: 'claude.ai Google Docs', state: 'needs_auth', account: true }, { name: 'claude.ai Google Calendar', state: 'connected', account: true }], [])
+    expect(() => connectorRoute(connectorRowsMentioned(rows, 'Read the notes in Google Docs'))).toThrow('Google Docs needs you to sign in. Open Connectors in Settings and press Sign in.')
+    expect(connectorRowsMentioned(rows, 'What is on my calendar today?').map((r) => r.id)).toEqual(['google-calendar'])
   })
   it('deduplicates the sources for each imported service and omits catalog and internal tools', () => {
     const codex = [...parseCodexList(CODEX), { name: 'Drive', appId: 'drive-app', label: 'Google Drive', state: 'connected' as const, account: true }]

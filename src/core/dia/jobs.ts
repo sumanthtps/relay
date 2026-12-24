@@ -31,7 +31,7 @@ import { clock, plain } from '../../shared/dia-day'
 import { reminders } from '../../shared/dia-plan'
 import { readChanges } from './changes'
 import { addSpend, countOf, noSpend } from '../../shared/prices'
-import { collect, local, hash, tokens, json, type Spent } from './sources'
+import { collect, SourceError, local, hash, tokens, json, type Spent } from './sources'
 import { feeds, rank } from './digest'
 
 export const caps: Record<Job, number> = {
@@ -396,6 +396,7 @@ export class Dia {
       if (!ctrl.signal.aborted) this.store.put('runs', r)
     }
     const missed: string[] = []
+    let why: string | undefined
     this.store.put('runs', r)
     this.changed()
     const meeting = () => this.store.all('meetings').find((m) => m.id === meetingId)
@@ -422,7 +423,8 @@ export class Dia {
           }
         }
         return rows
-      } catch {
+      } catch (e) {
+        if (e instanceof SourceError) why ??= e.message
         missed.push(source)
         return []
       }
@@ -476,7 +478,7 @@ export class Dia {
         if (!connected.includes('google-calendar')) throw Error('Choose Google Calendar in Settings first.')
         rows = await read('google-calendar')
         signal.throwIfAborted()
-        if (missed.length) throw Error('Calendar unavailable. Check your Claude connector.')
+        if (missed.length) throw Error(why ?? 'Google Calendar couldn’t be read. Dia tries again next time.')
         r.text = rows.length + ' meetings'
       } else {
         const selected = job === 'prep' ? connected.filter((x) => x !== 'google-calendar').slice(0, 2) : job === 'after' || job === 'ask' ? [] : connected

@@ -41,6 +41,8 @@ export interface TurnRequest {
   cwd: string
   prompt: string
   connectorApps?: { id: string; name: string }[]
+  // Claude's names for the apps this turn is about. It starts once they are ready.
+  waitFor?: string[]
   images?: { mediaType: string; base64: string; path?: string }[]
   resumeId?: string | null
   // Continue from this earlier point, in a copy of the conversation.
@@ -157,6 +159,8 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     forwardClaudeEvent(ev, req)
   })
   try {
+    const names = req.waitFor
+    if (names?.length) await proc.waitForServers((list) => names.every((name) => list.some((s) => s.name === name && s.status !== 'pending')), 10_000)
     proc.send(req.prompt, (req.images ?? []).map((i) => ({ mediaType: i.mediaType, base64: i.base64 })))
     const waiting = new Map<string, string>()
     let open = true
