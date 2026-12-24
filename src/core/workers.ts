@@ -8,7 +8,7 @@ import { APPROVAL_TOOL, type ApprovalServer } from './approval-server'
 import { unwrapShell } from '../shared/shell'
 import { addUsage, failed } from './turn-guard'
 import { classifyTool } from './policy'
-import type { Effort, EngineId, RelayEventKind, Usage } from '../shared/types'
+import type { ChatFill, Effort, EngineId, RelayEventKind, Usage } from '../shared/types'
 import type { TurnReach } from './reach'
 import type { WebSearchItem } from './codex/protocol/WebSearchItem'
 
@@ -18,12 +18,16 @@ export interface RunContext {
   subtaskId: string | null
   engine: EngineId
   cwd: string
+  // The project's other repositories, which may be edited like its own folder.
+  roots?: string[]
   allowedTools: string[]
   sessionAllowed: Set<string>
   untrustedSeen: boolean
   direct: boolean
   permMode: 'manual' | 'acceptEdits' | 'plan' | 'auto' | 'full'
   readOnly?: boolean
+  // With readOnly: the one change that is let through.
+  only?: (tool: string, input: unknown) => boolean
   // Ask Thunder about every command, so it can stop the dangerous ones.
   asks?: boolean
 }
@@ -49,6 +53,8 @@ export interface TurnRequest {
   steps?: boolean
   // Offer Thunder's own browser.
   web?: boolean
+  // Nothing but that browser: no files, commands, apps or skills.
+  onlyWeb?: boolean
   persist?: boolean
   mcpServers?: Record<string, unknown>
   sandbox?: 'read-only' | 'workspace-write'
@@ -82,6 +88,8 @@ export interface TurnResult {
   unread?: string[]
   // Where this reply ended in the provider's own record.
   nativeTurn?: string | null
+  // What the model had in front of it at the end, and how much it can hold.
+  context?: ChatFill
 }
 
 export const NO_TOOLS_NOTE = 'Do not run shell commands, read files or call tools in this turn. Everything you need is in the message. Answer directly.'
@@ -103,6 +111,9 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   if (!req.noTools) deps.registerRun(token, req.ctx)
   const dir = deps.configDir ?? join(tmpdir(), 'relay-mcp')
   const mcpPath = deps.approvals.writeMcpConfig(dir, token, { ...req.mcpServers, ...(req.web ? { thunder: { type: 'http', url: deps.approvals.webUrl(token) } } : {}) })
+  // An "always allow" rule in Claude's own settings would skip Thunder's check, and an ask rule beats it.
+  const reach = req.reach?.claude.settings as { permissions?: { ask?: string[] } } | null | undefined
+  const settings = req.ctx.only ? { ...reach, permissions: { ask: [...reach?.permissions?.ask ?? [], 'mcp__*'] } } : reach
   const proc = new ClaudeProcess({
     bin: deps.bin,
     cwd: req.cwd,
@@ -111,16 +122,16 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     resume: req.resumeId ?? null,
     ...(req.resumeId && req.forkAt ? { forkSession: true } : {}),
     disallowedTools: req.reach?.claude.disallowed,
-    extraArgs: [...(req.resumeId && req.forkAt ? ['--resume-session-at', req.forkAt] : []), ...(req.reach?.claude.settings ? ['--settings', JSON.stringify(req.reach.claude.settings)] : [])],
+    extraArgs: [...(req.resumeId && req.forkAt ? ['--resume-session-at', req.forkAt] : []), ...(settings ? ['--settings', JSON.stringify(settings)] : [])],
     appendSystemPrompt: req.instructions,
     addDirs: req.addDirs,
     jsonSchema: req.jsonSchema ?? null,
-    tools: req.noTools ? [''] : req.ctx.readOnly ? ['ToolSearch'] : null,
-    allowedTools: req.noTools || req.ctx.readOnly ? [] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', ...(req.web ? ['mcp__thunder__*'] : [])],
+    tools: req.noTools ? [''] : req.ctx.readOnly || req.onlyWeb ? ['ToolSearch'] : null,
+    allowedTools: req.noTools || req.ctx.readOnly ? [] : req.onlyWeb ? ['mcp__thunder__*'] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', ...(req.web ? ['mcp__thunder__*'] : [])],
     mcpConfigPath: mcpPath,
-    strictMcpConfig: !!req.noTools,
-    disableSlashCommands: !!req.noTools,
-    settingSources: req.noTools ? '' : undefined,
+    strictMcpConfig: !!(req.noTools || req.onlyWeb),
+    disableSlashCommands: !!(req.noTools || req.onlyWeb),
+    settingSources: req.noTools || req.onlyWeb ? '' : undefined,
     permissionPromptTool: req.noTools ? undefined : APPROVAL_TOOL,
     permissionMode: req.noTools ? undefined : req.ctx.permMode === 'plan' ? 'plan' : req.ctx.permMode === 'full' && !req.ctx.readOnly ? 'bypassPermissions' : 'manual',
     persistSession: req.persist !== false,
@@ -135,7 +146,9 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   req.signal?.addEventListener('abort', onAbort)
   let retryBlocked = false
   const spent = new Map<string, Usage>()
+  let held: { tokens: number; model: string | null } | null = null
   proc.on('event', (ev: ClaudeStreamEvent) => {
+    if (ev.type === 'spend' && ev.own) held = { tokens: allOf(ev.usage), model: ev.model }
     if (ev.type === 'spend' && req.onSpend) {
       spent.set(ev.id, ev.usage)
       req.onSpend([...spent.values()].reduce(sumUsage, ZERO_USAGE))
@@ -173,6 +186,8 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     }
     open = false
     const unread = [...waiting.values()]
+    const fill = held as { tokens: number; model: string | null } | null
+    const windows = Object.entries(result.windows)
     proc.endInput()
     return {
       ok: result.ok,
@@ -181,6 +196,7 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
       usage: result.usage,
       nativeId: result.sessionId ?? proc.sessionId,
       nativeTurn: last,
+      ...(fill ? { context: { tokens: fill.tokens, window: windows.find(([m]) => m.replace(/\[.*$/, '') === fill.model)?.[1] ?? (windows.length === 1 ? windows[0]![1] : null) } } : {}),
       limitReached: result.limitReached,
       error: result.ok ? null : result.text || result.subtype,
       cancelled: !!req.signal?.aborted,
@@ -276,8 +292,8 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   const options = {
     model: req.model,
     cwd: req.cwd,
-    approvalPolicy: req.noTools || req.ctx.permMode === 'manual' || (req.ctx.asks && req.ctx.permMode === 'auto') ? 'untrusted' : req.ctx.permMode === 'full' && !req.reach?.asks ? 'never' : 'on-request',
-    sandbox: req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'),
+    approvalPolicy: req.onlyWeb || req.noTools || req.ctx.permMode === 'manual' || (req.ctx.asks && req.ctx.permMode === 'auto') ? 'untrusted' : req.ctx.permMode === 'full' && !req.reach?.asks ? 'never' : 'on-request',
+    sandbox: req.onlyWeb || req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'),
     developerInstructions: req.noTools ? [req.instructions, NO_TOOLS_NOTE].filter(Boolean).join('\n\n') : (req.instructions ?? null),
     config: codexConfig(req)
   } as const
@@ -307,6 +323,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   const webSearches = new Set<string>()
   let startTotal: Usage | null = null
   let lastTotal: Usage | null = null
+  let fill: ChatFill | undefined
   let retryBlocked = false
   let errorText: string | null = null
   let limit: { resetsAt: number | null } | null = null
@@ -368,6 +385,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
             const u: Usage = { inputTokens: t.inputTokens - t.cachedInputTokens, outputTokens: t.outputTokens, cacheReadTokens: t.cachedInputTokens, cacheWriteTokens: t.cacheWriteInputTokens ?? 0 }
             if (!startTotal) startTotal = req.resumeId ? subtractUsage(u, lastUsageOf(params.tokenUsage.last)) : ZERO_USAGE
             lastTotal = u
+            if (params.tokenUsage.last) fill = { tokens: allOf(lastUsageOf(params.tokenUsage.last)), window: params.tokenUsage.modelContextWindow ?? null }
             req.onSpend?.(subtractUsage(u, startTotal))
           }
           break
@@ -459,6 +477,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
       usage,
       nativeId: threadId,
       nativeTurn: turnId,
+      ...(fill ? { context: fill } : {}),
       limitReached: limit,
       error: ok ? null : (errorText ?? end.status),
       cancelled: end.status === 'interrupted' || !!req.signal?.aborted
@@ -486,6 +505,8 @@ async function untilAborted<T>(pending: Promise<T>, signal?: AbortSignal): Promi
     signal.removeEventListener('abort', onAbort)
   }
 }
+
+const allOf = (u: Usage) => u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens + u.outputTokens
 
 function lastUsageOf(t: any): Usage {
   if (!t) return ZERO_USAGE

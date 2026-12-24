@@ -2,9 +2,11 @@ import { SkillCreator } from './SkillCreator'
 import { SharedMemory } from './SharedMemory'
 import { useEffect, useState } from 'react'
 import { FilesPane } from './FilesPane'
+import { TermPane } from './TermPane'
 import { BrowserPane } from './Browser'
 import { openPage, PAGES, Sidebar } from './Sidebar'
 import { useNeeds } from './needs'
+import { MenuBarPanel } from './MenuBar'
 import { ProjectSettings } from './ProjectSettings'
 import { DiaPage } from './Dia'
 import { CodeReviewPage } from './CodeReview'
@@ -113,7 +115,14 @@ function ThreadWindow({ planId }: { planId: string }) {
   )
 }
 
+function MenuBarWindow() {
+  const settings = useStore((s) => s.settings)
+  const { cls, style } = appearance(settings, useSystem('(prefers-color-scheme: dark)'), useSystem('(prefers-reduced-motion: reduce)'), useSystem('(prefers-contrast: more)'))
+  return <div className={`app mb-app ${cls}`} style={style}><MenuBarPanel /></div>
+}
+
 export function App() {
+  if (window.location.hash === '#menubar') return <MenuBarWindow />
   const threadHash = /^#thread=([\w-]+)/.exec(window.location.hash)?.[1]
   if (threadHash) return <ThreadWindow planId={threadHash} />
   const chatId = /^#chat=([\w-]+)$/.exec(window.location.hash)?.[1]
@@ -131,6 +140,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
   const viewer = useStore((s) => s.viewer)
   const browsing = useStore((s) => s.browsing)
   const filing = useStore((s) => s.filing)
+  const terming = useStore((s) => s.terming)
   const ready = useStore((s) => s.ready)
   const settings = useStore((s) => s.settings)
   const page = useStore((s) => s.page)
@@ -260,7 +270,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
   }, [cls, settings?.zoom])
 
   const toast = toastMsg && (
-    <div className="toast rise" role="status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+    <div key={toastMsg} ref={(el) => { if (el && !el.matches(':popover-open')) el.showPopover() }} popover="manual" className="toast rise" role="status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
       <span style={{ flexGrow: 1 }}>{toastMsg}</span>
       {undo && <button type="button" className="btn gh" style={{ height: 24, padding: '0 6px', color: 'var(--ac)' }} onClick={() => { set({ toast: null, undo: undefined }); undo() }}>Undo</button>}
       {settings?.popups === 'keep' && <button type="button" className="ib" style={{ minWidth: 24, height: 24 }} aria-label="Dismiss" onClick={() => set({ toast: null })}><I n="x" s={14} /></button>}
@@ -293,7 +303,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
             <ToHome />
           ))}
         </div>
-        {viewer ? <FileViewer /> : page === 'chat' && (filing && session && !session.projectId ? <FilesPane key={session.id} session={session} /> : browsing ? <BrowserPane /> : session && !isHome && <Pane key={session.id} session={session} />)}
+        {viewer ? <FileViewer /> : page === 'chat' && (terming && session && !isHome ? <TermPane key={session.id} session={session} /> : filing && session && !session.projectId ? <FilesPane key={session.id} session={session} /> : browsing ? <BrowserPane /> : session && !isHome && <Pane key={session.id} session={session} />)}
       </main>
       <SharedMemory />
       <SkillCreator />

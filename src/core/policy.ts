@@ -142,6 +142,7 @@ export interface PolicyInput {
   tool: string
   input: any
   cwd: string
+  roots?: string[]
   allowedTools: string[]
   sessionAllowed: Set<string>
   alwaysAllowed: Set<string>
@@ -189,11 +190,14 @@ export function pathInside(path: string, root: string): boolean {
   return a === b || a.startsWith(b + '/')
 }
 
+// A relative path is always meant from the working folder.
+const inProject = (file: string, p: PolicyInput): boolean => pathInside(file, p.cwd) || file.startsWith('/') && (p.roots ?? []).some((r) => pathInside(file, r))
+
 export function evaluatePolicy(p: PolicyInput): PolicyVerdict {
   const key = ruleKey(p.tool, p.input)
   const effect = classifyTool(p.tool)
   if (effect === 'exec' && isDestructiveCommand(String(p.input?.command ?? ''))) return { decision: 'ask', reason: 'destructive command' }
-  if (effect === 'write' && !p.tool.startsWith('mcp__') && !pathInside(p.input?.file_path ?? p.input?.notebook_path ?? '', p.cwd)) return { decision: 'ask', reason: 'file outside the project' }
+  if (effect === 'write' && !p.tool.startsWith('mcp__') && !inProject(String(p.input?.file_path ?? p.input?.notebook_path ?? ''), p)) return { decision: 'ask', reason: 'file outside the project' }
   if (p.alwaysAllowed.has(key) || p.alwaysAllowed.has(p.tool)) {
     if (!(effect === 'exec' && isDestructiveCommand(String(p.input?.command ?? '')))) return { decision: 'allow', reason: 'always-allow rule' }
   }
@@ -213,7 +217,7 @@ export function evaluatePolicy(p: PolicyInput): PolicyVerdict {
       if (p.writeNeedsApproval || p.untrustedSeen) return { decision: 'ask', reason: 'writes to an outside system' }
       return matchesAllowed(p.tool, p.allowedTools) ? { decision: 'allow', reason: 'write allowed by rule' } : { decision: 'ask', reason: 'write not in the plan' }
     }
-    if (!pathInside(file, p.cwd)) return { decision: 'ask', reason: 'file outside the project' }
+    if (!inProject(file, p)) return { decision: 'ask', reason: 'file outside the project' }
     if (p.untrustedSeen) return { decision: 'ask', reason: 'edit after reading untrusted content' }
     if (matchesAllowed(p.tool, p.allowedTools)) return { decision: 'allow', reason: 'in the approved plan' }
     return { decision: 'ask', reason: 'edit not in the plan' }

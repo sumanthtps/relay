@@ -1,0 +1,7 @@
+.proj-dlg{width:min(900px,100%);margin:0 auto;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--ln);border-radius:14px;overflow:hidden;box-shadow:var(--sh);position:relative;container-type:inline-size}
+.proj-dlg .settings-title{display:flex;align-items:center;justify-content:space-between;height:52px;padding:0 12px 0 20px;border-bottom:1px solid var(--ln);font-size:15px;font-weight:600;flex-shrink:0}
+.proj-dlg .settings-nav{width:210px;flex-shrink:0;padding:12px 10px;border-right:1px solid var(--ln);background:var(--sb);overflow:auto}
+.proj-dlg .settings-nav .si{gap:8px;min-height:32px;padding-left:8px;font-size:13px}.proj-dlg .settings-nav .si>svg{flex:none}.proj-dlg .settings-nav .si.on{background:var(--acb);color:var(--ac)}
+.proj-dlg .settings-body{flex:1;min-width:0;padding:23px clamp(16px,3.5vw,36px) 40px}
+@container (max-width:620px){.proj-dlg .settings-nav{width:48px;padding:12px 7px}.proj-dlg .settings-nav .tx{display:none}}
+.proj-repo{display:flex;align-items:center;gap:7px;margin:22px 0 2px;font-size:13px;font-weight:600;color:var(--tx2)}

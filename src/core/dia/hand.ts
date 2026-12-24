@@ -14,6 +14,7 @@ export interface Hand {
   act(action: HandAction): Promise<{ how?: string; value?: string }>
   locate(action: Pick<HandAction, 'target' | 'x' | 'y'>): Promise<{ x?: number; y?: number; at?: Named; target?: Named; focus?: Named }>
   behind(): Promise<{ app?: string }>
+  front(): Promise<{ app: string; window: number; w: number; h: number }>
   pointer(): Promise<{ x: number; y: number }>
   stop(): void
   close(): void
@@ -64,6 +65,7 @@ export function openHand(bin: string): Hand {
     act: (action) => call('act', action, 15_000 + (action.text?.length ?? 0) * 12),
     locate: (action) => call('act', { ...action, kind: 'name' }),
     behind: () => call('behind'),
+    front: () => call('front'),
     pointer: () => call('pointer'),
     stop: () => { if (proc) void call('stop').catch(() => undefined) },
     close: () => { proc?.stdin.end() }

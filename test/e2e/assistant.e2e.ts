@@ -154,7 +154,7 @@ try {
   await read.getByRole('checkbox', { name: 'Ship the beta' }).waitFor()
   await until('a goal is kept for next month', async () => (await state()).plans.some((p: any) => p.period === period('month', first) && p.goals === 'Ship the beta' && p.accepted))
   await snap(w, 'next-month')
-  await read.getByRole('button', { name: new RegExp(first.toLocaleDateString('en-US', { month: 'long' }) + '.*1 to do$|^.*14.*1 to do$') }).click()
+  await read.getByRole('button', { name: /^\w+ 14 \w+, 1 to do$/ }).click()
   await read.getByText('Book the dentist').first().waitFor()
   await snap(w, 'far-day')
   await button('Back to today').click()

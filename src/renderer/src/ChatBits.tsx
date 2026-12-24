@@ -127,14 +127,15 @@ export function HandoverCard({ session }: { session: Session }) {
     if (draft !== null && draft !== h.brief) void safe(api.call('setHandover', session.id, { brief: draft }))
     setDraft(null)
   }
-  return <section className="handover rise" aria-label="Brief for the new model">
+  return <section className="handover rise" aria-label={h.short ? 'Brief for the next message' : 'Brief for the new model'}>
     <div>
       <I n="note" s={15} />
-      <button type="button" className="handover-open" aria-expanded={open} onClick={() => setOpen(!open)}>{label(session.model)} gets {h.whole ? 'the whole chat' : 'a short brief'}<I n="chev" s={12} style={{ transform: open ? 'none' : 'rotate(-90deg)' }} /></button>
+      <button type="button" className="handover-open" aria-expanded={open} onClick={() => setOpen(!open)}>{label(session.model)} gets {h.whole ? 'the whole chat' : h.short ? 'this brief next' : 'a short brief'}<I n="chev" s={12} style={{ transform: open ? 'none' : 'rotate(-90deg)' }} /></button>
       <span className="seg sm" role="group" aria-label="What to hand over">
-        <button type="button" className={h.whole ? '' : 'on'} aria-pressed={!h.whole} title="Cheaper. The new model can still look up the rest." onClick={() => void safe(api.call('setHandover', session.id, { whole: false }))}>Brief</button>
+        <button type="button" className={h.whole ? '' : 'on'} aria-pressed={!h.whole} title={`Cheaper. ${h.short ? 'It' : 'The new model'} can still look up the rest.`} onClick={() => void safe(api.call('setHandover', session.id, { whole: false }))}>Brief</button>
         <button type="button" className={h.whole ? 'on' : ''} aria-pressed={h.whole} title={`About ${h.words.toLocaleString()} words`} onClick={() => void safe(api.call('setHandover', session.id, { whole: true }))}>Whole chat</button>
       </span>
+      {h.short && <button type="button" className="btn gh sm" title="Go back to the full chat" onClick={() => void safe(api.call('undoShorten', session.id))}>Undo</button>}
     </div>
     {open && !h.whole && <textarea className="inp" aria-label="Brief" value={text} rows={Math.min(9, Math.max(4, text.split('\n').length + 1))} onChange={(e) => setDraft(e.target.value)} onBlur={save} />}
     {open && h.whole && <p>{h.words.toLocaleString()} words go with your next message, once.</p>}

@@ -157,7 +157,11 @@ try {
     const find = async (text: string) => { await name.fill(text); await name.press('Enter') }
     await find('nothing'); await lm.getByText('Ollama has no model called nothing.').waitFor()
     await find('ollama run granite4.1:8b'); await lm.getByRole('button', { name: /^Get.*Granite 4.1 8B/ }).waitFor()
-    await find('huge'); await says('huge:latest is too big')
+    // The mouse rests over the list while it changes, as a hand left on it would.
+    const list = (await lm.getByRole('button', { name: /^Get.*Granite 4.1 8B/ }).boundingBox())!
+    await win.mouse.move(list.x + 20, list.y + list.height / 2)
+    await find('huge'); await says('huge:latest is too big'); await wait(600); await says('huge:latest is too big')
+    await win.mouse.move(5, 5)
     assert.equal(await lm.getByRole('button', { name: /^Get huge/ }).count(), 0)
     await wait(900); await shot('6-too-big')
   })

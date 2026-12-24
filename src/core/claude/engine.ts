@@ -128,8 +128,10 @@ export type ClaudeStreamEvent =
       limitReached: { resetsAt: number | null } | null
       numTurns: number
       durationMs: number
+      // How much each model used can hold at once.
+      windows: Record<string, number>
     }
-  | { type: 'spend'; id: string; usage: Usage }
+  | { type: 'spend'; id: string; usage: Usage; own: boolean; model: string | null }
   | { type: 'other'; raw: any }
 
 export function detectLimitMessage(text: string, now = Date.now()): { resetsAt: number | null } | null {
@@ -182,7 +184,7 @@ export function parseClaudeLine(raw: any): ClaudeStreamEvent[] {
         else if (block.type === 'tool_use') out.push({ type: 'tool_use', id: block.id, name: block.name, input: block.input, parentToolUseId: parent })
       }
       const u = raw.message?.usage
-      if (u && raw.message.id) out.push({ type: 'spend', id: raw.message.id, usage: { inputTokens: u.input_tokens ?? 0, outputTokens: u.output_tokens ?? 0, cacheReadTokens: u.cache_read_input_tokens ?? 0, cacheWriteTokens: u.cache_creation_input_tokens ?? 0 } })
+      if (u && raw.message.id) out.push({ type: 'spend', id: raw.message.id, usage: { inputTokens: u.input_tokens ?? 0, outputTokens: u.output_tokens ?? 0, cacheReadTokens: u.cache_read_input_tokens ?? 0, cacheWriteTokens: u.cache_creation_input_tokens ?? 0 }, own: !parent, model: raw.message.model ?? null })
       return out
     }
     case 'user': {
@@ -242,6 +244,7 @@ export function parseClaudeLine(raw: any): ClaudeStreamEvent[] {
             cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
             ...(u.cache_creation?.ephemeral_1h_input_tokens ? { cacheWriteLongTokens: u.cache_creation.ephemeral_1h_input_tokens } : {})
           },
+          windows: Object.fromEntries(Object.entries(raw.modelUsage ?? {}).flatMap(([m, v]: [string, any]) => typeof v?.contextWindow === 'number' ? [[m, v.contextWindow]] : [])),
           costUsd: typeof raw.total_cost_usd === 'number' ? raw.total_cost_usd : null,
           structured: raw.structured_output ?? null,
           limitReached: raw.is_error ? detectLimitMessage(text || errors) : null,

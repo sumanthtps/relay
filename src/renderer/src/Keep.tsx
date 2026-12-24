@@ -4,7 +4,7 @@ import { I } from './icons'
 import { usePopover } from './popover'
 import { Modal } from './Modal'
 import { localModelName } from '../../shared/localModels'
-import type { ChatMessage, GoalDraft, RewindPreview, Session, Wait } from '../../shared/types'
+import type { ChatFill, ChatMessage, GoalDraft, RewindPreview, Session, Wait } from '../../shared/types'
 
 export const until = (at: number) => new Date(at).toLocaleString([], new Date(at).toDateString() === new Date().toDateString() ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' })
 
@@ -172,4 +172,36 @@ export function RewindDialog({ m, session, close }: { m: ChatMessage; session: S
       <footer><small>You can undo this until your next message.</small><button type="button" className="btn gh" onClick={close}>Cancel</button><button type="button" className="btn pr" disabled={!p || going || !doFiles && what !== 'chat'} onClick={() => void go()}>Rewind</button></footer>
     </div>
   </Modal>
+}
+
+const short = (n: number) => n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
+
+// How much of what the model can hold this chat takes up, and a way to start it from a brief.
+export function ChatFull({ session, busy }: { session: Session; busy: boolean }) {
+  const fill = useStore((s) => s.messages[session.id]?.findLast((m) => m.role === 'assistant' && m.meta?.context && m.meta.engine === session.engine)?.meta?.context as ChatFill | undefined)
+  const next = useStore((s) => !!s.handovers[session.id])
+  const [open, setOpen] = useState(false)
+  const [working, setWorking] = useState(false)
+  const ref = usePopover(open, setOpen)
+  if (!fill || next || working) return working ? <span className="fill-wait" role="status">Shortening…</span> : null
+  const used = fill.window ? Math.min(100, fill.tokens / fill.window * 100) : null
+  const level = used === null ? '' : used >= 90 ? 'bad' : used >= 70 ? 'warn' : ''
+  const tip = used === null ? `${short(fill.tokens)} tokens in this chat` : `Chat ${Math.round(used)}% full`
+  const shorten = async () => {
+    setOpen(false)
+    setWorking(true)
+    try { await safe(api.call('shorten', session.id)) } finally { setWorking(false) }
+  }
+  return <span ref={ref as React.RefObject<HTMLSpanElement>} className="up-root">
+    <button type="button" className="up-trigger fill" title={open ? undefined : tip} aria-label={tip} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" /><circle className={level} cx="10" cy="10" r="7.5" pathLength="100" strokeDasharray={`${Math.max(3, used ?? 0)} 100`} transform="rotate(-90 10 10)" /></svg>
+      {level && <span className={level}>{Math.round(used!)}%</span>}
+    </button>
+    {open && <div className="pop up fill-pop" role="dialog" aria-label="How full this chat is" style={{ bottom: 36, right: 0 }}>
+      <h3>{tip}</h3>
+      {used !== null && <><span className="up-bar"><i className={level} style={{ width: `${used}%` }} /></span><small>{short(fill.tokens)} of {short(fill.window!)} tokens</small></>}
+      <p>The model reads all of this again for every message. Shortening uses a little of your plan to write a brief, then carries on from that. Nothing here is deleted.</p>
+      <button type="button" className="btn fill-go" disabled={busy} title={busy ? 'Wait for the reply to finish' : undefined} onClick={() => void shorten()}>Shorten chat</button>
+    </div>}
+  </span>
 }

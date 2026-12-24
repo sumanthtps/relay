@@ -1,3 +1,4 @@
+import type { ThreadChecks } from './checks'
 import type { WorkStep } from './steps'
 export type EngineId = 'claude' | 'codex'
 export type Tier = 'light' | 'mid' | 'heavy'
@@ -158,7 +159,10 @@ export interface StepEdit {
 }
 
 // A thread's own copy of a Git project. Its changes stay there until the user merges them.
-export interface ThreadTree { root: string; sub: string; path: string; base: string }
+// Another repository a project works in, beside its own folder.
+export interface ProjectRepo { name: string; path: string }
+// The name is only there for a project's other repositories. Their files are shown as name/path.
+export interface ThreadTree { root: string; sub: string; path: string; base: string; name?: string }
 export interface ThreadDiff {
   files: { path: string; added: number; removed: number; status: string; diff: string }[]
   added: number
@@ -169,7 +173,10 @@ export interface Plan {
   // Held for a limit, and when it carries on.
   waitUntil?: number
   tree?: ThreadTree
+  // One more copy for each other repository of the project.
+  trees?: ThreadTree[]
   diff?: Omit<ThreadDiff, 'files'> & { files: Omit<ThreadDiff['files'][number], 'diff'>[] }
+  checks?: ThreadChecks
   mergedAt?: number | null
   startedAt?: number
   finishedAt?: number
@@ -268,7 +275,31 @@ export interface QueuedMessage {
   at: number
 }
 
+// One "Show me it works" run: a change tried in a private copy, with pictures from before and after.
+export interface Shown {
+  state: 'waiting' | 'starting' | 'trying' | 'before' | 'done' | 'failed'
+  // What is happening now, or why it failed.
+  note: string
+  command: string
+  works?: 'yes' | 'no' | 'unclear'
+  summary?: string
+  shots: { caption: string; after: string; before?: string; missing?: string; phone?: boolean }[]
+  // Share of a plan's 5-hour window this used.
+  percent?: number
+  model?: string
+  at: number
+}
+export interface ShowOffer { command: string; every: boolean; known: boolean }
+
+// A shell beside a chat. Busy while a program runs in it.
+export interface TermInfo { id: string; sessionId: string; n: number; busy: boolean }
+
+// How much of what a model can hold a chat takes up. The model reads all of it for every message.
+export interface ChatFill { tokens: number; window: number | null }
+
 export interface Handover {
+  // The same model starts again from the brief, because the user shortened the chat.
+  short?: boolean
   brief: string
   whole: boolean
   words: number
@@ -378,8 +409,11 @@ export interface Settings {
   memorySensitive: boolean
   notifyDone: boolean
   notifyApproval: boolean
+  // Control-Option-W adds the window in front to a message, from any app.
+  windowKey: boolean
   scanCodexOutputs: boolean
   keepAwake: 'never' | 'power' | 'always'
+  menuBar: 'off' | 'icon' | 'number'
   // Auto compares models on this Mac's own results, and asks before it changes one.
   learnModels: boolean
   // How much Thunder may spend each time you agree to use credits: dollars for Claude, credits for Codex.
@@ -426,10 +460,12 @@ export const DEFAULT_SETTINGS: Settings = {
   memorySensitive: false,
   notifyDone: true,
   notifyApproval: true,
+  windowKey: true,
   scanCodexOutputs: false,
   balancePlans: true,
   learnModels: true,
   keepAwake: 'power',
+  menuBar: 'icon',
   creditCap: { claude: 5, codex: 100 }
 }
 

@@ -116,6 +116,7 @@ rl.on('line', async (line) => {
   running = true
   out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: ['Read', 'Bash'], mcp_servers: [{ name: 'relay', status: 'connected' }], permissionMode: 'default' })
   const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0 }
+  const full = Number(/FULL_(\d+)/.exec(text)?.[1] ?? 0)
   if (process.env.FAKE_DIA && (text.startsWith('Read only ') || text.startsWith('Today ') || text.startsWith('Help with the selected window'))) {
     const source = text.split(' ')[2].replace('.', '')
     const event = source === 'google-calendar'
@@ -146,8 +147,43 @@ rl.on('line', async (line) => {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { verdict: 'partly', summary: 'Mostly right.', differences: ['The date is a day out.'] }, session_id: sessionId, usage, num_turns: 1 })
     return
   }
+  const answer = (structured_output) => out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output, session_id: sessionId, usage, num_turns: 1 })
+  if (text.startsWith('Use the Linear connector to read the issue ')) {
+    const key = /issue (\S+) at/.exec(text)[1]
+    await new Promise((r) => setTimeout(r, Number(process.env.FAKE_LINEAR_MS ?? 0)))
+    return answer({ found: !key.startsWith('NONE-'), key, title: 'Coupons can be used twice', description: 'Stop a coupon from working a second time.', comments: ['Lee: it also happens on phones.'] })
+  }
+  if (text.startsWith('Add one new comment to the Linear issue ')) {
+    const [, key, mark, body] = /issue (\S+) with[\s\S]*?--- (\w+) ---\n([\s\S]*)\n--- \2 ---/.exec(text)
+    const tool = 'mcp__claude_ai_Linear__save_comment'
+    if (!process.argv.some((a) => a.includes('"mcp__*"'))) return answer({ posted: false })
+    const other = await askApproval(tool, { issueId: key, body: body + ' And more.' })
+    const mine = body.includes('REFUSED') ? other : await askApproval(tool, { issueId: key, body })
+    if (process.env.FAKE_LINEAR_LOG) for (const [r, b] of [[other, body + ' And more.'], [mine, body]]) if (r.behavior === 'allow') appendFileSync(process.env.FAKE_LINEAR_LOG, JSON.stringify([key, b]) + '\n')
+    return answer({ posted: mine.behavior === 'allow' && !body.includes('NO_ANSWER') })
+  }
+  if (text.startsWith('Draft a comment for the Linear ticket ')) {
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'A coupon now works once. The checkout tests pass.', session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
+  if (text.startsWith('Write a brief so that')) {
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'What the user wants\n- A receipt that adds up\n\nDecided\n- Money is stored in cents', session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
   if (schema && JSON.parse(schema).properties?.met) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: text.includes('DOUBT') ? { met: false, missing: 'No test run in the record.' } : { met: true, missing: '' }, session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
+  if (schema && JSON.parse(schema).properties?.stops) {
+    const files = [...text.matchAll(/^File: (\S+)/gm)].map((m) => m[1])
+    const stops = files.slice(0, 3).map((file, i) => ({ file, line: i ? 999 : 1, say: `Stop ${i + 1}: this is the part that changes ${file}.` }))
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { stops: [...stops, { file: 'made-up.ts', line: 1, say: 'Not in the changes.' }] }, session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
+  if (text.startsWith('Show that a change to an app works')) {
+    const url = /running at (\S+)/.exec(text)[1]
+    const page = await browse(text.split('The change, as data:')[0].replaceAll('TRY[', 'WEB[').replaceAll('APP/', url))
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { works: text.includes('SHOW_BROKEN') ? 'no' : 'yes', summary: text.includes('SHOW_BROKEN') ? 'The total did not change.' : 'I pressed Add tax and the total went from 10.00 to 12.00.', captions: ['Total with tax'] }, session_id: sessionId, usage, num_turns: 1, page })
     return
   }
   if (schema) {
@@ -180,11 +216,12 @@ rl.on('line', async (line) => {
   if (text.includes('LINKS:')) reply = 'Links:\n\n' + text.split('LINKS:')[1].trim().split(/\s+/).map((f, i) => `- [link ${i + 1}](${f})`).join('\n')
   if (text.includes('FILES:')) reply = 'Here are the files:\n\n' + text.split('FILES:')[1].trim().split(/\s+/).map((f) => '- `' + f + '`').join('\n')
   if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, instructions: flag('--append-system-prompt'), images: content.length - 1, sessionId, forkAt: flag('--resume-session-at'), fork: args.includes('--fork-session') })
-  // "EDIT_FILE name=content" writes in the working folder, like a real worker would.
+  // "EDIT_FILE name=content" writes in the working folder, like a real worker would. "@api/name" is a file in the project's other repository.
+  const inRepo = (file) => file.startsWith('@') ? text.match(new RegExp(`^- ${file.slice(1).split('/')[0]}: (.+)$`, 'm'))[1] + '/' + file.split('/').slice(1).join('/') : process.cwd() + '/' + file
   const edits = [...text.split('Project brief from')[0].matchAll(/EDIT_FILE (\S+?)=(\S+)/g)]
   edits.forEach(([, file, body], i) => {
-    writeFileSync(file, body.replaceAll('_', '\n') + '\n')
-    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'e' + i, name: 'Edit', input: { file_path: process.cwd() + '/' + file } }] } })
+    writeFileSync(inRepo(file), body.replaceAll('_', '\n') + '\n')
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'e' + i, name: 'Edit', input: { file_path: inRepo(file) } }] } })
     out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'e' + i, content: 'ok', is_error: false }] } })
   })
   // The same messages Claude Code 2.1.355 sends for its step list.
@@ -237,8 +274,8 @@ rl.on('line', async (line) => {
   if (text.includes('The user set a finish line for')) reply += `\n\n<goal>${text.includes('CLAIM_DONE') ? 'done: tests pass' : text.includes('CLAIM_STUCK') ? 'stuck: I need the staging password' : 'working: two tests fail'}</goal>`
   if (cmd) reply += ` ran=${(await askApproval('Bash', { command: cmd[1] })).behavior}`
   for (const part of reply.match(/[^]{1,10}/g)) out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: part } }, session_id: sessionId, parent_tool_use_id: null })
-  out({ type: 'assistant', uuid: randomUUID(), message: { content: [{ type: 'text', text: reply }] }, session_id: sessionId, parent_tool_use_id: null })
-  out({ type: 'result', subtype: 'success', is_error: false, result: reply, session_id: sessionId, usage, total_cost_usd: 0.001, num_turns: 1, duration_ms: 5 })
+  out({ type: 'assistant', uuid: randomUUID(), message: { ...(full ? { id: randomUUID(), model, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: full * 2000 } } : {}), content: [{ type: 'text', text: reply }] }, session_id: sessionId, parent_tool_use_id: null })
+  out({ type: 'result', subtype: 'success', is_error: false, result: reply, session_id: sessionId, usage, ...(full ? { modelUsage: { [model]: { contextWindow: 200000 }, small: { contextWindow: 100 } } } : {}), total_cost_usd: 0.001, num_turns: 1, duration_ms: 5 })
   running = false
 })
 rl.on('close', () => process.exit(0))

@@ -57,7 +57,10 @@ export class RelayDb {
       const plan = JSON.parse(String(row.body)) as Plan
       plan.autoApprove = false
       if (plan.status !== 'draft') {
-        plan.status = 'failed'
+        // Only the checks were cut short, so the work itself still counts.
+        const checking = plan.checks?.state === 'running'
+        if (checking) plan.checks!.state = 'skipped'
+        plan.status = checking && plan.rows.every((r) => r.status === 'done') ? 'done' : 'failed'
         for (const step of plan.rows) if (step.status === 'running') { step.status = 'failed'; step.resultSummary = 'Interrupted when Thunder closed. Check the folder for partial changes before retrying.' }
       }
       this.savePlan(plan)
@@ -204,7 +207,7 @@ export class RelayDb {
   deleteSession(id: string): void {
     const children = (this.db.prepare('SELECT id FROM session WHERE parent_id = ?').all(id) as any[]).map((r) => String(r.id))
     for (const sid of [id, ...children]) {
-      for (const k of [`notes:chat:${sid}`, `instructions:session:${sid}`, `cwd:session:${sid}`, `output:session:${sid}`, `queue:${sid}`, `handover:${sid}`, `fork:${sid}`, `tidy:${sid}`]) this.kvDelete(k)
+      for (const k of [`notes:chat:${sid}`, `instructions:session:${sid}`, `cwd:session:${sid}`, `output:session:${sid}`, `queue:${sid}`, `handover:${sid}`, `short:${sid}`, `shown:${sid}`, `fork:${sid}`, `tidy:${sid}`]) this.kvDelete(k)
       this.db.prepare('DELETE FROM kv WHERE key LIKE ?').run(`versions:${sid}:%`)
       for (const t of ['message', 'plan', 'event', 'engine_session']) this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid)
       this.db.prepare('DELETE FROM session WHERE id = ?').run(sid)

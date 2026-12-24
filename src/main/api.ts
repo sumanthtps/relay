@@ -1,4 +1,7 @@
+import type { CheckCommand } from '../shared/checks'
 import { copiedFiles } from './copied'
+import { barState, hideBar, sizeBar, stopDiaInBar } from './menubar'
+import type { BarPlace } from '../shared/menuBar'
 import type { GoalDraft } from '../shared/types'
 import { addSpend, noSpend, type Spend } from '../shared/prices'
 import { diaApi } from './dia'
@@ -65,9 +68,13 @@ export interface Host {
   untrust: (id: number) => void
   browser: (action: import('../shared/types').BrowserAction) => Promise<unknown>
   openTerminal: (dir: string) => void
+  terms: import('../core/terms').Terms
+  frontWindow: () => Promise<import('./front-window').FrontWindow>
+  windowKey: (on: boolean) => void
   openThreadWindow: (planId: string) => void
   openChatWindow: (sessionId: string) => void
   openProviderSettings: () => void
+  openPlace: (place: BarPlace) => void
   setMenuState: (st: Record<string, boolean>) => void
   openPathDefault: (p: string) => void
   saveFile: (name: string) => Promise<string | null>
@@ -182,8 +189,18 @@ export function buildApi(relay: Relay, host: Host) {
       await relay.refreshEngines()
       return { engines: relay.engines.getStatus(), catalog: relay.catalog() }
     },
-    saveSettings: (patch: Partial<Settings>) => relay.saveSettings(patch),
+    saveSettings: (patch: Partial<Settings>) => {
+      const saved = relay.saveSettings(patch)
+      if ('windowKey' in patch) host.windowKey(saved.windowKey)
+      return saved
+    },
+    frontWindow: () => host.frontWindow(),
     limitPace: () => relay.limitPace(),
+    menuBarState: barState,
+    menuBarStopDia: stopDiaInBar,
+    menuBarHide: hideBar,
+    menuBarSize: (width: number, height: number, sender?: number) => sizeBar(sender!, z.number().min(1).max(2000).parse(width), z.number().min(1).max(4000).parse(height)),
+    menuBarOpen: (place: BarPlace) => { hideBar(); host.openPlace(place) },
     jobModels: () => relay.jobModels(),
     learned: () => relay.learned(),
     answerLearned: (group: LearnGroup, model: string, yes: boolean) => relay.answerLearned(group, z.string().max(100).parse(model), z.boolean().parse(yes)),
@@ -195,7 +212,7 @@ export function buildApi(relay: Relay, host: Host) {
     },
     addProject: (path: string) => relay.db.addProject(path),
     pickProjectContext: () => host.pickContext(),
-    createProject: (o: { name: string; instructions?: string; paths?: string[] }) => {
+    createProject: async (o: { name: string; instructions?: string; paths?: string[] }) => {
       const name = String(o.name ?? '').trim().slice(0, 80)
       if (!name) throw new Error('Give the project a name')
       const paths = [...new Set((o.paths ?? []).filter((p) => typeof p === 'string' && p.startsWith('/') && existsSync(p)))]
@@ -212,6 +229,8 @@ export function buildApi(relay: Relay, host: Host) {
       const have = new Set(relay.db.listPinned(project.id).map((i) => i.path))
       for (const p of paths) {
         if (p === root || have.has(p)) continue
+        // Another Git folder is a repository the project's threads may change too.
+        if (statSync(p).isDirectory() && await relay.addRepo(project.id, p).then(() => true, () => false)) continue
         let kind = 'file'
         try { kind = statSync(p).isDirectory() ? 'folder' : 'file' } catch { continue }
         relay.db.pinItem(project.id, kind, p)
@@ -238,6 +257,7 @@ export function buildApi(relay: Relay, host: Host) {
     deleteSession: (id: string) => {
       relay.stop(id)
       void relay.forgetChat(id)
+      host.terms.forget(id)
       relay.db.deleteSession(id)
     },
     sessionDetail: (id: string) => relay.sessionDetail(id),
@@ -252,7 +272,15 @@ export function buildApi(relay: Relay, host: Host) {
     remoteState: (id: string) => relay.remoteState(id),
     setRemote: (id: string, on: boolean) => relay.setRemote(id, on),
     answerRemote: (id: string, yes: boolean) => relay.remote.answer(id, yes),
-    openTerminalHere: (id: string) => host.openTerminal(relay.folderForRemote(id)),
+    terms: (id: string) => host.terms.list(id),
+    openTerm: (id: string, cols: number, rows: number) => host.terms.open(id, relay.folderForRemote(id), cols, rows),
+    showTerm: (term: string) => host.terms.show(term),
+    hideTerm: (term: string) => host.terms.hide(term),
+    typeTerm: (term: string, text: string) => host.terms.type(term, String(text)),
+    sizeTerm: (term: string, cols: number, rows: number) => host.terms.resize(term, cols, rows),
+    seenTerm: (term: string, n: number) => host.terms.seen(term, n),
+    clearTerm: (term: string) => host.terms.clear(term),
+    closeTerm: (term: string) => host.terms.close(term),
     openTerminalAt: (dir: string) => { if (relay.db.listProjects().some((p) => p.path === dir)) host.openTerminal(dir) },
     chatInstructions: (id: string) => relay.chatInstructions(id),
     setChatInstructions: (id: string, text: string) => relay.setChatInstructions(id, text),
@@ -506,6 +534,12 @@ export function buildApi(relay: Relay, host: Host) {
     showVersion: (id: string, messageId: string, n: number) => relay.showVersion(id, messageId, n),
     secondOpinion: (id: string, messageId: string) => relay.secondOpinion(id, messageId),
     bringBack: (sideId: string, messageId: string) => relay.bringBack(sideId, messageId),
+    showOffer: (id: string, key: string) => relay.showOffer(id, key),
+    showWorks: (id: string, key: string, how?: { command?: string; every?: boolean }) => relay.showWorks(id, key, how),
+    setShowEvery: (id: string, key: string, every: boolean) => relay.setShowEvery(id, key, every),
+    stopShow: (key: string) => relay.stopShow(key),
+    shorten: (id: string) => relay.shorten(id),
+    undoShorten: (id: string) => relay.undoShorten(id),
     setHandover: (id: string, patch: { brief?: string; whole?: boolean }) => relay.setHandover(id, patch),
     stop: (id: string, planId?: string) => relay.stop(id, planId),
     configureBuild: (id: string, action: BuildAction, target?: string) => relay.configureBuild(id, action, target),
@@ -523,6 +557,17 @@ export function buildApi(relay: Relay, host: Host) {
       relay.steerThread(planId, text).catch((e) => host.emit('error', { message: (e as Error).message }))
       return true
     },
+    addRepo: async (projectId: string, path?: string) => {
+      const picked = path ?? await host.pickFolder()
+      return picked ? relay.addRepo(projectId, picked) : null
+    },
+    removeRepo: (projectId: string, name: string) => relay.removeRepo(projectId, name),
+    findChecks: (projectId: string) => relay.findChecks(projectId),
+    setChecks: (projectId: string, on: boolean, steps: CheckCommand[]) => relay.setChecks(projectId, on, steps),
+    checkThread: (planId: string) => { void relay.checkThread(planId).catch((e) => host.emit('error', { message: (e as Error).message })); return true },
+    sendChecks: (planId: string) => { void relay.sendChecks(planId).catch((e) => host.emit('error', { message: (e as Error).message })); return true },
+    skipChecks: (planId: string) => { relay.skipChecks(planId); return true },
+    walkThread: (planId: string) => relay.walkThread(planId),
     threadChanges: (planId: string) => relay.threadChanges(planId),
     mergeThread: (planId: string) => relay.mergeThread(planId),
     undoMergeThread: (planId: string) => relay.undoMergeThread(planId),
@@ -694,6 +739,10 @@ export function buildApi(relay: Relay, host: Host) {
     askBehind: (id: string, text: string, m: { images?: string[]; files?: string[]; quote?: string | null }) => relay.askBehind(id, text, m),
     createSideChat: (parentId: string) => relay.createSideChat(parentId),
     sideChats: (parentId: string) => relay.listSideChats(parentId),
+    tickets: () => relay.tickets.list(),
+    startTicket: (o: { text: string; projectId: string; like?: string }) => relay.tickets.start(o),
+    postTicket: (sessionId: string, text: string) => relay.tickets.post(sessionId, String(text ?? '')),
+    skipTicket: (sessionId: string) => relay.tickets.skip(sessionId),
     eventRules: () => relay.githubEvents.list(),
     saveEventRule: (r: Parameters<Relay['githubEvents']['save']>[0]) => relay.githubEvents.save(r),
     deleteEventRule: (id: string) => relay.githubEvents.delete(id),

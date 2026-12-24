@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { habits, reminder, route, searchWords, type Job } from '../../../shared/bolt'
 import { captured, clock, dayWord, endOfDay, parseEntry } from '../../../shared/dia-day'
 import { reviewLinks } from '../../../shared/reviewDiff'
+import { teamProjects, ticketLink } from '../../../shared/tickets'
 import { rows, STATE_WORDS, strongest } from '../../../shared/sidebar'
 import type { Project, Session } from '../../../shared/types'
 import { Composer, type Delivery, type Destination } from '../Composer'
@@ -21,6 +22,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 function verb(job: Job, assistant: string): string {
   if (job.kind === 'chat') return 'Start a chat'
   if (job.kind === 'project') return 'Start a new thread'
+  if (job.kind === 'ticket') return `Start on ${ticketLink(job.text)?.key ?? 'the ticket'}`
   if (job.kind === 'task') return `Add to ${assistant}`
   if (job.kind === 'mac') return 'Do it on this Mac'
   if (job.kind === 'find') return 'Search your files'
@@ -35,6 +37,7 @@ export function Home({ session }: { session: Session }) {
   const plans = useStore((s) => s.plans)
   const approvals = useStore((s) => s.approvals)
   const unread = useStore((s) => s.unread)
+  const tickets = useStore((s) => s.tickets)
   const text = useStore((s) => s.drafts[session.id] ?? '')
   const waiting = useNeeds()
   const assistant = useAssistant()
@@ -48,6 +51,7 @@ export function Home({ session }: { session: Session }) {
   const [landed, setLanded] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const [cleared, setCleared] = useState(false)
+  const [reading, setReading] = useState('')
   const [over, setOver] = useState(false)
   const total = useRef(0)
 
@@ -65,11 +69,12 @@ export function Home({ session }: { session: Session }) {
     ...sessions.filter((s) => !s.parentId).map((s) => ({ projectId: s.projectId, title: s.title })),
     ...sessions.filter((s) => s.projectId).flatMap((s) => (plans[s.id] ?? []).map((p) => ({ projectId: s.projectId, title: p.title })))
   ].filter((t) => !t.projectId || open.some((p) => p.id === t.projectId))), [sessions, plans, open])
-  const jobs = useMemo(() => asking ? [] : route(text, open, known, chosen), [text, open, known, chosen, asking])
+  const teams = useMemo(() => teamProjects(tickets), [tickets])
+  const jobs = useMemo(() => asking ? [] : route(text, open, known, chosen, teams), [text, open, known, chosen, teams, asking])
 
   const places = useMemo((): Place[] => {
     // The two projects used last, and any other one while the message names it.
-    const named = jobs.filter((j) => j.kind === 'project').map((j) => j.place)
+    const named = jobs.filter((j) => j.kind === 'project' || j.kind === 'ticket').map((j) => j.place)
     const shown = open.slice(0, Math.max(2, new Set(named).size))
     for (const id of named) {
       const p = shown.some((x) => x.id === id) ? undefined : open.find((x) => x.id === id)
@@ -203,6 +208,21 @@ export function Home({ session }: { session: Session }) {
       const made = await safe(urls.length === 1 ? api.call('crStart', urls[0]!, mode) : api.call('crStartMany', urls, mode))
       return made && { said: 'Review started', undo: () => api.call('crDelete', made.id), go: () => set({ page: 'review', reviewId: made.id }) }
     }
+    if (job.kind === 'ticket') {
+      const projectId = job.place === 'open' ? (await addFolder())?.id : job.place
+      if (!projectId) return null
+      setReading(ticketLink(job.text)?.key ?? '')
+      const like = (await safe(api.call('homeChat')))?.changed ? session.id : undefined
+      const made = await safe(api.call('startTicket', { text: job.text, projectId, like }))
+      setReading('')
+      if (!made) return null
+      const { sessionId, title } = made
+      return {
+        said: `Started ${title}`,
+        undo: async () => { await api.call('deleteSession', sessionId); set((s) => ({ sessions: s.sessions.filter((x) => x.id !== sessionId) })) },
+        go: async () => openRiver(projectId, (await safe(api.call('projectPlans', projectId)))?.find((p) => p.sessionId === sessionId)?.id ?? null)
+      }
+    }
     const { changed } = (await safe(api.call('homeChat'))) ?? { changed: false }
     const project = job.kind === 'project' ? job.place : null
     const state = getState()
@@ -249,7 +269,7 @@ export function Home({ session }: { session: Session }) {
   })())
   const sent = useRef<Delivery | null>(null)
   const deliver = async (m: Delivery): Promise<'here' | 'done' | 'kept'> => {
-    const list = route(m.text, open, known, chosen)
+    const list = route(m.text, open, known, chosen, teams)
     if ((m.images.length || m.files.length || m.goal) && list.some((j) => j.kind !== 'chat' && j.kind !== 'project')) {
       toast(m.goal ? 'A finish line needs a chat or a project.' : 'Files can go to a chat or a project.')
       return 'kept'
@@ -265,7 +285,8 @@ export function Home({ session }: { session: Session }) {
     }
     const undos = done.flatMap((d) => d.undo ?? [])
     const go = done.length === 1 ? done[0]!.go : list.some((j) => j.kind === 'find') ? done[list.findIndex((j) => j.kind === 'find')]!.go : undefined
-    await go?.()
+    // Reading a ticket takes a moment. Whoever left Home meanwhile stays where they went.
+    if (root.current) await go?.()
     if (undos.length) toast(done.length > 1 ? `${done.length} jobs started` : done[0]!.said, giveBack(m, undos))
     return 'done'
   }
@@ -281,7 +302,7 @@ export function Home({ session }: { session: Session }) {
   const to: Destination = {
     placeholder: 'Type anything. The bolt shows where it goes.',
     onText: () => {}, text: (value) => value, mode: () => undefined, extra: () => ({}), race: null,
-    chip: <span className="home-to" role="status">{names && <>Return: <b>{names}</b></>}</span>,
+    chip: <span className="home-to" role="status">{reading ? <>Reading <b>{reading}</b></> : names && <>Return: <b>{names}</b></>}</span>,
     under: <div ref={ghost} className="home-ghost" aria-hidden="true">{marked}{text.slice(cut)}{'\u200b'}</div>,
     deliver,
     sent: () => {
@@ -325,7 +346,7 @@ export function Home({ session }: { session: Session }) {
             <button key={p.id} type="button" data-place={p.id} className={`home-place ${job ? 'hit' : p.state ?? ''}${landed === p.id ? ' land' : ''}`} aria-pressed={jobs.length ? !!job : undefined} onClick={() => void point(p.id)}>
               <span>{p.icon ? <I n={p.icon} s={22} /> : <ProjectIcon projectId={p.id} size={26} />}</span>
               <b title={p.name}>{p.name}</b>
-              <small>{job ? verb(job, assistant) : p.line}</small>
+              <small>{job ? job.kind === 'ticket' && reading ? `Reading ${reading}` : verb(job, assistant) : p.line}</small>
             </button>
           )
         })}

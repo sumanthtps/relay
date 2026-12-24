@@ -131,24 +131,49 @@ async function secretsNotCommitted(cwd: string): Promise<SecretFinding[]> {
   return scan.found()
 }
 
-const PUSH = /\bgit((?:\s+-[cC]\s+(?:"[^"]*"|'[^']*'|\S+)|\s+--?[\w-]+(?:=\S+)?)*)\s+push\b([^\n;&|]*)/
+const PUSH = /\bgit((?:\s+-[cC]\s+(?:"[^"]*"|'[^']*'|\S+)|\s+--?[\w-]+(?:=\S+)?)*)\s+push\b([^\n;&|)]*)/g
+const MOVE = /(?:^|[\n;&|{]|\b(?:do|then|else)\s)\s*(?:(cd|pushd)\s+("[^"]*"|'[^']*'|[^\s;&|)]+)|(popd)\b)|([()])/g
 const bare = (word: string) => word.replace(/^(["'])(.*)\1$/, '$2')
 
-// For a push an agent asks to run. Null means the command does not push.
+// Where a command stands after `text`. What happens inside ( ) does not move what follows it.
+function folderAfter(text: string, cwd: string): string {
+  let folder = cwd
+  const outer: { folder: string; back: string[] }[] = []
+  let back: string[] = []
+  const go = (word: string) => { const to = bare(word).replace(/^~(?=\/|$)/, homedir()); return isAbsolute(to) ? to : resolve(folder, to) }
+  // The bracket is taken on its own first, so a cd right after it is still seen.
+  for (const m of text.replace(/\(/g, '(\n').matchAll(MOVE)) {
+    if (m[4] === '(') outer.push({ folder, back: [...back] })
+    else if (m[4] === ')') { const was = outer.pop(); if (was) ({ folder, back } = was) }
+    else if (m[3]) folder = back.pop() ?? folder
+    else { if (m[1] === 'pushd') back.push(folder); folder = go(m[2]!) }
+  }
+  return folder
+}
+
+// For a push an agent asks to run. One command can push several repositories, and each is read. Null means it does not push.
 export async function secretsInCommand(command: string, cwd: string): Promise<SecretFinding[] | null> {
   const text = unwrapShell(command)
-  const push = PUSH.exec(text)
-  if (!push || /\s--dry-run\b/.test(push[2]!)) return null
-  const before = text.slice(0, push.index)
-  let folder = cwd
-  for (const step of [...before.matchAll(/(?:^|[;&|(]\s*)cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)/g), ...push[1]!.matchAll(/\s-C\s+("[^"]*"|'[^']*'|\S+)/g)]) {
-    const to = bare(step[1]!).replace(/^~(?=\/|$)/, homedir())
-    folder = isAbsolute(to) ? to : resolve(folder, to)
+  const pushes = [...text.matchAll(PUSH)].filter((p) => !/\s--dry-run\b/.test(p[2]!))
+  if (!pushes.length) return null
+  const found: SecretFinding[] = []
+  let failed: unknown
+  for (const push of pushes) {
+    const before = text.slice(0, push.index)
+    let folder = folderAfter(before, cwd)
+    for (const c of push[1]!.matchAll(/\s-C\s+("[^"]*"|'[^']*'|\S+)/g)) { const to = bare(c[1]!).replace(/^~(?=\/|$)/, homedir()); folder = isAbsolute(to) ? to : resolve(folder, to) }
+    try { for (const f of await secretsInPush(push[2]!, before, folder)) if (!found.some((x) => x.id === f.id)) found.push(f) } catch (e) { failed = e }
   }
+  // What was found matters more than a push that could not be read.
+  if (failed && !found.length) throw failed
+  return found
+}
+
+async function secretsInPush(args: string, before: string, folder: string): Promise<SecretFinding[]> {
   if (!existsSync(folder)) throw new Error('The folder of this push could not be found.')
   const git = (args: string[]) => run('git', args, { cwd: folder, env: cleanEnv(), timeout: 10_000 }).then((r) => r.stdout.trim(), () => '')
   if (!await git(['rev-parse', '--verify', '--quiet', 'HEAD'])) return []
-  const words = (push[2]!.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(bare)
+  const words = (args.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(bare)
   const names = words.filter((w) => !w.startsWith('-') && !/^\d?>/.test(w))
   const remotes = (await git(['remote'])).split('\n')
   const remote = remotes.includes(names[0] ?? '') ? names.shift()! : 'origin'

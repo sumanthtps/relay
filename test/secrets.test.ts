@@ -70,6 +70,22 @@ describe('secrets in a push', () => {
     expect(Date.now() - started).toBeLessThan(5000)
   })
 
+  it('reads every push in a command, each in its own folder', async () => {
+    const other = join(dir, 'api'), there = (...a: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t', ...a], { cwd: other, encoding: 'utf8' })
+    execFileSync('git', ['clone', '-q', remote, other])
+    writeFileSync(join(other, 'key.ts'), `export const t = '${github()}'\n`); there('add', '-A'); there('commit', '-qm', 'Key')
+    commit('b.txt', 'fine\n')
+    for (const command of [
+      'git push && cd ../api && git push', 'git push; git -C ../api push origin main', '(cd ../api && git push) && git push', 'git push\ncd ../api\ngit push',
+      'git push && pushd ../api && git push && popd', 'if true; then cd ../api && git push; fi', 'git push --dry-run && git -C ../api push'
+    ]) expect((await secretsInCommand(command, repo))?.map((f) => f.file), command).toEqual(['key.ts'])
+    // Back in the first folder, where nothing is wrong.
+    for (const command of ['(cd ../api && git status) && git push', 'pushd ../api && ls && popd && git push']) expect(await secretsInCommand(command, repo), command).toEqual([])
+    // A folder that cannot be known holds the push instead of passing it.
+    await expect(secretsInCommand('git push && for d in ../api; do git -C "$d" push; done', repo)).rejects.toThrow('could not be found')
+    expect(await secretsInCommand('git push --dry-run', repo)).toBeNull()
+  })
+
   it('reads the push inside a command, wherever it runs, and what the same command commits first', async () => {
     expect(await secretsInCommand('git status && npm test', repo)).toBeNull()
     expect(await secretsInCommand('git push origin main', repo)).toEqual([])

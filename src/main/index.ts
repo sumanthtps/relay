@@ -1,13 +1,17 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, webContents, nativeTheme, Menu, Notification, screen } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell, webContents, nativeTheme, Menu, Notification, screen } from 'electron'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { wireDia } from './dia'
 import { keepAwake } from './awake'
+import { ownsBar, startMenuBar } from './menubar'
+import type { BarPlace } from '../shared/menuBar'
 import { createBrowser, type Browser } from './browser'
 import { Relay } from '../core/relay'
 import { isExtensionChange } from '../core/extensions'
 import { buildApi, type RelayApi } from './api'
+import { Terms } from '../core/terms'
+import { frontWindow, WINDOW_KEY } from './front-window'
 import { registerScheme, handleScheme, setPreviewCache } from './preview'
 
 let browser: Browser | undefined
@@ -97,6 +101,25 @@ function askAboutFiles(): void {
   }, 150)
 }
 
+// From the menu bar, where the main window may be hidden, closed or not there yet.
+function openPlace(place: BarPlace): void {
+  if (!win || win.isDestroyed()) createWindow()
+  const w = win!
+  if (w.isMinimized()) w.restore()
+  w.show()
+  app.focus({ steal: true })
+  w.focus()
+  const tell = (type: string, data: unknown) => w.webContents.send('relay:event', { type, data })
+  const go = () => {
+    if (w.isDestroyed()) return
+    if (place.to === 'chat') place.planId ? tell('open-thread', { sessionId: place.sessionId, planId: place.planId }) : tell('open-session', place.sessionId)
+    else if (place.to === 'review') tell('open-review', place.id)
+    else if (place.to !== 'app') tell('menu', place.to)
+  }
+  if (w.webContents.isLoading()) w.webContents.once('did-finish-load', () => setTimeout(go, 600))
+  else go()
+}
+
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1440,
@@ -183,6 +206,7 @@ function buildMenu(): void {
       submenu: [
         { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+B', click: m('toggle-sidebar') },
         { label: 'Toggle Right Panel', accelerator: 'CmdOrCtrl+\\', click: m('toggle-pane') },
+        { label: 'Toggle Terminal', accelerator: 'Ctrl+`', click: m('toggle-terminal') },
         { label: 'Search', accelerator: 'CmdOrCtrl+K', click: m('search') },
         { type: 'separator' },
         { role: 'resetZoom' },
@@ -321,12 +345,33 @@ else app.whenReady().then(async () => {
   // macOS registers both current and legacy thread links from the app bundle.
   if (pendingFiles.length) setTimeout(askAboutFiles, 1500)
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['dia', 'code-review', 'extensions', 'project-meta', 'reach', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'behind', 'wait', 'goal', 'rewound', 'status', 'settings', 'auto-approve', 'schedules', 'event-rules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  for (const ev of ['dia', 'code-review', 'tickets', 'shown', 'extensions', 'project-meta', 'reach', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'behind', 'wait', 'goal', 'rewound', 'status', 'settings', 'auto-approve', 'schedules', 'event-rules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   relay.setWebHost(browser?.host ?? null)
   relay.trash = (path) => shell.trashItem(path)
+  const sendWindow = async () => {
+    const shot = await frontWindow()
+    if (!win || win.isDestroyed()) createWindow()
+    if (win!.isMinimized()) win!.restore()
+    win!.show()
+    win!.focus()
+    const tell = () => win?.webContents.send('relay:event', { type: 'front-window', data: shot })
+    if (win!.webContents.isLoading()) win!.webContents.once('did-finish-load', () => setTimeout(tell, 800))
+    else tell()
+  }
+  const windowKey = (on: boolean) => {
+    if (process.platform !== 'darwin') return
+    if (globalShortcut.isRegistered(WINDOW_KEY)) globalShortcut.unregister(WINDOW_KEY)
+    if (on) globalShortcut.register(WINDOW_KEY, () => void sendWindow())
+  }
+  windowKey(relay.getSettings().windowKey)
+  const terms = new Terms(app.isPackaged ? join(process.resourcesPath, 'term') : join(import.meta.dirname, '../native/term'), send)
+  app.on('will-quit', () => terms.closeAll())
   const api: RelayApi = buildApi(relay, {
+    terms,
+    frontWindow,
+    windowKey,
     browser: async (action) => browser?.act(action),
     pickFolder: async () => {
       const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'] })
@@ -361,6 +406,7 @@ else app.whenReady().then(async () => {
       if (!relay!.db.getSession(sessionId)) throw new Error('Chat not found')
       newMainWindow(sessionId)
     },
+    openPlace,
     openProviderSettings: () => {
       if (!win || win.isDestroyed()) createWindow()
       const open = () => win?.webContents.send('relay:event', { type: 'menu', data: 'provider-settings' })
@@ -384,6 +430,7 @@ else app.whenReady().then(async () => {
         if (name === 'diaStopVoice') args = [args[0], args[1], _e.sender.id]
         if (name === 'diaLiveStart') args = [args[0], args[1], _e.sender.id]
         if (name === 'diaLiveSay') args = [args[0], args[1], _e.sender.id]
+        if (name === 'menuBarSize') args = [args[0], args[1], _e.sender.id]
         if (name === 'diaLiveEnd') args = [args[0], _e.sender.id]
         const localArgumentCount: Record<string, number> = { localModelPull: 2, localModelStop: 1 }
         if (Object.hasOwn(localArgumentCount, name)) {
@@ -411,6 +458,7 @@ else app.whenReady().then(async () => {
   }
   createWindow()
   await relay.init().catch((e) => send('fatal', String(e)))
+  relay.tickets.resume()
   wireDia(relay, (job, id) => {
     if (job === 'desktop') return relay!.emit('dia-light')
     if (!win || win.isDestroyed()) createWindow()
@@ -420,9 +468,10 @@ else app.whenReady().then(async () => {
     if (win?.webContents.isLoading()) win.webContents.once('did-finish-load', open)
     else open()
   })
+  startMenuBar(relay, { trust: (id) => trusted.add(id), untrust: (id) => trusted.delete(id), open: openPlace })
   send('ready', true)
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().every(ownsBar)) createWindow()
   })
 })
 

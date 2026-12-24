@@ -79,10 +79,16 @@ export interface State {
   landed?: boolean
   fill?: { sessionId: string; text: string }
   filing: boolean
+  terming: boolean
+  terms: Record<string, import('../../shared/types').TermInfo[]>
+  shown: Record<string, Record<string, import('../../shared/types').Shown>>
   filesVersion: number
   tidies: Record<string, TidyPlan | null>
   waits: Record<string, import('../../shared/types').Wait>
   goals: Record<string, import('../../shared/types').Goal>
+  // A thread's changes are on screen, so the river gives them room.
+  readingChanges: boolean
+  notes: Record<string, import('../../shared/threadNotes').ThreadNote[]>
   goalDrafts: Record<string, import('../../shared/types').GoalDraft | null>
   rewound: Record<string, import('../../shared/types').Rewound | null>
   repeats: Record<string, Repeat | null>
@@ -96,6 +102,7 @@ export interface State {
   memories: import('../../shared/types').MemoryItem[]
   schedules: import('../../shared/types').ScheduledTask[]
   eventRules: import('../../shared/types').EventRule[]
+  tickets: import('../../shared/tickets').Ticket[]
 }
 
 const stored = <T>(key: string, empty: T): T => {
@@ -108,10 +115,15 @@ const stored = <T>(key: string, empty: T): T => {
 let state: State = {
   browsing: false,
   filing: false,
+  terming: false,
+  terms: {},
+  shown: {},
   filesVersion: 0,
   tidies: {},
   waits: {},
   goals: {},
+  readingChanges: false,
+  notes: {},
   goalDrafts: {},
   rewound: {},
   repeats: {},
@@ -164,6 +176,7 @@ let state: State = {
   profile: null,
   memories: [],
   schedules: [],
+  tickets: [],
   eventRules: []
 }
 
@@ -195,6 +208,9 @@ export function set(patch: Partial<State> | ((s: State) => Partial<State>)): voi
   if (p.currentSessionId && !('browsing' in p) && !state.web[p.currentSessionId]?.tabs.length) state = { ...state, browsing: false }
   if (p.openPlanId || p.sideChat) state = { ...state, browsing: false }
   // One thing beside the chat at a time.
+  if (!('terming' in p) && (p.browsing || p.filing || p.pane || p.openPlanId || p.sideChat)) state = { ...state, terming: false }
+  if (p.currentSessionId && !('terming' in p) && !state.terms[p.currentSessionId]?.length) state = { ...state, terming: false }
+  if (p.terming) state = { ...state, browsing: false, filing: false }
   if (!('filing' in p) && (p.browsing || p.pane || p.openPlanId || p.sideChat || p.currentSessionId)) state = { ...state, filing: false }
   const after = viewOf(state)
   if (!navigating && state.ready && !same(before, after) && (before.sessionId || before.page !== 'chat')) {
@@ -315,6 +331,7 @@ export async function loadState(initialChatId?: string, restore = true): Promise
     set((st) => ({ plans: { ...by, ...st.plans } }))
   })
   void api.call('schedules').then((schedules) => set({ schedules }))
+  void api.call('tickets').then((tickets) => set({ tickets }))
   void api.call('eventRules').then((eventRules) => set({ eventRules }))
   void api.call('chores').then((chores) => set({ chores }))
   set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, waits: s.waits, goals: s.goals, currentProjectId: firstProject })
@@ -374,6 +391,7 @@ export async function loadSessionData(id: string): Promise<void> {
     messages: { ...st.messages, [id]: d.messages },
     queues: { ...st.queues, [id]: d.queue },
     handovers: { ...st.handovers, [id]: d.handover },
+    shown: { ...st.shown, [id]: d.shown },
     rewound: { ...st.rewound, [id]: d.rewound },
     plans: { ...st.plans, [id]: d.plans },
     lanes,
@@ -401,7 +419,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'session': {
       const was = state.sessions.find((x) => x.id === d.id)?.status
       const seen = state.currentSessionId === d.id && ['chat', 'projects'].includes(state.page)
-      if (d.status === 'idle' && (was === 'running' || was === 'planning') && !d.parentId && !seen && !(d.projectId && state.plans[d.id]?.some((x) => !x.resolvedAt)) && !location.hash.startsWith('#thread=')) setUnread(d.id, true)
+      if (d.status === 'idle' && (was === 'running' || was === 'planning') && !d.parentId && !seen && !(d.projectId && state.plans[d.id]?.some((x) => !x.resolvedAt)) && !/^#(thread=|menubar)/.test(location.hash)) setUnread(d.id, true)
       set((s) => ({ sessions: upsert(s.sessions, d as Session, !(d as Session).parentId).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt) }))
       break
     }
@@ -463,6 +481,12 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'web':
       set((s) => ({ web: { ...s.web, [d.sid]: d.state } }))
       break
+    case 'shown':
+      set((s) => ({ shown: { ...s.shown, [d.sessionId]: { ...s.shown[d.sessionId], [d.key]: d.show } } }))
+      break
+    case 'terms':
+      set((s) => ({ terms: { ...s.terms, [d.sessionId]: d.terms } }))
+      break
     case 'tidy':
       set((s) => ({ tidies: { ...s.tidies, [d.sessionId]: d.plan }, filesVersion: s.filesVersion + 1, ...(d.plan?.state === 'planned' && s.currentSessionId === d.sessionId && s.page === 'chat' ? { filing: true, viewer: null } : {}) }))
       break
@@ -487,6 +511,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'repeat':
       set((s) => ({ repeats: { ...s.repeats, [d.sessionId]: d } }))
+      break
+    case 'front-window':
+      void takeWindow(d)
       break
     case 'ask-files':
       void newChat().then(() => { const id = getState().currentSessionId; if (id) set({ page: 'chat', attach: { sessionId: id, paths: d } }) })
@@ -525,6 +552,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       if (quietSessions.has(d) && getState().page !== 'chat') break
       void openSession(d)
       break
+    case 'open-review':
+      set({ page: 'review', reviewId: d })
+      break
     case 'open-thread':
       if (quietSessions.has(d.sessionId) && getState().page !== 'chat') break
       void safe(openThread(d.sessionId, d.planId))
@@ -560,6 +590,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'memories':
       set({ memories: d })
       break
+    case 'tickets':
+      set({ tickets: d })
+      break
     case 'event-rules':
       set({ eventRules: d })
       break
@@ -585,7 +618,8 @@ export function handleEvent(msg: { type: string; data: any }): void {
       if (d === 'settings') set({ settingsOpen: true })
       if (d === 'provider-settings') set({ settingsOpen: true, settingsTab: 'accounts' })
       if (d === 'search') set({ palette: true })
-      if (d === 'toggle-pane') set((s) => ({ browsing: false, pane: s.browsing ? 'panel' : s.pane ? null : 'panel' }))
+      if (d === 'toggle-pane') set((s) => ({ browsing: false, filing: false, terming: false, pane: s.browsing || s.filing || s.terming ? 'panel' : s.pane ? null : 'panel' }))
+      if (d === 'toggle-terminal') set((s) => s.currentSessionId && s.page === 'chat' ? { terming: !s.terming } : {})
       if (d === 'toggle-sidebar') set((s) => ({ sidebarHidden: !s.sidebarHidden }))
       if (d === 'back') goBack()
       if (d === 'forward') goForward()
@@ -593,6 +627,20 @@ export function handleEvent(msg: { type: string; data: any }): void {
       if (d === 'close-all') set({ viewer: null, fileTabs: [], pane: null, browsing: false, projectSettings: null, settingsOpen: false })
       break
   }
+}
+
+// Puts a picture of another app's window in the message being written. Without an open chat, it starts one.
+export async function takeWindow(shot: Awaited<ReturnType<typeof api.call<'frontWindow'>>>): Promise<void> {
+  if ('error' in shot) {
+    toast(shot.error)
+    if (shot.screen) void api.call('diaOpenScreenSettings')
+    return
+  }
+  const id = state.page === 'chat' ? state.currentSessionId : null
+  set({ settingsOpen: false, palette: false, viewer: null, projectSettings: null })
+  if (id) set({ attach: { sessionId: id, paths: [shot.path] } })
+  else { await newChat(null, [shot.path]); set({ page: 'chat' }) }
+  requestAnimationFrame(() => document.getElementById('composer')?.focus())
 }
 
 export async function newChat(projectId: string | null = null, paths: string[] = []): Promise<void> {

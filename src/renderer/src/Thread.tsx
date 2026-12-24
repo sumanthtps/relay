@@ -9,6 +9,7 @@ import { usePopover } from './popover'
 import { MergeBar, ThreadChanges } from './ThreadChanges'
 import { hideBrief } from '../../shared/brief'
 import { openBrowser } from './Browser'
+import { ShowWorks } from './ShowWorks'
 import { ActivityLine, ApprovalCard, ReplyModel, StepsRow } from './Chat'
 import { EffortPicker, ModelPicker, PermPicker, engineColor } from './Composer'
 import { api, laneKey, modelInfo, orderedThreads, safe, set, toast, useStore } from './store'
@@ -22,7 +23,7 @@ export function threadColor(p: Plan): string {
   return p.status === 'done' ? 'var(--ok)' : p.status === 'running' ? 'var(--ac)' : ['draft', 'paused'].includes(p.status) ? 'var(--wn)' : p.status === 'cancelled' ? 'var(--tx3)' : 'var(--bd)'
 }
 
-type Item = { kind: 'user'; id: string; text: string; forwarded: boolean; at: number } | { kind: 'reply'; m: ChatMessage }
+type Item = { kind: 'user'; id: string; text: string; forwarded: boolean; at: number } | { kind: 'reply'; m: ChatMessage } | { kind: 'note'; id: string; text: string }
 
 function buildItems(plan: Plan, messages: ChatMessage[]): Item[] {
   const items: Item[] = []
@@ -32,7 +33,8 @@ function buildItems(plan: Plan, messages: ChatMessage[]): Item[] {
     if (m.role === 'system' && meta.kind === 'routed' && meta.planId === plan.id) {
       const prev = [...messages.slice(0, i)].reverse().find((x) => x.role === 'user')
       if (prev) items.push({ kind: 'user', id: `fw-${prev.id}`, text: prev.content, forwarded: true, at: prev.createdAt })
-    } else if (m.role === 'user' && meta.planId === plan.id) items.push({ kind: 'user', id: m.id, text: m.content, forwarded: false, at: m.createdAt })
+    } else if (m.role === 'system' && meta.kind === 'checks' && meta.planId === plan.id) items.push({ kind: 'note', id: m.id, text: m.content })
+    else if (m.role === 'user' && meta.planId === plan.id) items.push({ kind: 'user', id: m.id, text: m.content, forwarded: false, at: m.createdAt })
     else if (m.role === 'assistant' && meta.planId === plan.id && meta.kind === 'final') items.push({ kind: 'reply', m })
   })
   return items
@@ -139,8 +141,9 @@ export function ThreadView({ session, plan, inWindow, river }: { session: Sessio
         )}
         <span className="nodrag"><ThreadMenu plan={plan} plans={plans} inWindow={inWindow} onRename={() => setRenaming(true)} /></span>
       </div>
-      {changes ? <ThreadChanges plan={plan} close={() => setChanges(false)} /> : <div className="thread-body scroll">
+      {changes ? <ThreadChanges plan={plan} close={() => setChanges(false)} /> : <div className="thread-body scroll" tabIndex={0} role="region" aria-label="Conversation">
         {items.map((it) => {
+          if (it.kind === 'note') return <div key={it.id} className="thread-note"><I n="undo" s={12} />{it.text}</div>
           if (it.kind === 'user') return (
             <div key={it.id} className="thread-user">
               <div className="thread-bubble">{it.text}</div>
@@ -161,7 +164,7 @@ export function ThreadView({ session, plan, inWindow, river }: { session: Sessio
           )
         })}
         {showPlan && <PlanCard plan={plan} session={session} />}
-        {!showPlan && running && !items.some((x) => x.kind === 'reply' && (x.m.meta as any)?.streaming) && (
+        {!showPlan && running && plan.checks?.state !== 'running' && !items.some((x) => x.kind === 'reply' && (x.m.meta as any)?.streaming) && (
           <div className="thread-reply">
             <div className="thread-meta"><span className="dot pulse" style={{ background: 'var(--ac)', width: 6, height: 6 }} />{model?.label ?? row?.assignment.model}<span>working</span></div>
             {lane && <StepsRow live answered={!!lane.text} title="Working" events={lane.events} />}
@@ -175,8 +178,9 @@ export function ThreadView({ session, plan, inWindow, river }: { session: Sessio
       </div>}
       <WaitCards session={session} planId={plan.id} />
       <GoalCard id={plan.id} />
+      {!!plan.diff?.files.length && plan.status !== 'running' && <div className="thread-show"><ShowWorks session={session} id={plan.id} fresh version={plan.diff} /></div>}
       <MergeBar plan={plan} open={changes} toggle={() => setChanges(!changes)} />
-      {(!showPlan || canReply) && <div className="thread-compose">
+      {(!showPlan || canReply) && !(river && changes) && <div className="thread-compose">
         <div className="card thread-box">
           {!river && <textarea rows={1} aria-label="Reply in thread" placeholder={busyReply ? 'Reply, sent when it finishes' : canReply ? 'Reply in thread' : running ? 'Working… reply when it finishes' : 'Approve the plan to start this thread'} disabled={!canReply} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => {
             if (navigateHistory(e)) return

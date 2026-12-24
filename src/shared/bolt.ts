@@ -1,7 +1,8 @@
 import { reviewLinks } from './reviewDiff'
+import { ticketLink } from './tickets'
 
 // Decides where a message typed on Home goes, from its words alone. No model is asked.
-export type JobKind = 'chat' | 'project' | 'review' | 'task' | 'mac' | 'find'
+export type JobKind = 'chat' | 'project' | 'review' | 'ticket' | 'task' | 'mac' | 'find'
 export interface Aim { kind: JobKind; place: string; at: number; word: string }
 export interface Job { from: number; to: number; text: string; kind: JobKind; place: string; at: number; word: string }
 export interface BoltProject { id: string; name: string }
@@ -59,7 +60,15 @@ function habit(text: string, known: Map<string, string>): Aim | null {
   return null
 }
 
-export function aim(text: string, projects: BoltProject[], known: Map<string, string>): Aim | null {
+export function aim(text: string, projects: BoltProject[], known: Map<string, string>, teams: Record<string, string> = {}): Aim | null {
+  const ticket = ticketLink(text)
+  if (ticket) {
+    // A named project, then the team's last one, then familiar words in the title, then the project used last.
+    const rest = `${text.replace(ticket.word, ' ')} ${ticket.slug}`
+    const team = projects.find((p) => p.id === teams[ticket.team])?.id
+    const place = named(rest, projects)?.place ?? team ?? habit(rest, known)?.place ?? projects[0]?.id ?? 'open'
+    return { kind: 'ticket', place, at: ticket.at, word: ticket.word }
+  }
   const link = LINK.exec(text)
   if (link && !reviewLinks(text).error) return { kind: 'review', place: 'review', at: link.index, word: link[0] }
   const remind = REMIND.exec(text)
@@ -76,7 +85,7 @@ export function aim(text: string, projects: BoltProject[], known: Map<string, st
 const KIND: Record<string, JobKind> = { chat: 'chat', review: 'review', dia: 'mac', taxila: 'find' }
 
 // One message is one job, unless its parts each name a different place.
-export function route(text: string, projects: BoltProject[], known: Map<string, string>, picks: Record<number, string> = {}): Job[] {
+export function route(text: string, projects: BoltProject[], known: Map<string, string>, picks: Record<number, string> = {}, teams: Record<string, string> = {}): Job[] {
   if (!text.trim()) return []
   const whole = { from: 0, to: text.length }
   const cut = (re: RegExp) => {
@@ -86,7 +95,7 @@ export function route(text: string, projects: BoltProject[], known: Map<string, 
     parts.push({ from, to: text.length })
     return parts.filter((p) => text.slice(p.from, p.to).trim())
   }
-  const see = (p: { from: number; to: number }) => aim(text.slice(p.from, p.to), projects, known)
+  const see = (p: { from: number; to: number }) => aim(text.slice(p.from, p.to), projects, known, teams)
   let parts = [whole]
   // Commands belong to a chat, whatever they mention.
   const command = /^\s*[/$][\w:.-]+/.test(text)
@@ -107,8 +116,9 @@ export function route(text: string, projects: BoltProject[], known: Map<string, 
   }
   return parts.map((p, i): Job => {
     const slice = text.slice(p.from, p.to)
-    const found = command ? null : aim(slice, projects, known)
+    const found = command ? null : aim(slice, projects, known, teams)
     const picked = picks[i]
+    if (picked && found?.kind === 'ticket' && !KIND[picked]) return { ...p, text: slice.trim(), ...found, place: picked, at: p.from + found.at }
     if (picked && picked !== found?.place) return { ...p, text: slice.trim(), kind: KIND[picked] ?? 'project', place: picked, at: -1, word: '' }
     return found ? { ...p, text: slice.trim(), ...found, at: p.from + found.at } : { ...p, text: slice.trim(), kind: 'chat', place: 'chat', at: -1, word: '' }
   })

@@ -73,3 +73,4 @@
 .sb-card-foot{display:flex;align-items:center;gap:6px;border-top:1px solid var(--ln);padding-top:10px}.sb-card-foot>span{margin-left:auto;color:var(--tx3);font-size:12px}
 .nav-show{min-width:0;padding:0 10px 0 7px!important;border-radius:14px!important;font-size:13px;background:var(--hv);color:var(--tx)!important}
 .nav-show.need{color:light-dark(#a8371a,#ffab85)!important;font-weight:600}
+.sb-card-in>.sb-update{align-self:stretch;resize:vertical;min-height:110px;line-height:1.5;padding:9px 11px}.sb-update-do{display:flex;flex-wrap:wrap;gap:6px}
