@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { evaluatePolicy } from '../src/core/policy'
 import { Relay } from '../src/core/relay'
 import { WorkerQueue } from '../src/core/scheduler'
@@ -176,5 +176,29 @@ describe('rules around the other repositories', () => {
     first!()
     ;(await next)!()
     expect(second).toBe(true)
+  })
+
+  it('lets a thread from a Linear ticket change several of them, still asking and checking only on a press', async () => {
+    await relay.addRepo(project, api)
+    relay.setChecks(project, true, [{ kind: 'test', command: 'true' }, { kind: 'test', command: 'true', repo: 'api' }])
+    const real = relay.oneShot.bind(relay)
+    vi.spyOn(relay, 'oneShot').mockImplementation(async (o: any) => o.prompt.startsWith('Use the Linear')
+      ? { ok: true, structured: { found: true, key: 'ENG-42', title: 'Coupons', description: 'Both sides', comments: [] }, text: '', error: null } as any : real(o))
+    const { sessionId } = await relay.tickets.start({ text: 'EDIT_FILE page.ts=new_page_2 EDIT_FILE @api/server.ts=route_added https://linear.app/acme/issue/ENG-42/coupons', projectId: project })
+    const plan = () => relay.db.listPlans(sessionId).at(-1)
+    const until = async (what: string, f: () => boolean) => { for (let i = 0; i < 400; i++) { if (f()) return; await new Promise((r) => setTimeout(r, 25)) } throw new Error(what + ': ' + JSON.stringify([plan()?.status, relay.pendingApprovals().map((a: any) => a.title ?? a.tool)])) }
+    await until('a thread', () => !!plan())
+    if (plan()!.status === 'draft') await relay.approvePlan(plan()!.id)
+    await until('done', () => plan()!.status === 'done')
+    const id = plan()!.id
+    expect(get(id).trees?.map((t) => t.name)).toEqual(['api'])
+    expect(get(id).diff!.files.map((f) => f.path).sort()).toEqual(['api/server.ts', 'page.ts'])
+    expect(get(id).checks).toBeUndefined()
+    expect(relay.tickets.list()[0]?.draft).toBeUndefined()
+    await relay.checkThread(id)
+    expect(get(id).checks!.steps.map((x) => [x.repo, x.state])).toEqual([[undefined, 'ok'], ['api', 'ok']])
+    expect((await relay.mergeThread(id)).merged).toBe(2)
+    expect(status().every(Boolean)).toBe(true)
+    await until('a drafted update', () => relay.tickets.list()[0]?.draft?.state === 'ready')
   })
 })
