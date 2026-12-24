@@ -1,4 +1,4 @@
-import { GoalButton, GoalCard, RewoundStrip, WaitCards } from './Keep'
+import { ChatFull, GoalButton, GoalCard, RewoundStrip, WaitCards } from './Keep'
 import type { GoalDraft } from '../../shared/types'
 import { UsageMenu } from './UsagePopover'
 import { HandoverCard, QueueList, Behind, Speak } from './ChatBits'
@@ -15,7 +15,7 @@ import { folderFailure, isFolderError } from '../../shared/folder'
 import { I } from './icons'
 import { usePopover } from './popover'
 import { openFile } from './files'
-import { api, getState, modelInfo, refreshLocalModels, safe, set, toast, useStore } from './store'
+import { api, getState, modelInfo, refreshLocalModels, safe, set, takeWindow, toast, useStore } from './store'
 import { usePromptHistory } from './usePromptHistory'
 import { localModelInfo, localModelName, type ChatModelInfo } from '../../shared/localModels'
 import type { Effort, OrchestratorMode, PermMode, Session } from '../../shared/types'
@@ -541,6 +541,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
                     <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickImages')); if (picked?.length) attach(picked) }}><I n="image" />Images</button>
                     <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId ?? `chat:${session.parentId ?? session.id}`)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
                     <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ settingsOpen: true, settingsTab: 'connectors' }) }}><I n="plug" />Connectors</button>
+                    <button type="button" role="menuitem" title="The window behind Thunder. ⌃⌥W does this from any app." onClick={async () => { setPlus(false); const shot = await safe(api.call('frontWindow')); if (shot && 'path' in shot) attach([shot.path]); else if (shot) void takeWindow(shot) }}><I n="pane" />The window behind this</button>
                     {!isProject && <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ tabPicker: true }) }}><I n="browser" />A tab from Chrome or Safari</button>}
                   </>}
                 </div>
@@ -562,6 +563,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             {!local && <EffortPicker value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />}
             </span>
             <div style={{ flexGrow: 1 }} />
+            {!local && <ChatFull session={session} busy={busy} />}
             {windowLimit && <UsageMenu projectId={session.projectId} sessionId={session.id} label={ringTip}><Ring used={used} danger={est[1] > left || st?.state === 'exhausted'} /></UsageMenu>}
             {(canAside || to?.deliver && !local) && !message && !busy && <Speak onText={(t) => { setText(t); ta.current?.focus() }} />}
             {canAside && message && <button type="button" className="ib" title="Ask in the background ⌘↵" aria-label="Ask in the background" onClick={() => void aside()}><I n="threads" s={16} /></button>}

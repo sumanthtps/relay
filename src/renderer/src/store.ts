@@ -78,6 +78,9 @@ export interface State {
   landed?: boolean
   fill?: { sessionId: string; text: string }
   filing: boolean
+  terming: boolean
+  terms: Record<string, import('../../shared/types').TermInfo[]>
+  shown: Record<string, Record<string, import('../../shared/types').Shown>>
   filesVersion: number
   tidies: Record<string, TidyPlan | null>
   waits: Record<string, import('../../shared/types').Wait>
@@ -111,6 +114,9 @@ const stored = <T>(key: string, empty: T): T => {
 let state: State = {
   browsing: false,
   filing: false,
+  terming: false,
+  terms: {},
+  shown: {},
   filesVersion: 0,
   tidies: {},
   waits: {},
@@ -201,6 +207,9 @@ export function set(patch: Partial<State> | ((s: State) => Partial<State>)): voi
   if (p.currentSessionId && !('browsing' in p) && !state.web[p.currentSessionId]?.tabs.length) state = { ...state, browsing: false }
   if (p.openPlanId || p.sideChat) state = { ...state, browsing: false }
   // One thing beside the chat at a time.
+  if (!('terming' in p) && (p.browsing || p.filing || p.pane || p.openPlanId || p.sideChat)) state = { ...state, terming: false }
+  if (p.currentSessionId && !('terming' in p) && !state.terms[p.currentSessionId]?.length) state = { ...state, terming: false }
+  if (p.terming) state = { ...state, browsing: false, filing: false }
   if (!('filing' in p) && (p.browsing || p.pane || p.openPlanId || p.sideChat || p.currentSessionId)) state = { ...state, filing: false }
   const after = viewOf(state)
   if (!navigating && state.ready && !same(before, after) && (before.sessionId || before.page !== 'chat')) {
@@ -377,6 +386,7 @@ export async function loadSessionData(id: string): Promise<void> {
     messages: { ...st.messages, [id]: d.messages },
     queues: { ...st.queues, [id]: d.queue },
     handovers: { ...st.handovers, [id]: d.handover },
+    shown: { ...st.shown, [id]: d.shown },
     rewound: { ...st.rewound, [id]: d.rewound },
     plans: { ...st.plans, [id]: d.plans },
     lanes,
@@ -466,6 +476,12 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'web':
       set((s) => ({ web: { ...s.web, [d.sid]: d.state } }))
       break
+    case 'shown':
+      set((s) => ({ shown: { ...s.shown, [d.sessionId]: { ...s.shown[d.sessionId], [d.key]: d.show } } }))
+      break
+    case 'terms':
+      set((s) => ({ terms: { ...s.terms, [d.sessionId]: d.terms } }))
+      break
     case 'tidy':
       set((s) => ({ tidies: { ...s.tidies, [d.sessionId]: d.plan }, filesVersion: s.filesVersion + 1, ...(d.plan?.state === 'planned' && s.currentSessionId === d.sessionId && s.page === 'chat' ? { filing: true, viewer: null } : {}) }))
       break
@@ -490,6 +506,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'repeat':
       set((s) => ({ repeats: { ...s.repeats, [d.sessionId]: d } }))
+      break
+    case 'front-window':
+      void takeWindow(d)
       break
     case 'ask-files':
       void newChat().then(() => { const id = getState().currentSessionId; if (id) set({ page: 'chat', attach: { sessionId: id, paths: d } }) })
@@ -594,7 +613,8 @@ export function handleEvent(msg: { type: string; data: any }): void {
       if (d === 'settings') set({ settingsOpen: true })
       if (d === 'provider-settings') set({ settingsOpen: true, settingsTab: 'accounts' })
       if (d === 'search') set({ palette: true })
-      if (d === 'toggle-pane') set((s) => ({ browsing: false, pane: s.browsing ? 'panel' : s.pane ? null : 'panel' }))
+      if (d === 'toggle-pane') set((s) => ({ browsing: false, filing: false, terming: false, pane: s.browsing || s.filing || s.terming ? 'panel' : s.pane ? null : 'panel' }))
+      if (d === 'toggle-terminal') set((s) => s.currentSessionId && s.page === 'chat' ? { terming: !s.terming } : {})
       if (d === 'toggle-sidebar') set((s) => ({ sidebarHidden: !s.sidebarHidden }))
       if (d === 'back') goBack()
       if (d === 'forward') goForward()
@@ -602,6 +622,20 @@ export function handleEvent(msg: { type: string; data: any }): void {
       if (d === 'close-all') set({ viewer: null, fileTabs: [], pane: null, browsing: false, projectSettings: null, settingsOpen: false })
       break
   }
+}
+
+// Puts a picture of another app's window in the message being written. Without an open chat, it starts one.
+export async function takeWindow(shot: Awaited<ReturnType<typeof api.call<'frontWindow'>>>): Promise<void> {
+  if ('error' in shot) {
+    toast(shot.error)
+    if (shot.screen) void api.call('diaOpenScreenSettings')
+    return
+  }
+  const id = state.page === 'chat' ? state.currentSessionId : null
+  set({ settingsOpen: false, palette: false, viewer: null, projectSettings: null })
+  if (id) set({ attach: { sessionId: id, paths: [shot.path] } })
+  else { await newChat(null, [shot.path]); set({ page: 'chat' }) }
+  requestAnimationFrame(() => document.getElementById('composer')?.focus())
 }
 
 export async function newChat(projectId: string | null = null, paths: string[] = []): Promise<void> {

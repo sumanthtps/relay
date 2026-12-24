@@ -9,6 +9,7 @@ import { usePopover } from './popover'
 import { MergeBar, ThreadChanges } from './ThreadChanges'
 import { hideBrief } from '../../shared/brief'
 import { openBrowser } from './Browser'
+import { ShowWorks } from './ShowWorks'
 import { ActivityLine, ApprovalCard, ReplyModel, StepsRow } from './Chat'
 import { EffortPicker, ModelPicker, PermPicker, engineColor } from './Composer'
 import { api, laneKey, modelInfo, orderedThreads, safe, set, toast, useStore } from './store'
@@ -177,6 +178,7 @@ export function ThreadView({ session, plan, inWindow, river }: { session: Sessio
       </div>}
       <WaitCards session={session} planId={plan.id} />
       <GoalCard id={plan.id} />
+      {!!plan.diff?.files.length && plan.status !== 'running' && <div className="thread-show"><ShowWorks session={session} id={plan.id} fresh version={plan.diff} /></div>}
       <MergeBar plan={plan} open={changes} toggle={() => setChanges(!changes)} />
       {(!showPlan || canReply) && !(river && changes) && <div className="thread-compose">
         <div className="card thread-box">

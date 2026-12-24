@@ -52,7 +52,7 @@ for (let round = 0; round < Number(times); round++) for (const t of tasks.filter
   const did = async (action: object) => { const v = await window().call('act', { action }); if (v?.code) throw new HandError(v.code, v.error); return v }
   const hand: Hand = show ? openHand(resolve('out/native/dia-hand')) : {
     look: (p) => window(p).call('look'), act: did, locate: (a) => did({ ...a, kind: 'name' }),
-    behind: async () => ({}), pointer: async () => ({ x: 0, y: 0 }), stop: () => undefined, close: () => undefined
+    front: async () => ({ app: '', window: 0, w: 0, h: 0 }), behind: async () => ({}), pointer: async () => ({ x: 0, y: 0 }), stop: () => undefined, close: () => undefined
   }
   if (!(await quiet(hand))) break
   if (t.other) await second.call('load', { html: t.other.html })

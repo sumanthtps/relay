@@ -589,6 +589,17 @@ func behind() throws -> [String: Any] {
     return ["ok": true]
 }
 
+// The front window that is not Thunder's. Needs no permission, and changes nothing.
+func frontWindow() -> [String: Any] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    for w in list where w[kCGWindowLayer as String] as? Int == 0 && (w[kCGWindowAlpha as String] as? Double ?? 1) > 0 {
+        guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me, let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
+              let id = w[kCGWindowNumber as String] as? Int, let raw = w[kCGWindowBounds as String] as? NSDictionary, let box = CGRect(dictionaryRepresentation: raw), box.width > 120, box.height > 80 else { continue }
+        return ["ok": true, "app": app.localizedName ?? "", "window": id, "w": box.width, "h": box.height]
+    }
+    return ["ok": true, "app": "", "window": 0, "w": 0, "h": 0]
+}
+
 // What the field shows after typing, once the app has caught up. Nothing when the app does not say.
 func typed(_ text: String) -> [String: Any] {
     func flat(_ s: String) -> String { String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }) }
@@ -613,7 +624,7 @@ let input = Thread {
         if r.op == "pointer" { let p = pointer(); reply(r.id, ["ok": true, "x": p.x, "y": p.y]); continue }
         if r.op == "stop" { cancelled = true; work.async { cancelled = false; reply(r.id, ["ok": true]) }; continue }
         work.async {
-            do { reply(r.id, r.op == "look" ? try look(r) : r.op == "behind" ? try behind() : try act(r)) }
+            do { reply(r.id, r.op == "look" ? try look(r) : r.op == "front" ? frontWindow() : r.op == "behind" ? try behind() : try act(r)) }
             catch let f as Failure { reply(r.id, ["ok": false, "code": f.code, "error": f.message]) }
             catch { reply(r.id, ["ok": false, "code": "error", "error": error.localizedDescription]) }
         }

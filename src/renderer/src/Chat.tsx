@@ -17,6 +17,7 @@ import type { SkillHit } from '../../shared/types'
 import { Markdown } from './md'
 import { Countdown, EditBox, Folded, SecondOpinion, SideNote, VersionNav } from './ChatBits'
 import { middleTruncate, openFile, fileIcon } from './files'
+import { ShowWorks } from './ShowWorks'
 import { Composer, EffortIcon, engineColor, type Destination } from './Composer'
 import { threadColor } from './Thread'
 import { ProjectIcon } from './ProjectSettings'
@@ -410,8 +411,8 @@ function MessageView({ m, session, plans, until, links, before }: { m: ChatMessa
   if (meta.kind === 'side') return <SideNote m={m} />
   if (m.role === 'system')
     return (
-      <div style={{ fontSize: 12.5, color: meta.kind === 'error' ? 'var(--bd)' : meta.kind === 'goal' ? 'var(--tx3)' : 'var(--wn)', display: 'flex', gap: 6, alignItems: 'center' }}>
-        <I n={meta.kind === 'error' ? 'x' : meta.kind === 'goal' ? 'goal' : 'refresh'} s={12} />
+      <div style={{ fontSize: 12.5, color: meta.kind === 'error' ? 'var(--bd)' : meta.kind === 'goal' || meta.kind === 'short' ? 'var(--tx3)' : 'var(--wn)', display: 'flex', gap: 6, alignItems: 'center' }}>
+        <I n={meta.kind === 'error' ? 'x' : meta.kind === 'goal' ? 'goal' : meta.kind === 'short' ? 'note' : 'refresh'} s={12} />
         {m.content}
       </div>
     )
@@ -573,6 +574,8 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
   const scroller = useRef<HTMLDivElement>(null)
   const browsing = useStore((s) => s.browsing)
   const filing = useStore((s) => s.filing) && !session.projectId
+  const terming = useStore((s) => s.terming)
+  const beside = browsing || filing || terming
   const isDiaChat = session.title.startsWith('Dia · ')
   const [showAll, setShowAll] = useState(false)
   const [away, setAway] = useState(false)
@@ -653,8 +656,9 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
           <button className="ib nodrag" title="Shared memory" aria-label="Shared memory" onClick={() => openMemory(session.id)}><I n="brain" s={17} /></button>
           {project && <button type="button" className="ib nodrag" title="Project settings" aria-label="Project settings" onClick={() => set({ projectSettings: project.id })}><I n="gear" s={16} /></button>}
           {!project && !isDiaChat && <button type="button" className={`ib nodrag ${filing ? 'on' : ''}`} title="Files" aria-label="Files" aria-pressed={filing} onClick={() => set({ filing: !filing })}><I n="folder" s={16} /></button>}
-          <button className={`ib nodrag ${browsing && !filing ? 'on' : ''}`} title="Browser" aria-pressed={browsing && !filing} aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
-          <button type="button" className={`ib nodrag ${pane && !browsing && !filing ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-expanded={!!pane && !browsing && !filing} aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, filing: false, pane: getState().browsing || filing ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
+          {!isDiaChat && <button type="button" className={`ib nodrag ${terming ? 'on' : ''}`} title="Terminal ⌃`" aria-label="Terminal" aria-pressed={terming} onClick={() => set({ terming: !terming })}><I n="terminal" s={16} /></button>}
+          <button className={`ib nodrag ${browsing && !filing && !terming ? 'on' : ''}`} title="Browser" aria-pressed={browsing && !filing && !terming} aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
+          <button type="button" className={`ib nodrag ${pane && !beside ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-expanded={!!pane && !beside} aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, filing: false, terming: false, pane: beside ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
         </header>
       )}
       <div className={`chat-body ${showStart ? 'chat-start scroll' : ''}`}>
@@ -674,7 +678,7 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
               {messages.length === 0 && compact && <div className="empty">Ask about the quoted text without adding to the main chat.</div>}
               {virtual && <button type="button" className="btn gh" style={{ alignSelf: 'center' }} onClick={() => setShowAll(true)}>Show {messages.length - 60} earlier messages</button>}
               {folded && <Folded messages={messages} onOpen={(id) => { setFolded(false); set({ messageJump: id }) }} />}
-              {!folded && shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} before={shown.slice(0, i).findLast((x) => x.role !== 'user' && x.meta?.model)} links={!!to} /></div>)}
+              {!folded && shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} before={shown.slice(0, i).findLast((x) => x.role !== 'user' && x.meta?.model)} links={!!to} />{m.role === 'assistant' && !session.projectId && !session.parentId && !m.meta?.streaming && <ShowWorks session={session} id={m.id} fresh={!busy && !messages.slice(messages.indexOf(m) + 1).some((x) => x.role !== 'system')} />}</div>)}
               {approvals.some((a) => a.subtaskId) && (
                 <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel', openPlanId: approvals.find((a) => a.subtaskId)?.subtaskId?.split('/')[0] ?? null })}><I n="shield" />A step needs your input</button>
               )}

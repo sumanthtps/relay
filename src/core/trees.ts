@@ -92,7 +92,18 @@ export async function closeTree(t: ThreadTree): Promise<void> {
 
 const linkExcludes = LINKED.flatMap((n) => [`:(exclude,top)${n}`, `:(exclude,glob,top)**/${n}`])
 
-async function threadTree(t: ThreadTree, dir: string): Promise<string> {
+// Writes everything in a commit or tree to a new folder. Leaves the project and its index alone.
+export async function copyTree(root: string, tree: string, to: string, dir: string): Promise<void> {
+  mkdirSync(to, { recursive: true, mode: 0o700 })
+  const index = join(dir, `index-${process.pid}-${Math.random().toString(36).slice(2)}`)
+  const env = { GIT_INDEX_FILE: index }
+  try {
+    await git(root, ['read-tree', tree], env)
+    await git(root, ['checkout-index', '-a', '-f', `--prefix=${to}/`], env)
+  } finally { rmSync(index, { force: true }) }
+}
+
+export async function threadTree(t: ThreadTree, dir: string): Promise<string> {
   // A linked folder is a symlink here, which "node_modules/" in .gitignore does not match.
   const index = join(dir, `index-${process.pid}-${Math.random().toString(36).slice(2)}`)
   const env = { GIT_INDEX_FILE: index }

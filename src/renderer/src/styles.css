@@ -750,7 +750,7 @@ button.cx-row{width:100%;gap:10px}
 .quotes.sent{max-width:80%;max-height:none;gap:4px;margin-bottom:4px}.quotes.sent li{background:none;border:0;padding:2px 0}.quotes.sent p{margin:2px 0 0;color:var(--tx);font-size:14px}
 .quoted{animation:quoted 1.8s ease-out}@keyframes quoted{0%,40%{background:color-mix(in srgb,var(--ac) 26%,transparent);box-shadow:0 0 0 5px color-mix(in srgb,var(--ac) 26%,transparent);border-radius:4px}}
 .composer-card{container:composer / inline-size}
-@container composer (width < 560px){.ctl-row .meter-bar{display:none}.ctl-row .seg button{padding-inline:7px}}
+@container composer (width < 620px){.ctl-row .meter-bar{display:none}.ctl-row .seg button{padding-inline:7px}}
 .keep{display:flex;align-items:center;gap:10px;min-height:36px;margin-bottom:6px;padding:4px 6px 4px 12px;border-radius:10px;background:var(--hv);color:var(--tx2);font-size:13px;animation:queue-in .2s ease-out}.reduce-motion .keep{animation:none}
 .keep>svg{flex:none;color:var(--ac)}.keep>span:first-of-type{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.keep b{color:var(--tx);font-weight:600}.keep small{color:var(--tx3);font-size:12px}
 .thread>.keep{margin:0 12px 6px}
@@ -765,3 +765,8 @@ button.cx-row{width:100%;gap:10px}
 .rewind-files .back,.rewind-files .add{color:var(--ok,var(--ac))}.rewind-files .removed,.rewind-files .del{color:var(--bd)}.rewind-files .changed{color:var(--wn)}.rewind-files small{display:flex;gap:6px;font-variant-numeric:tabular-nums}.rewind-files i{font-style:normal}
 .rewind-not summary{cursor:pointer;color:var(--tx)}.rewind-not ul{margin:6px 0 0;padding-left:18px;max-height:20vh;overflow-y:auto;line-height:1.5}.rewind-not b{color:var(--tx);font-weight:500;word-break:break-all}
 .rewind-note{display:flex;gap:8px;color:var(--wn)}.rewind-note svg{flex:none;margin-top:2px}
+.fill{gap:5px;font-size:11.5px;font-variant-numeric:tabular-nums}.fill circle{fill:none;stroke:var(--hv2);stroke-width:3}.fill circle+circle{stroke:var(--tx3);stroke-linecap:round;transition:stroke-dasharray .4s ease}.fill circle.warn{stroke:var(--wn)}.fill circle.bad{stroke:var(--bd)}.fill .warn{color:var(--wn)}.fill .bad{color:var(--bd)}
+.pop.fill-pop{width:290px;gap:8px}.fill-pop p{margin:4px 0;font-size:12.5px;line-height:1.45;color:var(--tx2)}.pop .fill-go{align-self:flex-start;width:auto;height:30px;min-height:0;padding:0 12px;border-radius:8px;background:var(--sendb);color:var(--sendf);font-size:12.5px;font-weight:600}.pop .fill-go:hover:enabled{background:var(--sendb);opacity:.9}.fill-wait{font-size:12px;color:var(--tx3);white-space:nowrap}
+.term-pane{min-width:320px}.term-tabs{flex:1;min-width:0;display:flex;align-items:center;gap:2px;overflow-x:auto;scrollbar-width:none}.term-tabs>span{display:flex;align-items:center;border-radius:8px;color:var(--tx3)}.term-tabs>span.on{background:var(--hv);color:var(--tx)}.term-tabs [role=tab]{display:flex;align-items:center;gap:7px;height:28px;padding:0 9px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;font-size:12.5px;cursor:pointer}.term-tabs .on [role=tab]{padding-right:4px}
+.term-body{position:relative;flex:1;min-height:0;padding:4px 4px 10px 14px}.term-screen{width:100%;height:100%}.term-screen .xterm{height:100%}.term-add{position:absolute;right:18px;bottom:16px;gap:6px;box-shadow:var(--sh);animation:queue-in .15s ease-out}.reduce-motion .term-add{animation:none}
+.term-screen .xterm .xterm-viewport{background:transparent!important}

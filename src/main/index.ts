@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, webContents, nativeTheme, Menu, Notification, screen } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell, webContents, nativeTheme, Menu, Notification, screen } from 'electron'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
@@ -10,6 +10,8 @@ import { createBrowser, type Browser } from './browser'
 import { Relay } from '../core/relay'
 import { isExtensionChange } from '../core/extensions'
 import { buildApi, type RelayApi } from './api'
+import { Terms } from '../core/terms'
+import { frontWindow, WINDOW_KEY } from './front-window'
 import { registerScheme, handleScheme, setPreviewCache } from './preview'
 
 let browser: Browser | undefined
@@ -204,6 +206,7 @@ function buildMenu(): void {
       submenu: [
         { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+B', click: m('toggle-sidebar') },
         { label: 'Toggle Right Panel', accelerator: 'CmdOrCtrl+\\', click: m('toggle-pane') },
+        { label: 'Toggle Terminal', accelerator: 'Ctrl+`', click: m('toggle-terminal') },
         { label: 'Search', accelerator: 'CmdOrCtrl+K', click: m('search') },
         { type: 'separator' },
         { role: 'resetZoom' },
@@ -342,12 +345,33 @@ else app.whenReady().then(async () => {
   // macOS registers both current and legacy thread links from the app bundle.
   if (pendingFiles.length) setTimeout(askAboutFiles, 1500)
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['dia', 'code-review', 'tickets', 'extensions', 'project-meta', 'reach', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'behind', 'wait', 'goal', 'rewound', 'status', 'settings', 'auto-approve', 'schedules', 'event-rules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  for (const ev of ['dia', 'code-review', 'tickets', 'shown', 'extensions', 'project-meta', 'reach', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'behind', 'wait', 'goal', 'rewound', 'status', 'settings', 'auto-approve', 'schedules', 'event-rules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   relay.setWebHost(browser?.host ?? null)
   relay.trash = (path) => shell.trashItem(path)
+  const sendWindow = async () => {
+    const shot = await frontWindow()
+    if (!win || win.isDestroyed()) createWindow()
+    if (win!.isMinimized()) win!.restore()
+    win!.show()
+    win!.focus()
+    const tell = () => win?.webContents.send('relay:event', { type: 'front-window', data: shot })
+    if (win!.webContents.isLoading()) win!.webContents.once('did-finish-load', () => setTimeout(tell, 800))
+    else tell()
+  }
+  const windowKey = (on: boolean) => {
+    if (process.platform !== 'darwin') return
+    if (globalShortcut.isRegistered(WINDOW_KEY)) globalShortcut.unregister(WINDOW_KEY)
+    if (on) globalShortcut.register(WINDOW_KEY, () => void sendWindow())
+  }
+  windowKey(relay.getSettings().windowKey)
+  const terms = new Terms(app.isPackaged ? join(process.resourcesPath, 'term') : join(import.meta.dirname, '../native/term'), send)
+  app.on('will-quit', () => terms.closeAll())
   const api: RelayApi = buildApi(relay, {
+    terms,
+    frontWindow,
+    windowKey,
     browser: async (action) => browser?.act(action),
     pickFolder: async () => {
       const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'] })

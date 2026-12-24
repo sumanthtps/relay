@@ -68,6 +68,9 @@ export interface Host {
   untrust: (id: number) => void
   browser: (action: import('../shared/types').BrowserAction) => Promise<unknown>
   openTerminal: (dir: string) => void
+  terms: import('../core/terms').Terms
+  frontWindow: () => Promise<import('./front-window').FrontWindow>
+  windowKey: (on: boolean) => void
   openThreadWindow: (planId: string) => void
   openChatWindow: (sessionId: string) => void
   openProviderSettings: () => void
@@ -186,7 +189,12 @@ export function buildApi(relay: Relay, host: Host) {
       await relay.refreshEngines()
       return { engines: relay.engines.getStatus(), catalog: relay.catalog() }
     },
-    saveSettings: (patch: Partial<Settings>) => relay.saveSettings(patch),
+    saveSettings: (patch: Partial<Settings>) => {
+      const saved = relay.saveSettings(patch)
+      if ('windowKey' in patch) host.windowKey(saved.windowKey)
+      return saved
+    },
+    frontWindow: () => host.frontWindow(),
     limitPace: () => relay.limitPace(),
     menuBarState: barState,
     menuBarStopDia: stopDiaInBar,
@@ -249,6 +257,7 @@ export function buildApi(relay: Relay, host: Host) {
     deleteSession: (id: string) => {
       relay.stop(id)
       void relay.forgetChat(id)
+      host.terms.forget(id)
       relay.db.deleteSession(id)
     },
     sessionDetail: (id: string) => relay.sessionDetail(id),
@@ -263,7 +272,15 @@ export function buildApi(relay: Relay, host: Host) {
     remoteState: (id: string) => relay.remoteState(id),
     setRemote: (id: string, on: boolean) => relay.setRemote(id, on),
     answerRemote: (id: string, yes: boolean) => relay.remote.answer(id, yes),
-    openTerminalHere: (id: string) => host.openTerminal(relay.folderForRemote(id)),
+    terms: (id: string) => host.terms.list(id),
+    openTerm: (id: string, cols: number, rows: number) => host.terms.open(id, relay.folderForRemote(id), cols, rows),
+    showTerm: (term: string) => host.terms.show(term),
+    hideTerm: (term: string) => host.terms.hide(term),
+    typeTerm: (term: string, text: string) => host.terms.type(term, String(text)),
+    sizeTerm: (term: string, cols: number, rows: number) => host.terms.resize(term, cols, rows),
+    seenTerm: (term: string, n: number) => host.terms.seen(term, n),
+    clearTerm: (term: string) => host.terms.clear(term),
+    closeTerm: (term: string) => host.terms.close(term),
     openTerminalAt: (dir: string) => { if (relay.db.listProjects().some((p) => p.path === dir)) host.openTerminal(dir) },
     chatInstructions: (id: string) => relay.chatInstructions(id),
     setChatInstructions: (id: string, text: string) => relay.setChatInstructions(id, text),
@@ -517,6 +534,12 @@ export function buildApi(relay: Relay, host: Host) {
     showVersion: (id: string, messageId: string, n: number) => relay.showVersion(id, messageId, n),
     secondOpinion: (id: string, messageId: string) => relay.secondOpinion(id, messageId),
     bringBack: (sideId: string, messageId: string) => relay.bringBack(sideId, messageId),
+    showOffer: (id: string, key: string) => relay.showOffer(id, key),
+    showWorks: (id: string, key: string, how?: { command?: string; every?: boolean }) => relay.showWorks(id, key, how),
+    setShowEvery: (id: string, key: string, every: boolean) => relay.setShowEvery(id, key, every),
+    stopShow: (key: string) => relay.stopShow(key),
+    shorten: (id: string) => relay.shorten(id),
+    undoShorten: (id: string) => relay.undoShorten(id),
     setHandover: (id: string, patch: { brief?: string; whole?: boolean }) => relay.setHandover(id, patch),
     stop: (id: string, planId?: string) => relay.stop(id, planId),
     configureBuild: (id: string, action: BuildAction, target?: string) => relay.configureBuild(id, action, target),

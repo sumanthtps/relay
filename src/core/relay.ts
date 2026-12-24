@@ -1,6 +1,7 @@
 import { Rewinder, CannotKeep } from './rewind'
 import { GOAL_OVER, JUDGE_SCHEMA, MAX_ROUNDS, goalAsk, goalNext, judgeAsk, runCheck, takeClaim, type Claim } from './goals'
-import type { Goal, GoalDraft, ProjectRepo, RewindPreview, Rewound, ThreadTree, Wait } from '../shared/types'
+import { findStart, lendInstalled, replay, showAsk, showDeps, SHOW_SCHEMA, startApp, watched, type App, type Pair, type Step } from './showworks'
+import type { Shown, ShowOffer, Goal, GoalDraft, ProjectRepo, RewindPreview, Rewound, ThreadTree, Wait } from '../shared/types'
 import { addSpend, allTokens, noSpend, type Spend, type SpendReport, type SpendRow } from '../shared/prices'
 import { Dia } from './dia/jobs'
 import { Credits, creditText } from './credits'
@@ -10,7 +11,7 @@ import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { accessSync, constants, existsSync, lstatSync, realpathSync, rmSync, mkdirSync, opendirSync, readFileSync, readdirSync, statSync, symlinkSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, realpathSync, rmSync, mkdirSync, opendirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { isFolderError } from '../shared/folder'
 import { canSteer, waves, nextWave, downstreamDepth, refreshSkips, setSkipped, usageTokens } from '../shared/waves'
 import { addEvaluator, addOracle, removeExtra, buildReport, captureEvidence, checkOutcome, evidenceSummary, EVALUATION_SCHEMA, roleInstructions } from './build'
@@ -37,7 +38,7 @@ import { Tickets } from './tickets'
 import { PrCare } from './prCare'
 import { secretsInCommand, type SecretFinding } from './secrets'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, needsCare, isDangerous } from './policy'
-import { loadImages, saveWholeChat, shortBrief, wholeChat, withContext, type Version, Versions } from './chat'
+import { loadImages, saveWholeChat, shortBrief, shortenAsk, wholeChat, withContext, type Version, Versions } from './chat'
 import { runClaudeTurn, runCodexTurn, type Steer, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
 import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
 import { chatLocal } from './localModels'
@@ -56,7 +57,7 @@ import { WALK_SCHEMA, readWalk, walkAsk, type ThreadWalk } from '../shared/walk'
 import { findChecks, plainOutput, sameFailure } from './checks'
 import { CHECK_KINDS, CHECK_NAMES, FIX_ROUNDS, failedAsk, type CheckCommand, type CheckStep, type ProjectChecks } from '../shared/checks'
 import { canMerge } from '../shared/threadState'
-import { catchUp, closeTree, mergeTrees, MergeConflict, openTree, patchFile, keepOwn, markTree, refreshTree, repoOf, threadDiffs, treeId, treesDir, undoMerge, withBefore } from './trees'
+import { catchUp, closeTree, copyTree, mergeTrees, MergeConflict, openTree, patchFile, keepOwn, markTree, refreshTree, repoOf, threadDiff, threadDiffs, threadTree, treeId, treesDir, undoMerge, withBefore } from './trees'
 import { BRIEF_ASK, briefText, takeBrief, threadFiles, type BriefEntry, type BriefNote } from '../shared/brief'
 import { STEPS_ASK, stepReader } from '../shared/steps'
 import { exportZip, keywords, memoryExtractionPrompt, newMemory, parseImport, searchHistory, syncGlobalInstructions, userLevelMemoryLines } from './memory'
@@ -266,8 +267,10 @@ export class Relay extends EventEmitter {
     this.approvals.web = async (token, tool, args, signal) => {
       const ctx = this.claudeRuns.get(token) ?? this.webRuns.get(token)
       if (!ctx) throw new Error('This reply has ended.')
+      const showing = this.showWeb.get(ctx)
+      if (showing && !['open_page', 'read_page', 'press', 'fill', 'look', 'control'].includes(tool)) return { text: 'Not here. Use only the page.', error: true }
       if (tool === 'plan_tidy' || tool === 'bin_files' || tool === 'find_skill') return this.deskTool(ctx, tool, args)
-      return runWebTool(this.webDeps, ctx, tool, args, signal)
+      return runWebTool(showing ?? this.webDeps, ctx, tool, args, signal)
     }
   }
 
@@ -278,6 +281,7 @@ export class Relay extends EventEmitter {
     let done = () => {}
     this.looked = new Promise((r) => { done = r })
     this.db.recoverInterrupted()
+    rmSync(join(this.trees, 'show'), { recursive: true, force: true })
     const waits = this.waits()
     for (const [key, g] of Object.entries(this.goals())) if ((g.state === 'working' && !waits[key]) || g.state === 'checking') this.saveGoal(key, { ...g, state: 'paused', why: 'Thunder closed while this was running.' })
     try {
@@ -326,6 +330,8 @@ export class Relay extends EventEmitter {
 
   async shutdown(): Promise<void> {
     this.closing = true
+    for (const s of this.showing.values()) s.abort()
+    await this.showLine.catch(() => undefined)
     this.dia.stop()
     this.remote.stopAll()
     for (const p of this.pending.values()) p.resolve('deny')
@@ -456,10 +462,11 @@ export class Relay extends EventEmitter {
     return s
   }
 
-  sessionDetail(id: string): { session: Session | null; messages: ChatMessage[]; plans: Plan[]; events: RelayEvent[]; approvals: ApprovalRequest[]; queue: QueuedMessage[]; handover: Handover | null; rewound: Rewound | null } {
+  sessionDetail(id: string): { session: Session | null; messages: ChatMessage[]; plans: Plan[]; events: RelayEvent[]; approvals: ApprovalRequest[]; queue: QueuedMessage[]; handover: Handover | null; rewound: Rewound | null; shown: Record<string, Shown> } {
     return {
       queue: this.queue(id),
       handover: this.handover(id),
+      shown: this.shown(id),
       rewound: this.rewound(id),
       session: this.db.getSession(id),
       messages: this.db.listMessages(id),
@@ -2490,10 +2497,54 @@ export class Relay extends EventEmitter {
 
   private needsHandover(sessionId: string): ChatMessage[] {
     const s = this.db.getSession(sessionId)
-    if (!s || s.projectId || s.nativeSessionId || localModelName(s.model)) return []
+    const short = this.db.kvGet(`short:${sessionId}`)
+    if (!s || s.projectId && !short || s.nativeSessionId || localModelName(s.model)) return []
     const said = this.db.listMessages(sessionId).filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content && !m.meta?.streaming)
     const last = said.findLast((m) => m.role === 'assistant')?.meta?.engine
-    return last && last !== s.engine ? said : []
+    return last && (short || last !== s.engine) ? said : []
+  }
+
+  // Starts the model again from a brief. The chat on screen stays as it is, and the model can look the rest up.
+  async shorten(sessionId: string): Promise<void> {
+    const session = this.db.getSession(sessionId)
+    if (!session?.nativeSessionId || localModelName(session.model)) throw new Error('There is nothing to shorten yet.')
+    if (this.isBusy(sessionId) || session.status !== 'idle') throw new Error('Wait for the reply to finish, or stop it first.')
+    const said = this.db.listMessages(sessionId).filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content && !m.meta?.streaming)
+    const files = this.chatOutputs(sessionId).filter((o) => o.kind === 'file').map((o) => o.target)
+    const run = this.trackRun(sessionId, null)
+    this.setStatus(sessionId, 'running')
+    try {
+      const light = this.engineAvailable(session.engine) ? preferredModel(this.catalog(), session.engine, 'light') : null
+      const res = light ? await this.oneShot({ engine: session.engine, model: light.id, effort: 'low', signal: run.controller.signal, prompt: shortenAsk(said) }).catch(() => null) : null
+      if (run.controller.signal.aborted) return
+      const brief = res?.ok && res.text.trim() ? [res.text.trim().slice(0, 8000), files.length ? `Files made:\n${files.slice(0, 12).map((f) => `- ${f}`).join('\n')}` : ''].filter(Boolean).join('\n\n') : shortBrief(said, files)
+      const note = this.addMessage({ sessionId, role: 'system', content: 'Shortened. The next message starts from a brief, and everything above can still be looked up.', meta: { kind: 'short' } })
+      this.db.kvSet(`short:${sessionId}`, { id: session.nativeSessionId, at: this.db.kvGet<string>(`fork:${sessionId}`), engine: session.engine, noteId: note.id })
+      this.db.kvDelete(`fork:${sessionId}`)
+      this.db.updateSession(sessionId, { nativeSessionId: null })
+      this.setHandover(sessionId, { brief, whole: false })
+    } finally {
+      this.untrackRun(sessionId, run)
+      if (!this.isBusy(sessionId)) this.setStatus(sessionId, 'idle')
+    }
+  }
+
+  undoShorten(sessionId: string): void {
+    const was = this.db.kvGet<{ id: string; at: string | null; engine: EngineId; noteId: string }>(`short:${sessionId}`)
+    if (!was) return
+    if (this.isBusy(sessionId)) throw new Error('Wait for the reply to finish, or stop it first.')
+    if (this.db.getSession(sessionId)?.engine === was.engine) {
+      this.db.updateSession(sessionId, { nativeSessionId: was.id })
+      if (was.at) this.db.kvSet(`fork:${sessionId}`, was.at)
+    }
+    this.dropMessages(sessionId, [was.noteId])
+    this.forgetBrief(sessionId)
+  }
+
+  private forgetBrief(sessionId: string): void {
+    this.db.kvDelete(`short:${sessionId}`)
+    this.db.kvDelete(`handover:${sessionId}`)
+    this.emit('handover', { sessionId, handover: this.handover(sessionId) })
   }
 
   // What the next model will be told, shown before it is sent.
@@ -2503,6 +2554,7 @@ export class Relay extends EventEmitter {
     const own = this.db.kvGet<{ brief?: string; whole?: boolean }>(`handover:${sessionId}`)
     const last = said.findLast((m) => m.role === 'assistant')!
     return {
+      ...(this.db.kvGet(`short:${sessionId}`) && last.meta?.engine === this.db.getSession(sessionId)?.engine ? { short: true } : {}),
       brief: own?.brief ?? shortBrief(said, this.chatOutputs(sessionId).filter((o) => o.kind === 'file').map((o) => o.target)),
       whole: !!own?.whole,
       words: wholeChat(said).split(/\s+/).length,
@@ -2558,6 +2610,7 @@ export class Relay extends EventEmitter {
     const prior = before.findLast((x) => x.role === 'assistant' && !x.meta?.error)
     const kept = prior?.meta?.engine === session.engine && prior.meta.nativeId && prior.meta.nativeTurn ? prior.meta : null
     this.db.updateSession(sessionId, { nativeSessionId: kept ? String(kept.nativeId) : null })
+    if (this.db.kvGet(`short:${sessionId}`)) this.forgetBrief(sessionId)
     if (kept) this.db.kvSet(`fork:${sessionId}`, kept.nativeTurn)
     else this.db.kvDelete(`fork:${sessionId}`)
     saved.current = saved.items.length
@@ -3012,6 +3065,7 @@ export class Relay extends EventEmitter {
       fresh.status = res.ok ? 'done' : 'failed'
       this.savePlan(fresh)
       if (res.ok) this.waitTries.delete(planId)
+      if (res.ok) void this.showAfter(session.id, planId)
       if (res.limitReached && !local) {
         this.engines.markExhausted(row.assignment.engine, res.limitReached.resetsAt)
         this.hold(session, { kind: 'steer', planId, text, partway: !!(res.nativeId || res.text), own: res.retryBlocked }, row.assignment.engine)
@@ -3132,7 +3186,7 @@ export class Relay extends EventEmitter {
       this.live.delete(session.id)
       if (forkAt && res.ok) this.db.kvDelete(forkKey)
       if (res.ok) for (const m of told) this.updateMsg(m.id, m.content, { ...m.meta, told: true })
-      if (res.ok && history.length) { this.db.kvDelete(`handover:${session.id}`); this.emit('handover', { sessionId: session.id, handover: null }) }
+      if (res.ok && history.length) this.forgetBrief(session.id)
       this.recordUsage(session, null, session.engine, session.model, res.usage, 'direct')
       if (extensionKey && res.nativeId) this.db.addEngineSession(session.id, extensionKey, session.engine, res.nativeId, session.model)
       else if (res.nativeId && res.nativeId !== session.nativeSessionId) {
@@ -3152,6 +3206,7 @@ export class Relay extends EventEmitter {
         nativeTurn: res.nativeTurn ?? null,
         reason,
         usage: res.usage,
+        context: res.context,
         contentTokenCount: res.contentTokenCount,
         heavyEq: heavyEquivalent(res.usage, tier),
         error: res.ok ? null : res.error,
@@ -3200,7 +3255,7 @@ export class Relay extends EventEmitter {
       if (this.live.get(session.id) === live) this.live.delete(session.id)
       this.untrackRun(session.id, run)
       if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
-      if (ended) setTimeout(() => void this.goalTurn(session.id, ended!), 0)
+      if (ended) setTimeout(() => void this.goalTurn(session.id, ended!).then(() => { if (ended!.ok) return this.showAfter(session.id) }).catch(() => undefined), 0)
     }
   }
 
@@ -3689,6 +3744,7 @@ export class Relay extends EventEmitter {
     if (stopped()) return
     plan.status = anyFailed ? 'failed' : 'done'
     this.saveProgress(plan)
+    if (!anyFailed) void this.showAfter(session.id, plan.id)
     this.writeBrief(plan, session)
     const ask = this.learned().ask
     if (ask) this.emit('learned', { sessionId: session.id, ask })
@@ -4195,6 +4251,7 @@ export class Relay extends EventEmitter {
           lastId: before.at(-1)?.id ?? null
         }
         this.db.updateSession(sessionId, { nativeSessionId: kept ? String(kept.nativeId) : null })
+        if (this.db.kvGet(`short:${sessionId}`)) this.forgetBrief(sessionId)
         if (kept) this.db.kvSet(`fork:${sessionId}`, kept.nativeTurn)
         else this.db.kvDelete(`fork:${sessionId}`)
         this.dropMessages(sessionId, from.map((x) => x.id))
@@ -4244,6 +4301,7 @@ export class Relay extends EventEmitter {
       this.saveWait(key, null)
       if (this.goals()[key]) this.saveGoal(key, null)
     }
+    for (const key of Object.keys(this.shown(sessionId))) { this.showing.get(key)?.abort(); rmSync(join(this.dataDir, 'shown', key), { recursive: true, force: true }) }
     for (const k of ['rewound', 'rewindnote', 'goaltold']) this.db.kvDelete(`${k}:${sessionId}`)
     if (session) await this.rewinder.forget(this.cwdFor(session), sessionId).catch(() => undefined)
   }
@@ -4587,6 +4645,201 @@ export class Relay extends EventEmitter {
     file: (ctx, path) => this.fileForPage(ctx, path)
   }
 
+  private showing = new Map<string, AbortController>()
+  private showWeb = new WeakMap<RunContext, WebDeps>()
+  // One at a time, as two copies of an app often want the same port.
+  private showLine: Promise<unknown> = Promise.resolve()
+
+  shown(sessionId: string): Record<string, Shown> {
+    const all = this.db.kvGet<Record<string, Shown>>(`shown:${sessionId}`) ?? {}
+    for (const [key, s] of Object.entries(all)) if (s.state !== 'done' && s.state !== 'failed' && !this.showing.has(key)) all[key] = { ...s, state: 'failed', note: 'Thunder closed while this was running.' }
+    return all
+  }
+
+  private saveShown(sessionId: string, key: string, show: Shown): void {
+    if (!this.db.open || !this.db.getSession(sessionId)) return
+    this.db.kvSet(`shown:${sessionId}`, { ...this.shown(sessionId), [key]: show })
+    this.emit('shown', { sessionId, key, show })
+  }
+
+  // The change a reply or a thread made, and the folder it was made in.
+  private changeOf(sessionId: string, key: string): { session: Session; home: string; folder: string; asked: string; plan?: Plan; tree?: ThreadTree; from?: ChatMessage; next?: ChatMessage; unsure?: boolean } | null {
+    const session = this.db.getSession(sessionId)
+    if (!session || session.parentId) return null
+    const home = this.cwdFor(session)
+    const plan = this.db.getPlan(key)
+    if (plan) {
+      const copies = this.copiesOf(plan)
+      if (plan.sessionId !== sessionId || !plan.diff?.files.length || !copies.length) return null
+      // With several repositories, the first one that changed and has an app. Each remembers its own command.
+      const spots = copies.filter((t) => plan.diff!.files.some((f) => plan.trees?.find((x) => f.path.startsWith(`${x.name}/`))?.name === t.name))
+        .map((tree) => ({ tree, folder: join(tree.path, tree.sub), home: tree.name ? this.repos(session.projectId).find((x) => x.name === tree.name)?.path ?? tree.root : home }))
+      const spot = spots.find((x) => this.db.kvGet(`showhow:${x.home}`) || findStart(x.folder)) ?? spots[0]
+      if (!spot) return null
+      const others = copies.length > 1 ? '\n\nThis project has several repositories. Only the app of this one is running.' : ''
+      return { session, ...spot, plan, asked: [plan.title, ...plan.rows.map((r) => r.goal)].join('\n').slice(0, 2800) + others }
+    }
+    if (session.projectId) return null
+    const all = this.db.listMessages(sessionId)
+    const at = all.findIndex((m) => m.id === key && m.role === 'assistant')
+    const from = at < 0 ? undefined : all.slice(0, at).findLast((m) => m.role === 'user' && !m.meta?.steered)
+    if (!from) return null
+    const next = all.slice(at).find((m) => m.role === 'user')
+    // Some models edit through the command line, so only the files themselves can say if a command changed anything.
+    const did = this.db.listEvents(sessionId, 5000).filter((e) => e.at >= from.createdAt && (!next || e.at < next.createdAt))
+    const edited = did.some((e) => e.kind === 'diff' || e.kind === 'tool_call' && /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(String(e.payload.tool)))
+    const ran = did.some((e) => e.kind === 'tool_call' && e.payload.tool === 'Bash' && !isSafeCommand(String((e.payload.input as { command?: string })?.command ?? '')))
+    return edited || ran ? { session, home, folder: home, from, next, asked: from.content, unsure: !edited } : null
+  }
+
+  private async treeAfter(folder: string, sessionId: string, next?: ChatMessage): Promise<string> {
+    return next && await this.rewinder.find(folder, sessionId, next.id) || (await this.rewinder.now(folder)).tree
+  }
+
+  // Whether a change can be shown, and how its app would start. Null when it does not open in a browser.
+  async showOffer(sessionId: string, key: string): Promise<ShowOffer | null> {
+    const c = this.changeOf(sessionId, key)
+    const own = c && this.db.kvGet<{ command: string; every: boolean }>(`showhow:${c.home}`)
+    const command = own?.command ?? (c && findStart(c.folder)?.command)
+    if (!c || !this.webHost || !command) return null
+    const was = c.from && await this.rewinder.find(c.folder, sessionId, c.from.id)
+    if (c.from && (!was || c.unsure && was === await this.treeAfter(c.folder, sessionId, c.next))) return null
+    return { command, every: !!own?.every, known: !!own }
+  }
+
+  setShowEvery(sessionId: string, key: string, every: boolean): void {
+    const home = this.changeOf(sessionId, key)?.home ?? this.chatFolder(sessionId)
+    const own = this.db.kvGet<{ command: string; every: boolean }>(`showhow:${home}`)
+    if (own) this.db.kvSet(`showhow:${home}`, { ...own, every })
+  }
+
+  async showWorks(sessionId: string, key: string, how: { command?: string; every?: boolean } = {}): Promise<void> {
+    const c = this.changeOf(sessionId, key)
+    const offer = await this.showOffer(sessionId, key)
+    if (!c || !offer) throw new Error('This change cannot be shown in a browser.')
+    if (this.showing.has(key)) return
+    const command = how.command?.trim() || offer.command
+    this.db.kvSet(`showhow:${c.home}`, { command, every: how.every ?? offer.every })
+    const stop = new AbortController()
+    this.showing.set(key, stop)
+    let show: Shown = { state: 'waiting', note: '', command, shots: [], at: Date.now() }
+    const put = (patch: Partial<Shown>) => { show = { ...show, ...patch }; this.saveShown(sessionId, key, show) }
+    put({})
+    this.showLine = this.showLine.catch(() => undefined).then(() => this.runShow(c, key, command, put, stop.signal))
+      .catch((e: Error) => put({ state: 'failed', note: stop.signal.aborted ? 'Stopped.' : e.message }))
+      .finally(() => this.showing.delete(key))
+  }
+
+  stopShow(key: string): void { this.showing.get(key)?.abort() }
+
+  // Runs by itself only where the user turned that on for this folder.
+  private async showAfter(sessionId: string, planId?: string): Promise<void> {
+    const session = this.db.open ? this.db.getSession(sessionId) : null
+    if (!session || !planId && (this.isBusy(sessionId) || this.queue(sessionId).length || ['working', 'checking'].includes(this.goals()[sessionId]?.state ?? ''))) return
+    const key = planId ?? this.db.listMessages(sessionId).findLast((m) => m.role === 'assistant')?.id
+    // Work started from someone else's words, such as a ticket, never runs what it wrote without a press.
+    if (!key || this.db.kvGet(`careful:${sessionId}`) || !this.engineAvailable(session.engine)) return
+    // A failed check goes back to be fixed first, and that ends here again.
+    if (planId && this.db.getPlan(planId)?.checks?.state === 'failed') return
+    const home = this.changeOf(sessionId, key)?.home
+    if (!home || !this.db.kvGet<{ every: boolean }>(`showhow:${home}`)?.every) return
+    if (await this.showOffer(sessionId, key)) await this.showWorks(sessionId, key).catch(() => undefined)
+  }
+
+  private async runShow(c: NonNullable<ReturnType<Relay['changeOf']>>, key: string, command: string, put: (p: Partial<Shown>) => void, signal: AbortSignal): Promise<void> {
+    const { session, folder, tree: copy } = c
+    const host = this.webHost
+    if (!host) throw new Error('Thunder’s browser is not open.')
+    const engine: EngineId = this.engineAvailable(session.engine) ? session.engine : session.engine === 'claude' ? 'codex' : 'claude'
+    const model = this.engineAvailable(engine) ? preferredModel(this.catalog(), engine, 'light') : null
+    if (!model) throw new Error('Both plans are used up for now.')
+    signal.throwIfAborted()
+    put({ state: 'starting', note: 'Copying the app' })
+    const dir = join(this.trees, 'show', randomUUID())
+    const [was, is] = [join(dir, 'before'), join(dir, 'after')]
+    const sid = `show:${key}`
+    const start = { command, port: findStart(folder)?.command === command ? findStart(folder)?.port : undefined }
+    const ctx: RunContext = { ...this.makeContext(session, null, engine, [], true), cwd: is }
+    let app: App | null = null
+    let token = ''
+    const deny = () => { for (const p of [...this.pending.values()]) if (p.runId === ctx.runId) p.resolve('deny') }
+    signal.addEventListener('abort', deny)
+    const shut = async () => { for (const t of await host.tabs(sid)) host.close(sid, t.tab); app?.stop(); app = null }
+    try {
+      let diff = ''
+      let sub = ''
+      if (copy) {
+        const head = await threadTree(copy, this.trees)
+        diff = (await threadDiff(copy, this.trees)).files.map((f) => f.diff).join('\n')
+        sub = copy.sub
+        for (const [tree, to] of [[copy.base, was], [head, is]] as const) await copyTree(copy.root, tree, to, this.trees)
+      } else {
+        const before = await this.rewinder.find(folder, session.id, c.from!.id)
+        const after = await this.treeAfter(folder, session.id, c.next)
+        if (!before) throw new Error('No copy of the files was kept for this message.')
+        diff = await this.rewinder.diff(folder, before, after)
+        for (const [tree, to] of [[before, was], [after, is]] as const) await this.rewinder.copy(folder, tree, to)
+      }
+      if (!diff.trim()) throw new Error('Nothing in the app changed.')
+      const real = copy?.path ?? folder
+      await Promise.all([was, is].map((to) => lendInstalled(real, to, signal)))
+      if (existsSync(join(is, sub, 'package.json')) && !existsSync(join(is, sub, 'node_modules')) && !existsSync(join(is, 'node_modules')) && /"(dev)?dependencies"\s*:\s*\{\s*"/i.test(readFileSync(join(is, sub, 'package.json'), 'utf8'))) throw new Error('Its packages are not installed yet. Install them in the folder, then try again.')
+      put({ note: 'Starting the app' })
+      app = await startApp(start, join(is, sub), signal)
+      put({ state: 'trying', note: 'Opening it', model: model.label })
+      const steps: Step[] = []
+      const watching = watched(host, sid, app.url, steps, (note) => put({ note }))
+      this.showWeb.set(ctx, showDeps(this.webDeps, watching, app.url))
+      if (engine === 'codex') { token = this.approvals.newRunToken(); this.webRuns.set(token, ctx) }
+      const limit = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)])
+      const res = await this.runTurn({
+        engine, model: model.id, effort: 'low', cwd: join(is, sub), prompt: showAsk(app.url, c.asked, diff), jsonSchema: SHOW_SCHEMA, onlyWeb: true, web: engine === 'claude', persist: false,
+        ...(token ? { mcpServers: { thunder: { url: this.approvals.webUrl(token), tool_timeout_sec: 7200 } } } : {}),
+        ctx, emit: () => undefined, signal: limit
+      })
+      this.recordUsage(session, { id: 'show', kind: 'review' }, engine, model.id, res.usage, 'worker')
+      put({ percent: heavyEquivalent(res.usage, model.tier) / (this.engines.tokensPerPercent()[engine] || 1) })
+      signal.throwIfAborted()
+      if (!res.ok) throw new Error(res.cancelled ? 'It took too long to try.' : res.error || 'The change could not be tried.')
+      const said = (res.structured ?? {}) as { works?: Shown['works']; summary?: string; captions?: string[] }
+      const tab = host.current(sid)
+      if (!steps.some((s) => s.do === 'look') && tab) await watching.look('', tab, false)
+      const looks = steps.flatMap((s) => s.do === 'look' ? [s] : [])
+      if (!looks.length) throw new Error(said.summary || 'No picture could be taken.')
+      const kept = new Set(looks.slice(-3))
+      await shut()
+      put({ state: 'before', note: 'Doing the same on the version from before' })
+      let pairs: Pair[] = []
+      let none = ''
+      try {
+        app = await startApp(start, join(was, sub), signal)
+        const label = siteOf(app.url)
+        pairs = await replay(host, sid, app.url, steps.filter((s) => s.do !== 'look' || kept.has(s)), async (l, filled) => (await this.decide(ctx, 'mcp__thunder__press', { label: l, host: label, filled })).allow, signal)
+      } catch (e) {
+        signal.throwIfAborted()
+        none = existsSync(join(was, sub, 'package.json')) || existsSync(join(was, sub, 'index.html')) ? `The version from before did not start. ${(e as Error).message}`.split('\n')[0]! : 'There was no app before this.'
+      }
+      const out = join(this.dataDir, 'shown', key)
+      rmSync(out, { recursive: true, force: true })
+      mkdirSync(out, { recursive: true, mode: 0o700 })
+      const stamp = Date.now()
+      const save = (name: string, png: string) => { const path = join(out, `${stamp}-${name}.png`); writeFileSync(path, Buffer.from(png, 'base64')); return path }
+      put({
+        state: 'done', note: none, works: said.works ?? 'unclear', summary: String(said.summary ?? '').slice(0, 500),
+        shots: [...kept].map((l, i) => ({
+          caption: String(said.captions?.[looks.length - kept.size + i] ?? '').slice(0, 80), after: save(`${i}-after`, l.png), phone: l.phone,
+          ...(pairs[i]?.png ? { before: save(`${i}-before`, pairs[i]!.png), ...(pairs[i]!.missing ? { missing: pairs[i]!.missing } : {}) } : {})
+        }))
+      })
+    } finally {
+      signal.removeEventListener('abort', deny)
+      deny()
+      if (token) this.webRuns.delete(token)
+      await shut().catch(() => undefined)
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+    }
+  }
+
   private async askPerson(ctx: RunContext, request: ApprovalRequest): Promise<ApprovalDecision> {
     const decision = await new Promise<ApprovalDecision>((resolve) => {
       this.pending.set(request.id, { request, resolve, runId: ctx.runId })
@@ -4770,7 +5023,9 @@ export class Relay extends EventEmitter {
 
   private async onCodexServerRequest(method: string, params: any): Promise<unknown> {
     const threadId = params?.threadId ?? params?.conversationId
-    const ctx = threadId ? this.codexThreads.get(threadId) : undefined
+    const own = threadId ? this.codexThreads.get(threadId) : undefined
+    // A run that only shows a change gets Thunder's browser and nothing else.
+    const ctx = own && this.showWeb.has(own) && !(method === 'mcpServer/elicitation/request' && params.serverName === 'thunder') ? undefined : own
     switch (method) {
       case 'item/commandExecution/requestApproval': {
         if (!ctx) return { decision: 'decline' }

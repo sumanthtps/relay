@@ -13,7 +13,7 @@ function setup(replies: object[], views: DiaView[], over: Partial<DriverDeps> = 
   const hand: Hand = {
     look: async () => views[Math.min(looked++, views.length - 1)],
     act, locate: async (a) => ({ x: 1, y: 1, target: { name: String(a.target) } }),
-    behind: async () => ({}), pointer: async () => pointer, stop: vi.fn(), close: vi.fn()
+    front: async () => ({ app: '', window: 0, w: 0, h: 0 }), behind: async () => ({}), pointer: async () => pointer, stop: vi.fn(), close: vi.fn()
   }
   const turns: string[] = []
   const deps: DriverDeps = {

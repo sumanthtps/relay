@@ -271,7 +271,7 @@ function RemoteRow({ session }: { session: Session }) {
       {!on && st?.error && (
         <div style={{ fontSize: 12, color: 'var(--bd)', padding: '0 4px 6px 33px', display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
           {/not trusted/i.test(st.error) ? 'Claude Code needs you to trust this folder once. In Terminal, run claude here and accept, then turn this on again.' : st.error}
-          {/not trusted/i.test(st.error) && <button type="button" className="btn gh" style={{ height: 26 }} onClick={() => void safe(api.call('openTerminalHere', session.id))}>Open Terminal here</button>}
+          {/not trusted/i.test(st.error) && <button type="button" className="btn gh" style={{ height: 26 }} onClick={() => set({ terming: true })}>Open a terminal</button>}
           {/home folder/i.test(st.error) && <button type="button" className="btn gh" style={{ height: 26 }} onClick={() => void safe(api.call('pickChatFolder', session.id)).then((p) => p && set((s) => ({ remote: { ...s.remote, [session.id]: { ...s.remote[session.id], error: null } } })))}>Change folder</button>}
         </div>
       )}

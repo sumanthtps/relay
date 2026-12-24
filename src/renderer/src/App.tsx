@@ -2,6 +2,7 @@ import { SkillCreator } from './SkillCreator'
 import { SharedMemory } from './SharedMemory'
 import { useEffect, useState } from 'react'
 import { FilesPane } from './FilesPane'
+import { TermPane } from './TermPane'
 import { BrowserPane } from './Browser'
 import { openPage, PAGES, Sidebar } from './Sidebar'
 import { useNeeds } from './needs'
@@ -139,6 +140,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
   const viewer = useStore((s) => s.viewer)
   const browsing = useStore((s) => s.browsing)
   const filing = useStore((s) => s.filing)
+  const terming = useStore((s) => s.terming)
   const ready = useStore((s) => s.ready)
   const settings = useStore((s) => s.settings)
   const page = useStore((s) => s.page)
@@ -301,7 +303,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
             <ToHome />
           ))}
         </div>
-        {viewer ? <FileViewer /> : page === 'chat' && (filing && session && !session.projectId ? <FilesPane key={session.id} session={session} /> : browsing ? <BrowserPane /> : session && !isHome && <Pane key={session.id} session={session} />)}
+        {viewer ? <FileViewer /> : page === 'chat' && (terming && session && !isHome ? <TermPane key={session.id} session={session} /> : filing && session && !session.projectId ? <FilesPane key={session.id} session={session} /> : browsing ? <BrowserPane /> : session && !isHome && <Pane key={session.id} session={session} />)}
       </main>
       <SharedMemory />
       <SkillCreator />
