@@ -1,6 +1,7 @@
 import { Rewinder, CannotKeep } from './rewind'
 import { GOAL_OVER, JUDGE_SCHEMA, MAX_ROUNDS, goalAsk, goalNext, judgeAsk, runCheck, takeClaim, type Claim } from './goals'
-import type { Goal, GoalDraft, RewindPreview, Rewound, Wait } from '../shared/types'
+import { findStart, lendInstalled, replay, showAsk, showDeps, SHOW_SCHEMA, startApp, watched, type App, type Pair, type Step } from './showworks'
+import type { Shown, ShowOffer, Goal, GoalDraft, RewindPreview, Rewound, Wait } from '../shared/types'
 import { addSpend, allTokens, noSpend, type Spend, type SpendReport, type SpendRow } from '../shared/prices'
 import { Dia } from './dia/jobs'
 import { Credits, creditText } from './credits'
@@ -10,7 +11,7 @@ import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
-import { accessSync, constants, existsSync, lstatSync, realpathSync, rmSync, mkdirSync, opendirSync, readFileSync, readdirSync, statSync, symlinkSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, realpathSync, rmSync, mkdirSync, opendirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { isFolderError } from '../shared/folder'
 import { canSteer, waves, nextWave, downstreamDepth, refreshSkips, setSkipped, usageTokens } from '../shared/waves'
 import { addEvaluator, addOracle, removeExtra, buildReport, captureEvidence, checkOutcome, evidenceSummary, EVALUATION_SCHEMA, roleInstructions } from './build'
@@ -51,7 +52,7 @@ import { findModel, preferredModel, effortForTier, supportedEffort } from './cat
 import { RemoteControl } from './remote'
 import { CodeReviewer } from './codereview-runner'
 import { parsePrUrl, fetchPr, trimDiff, firstPassPrompt, verifyPrompt, FINDINGS_SCHEMA, parseFindings, postReview, type PrRef, type Finding } from './review'
-import { catchUp, closeTree, mergeTree, MergeConflict, openTree, patchFile, refreshTree, repoOf, threadDiff, treesDir, undoMerge } from './trees'
+import { catchUp, closeTree, copyTree, mergeTree, MergeConflict, openTree, patchFile, refreshTree, repoOf, threadDiff, threadTree, treesDir, undoMerge } from './trees'
 import { BRIEF_ASK, briefText, takeBrief, threadFiles, type BriefEntry, type BriefNote } from '../shared/brief'
 import { STEPS_ASK, stepReader } from '../shared/steps'
 import { exportZip, keywords, memoryExtractionPrompt, newMemory, parseImport, searchHistory, syncGlobalInstructions, userLevelMemoryLines } from './memory'
@@ -256,8 +257,10 @@ export class Relay extends EventEmitter {
     this.approvals.web = async (token, tool, args, signal) => {
       const ctx = this.claudeRuns.get(token) ?? this.webRuns.get(token)
       if (!ctx) throw new Error('This reply has ended.')
+      const showing = this.showWeb.get(ctx)
+      if (showing && !['open_page', 'read_page', 'press', 'fill', 'look', 'control'].includes(tool)) return { text: 'Not here. Use only the page.', error: true }
       if (tool === 'plan_tidy' || tool === 'bin_files' || tool === 'find_skill') return this.deskTool(ctx, tool, args)
-      return runWebTool(this.webDeps, ctx, tool, args, signal)
+      return runWebTool(showing ?? this.webDeps, ctx, tool, args, signal)
     }
   }
 
@@ -268,6 +271,7 @@ export class Relay extends EventEmitter {
     let done = () => {}
     this.looked = new Promise((r) => { done = r })
     this.db.recoverInterrupted()
+    rmSync(join(this.trees, 'show'), { recursive: true, force: true })
     const waits = this.waits()
     for (const [key, g] of Object.entries(this.goals())) if ((g.state === 'working' && !waits[key]) || g.state === 'checking') this.saveGoal(key, { ...g, state: 'paused', why: 'Thunder closed while this was running.' })
     try {
@@ -313,6 +317,8 @@ export class Relay extends EventEmitter {
   }
 
   async shutdown(): Promise<void> {
+    for (const s of this.showing.values()) s.abort()
+    await this.showLine.catch(() => undefined)
     this.dia.stop()
     this.remote.stopAll()
     for (const p of this.pending.values()) p.resolve('deny')
@@ -443,10 +449,11 @@ export class Relay extends EventEmitter {
     return s
   }
 
-  sessionDetail(id: string): { session: Session | null; messages: ChatMessage[]; plans: Plan[]; events: RelayEvent[]; approvals: ApprovalRequest[]; queue: QueuedMessage[]; handover: Handover | null; rewound: Rewound | null } {
+  sessionDetail(id: string): { session: Session | null; messages: ChatMessage[]; plans: Plan[]; events: RelayEvent[]; approvals: ApprovalRequest[]; queue: QueuedMessage[]; handover: Handover | null; rewound: Rewound | null; shown: Record<string, Shown> } {
     return {
       queue: this.queue(id),
       handover: this.handover(id),
+      shown: this.shown(id),
       rewound: this.rewound(id),
       session: this.db.getSession(id),
       messages: this.db.listMessages(id),
@@ -2789,6 +2796,7 @@ export class Relay extends EventEmitter {
       fresh.status = res.ok ? 'done' : 'failed'
       this.savePlan(fresh)
       if (res.ok) this.waitTries.delete(planId)
+      if (res.ok) void this.showAfter(session.id, planId)
       if (res.limitReached && !local) {
         this.engines.markExhausted(row.assignment.engine, res.limitReached.resetsAt)
         this.hold(session, { kind: 'steer', planId, text, partway: !!(res.nativeId || res.text), own: res.retryBlocked }, row.assignment.engine)
@@ -2978,7 +2986,7 @@ export class Relay extends EventEmitter {
       if (this.live.get(session.id) === live) this.live.delete(session.id)
       this.untrackRun(session.id, run)
       if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
-      if (ended) setTimeout(() => void this.goalTurn(session.id, ended!), 0)
+      if (ended) setTimeout(() => void this.goalTurn(session.id, ended!).then(() => { if (ended!.ok) return this.showAfter(session.id) }).catch(() => undefined), 0)
     }
   }
 
@@ -3465,6 +3473,7 @@ export class Relay extends EventEmitter {
     if (stopped()) return
     plan.status = anyFailed ? 'failed' : 'done'
     this.saveProgress(plan)
+    if (!anyFailed) void this.showAfter(session.id, plan.id)
     this.writeBrief(plan, session)
     const ask = this.learned().ask
     if (ask) this.emit('learned', { sessionId: session.id, ask })
@@ -4021,6 +4030,7 @@ export class Relay extends EventEmitter {
       this.saveWait(key, null)
       if (this.goals()[key]) this.saveGoal(key, null)
     }
+    for (const key of Object.keys(this.shown(sessionId))) { this.showing.get(key)?.abort(); rmSync(join(this.dataDir, 'shown', key), { recursive: true, force: true }) }
     for (const k of ['rewound', 'rewindnote', 'goaltold']) this.db.kvDelete(`${k}:${sessionId}`)
     if (session) await this.rewinder.forget(this.cwdFor(session), sessionId).catch(() => undefined)
   }
@@ -4362,6 +4372,180 @@ export class Relay extends EventEmitter {
     })) !== 'deny',
     step: (ctx, text, tab) => this.emitEvent(ctx.sessionId, ctx.subtaskId, 'status', { state: 'web', message: text, tab }),
     file: (ctx, path) => this.fileForPage(ctx, path)
+  }
+
+  private showing = new Map<string, AbortController>()
+  private showWeb = new WeakMap<RunContext, WebDeps>()
+  // One at a time, as two copies of an app often want the same port.
+  private showLine: Promise<unknown> = Promise.resolve()
+
+  shown(sessionId: string): Record<string, Shown> {
+    const all = this.db.kvGet<Record<string, Shown>>(`shown:${sessionId}`) ?? {}
+    for (const [key, s] of Object.entries(all)) if (s.state !== 'done' && s.state !== 'failed' && !this.showing.has(key)) all[key] = { ...s, state: 'failed', note: 'Thunder closed while this was running.' }
+    return all
+  }
+
+  private saveShown(sessionId: string, key: string, show: Shown): void {
+    if (!this.db.open || !this.db.getSession(sessionId)) return
+    this.db.kvSet(`shown:${sessionId}`, { ...this.shown(sessionId), [key]: show })
+    this.emit('shown', { sessionId, key, show })
+  }
+
+  // The change a reply or a thread made, and the folder it was made in.
+  private changeOf(sessionId: string, key: string): { session: Session; home: string; folder: string; asked: string; plan?: Plan; from?: ChatMessage; next?: ChatMessage } | null {
+    const session = this.db.getSession(sessionId)
+    if (!session || session.parentId) return null
+    const home = this.cwdFor(session)
+    const plan = this.db.getPlan(key)
+    if (plan) {
+      if (plan.sessionId !== sessionId || !plan.diff?.files.length || !plan.tree || !existsSync(plan.tree.path)) return null
+      return { session, home, folder: this.planFolder(plan, session), plan, asked: [plan.title, ...plan.rows.map((r) => r.goal)].join('\n') }
+    }
+    if (session.projectId) return null
+    const all = this.db.listMessages(sessionId)
+    const at = all.findIndex((m) => m.id === key && m.role === 'assistant')
+    const from = at < 0 ? undefined : all.slice(0, at).findLast((m) => m.role === 'user' && !m.meta?.steered)
+    if (!from) return null
+    const next = all.slice(at).find((m) => m.role === 'user')
+    const edited = this.db.listEvents(sessionId, 5000).some((e) => e.at >= from.createdAt && (!next || e.at < next.createdAt) && (e.kind === 'diff' || e.kind === 'tool_call' && /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(String(e.payload.tool))))
+    return edited ? { session, home, folder: home, from, next, asked: from.content } : null
+  }
+
+  // Whether a change can be shown, and how its app would start. Null when it does not open in a browser.
+  async showOffer(sessionId: string, key: string): Promise<ShowOffer | null> {
+    const c = this.changeOf(sessionId, key)
+    if (!c || !this.webHost || c.from && !await this.rewinder.find(c.folder, sessionId, c.from.id)) return null
+    const own = this.db.kvGet<{ command: string; every: boolean }>(`showhow:${c.home}`)
+    const command = own?.command ?? findStart(c.folder)?.command
+    return command ? { command, every: !!own?.every, known: !!own } : null
+  }
+
+  setShowEvery(sessionId: string, every: boolean): void {
+    const home = this.chatFolder(sessionId)
+    const own = this.db.kvGet<{ command: string; every: boolean }>(`showhow:${home}`)
+    if (own) this.db.kvSet(`showhow:${home}`, { ...own, every })
+  }
+
+  async showWorks(sessionId: string, key: string, how: { command?: string; every?: boolean } = {}): Promise<void> {
+    const c = this.changeOf(sessionId, key)
+    const offer = await this.showOffer(sessionId, key)
+    if (!c || !offer) throw new Error('This change cannot be shown in a browser.')
+    if (this.showing.has(key)) return
+    const command = how.command?.trim() || offer.command
+    this.db.kvSet(`showhow:${c.home}`, { command, every: how.every ?? offer.every })
+    const stop = new AbortController()
+    this.showing.set(key, stop)
+    let show: Shown = { state: 'waiting', note: '', command, shots: [], at: Date.now() }
+    const put = (patch: Partial<Shown>) => { show = { ...show, ...patch }; this.saveShown(sessionId, key, show) }
+    put({})
+    this.showLine = this.showLine.catch(() => undefined).then(() => this.runShow(c, key, command, put, stop.signal))
+      .catch((e: Error) => put({ state: 'failed', note: stop.signal.aborted ? 'Stopped.' : e.message }))
+      .finally(() => this.showing.delete(key))
+  }
+
+  stopShow(key: string): void { this.showing.get(key)?.abort() }
+
+  // Runs by itself only where the user turned that on for this folder.
+  private async showAfter(sessionId: string, planId?: string): Promise<void> {
+    const session = this.db.open ? this.db.getSession(sessionId) : null
+    if (!session || !planId && (this.isBusy(sessionId) || this.queue(sessionId).length || ['working', 'checking'].includes(this.goals()[sessionId]?.state ?? ''))) return
+    const key = planId ?? this.db.listMessages(sessionId).findLast((m) => m.role === 'assistant')?.id
+    if (!key || !this.db.kvGet<{ every: boolean }>(`showhow:${this.cwdFor(session)}`)?.every || !this.engineAvailable(session.engine)) return
+    if (await this.showOffer(sessionId, key)) await this.showWorks(sessionId, key).catch(() => undefined)
+  }
+
+  private async runShow(c: NonNullable<ReturnType<Relay['changeOf']>>, key: string, command: string, put: (p: Partial<Shown>) => void, signal: AbortSignal): Promise<void> {
+    const { session, folder, plan } = c
+    const host = this.webHost
+    if (!host) throw new Error('Thunder’s browser is not open.')
+    const engine: EngineId = this.engineAvailable(session.engine) ? session.engine : session.engine === 'claude' ? 'codex' : 'claude'
+    const model = this.engineAvailable(engine) ? preferredModel(this.catalog(), engine, 'light') : null
+    if (!model) throw new Error('Both plans are used up for now.')
+    signal.throwIfAborted()
+    put({ state: 'starting', note: 'Copying the app' })
+    const dir = join(this.trees, 'show', randomUUID())
+    const [was, is] = [join(dir, 'before'), join(dir, 'after')]
+    const sid = `show:${key}`
+    const start = { command, port: findStart(folder)?.command === command ? findStart(folder)?.port : undefined }
+    const ctx: RunContext = { ...this.makeContext(session, null, engine, [], true), cwd: is }
+    let app: App | null = null
+    let token = ''
+    const deny = () => { for (const p of [...this.pending.values()]) if (p.runId === ctx.runId) p.resolve('deny') }
+    signal.addEventListener('abort', deny)
+    const shut = async () => { for (const t of await host.tabs(sid)) host.close(sid, t.tab); app?.stop(); app = null }
+    try {
+      let diff = ''
+      let sub = ''
+      if (plan?.tree) {
+        const head = await threadTree(plan.tree, this.trees)
+        diff = (await threadDiff(plan.tree, this.trees)).files.map((f) => f.diff).join('\n')
+        sub = plan.tree.sub
+        for (const [tree, to] of [[plan.tree.base, was], [head, is]] as const) await copyTree(plan.tree.root, tree, to, this.trees)
+      } else {
+        const before = await this.rewinder.find(folder, session.id, c.from!.id)
+        const after = c.next && await this.rewinder.find(folder, session.id, c.next.id) || (await this.rewinder.now(folder)).tree
+        if (!before) throw new Error('No copy of the files was kept for this message.')
+        diff = await this.rewinder.diff(folder, before, after)
+        for (const [tree, to] of [[before, was], [after, is]] as const) await this.rewinder.copy(folder, tree, to)
+      }
+      if (!diff.trim()) throw new Error('Nothing in the app changed.')
+      const real = plan?.tree ? plan.tree.path : folder
+      await Promise.all([was, is].map((to) => lendInstalled(real, to, signal)))
+      if (existsSync(join(is, sub, 'package.json')) && !existsSync(join(is, sub, 'node_modules')) && !existsSync(join(is, 'node_modules')) && /"(dev)?dependencies"\s*:\s*\{\s*"/i.test(readFileSync(join(is, sub, 'package.json'), 'utf8'))) throw new Error('Its packages are not installed yet. Install them in the folder, then try again.')
+      put({ note: 'Starting the app' })
+      app = await startApp(start, join(is, sub), signal)
+      put({ state: 'trying', note: 'Opening it', model: model.label })
+      const steps: Step[] = []
+      const watching = watched(host, sid, app.url, steps, (note) => put({ note }))
+      this.showWeb.set(ctx, showDeps(this.webDeps, watching, app.url))
+      if (engine === 'codex') { token = this.approvals.newRunToken(); this.webRuns.set(token, ctx) }
+      const limit = AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)])
+      const res = await this.runTurn({
+        engine, model: model.id, effort: 'low', cwd: join(is, sub), prompt: showAsk(app.url, c.asked, diff), jsonSchema: SHOW_SCHEMA, onlyWeb: true, web: engine === 'claude', persist: false,
+        ...(token ? { mcpServers: { thunder: { url: this.approvals.webUrl(token), tool_timeout_sec: 7200 } } } : {}),
+        ctx, emit: () => undefined, signal: limit
+      })
+      this.recordUsage(session, { id: 'show', kind: 'review' }, engine, model.id, res.usage, 'worker')
+      put({ percent: heavyEquivalent(res.usage, model.tier) / (this.engines.tokensPerPercent()[engine] || 1) })
+      signal.throwIfAborted()
+      if (!res.ok) throw new Error(res.cancelled ? 'It took too long to try.' : res.error || 'The change could not be tried.')
+      const said = (res.structured ?? {}) as { works?: Shown['works']; summary?: string; captions?: string[] }
+      const tab = host.current(sid)
+      if (!steps.some((s) => s.do === 'look') && tab) await watching.look('', tab, false)
+      const looks = steps.flatMap((s) => s.do === 'look' ? [s] : [])
+      if (!looks.length) throw new Error(said.summary || 'No picture could be taken.')
+      const kept = new Set(looks.slice(-3))
+      await shut()
+      put({ state: 'before', note: 'Doing the same on the version from before' })
+      let pairs: Pair[] = []
+      let none = ''
+      try {
+        app = await startApp(start, join(was, sub), signal)
+        const label = siteOf(app.url)
+        pairs = await replay(host, sid, app.url, steps.filter((s) => s.do !== 'look' || kept.has(s)), async (l, filled) => (await this.decide(ctx, 'mcp__thunder__press', { label: l, host: label, filled })).allow, signal)
+      } catch (e) {
+        signal.throwIfAborted()
+        none = existsSync(join(was, sub, 'package.json')) || existsSync(join(was, sub, 'index.html')) ? `The version from before did not start. ${(e as Error).message}`.split('\n')[0]! : 'There was no app before this.'
+      }
+      const out = join(this.dataDir, 'shown', key)
+      rmSync(out, { recursive: true, force: true })
+      mkdirSync(out, { recursive: true, mode: 0o700 })
+      const stamp = Date.now()
+      const save = (name: string, png: string) => { const path = join(out, `${stamp}-${name}.png`); writeFileSync(path, Buffer.from(png, 'base64')); return path }
+      put({
+        state: 'done', note: none, works: said.works ?? 'unclear', summary: String(said.summary ?? '').slice(0, 500),
+        shots: [...kept].map((l, i) => ({
+          caption: String(said.captions?.[looks.length - kept.size + i] ?? '').slice(0, 80), after: save(`${i}-after`, l.png), phone: l.phone,
+          ...(pairs[i]?.png ? { before: save(`${i}-before`, pairs[i]!.png), ...(pairs[i]!.missing ? { missing: pairs[i]!.missing } : {}) } : {})
+        }))
+      })
+    } finally {
+      signal.removeEventListener('abort', deny)
+      deny()
+      if (token) this.webRuns.delete(token)
+      await shut().catch(() => undefined)
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+    }
   }
 
   private async askPerson(ctx: RunContext, request: ApprovalRequest): Promise<ApprovalDecision> {

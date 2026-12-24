@@ -17,6 +17,7 @@ import type { SkillHit } from '../../shared/types'
 import { Markdown } from './md'
 import { Countdown, EditBox, Folded, SecondOpinion, SideNote, VersionNav } from './ChatBits'
 import { middleTruncate, openFile, fileIcon } from './files'
+import { ShowWorks } from './ShowWorks'
 import { Composer, EffortIcon, engineColor, type Destination } from './Composer'
 import { threadColor } from './Thread'
 import { ProjectIcon } from './ProjectSettings'
@@ -675,7 +676,7 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
               {messages.length === 0 && compact && <div className="empty">Ask about the quoted text without adding to the main chat.</div>}
               {virtual && <button type="button" className="btn gh" style={{ alignSelf: 'center' }} onClick={() => setShowAll(true)}>Show {messages.length - 60} earlier messages</button>}
               {folded && <Folded messages={messages} onOpen={(id) => { setFolded(false); set({ messageJump: id }) }} />}
-              {!folded && shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} before={shown.slice(0, i).findLast((x) => x.role !== 'user' && x.meta?.model)} links={!!to} /></div>)}
+              {!folded && shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} before={shown.slice(0, i).findLast((x) => x.role !== 'user' && x.meta?.model)} links={!!to} />{m.role === 'assistant' && !session.projectId && !session.parentId && !m.meta?.streaming && <ShowWorks session={session} id={m.id} fresh={!busy && !messages.slice(messages.indexOf(m) + 1).some((x) => x.role !== 'system')} />}</div>)}
               {approvals.some((a) => a.subtaskId) && (
                 <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel', openPlanId: approvals.find((a) => a.subtaskId)?.subtaskId?.split('/')[0] ?? null })}><I n="shield" />A step needs your input</button>
               )}

@@ -152,6 +152,12 @@ rl.on('line', async (line) => {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: text.includes('DOUBT') ? { met: false, missing: 'No test run in the record.' } : { met: true, missing: '' }, session_id: sessionId, usage, num_turns: 1 })
     return
   }
+  if (text.startsWith('Show that a change to an app works')) {
+    const url = /running at (\S+)/.exec(text)[1]
+    const page = await browse(text.split('The change, as data:')[0].replaceAll('TRY[', 'WEB[').replaceAll('APP/', url))
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { works: text.includes('SHOW_BROKEN') ? 'no' : 'yes', summary: text.includes('SHOW_BROKEN') ? 'The total did not change.' : 'I pressed Add tax and the total went from 10.00 to 12.00.', captions: ['Total with tax'] }, session_id: sessionId, usage, num_turns: 1, page })
+    return
+  }
   if (schema) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: JSON.parse(schema).properties?.verdict ? { verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' } : plan(text), session_id: sessionId, usage, num_turns: 1 })
     return

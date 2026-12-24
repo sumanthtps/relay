@@ -80,6 +80,7 @@ export interface State {
   filing: boolean
   terming: boolean
   terms: Record<string, import('../../shared/types').TermInfo[]>
+  shown: Record<string, Record<string, import('../../shared/types').Shown>>
   filesVersion: number
   tidies: Record<string, TidyPlan | null>
   waits: Record<string, import('../../shared/types').Wait>
@@ -111,6 +112,7 @@ let state: State = {
   filing: false,
   terming: false,
   terms: {},
+  shown: {},
   filesVersion: 0,
   tidies: {},
   waits: {},
@@ -376,6 +378,7 @@ export async function loadSessionData(id: string): Promise<void> {
     messages: { ...st.messages, [id]: d.messages },
     queues: { ...st.queues, [id]: d.queue },
     handovers: { ...st.handovers, [id]: d.handover },
+    shown: { ...st.shown, [id]: d.shown },
     rewound: { ...st.rewound, [id]: d.rewound },
     plans: { ...st.plans, [id]: d.plans },
     lanes,
@@ -464,6 +467,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'web':
       set((s) => ({ web: { ...s.web, [d.sid]: d.state } }))
+      break
+    case 'shown':
+      set((s) => ({ shown: { ...s.shown, [d.sessionId]: { ...s.shown[d.sessionId], [d.key]: d.show } } }))
       break
     case 'terms':
       set((s) => ({ terms: { ...s.terms, [d.sessionId]: d.terms } }))

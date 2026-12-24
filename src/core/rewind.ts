@@ -30,8 +30,8 @@ export class Rewinder {
     return join(this.dir, `${createHash('sha1').update(realpathSync(folder)).digest('hex')}.git`)
   }
 
-  private async git(folder: string, args: string[]): Promise<string> {
-    const env = { ...cleanEnv(), GIT_DIR: this.at(folder), GIT_WORK_TREE: realpathSync(folder), GIT_LITERAL_PATHSPECS: '0', GIT_OPTIONAL_LOCKS: '0' }
+  private async git(folder: string, args: string[], index?: string): Promise<string> {
+    const env = { ...cleanEnv(), GIT_DIR: this.at(folder), GIT_WORK_TREE: realpathSync(folder), GIT_LITERAL_PATHSPECS: '0', GIT_OPTIONAL_LOCKS: '0', ...(index ? { GIT_INDEX_FILE: index } : {}) }
     try {
       return (await run('git', [...WHO, ...args], { cwd: folder, env, maxBuffer: 256 * 1024 * 1024, timeout: 60_000 })).stdout
     } catch (e) {
@@ -103,6 +103,20 @@ export class Rewinder {
   async find(folder: string, chat: string, message: string): Promise<string | null> {
     if (!existsSync(folder) || !existsSync(join(this.at(folder), 'HEAD'))) return null
     return this.git(folder, ['rev-parse', '--verify', '-q', `refs/marks/${chat}/${message}^{tree}`]).then((t) => t.trim() || null, () => null)
+  }
+
+  // Writes a tree to a new folder, away from the chat's own.
+  async copy(folder: string, tree: string, to: string): Promise<void> {
+    mkdirSync(to, { recursive: true, mode: 0o700 })
+    const index = join(this.at(folder), `index-${randomUUID()}`)
+    try {
+      await this.git(folder, ['read-tree', tree], index)
+      await this.git(folder, ['checkout-index', '-a', '-f', `--prefix=${to}/`], index)
+    } finally { rmSync(index, { force: true }) }
+  }
+
+  diff(folder: string, from: string, to: string): Promise<string> {
+    return this.git(folder, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '-M', from, to])
   }
 
   async compare(folder: string, from: string, to: string): Promise<RewindFile[]> {

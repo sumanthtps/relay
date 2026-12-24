@@ -49,6 +49,8 @@ export interface TurnRequest {
   steps?: boolean
   // Offer Thunder's own browser.
   web?: boolean
+  // Nothing but that browser: no files, commands, apps or skills.
+  onlyWeb?: boolean
   persist?: boolean
   mcpServers?: Record<string, unknown>
   sandbox?: 'read-only' | 'workspace-write'
@@ -117,12 +119,12 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     appendSystemPrompt: req.instructions,
     addDirs: req.addDirs,
     jsonSchema: req.jsonSchema ?? null,
-    tools: req.noTools ? [''] : req.ctx.readOnly ? ['ToolSearch'] : null,
-    allowedTools: req.noTools || req.ctx.readOnly ? [] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', ...(req.web ? ['mcp__thunder__*'] : [])],
+    tools: req.noTools ? [''] : req.ctx.readOnly || req.onlyWeb ? ['ToolSearch'] : null,
+    allowedTools: req.noTools || req.ctx.readOnly ? [] : req.onlyWeb ? ['mcp__thunder__*'] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', ...(req.web ? ['mcp__thunder__*'] : [])],
     mcpConfigPath: mcpPath,
-    strictMcpConfig: !!req.noTools,
-    disableSlashCommands: !!req.noTools,
-    settingSources: req.noTools ? '' : undefined,
+    strictMcpConfig: !!(req.noTools || req.onlyWeb),
+    disableSlashCommands: !!(req.noTools || req.onlyWeb),
+    settingSources: req.noTools || req.onlyWeb ? '' : undefined,
     permissionPromptTool: req.noTools ? undefined : APPROVAL_TOOL,
     permissionMode: req.noTools ? undefined : req.ctx.permMode === 'plan' ? 'plan' : req.ctx.permMode === 'full' && !req.ctx.readOnly ? 'bypassPermissions' : 'manual',
     persistSession: req.persist !== false,
@@ -283,8 +285,8 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   const options = {
     model: req.model,
     cwd: req.cwd,
-    approvalPolicy: req.noTools || req.ctx.permMode === 'manual' || (req.ctx.asks && req.ctx.permMode === 'auto') ? 'untrusted' : req.ctx.permMode === 'full' && !req.reach?.asks ? 'never' : 'on-request',
-    sandbox: req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'),
+    approvalPolicy: req.onlyWeb ? 'never' : req.noTools || req.ctx.permMode === 'manual' || (req.ctx.asks && req.ctx.permMode === 'auto') ? 'untrusted' : req.ctx.permMode === 'full' && !req.reach?.asks ? 'never' : 'on-request',
+    sandbox: req.onlyWeb || req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'),
     developerInstructions: req.noTools ? [req.instructions, NO_TOOLS_NOTE].filter(Boolean).join('\n\n') : (req.instructions ?? null),
     config: codexConfig(req)
   } as const

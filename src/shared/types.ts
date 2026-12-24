@@ -268,6 +268,22 @@ export interface QueuedMessage {
   at: number
 }
 
+// One "Show me it works" run: a change tried in a private copy, with pictures from before and after.
+export interface Shown {
+  state: 'waiting' | 'starting' | 'trying' | 'before' | 'done' | 'failed'
+  // What is happening now, or why it failed.
+  note: string
+  command: string
+  works?: 'yes' | 'no' | 'unclear'
+  summary?: string
+  shots: { caption: string; after: string; before?: string; missing?: string; phone?: boolean }[]
+  // Share of a plan's 5-hour window this used.
+  percent?: number
+  model?: string
+  at: number
+}
+export interface ShowOffer { command: string; every: boolean; known: boolean }
+
 // A shell beside a chat. Busy while a program runs in it.
 export interface TermInfo { id: string; sessionId: string; n: number; busy: boolean }
 
