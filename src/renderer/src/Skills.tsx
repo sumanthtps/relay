@@ -82,29 +82,35 @@ export function RepeatCard({ session }: { session: Session }) {
   </section>
 }
 
-export function SkillDirectory() {
-  const [words, setWords] = useState('')
-  const [hits, setHits] = useState<SkillHit[] | null>(null)
+let updatesAt = 0
+
+/** What came from skills.sh, and whether newer text is there. Finding more happens in the page's one search box. */
+export function AddedSkills() {
   const [mine, setMine] = useState<AddedSkill[]>([])
   const [busy, setBusy] = useState(false)
   const [fresh, setFresh] = useState<{ skill: AddedSkill; text: SkillText } | null>(null)
-  useEffect(() => { void safe(api.call('addedSkills')).then((m) => m && setMine(m)) }, [hits])
+  useEffect(() => {
+    let on = true
+    void (async () => {
+      const have = await safe(api.call('addedSkills'))
+      if (!on || !have) return
+      setMine(have)
+      if (!have.length || Date.now() - updatesAt < 3_600_000) return
+      updatesAt = Date.now()
+      const now = await api.call('skillUpdates').catch(() => null)
+      if (on && now) setMine(now)
+    })()
+    return () => { on = false }
+  }, [])
   const wrap = async <T,>(p: Promise<T>) => { setBusy(true); const r = await safe(p); setBusy(false); return r }
-  return <section className="skill-directory" aria-label="Find a skill">
-    <h2>Find a skill</h2>
-    <form onSubmit={(e) => { e.preventDefault(); if (words.trim()) void wrap(api.call('findSkills', words)).then((h) => h && setHits(h)) }}>
-      <input className="inp" type="search" aria-label="What should it do?" placeholder="What should it do?" value={words} onChange={(e) => setWords(e.target.value)} />
-      <button className="btn" disabled={busy || !words.trim()} title="Only these words are sent to skills.sh">Search</button>
-    </form>
-    {hits && (hits.length ? <SkillCards hits={hits} session={null} /> : <p>Nothing in the directory fits.</p>)}
-    {mine.length > 0 && <>
-      <h3>Added from the directory<button type="button" className="btn gh" disabled={busy} onClick={() => void wrap(api.call('skillUpdates')).then((m) => { if (!m) return; setMine(m); if (!m.some((s) => s.update)) toast('All up to date') })}>Check for updates</button></h3>
+  if (!mine.length) return null
+  return <section className="skill-directory" aria-label="Added from skills.sh">
+      <h3>Added from skills.sh</h3>
       <ul className="skill-cards">{mine.map((s) => <li key={s.id}>
         <div><b>{s.id}</b><span>{s.source}{s.edited ? ', changed by you' : ''}</span>
-          {s.update && !s.edited && <button type="button" className="btn" onClick={() => void wrap(api.call('skillText', s.source, s.id)).then((text) => text && setFresh({ skill: s, text }))}>Read the update</button>}
+          {s.update && !s.edited && <button type="button" className="btn" disabled={busy} onClick={() => void wrap(api.call('skillText', s.source, s.id)).then((text) => text && setFresh({ skill: s, text }))}>Read the update</button>}
           <button type="button" className="ib sm" title="Remove" aria-label={`Remove ${s.id}`} onClick={() => void wrap(api.call('removeSkill', s.id)).then((m) => { if (m) { setMine(m); toast('Moved to the Bin') } })}><I n="trash" s={14} /></button></div>
         {fresh?.skill.id === s.id && <><pre tabIndex={0} aria-label="New text">{fresh.text.text}</pre><div className="acts"><button type="button" className="btn gh" onClick={() => setFresh(null)}>Not now</button><button type="button" className="btn pr" onClick={() => void wrap(api.call('addSkill', s.source, s.id, fresh.text.sha)).then((m) => { if (m) { setMine(m); setFresh(null); toast('Updated') } })}>Update</button></div></>}
       </li>)}</ul>
-    </>}
   </section>
 }

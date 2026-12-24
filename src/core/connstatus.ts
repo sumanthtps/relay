@@ -49,6 +49,8 @@ export interface ConnectorRow {
 export interface ConnectorInventory {
   rows: ConnectorRow[]
   failures: string[]
+  /** When the tools were last asked. */
+  at: number
 }
 
 type Discovery = { servers: ConnectorServer[]; failed: boolean }

@@ -7,7 +7,7 @@ import type { AppRule, Reach } from '../../core/reach'
 import type { EngineId, Session, SkillHit } from '../../shared/types'
 import { api, safe, set, toast, useStore } from './store'
 import { brandFor, ConnectorIcon, I, ProviderLogo } from './icons'
-import { SkillCards, SkillDirectory } from './Skills'
+import { AddedSkills, SkillCards } from './Skills'
 import './connectors.css'
 
 type View = 'apps' | 'skills' | 'check'
@@ -87,10 +87,31 @@ export function ConnectorsBody({ onCount }: { onCount?: (on: number) => void }) 
     }
   }, [projectId])
 
+  // Nobody has to ask for a fresh look: opening the page, coming back to it and a tool that didn't answer all bring one.
+  const looked = useRef(0)
+  const look = useCallback((wait: number) => {
+    if (running.current || Date.now() - looked.current < wait) return
+    looked.current = Date.now()
+    void load(true)
+    void api.call('extensions', sessionId, true).catch(() => undefined)
+  }, [load, sessionId])
   useEffect(() => {
-    void load()
-    return () => { turn.current++ }
-  }, [load])
+    let on = true
+    void load().then((inv) => { if (on && inv && Date.now() - inv.at > 10_000) look(0) })
+    return () => { on = false; turn.current++ }
+  }, [load, look])
+  useEffect(() => {
+    const back = () => look(30_000)
+    window.addEventListener('focus', back)
+    return () => window.removeEventListener('focus', back)
+  }, [look])
+  const misses = useRef(0)
+  const unsure = failed || !!inventory?.failures.length
+  useEffect(() => {
+    if (!unsure) { misses.current = 0; return }
+    const t = setTimeout(() => { misses.current++; look(0) }, Math.min(120_000, 15_000 * 2 ** misses.current))
+    return () => clearTimeout(t)
+  }, [unsure, failed, inventory, look])
   useEffect(() => {
     let on = true
     void api.call('extensions', sessionId, false).then(async (l) => { if (!on) return; setList(l); setUse(await api.call('useReport', projectId)) }).catch(() => { if (on) setList((l) => l ?? []) })
@@ -270,7 +291,7 @@ export function ConnectorsBody({ onCount }: { onCount?: (on: number) => void }) 
   const ready = skills.filter((t) => isOn(t) && !t.builtin)
   const [title, sub] = view === 'check'
     ? waste.length ? [`About ${num(waste.reduce((a, t) => a + weight(t), 0))} words are read for nothing`, `Every new chat reads this first. The striped parts were ${use?.full ? 'not used in 30 days' : 'not used yet'}.`] : ['Your chats start light', `Claude reads about ${num(total('claude'))} words before you type, and Codex ${num(total('codex'))}.`]
-    : view === 'skills' ? [list ? !ready.length ? 'No skills yet' : `${ready.length} ${ready.length === 1 ? 'is' : 'are'} ready` : 'Reading your skills…', skills.some((t) => t.copies) ? 'Some have two different copies.' : 'In the middle, both can use it.']
+    : view === 'skills' ? [list ? !ready.length ? 'No skills yet' : ready.length === 1 ? '1 skill or command is ready' : `${ready.length} skills and commands are ready` : 'Reading your skills…', skills.some((t) => t.copies) ? 'Some have two different copies.' : 'In the middle, both can use it.']
     : [inventory ? `${connected.length} app${connected.length === 1 ? '' : 's'} connected${calling.length ? `, ${calling.length === 1 ? `${calling[0]!.label} needs` : `${calling.length} need`} you` : ''}` : 'Checking your apps…', 'In the middle, both can use it. Drag an app across to change that.']
 
   const rows = (l: Thing[]) => l.map((t) => <Row key={t.key} t={t} ctx={ctx} />)
@@ -285,17 +306,13 @@ export function ConnectorsBody({ onCount }: { onCount?: (on: number) => void }) 
       <div className="cn-tabs" role="tablist" aria-label="Show">{([['apps', 'Apps'], ['skills', 'Skills'], ['check', 'Checkup']] as const).map(([v, l]) =>
         <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => { setView(v); setOpen(null); setQuery(''); setForm(null); setMaking(false) }}>{l}{v === 'check' && waste.length > 0 && <i title={`${waste.length} unused`} />}</button>)}</div>
       <label className="cn-find"><I n="search" s={16} /><input type="search" placeholder="Find, or paste a link" aria-label="Find an app or skill, or paste a server address" value={query} onChange={(e) => { setQuery(e.target.value); setOpen(null) }} /></label>
-      <button type="button" className="ib" aria-label="Check again" title="Check again" disabled={checking} onClick={() => { void load(true); void api.call('extensions', sessionId, true).then(setList).catch(() => undefined) }}><I n="refresh" s={16} style={checking ? { animation: 'spin .9s linear infinite' } : undefined} /></button>
       {view === 'apps' && <button type="button" className="btn" aria-expanded={!!form} onClick={() => setForm(form ? null : newForm())}>Add MCP server</button>}
       {view === 'skills' && <button type="button" className="btn" aria-expanded={making} onClick={() => setMaking(!making)}>Make your own</button>}
     </div>
-    {failed && <p className="cn-note warn" role="alert">Couldn’t check your apps. Press the arrow to try again.</p>}
-    {!!inventory?.failures.length && <p className="cn-note">{inventory.failures.join(' and ')} didn’t fully answer, so some of this may be old.</p>}
-    {making && <div className="cn-card rise"><strong>Make your own</strong><div className="cn-acts">
-      {([['skill', 'Skill', 'Instructions it follows when they fit'], ['command', 'Command', 'Runs when you type its name'], ['record', 'Record a chat', 'Do it once, and it becomes a skill']] as const).map(([k, l, tip]) =>
-        <button key={k} type="button" className="btn" title={tip} disabled={creating} onClick={() => { setMaking(false); set({ creator: k }) }}>{l}</button>)}</div></div>}
+    {failed && <p className="cn-note warn" role="alert">Couldn’t check your apps. Trying again in a moment.</p>}
+    {!!inventory?.failures.length && <p className="cn-note">{inventory.failures.join(' and ')} didn’t fully answer, so some of this may be old. Trying again in a moment.</p>}
+    {making && view === 'skills' && <Make creating={creating} close={() => setMaking(false)} made={(kind, name) => { setMaking(false); setQuery(''); setOpen(`${kind}:${name}`); flash(`${kind}:${name}`) }} />}
     {form && <AddServer form={form} change={setForm} check={check} add={add} />}
-    <Said />
     <div className="cn-rows" ref={rowsRef}>
       {q ? isAddress(query.trim())
         ? <div className="cn-it"><div className="cn-row"><span className="cn-mark kind" style={{ width: 34, height: 34 }}><I n="plug" s={18} /></span><span className="cn-t"><b>{nameFor(query.trim())}</b><small>{query.trim()}</small></span>
@@ -316,7 +333,7 @@ export function ConnectorsBody({ onCount }: { onCount?: (on: number) => void }) 
           return g.length > 0 && <div key={k}><Head title={l} note={note} />{rows(g)}</div>
         })}
         {skills.some(isOff) && <><Head title="Off" note="Not in your chats" />{rows(skills.filter(isOff))}</>}
-        <SkillDirectory />
+        <AddedSkills />
         {skills.some((t) => t.builtin) && <details className="cn-built"><summary>Built in ({skills.filter((t) => t.builtin).length})</summary>{rows(skills.filter((t) => t.builtin))}</details>}
       </> : <Checkup all={all} waste={waste} use={use} ctx={ctx} off={(l) => switchThings(l.map((t) => ({ thing: t, engines: t.can.filter((e) => live(t[e])), on: false })), l.length === 1 ? `${l[0]!.label} is off` : `${l.length} turned off. Mention an app in a chat to get it back`)} on={(t) => switchThings([{ thing: t, engines: ENGINES.filter((e) => t[e] === 'off'), on: true }], `${t.label} is on`)} />}
     </div>
@@ -324,15 +341,6 @@ export function ConnectorsBody({ onCount }: { onCount?: (on: number) => void }) 
 }
 
 const Head = ({ title, note, children }: { title: string; note?: string; children?: React.ReactNode }) => <h4 className="cn-h">{title}{note && <small>{note}</small>}{children}</h4>
-
-// Settings is a window of its own, so the app's message sits behind it, out of reach. This is the same message, in front.
-function Said() {
-  const text = useStore((s) => s.toast)
-  const undo = useStore((s) => s.undo)
-  const inside = useStore((s) => s.settingsOpen)
-  if (!text || !inside) return null
-  return <div className="cn-said rise" role="status"><span>{text}</span>{undo && <button type="button" onClick={() => { set({ toast: null, undo: undefined }); undo() }}>Undo</button>}</div>
-}
 
 interface Ctx {
   projectId: string | null
@@ -470,6 +478,49 @@ function SkillMore({ t, ctx }: { t: Thing; ctx: Ctx }) {
       {t.kind === 'plugin' && <span className="cn-note">Remove a plugin where you installed it.</span>}
     </div>
   </div>
+}
+
+/** Say what it should do. Thunder writes it, and it is saved only after it has been on screen. */
+function Make({ creating, close, made }: { creating: boolean; close: () => void; made: (kind: 'skill' | 'command', name: string) => void }) {
+  const [kind, setKind] = useState<'skill' | 'command' | 'record'>('skill')
+  const [about, setAbout] = useState('')
+  const [draft, setDraft] = useState<{ name: string; description: string; body: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const live = useRef(true)
+  useEffect(() => { live.current = true; return () => { live.current = false } }, [])
+  const run = async <T,>(job: () => Promise<T>, then: (r: T) => void) => {
+    setBusy(true)
+    setError('')
+    try { const r = await job(); if (live.current) then(r) } catch (e) { if (live.current) setError((e as Error).message) }
+    if (live.current) setBusy(false)
+  }
+  const change = (d: Partial<NonNullable<typeof draft>>) => { setDraft((x) => x && { ...x, ...d }); setError('') }
+  const byHand = () => { close(); set({ creator: kind }) }
+  return <form className="cn-card rise" aria-label="Make your own" onSubmit={(e) => {
+    e.preventDefault()
+    if (kind === 'record') return byHand()
+    if (!draft) return about.trim() ? void run(() => api.call('writeSkill', about, kind), setDraft) : setError('Say what it should do.')
+    void run(async () => { await api.call(kind === 'skill' ? 'makeSkill' : 'makeCommand', draft) }, () => { toast(`${draft.name} is ready`); made(kind, draft.name) })
+  }}>
+    <strong>{draft ? 'Read it before you save it' : 'Make your own'}</strong>
+    {draft ? <div className="cn-draft">
+      <label>Name<input className="inp" autoFocus spellCheck={false} maxLength={63} disabled={busy} value={draft.name} onChange={(e) => change({ name: e.target.value })} /></label>
+      <label>When to use it<input className="inp" maxLength={500} disabled={busy} value={draft.description} onChange={(e) => change({ description: e.target.value })} /></label>
+      <label>Instructions<textarea className="inp tall" disabled={busy} value={draft.body} onChange={(e) => change({ body: e.target.value })} /></label>
+    </div> : <>
+      <Pick label="What to make" value={kind} set={(k) => { if (!busy) { setKind(k); setError('') } }} options={[['skill', 'Skill'], ['command', 'Command'], ['record', 'Record a chat']]} />
+      {kind === 'record' ? <p className="cn-note">Do the job once in a chat. Thunder turns your messages and the names of the tools used into a skill, and you read it before it is saved.</p>
+        : <div className="cn-draft"><label>What should it do?<textarea className="inp" autoFocus rows={3} maxLength={4000} disabled={busy} placeholder="Turn my week into three lines for the team" value={about} onChange={(e) => { setAbout(e.target.value); setError('') }} /></label></div>}
+    </>}
+    {error && <p className="cn-note warn" role="alert">{error}</p>}
+    <div className="cn-acts">
+      <button className="btn pr" disabled={busy || creating} title={draft || kind === 'record' ? undefined : 'Uses a light model on your plan'}>{kind === 'record' ? 'Start recording' : draft ? busy ? 'Saving…' : 'Save' : busy ? 'Writing…' : 'Write it'}</button>
+      {draft ? <button type="button" className="btn" disabled={busy} onClick={() => { setDraft(null); setError('') }}>Back</button>
+        : kind !== 'record' && <button type="button" className="btn" disabled={busy || creating} onClick={byHand}>Write it myself</button>}
+      <button type="button" className="btn" onClick={close}>Cancel</button>
+    </div>
+  </form>
 }
 
 function AddServer({ form, change, check, add }: { form: ServerForm; change: (f: ServerForm | null) => void; check: (f: ServerForm) => Promise<void>; add: (f: ServerForm) => Promise<void> }) {
