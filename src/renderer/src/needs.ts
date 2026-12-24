@@ -18,8 +18,9 @@ export function useNeeds(): Need[] {
   const plans = useStore((s) => s.plans)
   const approvals = useStore((s) => s.approvals)
   const reviews = useStore((s) => s.reviewAsks)
+  const tickets = useStore((s) => s.tickets)
   const later = useStore((s) => s.later)
   const metas = useStore((s) => s.projectMeta)
-  return useMemo(() => needs({ projects, sessions, plans, approvals, reviews, later, now: Math.max(now, Date.now()) }).filter((n) => !n.projectId || !metas[n.projectId]?.archived),
-    [now, projects, sessions, plans, approvals, reviews, later, metas])
+  return useMemo(() => needs({ projects, sessions, plans, approvals, reviews, tickets, later, now: Math.max(now, Date.now()) }).filter((n) => !n.projectId || !metas[n.projectId]?.archived),
+    [now, projects, sessions, plans, approvals, reviews, tickets, later, metas])
 }

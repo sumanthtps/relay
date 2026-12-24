@@ -7,6 +7,7 @@ import { hideBrief } from '../../shared/brief'
 import { canMerge } from '../../shared/threadState'
 import { canSteer } from '../../shared/waves'
 import { LATER_MS, type Need, type Row } from '../../shared/sidebar'
+import type { Ticket } from '../../shared/tickets'
 import type { Plan } from '../../shared/types'
 import { api, approveDraft, openRiver, openRiverThread, openSession, putOff, refreshReviewAsks, safe, set, toast, useStore } from './store'
 
@@ -39,6 +40,26 @@ export function later(n: Need): void {
   toast('Asking again in an hour', () => putOff(n.key, null))
 }
 
+// The words are the person's to change. Nothing reaches Linear before Post is pressed.
+function TicketUpdate({ t }: { t: Ticket }) {
+  const [text, setText] = useState(t.draft!.text)
+  const busy = t.draft!.state === 'posting', unsure = t.draft!.state === 'unsure'
+  const post = async () => {
+    const how = await safe(api.call('postTicket', t.sessionId, text))
+    if (how === 'posted') toast(`Posted on ${t.key}`)
+  }
+  return <>
+    {unsure && <p>Linear did not confirm it. Look at the ticket before you post again.</p>}
+    <textarea className="inp sb-update" aria-label={`Update for ${t.key}`} rows={6} maxLength={5000} disabled={busy} value={text} onChange={(e) => setText(e.target.value)} />
+    <div className="sb-update-do">
+      {!unsure && <button type="button" className="btn pr" disabled={busy || !text.trim()} onClick={() => void post()}>{busy ? 'Posting' : 'Post to Linear'}</button>}
+      {unsure && <button type="button" className="btn" disabled={!text.trim()} onClick={() => void post()}>Post again</button>}
+      <button type="button" className={unsure ? 'btn pr' : 'btn gh'} disabled={busy} onClick={() => void safe(api.call('skipTicket', t.sessionId))}>{unsure ? 'It is there' : 'Don’t post'}</button>
+      <button type="button" className="btn gh" onClick={() => window.open(t.url, '_blank', 'noopener')}>See {t.key}</button>
+    </div>
+  </>
+}
+
 function Evidence({ n }: { n: Need }) {
   const [busy, setBusy] = useState(false)
   if (n.review) {
@@ -55,6 +76,7 @@ function Evidence({ n }: { n: Need }) {
       <button type="button" className="btn pr" disabled={busy} onClick={() => void send()}>{busy ? 'Sending' : `Send ${r.comments.length === 1 ? 'it' : `all ${r.comments.length}`}`}</button>
     </>
   }
+  if (n.ticket) return <TicketUpdate key={n.key} t={n.ticket} />
   if (n.approvals.length) return <>{n.approvals.map((a) => <ApprovalCard key={a.id} a={a} />)}</>
   const p = n.plans[0]!
   if (n.plans.length > 1) return <p>Claude and Codex both tried. Compare them, then keep one.</p>

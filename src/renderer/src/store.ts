@@ -95,6 +95,7 @@ export interface State {
   memories: import('../../shared/types').MemoryItem[]
   schedules: import('../../shared/types').ScheduledTask[]
   eventRules: import('../../shared/types').EventRule[]
+  tickets: import('../../shared/tickets').Ticket[]
 }
 
 const stored = <T>(key: string, empty: T): T => {
@@ -163,6 +164,7 @@ let state: State = {
   profile: null,
   memories: [],
   schedules: [],
+  tickets: [],
   eventRules: []
 }
 
@@ -310,6 +312,7 @@ export async function loadState(initialChatId?: string, restore = true): Promise
     set((st) => ({ plans: { ...by, ...st.plans } }))
   })
   void api.call('schedules').then((schedules) => set({ schedules }))
+  void api.call('tickets').then((tickets) => set({ tickets }))
   void api.call('eventRules').then((eventRules) => set({ eventRules }))
   void api.call('chores').then((chores) => set({ chores }))
   set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, waits: s.waits, goals: s.goals, currentProjectId: firstProject })
@@ -554,6 +557,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'memories':
       set({ memories: d })
+      break
+    case 'tickets':
+      set({ tickets: d })
       break
     case 'event-rules':
       set({ eventRules: d })

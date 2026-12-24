@@ -143,6 +143,25 @@ rl.on('line', async (line) => {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { verdict: 'partly', summary: 'Mostly right.', differences: ['The date is a day out.'] }, session_id: sessionId, usage, num_turns: 1 })
     return
   }
+  const answer = (structured_output) => out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output, session_id: sessionId, usage, num_turns: 1 })
+  if (text.startsWith('Use the Linear connector to read the issue ')) {
+    const key = /issue (\S+) at/.exec(text)[1]
+    await new Promise((r) => setTimeout(r, Number(process.env.FAKE_LINEAR_MS ?? 0)))
+    return answer({ found: !key.startsWith('NONE-'), key, title: 'Coupons can be used twice', description: 'Stop a coupon from working a second time.', comments: ['Lee: it also happens on phones.'] })
+  }
+  if (text.startsWith('Add one new comment to the Linear issue ')) {
+    const [, key, mark, body] = /issue (\S+) with[\s\S]*?--- (\w+) ---\n([\s\S]*)\n--- \2 ---/.exec(text)
+    const tool = 'mcp__claude_ai_Linear__save_comment'
+    if (!process.argv.some((a) => a.includes('"mcp__*"'))) return answer({ posted: false })
+    const other = await askApproval(tool, { issueId: key, body: body + ' And more.' })
+    const mine = body.includes('REFUSED') ? other : await askApproval(tool, { issueId: key, body })
+    if (process.env.FAKE_LINEAR_LOG) for (const [r, b] of [[other, body + ' And more.'], [mine, body]]) if (r.behavior === 'allow') appendFileSync(process.env.FAKE_LINEAR_LOG, JSON.stringify([key, b]) + '\n')
+    return answer({ posted: mine.behavior === 'allow' && !body.includes('NO_ANSWER') })
+  }
+  if (text.startsWith('Draft a comment for the Linear ticket ')) {
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'A coupon now works once. The checkout tests pass.', session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
   if (schema && JSON.parse(schema).properties?.met) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: text.includes('DOUBT') ? { met: false, missing: 'No test run in the record.' } : { met: true, missing: '' }, session_id: sessionId, usage, num_turns: 1 })
     return

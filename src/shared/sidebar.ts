@@ -1,4 +1,5 @@
 import { canMerge, lastTouched, QUIET_MS, threadApprovals, threadState, type ThreadState } from './threadState'
+import type { Ticket } from './tickets'
 import type { ApprovalRequest, Plan, Project, Session } from './types'
 
 export const LATER_MS = 3600e3
@@ -24,6 +25,7 @@ export interface Need {
   plans: Plan[]
   approvals: ApprovalRequest[]
   review?: ReviewAsk
+  ticket?: Ticket
 }
 
 export type RowState = ThreadState | 'new' | 'failed'
@@ -48,6 +50,7 @@ export interface Source {
   approvals: ApprovalRequest[]
   unread?: string[]
   reviews?: ReviewAsk[]
+  tickets?: Ticket[]
   later?: Record<string, number>
   now?: number
 }
@@ -75,7 +78,7 @@ function planAsk(p: Plan): string {
 }
 
 // Everything that waits for an answer, whichever page it comes from. Permissions first, because work is standing still.
-export function needs({ projects, sessions, plans, approvals, reviews = [], later = {}, now = Date.now() }: Source): Need[] {
+export function needs({ projects, sessions, plans, approvals, reviews = [], tickets = [], later = {}, now = Date.now() }: Source): Need[] {
   const out: Need[] = []
   const project = new Map(projects.map((p) => [p.id, p]))
   const session = new Map(sessions.map((s) => [s.id, s]))
@@ -110,6 +113,12 @@ export function needs({ projects, sessions, plans, approvals, reviews = [], late
   }
   for (const r of reviews) if (r.comments.length && now - r.at <= QUIET_MS)
     out.push({ key: `c:${r.id}`, source: 'review', ask: `Send ${plural(r.comments.length, 'comment')} on #${r.number}?`, from: r.title, at: r.at, projectId: null, plans: [], approvals: [], review: r })
+  for (const t of tickets) {
+    const s = session.get(t.sessionId)
+    if (!s || s.archived || !t.draft || !['ready', 'posting', 'unsure'].includes(t.draft.state)) continue
+    const plan = plans[t.sessionId]?.at(-1)
+    out.push({ key: `l:${t.sessionId}:${t.draft.at}`, source: 'projects', ask: t.draft.state === 'unsure' ? `Did the update reach ${t.key}?` : `Post an update on ${t.key}?`, from: t.title, at: t.draft.at, projectId: t.projectId, sessionId: t.sessionId, plans: plan ? [plan] : [], approvals: [], ticket: t })
+  }
   return out.filter((n) => !((later[n.key] ?? 0) > now)).sort((a, b) => Number(!!b.approvals.length) - Number(!!a.approvals.length) || a.at - b.at)
 }
 
