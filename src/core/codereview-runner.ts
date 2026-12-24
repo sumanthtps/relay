@@ -1206,8 +1206,8 @@ export class CodeReviewer {
     const r = this.get(id)
     if (!r || r.local) return []
     return Promise.all([r.pr, ...(r.related ?? [])].filter((p) => p.commit).map(async (p) => {
-      try { return { target: prTag(p), sha: p.commit, runs: await commitChecks(p, p.commit), error: false } }
-      catch { return { target: prTag(p), sha: p.commit, runs: [], error: true } }
+      try { return { target: prTag(p), sha: p.commit, runs: await commitChecks(p, p.commit), error: false, why: undefined } }
+      catch (e) { return { target: prTag(p), sha: p.commit, runs: [], error: true, why: (e as Error).message } }
     }))
   }
 

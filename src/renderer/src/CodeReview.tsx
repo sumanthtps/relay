@@ -14,6 +14,7 @@ import { ago, commentsOf, hillsOf, inTab, islesOf, leavesOf, level, openComment,
 import { Faces, MainPane, SendPane } from './isles/Main'
 import { KnowPane } from './isles/Know'
 import { Dot, openLink, Tool } from './isles/Notes'
+import { Lost, useAsked, type LostPart } from './isles/Lost'
 import { Reading, type Reader } from './isles/Reading'
 import { Sea, type SeaMode } from './isles/scene'
 import { SetupPane } from './isles/Setup'
@@ -26,21 +27,22 @@ type Row = { key: string; title: string; repo: string; by: string; text: string;
 
 function useConfig() {
   const [cfg, putCfg] = useState<ReviewConfig | null>(null)
-  const load = () => void safe(api.call('crConfig')).then(putCfg)
+  const [why, setWhy] = useState('')
+  const load = () => void api.call('crConfig').then((c) => { putCfg(c); setWhy('') }, (e: Error) => setWhy(e.message))
   useEffect(load, [])
   const setCfg = useCallback((patch: Partial<ReviewConfig>) => {
     putCfg((c) => c && { ...c, ...patch })
     void safe(api.call('crSetConfig', patch)).then((ok) => { if (!ok) load() })
   }, [])
-  return { cfg, setCfg, putCfg: useCallback((next: ReviewConfig | null) => { if (next) putCfg(next) }, []) }
+  return { cfg, why: cfg ? '' : why, load, setCfg, putCfg: useCallback((next: ReviewConfig | null) => { if (next) putCfg(next) }, []) }
 }
 
 export function CodeReviewPage() {
   const sidebarHidden = useStore((s) => s.sidebarHidden), tick = useStore((s) => s.crTick), reviewId = useStore((s) => s.reviewId), engines = useEngines(), theme = useStore((s) => s.settings?.theme)
-  const { cfg, setCfg, putCfg } = useConfig()
+  const { cfg, setCfg, putCfg, why: noCfg, load: loadCfg } = useConfig()
   const [reviews, setReviews] = useState<CodeReview[] | null>(null)
   const [queues, setQueues] = useState<Queues>({})
-  const [errors, setErrors] = useState<Partial<Record<Tab | 'requested' | 'awaiting', string>>>({})
+  const [errors, setErrors] = useState<Partial<Record<Tab | 'requested' | 'awaiting' | 'list', string>>>({})
   const [older, setOlder] = useState<{ cursor: MergeCursor | null; busy: boolean }>({ cursor: null, busy: false })
   const [tab, setTab] = useState<Tab>('all')
   const [flat, setFlat] = useState(() => localStorage.getItem('thunder:cr-rows') === '1')
@@ -49,9 +51,9 @@ export function CodeReviewPage() {
   const [mode, setMode] = useState<SeaMode>('home')
   const [pane, setPane] = useState<Pane>('')
   const [nid, setNid] = useState<string | null>(null)
-  const [diff, setDiff] = useState<{ id: string; text: string } | null>(null)
-  const [threads, setThreads] = useState<{ key: string; list: PrThread[] }>({ key: '', list: [] })
-  const [since, setSince] = useState<{ id: string; value: Since | null }>({ id: '', value: null })
+  const [unopened, setUnopened] = useState<{ key: string; why: string; busy: boolean } | null>(null)
+  const [starting, setStarting] = useState(false)
+  const [nudge, setNudge] = useState(false)
   const [shown, setShown] = useState<Set<string>>(new Set())
   const [asks, setAsks] = useKept<string[]>('review:next', [])
   const [here, setHere] = useState('')
@@ -64,7 +66,7 @@ export function CodeReviewPage() {
   const narrow = width < 760, nav = width < 940 ? 0 : 212
   side.current = nav
 
-  const load = useCallback(() => void safe(api.call('crList')).then((rows) => { if (rows) setReviews(rows) }), [])
+  const load = useCallback(() => void api.call('crList').then((rows) => { setReviews(rows); setErrors((e) => ({ ...e, list: undefined })) }, (e: Error) => setErrors((x) => ({ ...x, list: e.message }))), [])
   useEffect(load, [tick])
   const queue = useCallback(async (kind: 'requested' | 'awaiting' | 'reviewed') => {
     try {
@@ -105,7 +107,12 @@ export function CodeReviewPage() {
   const afloat = useMemo(() => { const sea = tab === 'reviewed' || tab === 'merged' || tab === 'history' ? [] : listed; return isle && !sea.slice(0, LAYERS).includes(isle) ? [isle, ...sea] : sea }, [isles, tab, find, key])
   const drawn = afloat.slice(0, LAYERS)
 
-  const text_ = diff && diff.id === review?.id ? diff.text : ''
+  const [again_, bump] = useState(0)
+  const done_ = !!isle?.url && review?.status === 'done'
+  const diff = useAsked<string>(!review || review.local && review.status === 'running' ? null : review.id, () => api.call('crDiff', review!.id), `${review?.status} ${review?.files?.length}`)
+  const threads = useAsked<PrThread[]>(done_ ? `${isle!.key} ${review!.id}` : null, () => api.call('crThreads', isle!.url), again_)
+  const since = useAsked<Since | null>(done_ && !review!.quick ? review!.id : null, () => api.call('crSince', review!.id), again_)
+  const text_ = diff.value ?? ''
   const leaves = useMemo(() => isle ? leavesOf(isle, text_) : [], [isle, text_])
   const mark = (i: Isle) => `${i.key}@${(i.tag ? [i.review!.pr, ...(i.review!.related ?? [])].find((p) => p.url.toLowerCase() === i.key) : i.review?.pr)?.commit ?? ''}`
   const seenIn = (i: Isle) => (path: string) => { const fresh = i.review?.fresh; return fresh && !fresh[path]?.length ? 1 : seenOf(mark(i), path) }
@@ -134,8 +141,10 @@ export function CodeReviewPage() {
     const at = url.toLowerCase(), known = isles.find((i) => i.key === at)?.review ?? (reviews ?? []).filter((r) => !r.quick && !r.local && [r.pr, ...(r.related ?? [])].some((p) => p.url.toLowerCase() === at)).sort((a, b) => b.createdAt - a.createdAt)[0]
     if (isles.some((i) => i.key === at) || known) enter(at, known?.id)
     if (known && !known.quick) return
-    const opened = await safe(api.call('crRead', url))
+    setUnopened((u) => u?.key === at ? { ...u, busy: true } : null)
+    const opened = await api.call('crRead', url).catch((e: Error) => { setUnopened({ key: at, why: e.message, busy: false }); if (!isles.some((i) => i.key === at)) toast(e.message); return null })
     if (!opened) return
+    setUnopened(null)
     setReviews((rows) => rows?.some((r) => r.id === opened.id) ? rows : [opened, ...(rows ?? [])])
     enter(at, opened.id)
   }
@@ -148,23 +157,15 @@ export function CodeReviewPage() {
     if (first) { setKey(first.key); setNid(null); setMode((m) => m === 'home' ? 'over' : m); setPane((p) => p || 'main') } else if (!reviews.some((r) => r.id === reviewId)) home()
   }, [reviewId, reviews, isles])
 
-  useEffect(() => {
-    if (!review || review.local && review.status === 'running') return
-    let live = true
-    void api.call('crDiff', review.id).then((text) => { if (live) setDiff({ id: review.id, text }) }).catch(() => {})
-    return () => { live = false }
-  }, [review?.id, review?.status, review?.files?.length])
-  const [again_, bump] = useState(0)
-  useEffect(() => {
-    if (!isle?.url || !review || review.status !== 'done') return
-    let live = true
-    void api.call('crThreads', isle.url).then((list) => { if (live) setThreads({ key: isle.key, list }) }).catch(() => {})
-    if (!review.quick) void api.call('crSince', review.id).then((value) => { if (live) setSince({ id: review.id, value }) }).catch(() => {})
-    return () => { live = false }
-  }, [review?.id, isle?.key, review?.status, again_])
-
   const show = (r: CodeReview | null) => { if (r) { setReviews((rows) => rows?.some((x) => x.id === r.id) ? rows : [r, ...(rows ?? [])]); if (mode !== 'home') { setMode('over'); setPane('main'); set({ reviewId: r.id }) } } }
-  const start = async (urls: string[], words: string[]) => { const r = await safe(urls.length === 1 ? api.call('crStart', urls[0]!, { asks: words }) : api.call('crStartMany', urls, { asks: words })); show(r); return r }
+  const start = async (urls: string[], words: string[]) => {
+    if (starting) return null
+    setStarting(true)
+    const r = await safe(urls.length === 1 ? api.call('crStart', urls[0]!, { asks: words }) : api.call('crStartMany', urls, { asks: words }))
+    setStarting(false)
+    show(r)
+    return r
+  }
   const reading = (spot?: Spot) => {
     if (!isle || review?.status !== 'done') return
     const target = spot ?? { file: leaves.find((l) => l.kind !== 'quiet' && seenIn(isle)(l.path) < 1)?.path ?? leaves[0]?.path ?? '', line: null }
@@ -221,9 +222,20 @@ export function CodeReviewPage() {
   })
   useEffect(() => { panel.current?.scrollTo(0, 0) }, [pane, key])
 
+  const links = mode === 'home' ? reviewLinks(text) : null, nobody = !!links?.urls.length && !!cfg && !cfg.reviewers.length
+  // Why the button does nothing yet, said on the button and, once it is pressed, above the box.
+  const off = starting ? 'Starting the review' : mode !== 'home' && !review ? 'Wait until the pull request has opened' : !text.trim() ? mode === 'home' ? 'Paste a pull request link to start a review' : 'Write something for the reviewers first' : nobody ? 'Choose a reviewer first' : ''
+  useEffect(() => { if (!off) setNudge(false) }, [off])
+  const sends = mode !== 'home' ? 'Tell them' : text.trim() && !links!.urls.length && !/https?:|github\.com/i.test(text) ? 'Keep this for the next review' : 'Start review'
+  const lost: Room['lost'] = {
+    diff: { ...diff, what: 'The changed lines could not be loaded.' },
+    rest: [{ ...threads, what: 'The conversation on GitHub could not be loaded.' }, { ...since, what: 'Thunder could not check for newer changes.' }],
+    open: { what: 'This pull request could not be opened.', why: unopened && unopened.key === isle?.key ? unopened.why : undefined, busy: !!unopened?.busy, again: () => { if (isle?.url) void openUrl(isle.url) } }
+  }
+
   const say = async () => {
     const words = text.trim()
-    if (!words) return
+    if (off) { setNudge(true); if (nobody) setPane('setup'); else box.current?.focus(); return }
     if (mode !== 'home' && review) {
       if (reviewLinks(words).urls.length) return toast('Go back to add pull requests')
       if (await safe(api.call('crAsk', review.id, words))) sent()
@@ -244,15 +256,15 @@ export function CodeReviewPage() {
   const hit = (row: Row) => !find.trim() || `${row.title} ${row.repo} ${row.by} ${row.faces.map((v) => v.name).join(' ')}`.toLowerCase().includes(find.trim().toLowerCase())
   const rows = !listing ? [] : tab === 'history' ? past.map(pastRow).filter(hit) : tab === 'reviewed' || tab === 'merged' ? (queues[tab] ?? []).map(pullRow).filter(hit) : listed.map(rowOf)
   const counts: Partial<Record<Tab, number>> = { all: isles.length, needs: isles.filter((i) => inTab(i, 'needs')).length, mine: isles.filter((i) => inTab(i, 'mine')).length, reviewed: queues.reviewed?.length, merged: queues.merged?.length, history: past.length }
-  const loading = tab === 'history' ? !reviews : tab === 'reviewed' || tab === 'merged' ? !queues[tab] && !errors[tab] : !reviews || (!queues.requested && !errors.requested) || (!queues.awaiting && !errors.awaiting)
-  const signedOut = Object.values(errors).includes(GITHUB_SIGNED_OUT), trouble = !signedOut && (tab === 'reviewed' || tab === 'merged' ? errors[tab] : errors.requested ?? errors.awaiting)
+  const loading = tab === 'history' ? !reviews && !errors.list : tab === 'reviewed' || tab === 'merged' ? !queues[tab] && !errors[tab] : !reviews && !errors.list || (!queues.requested && !errors.requested) || (!queues.awaiting && !errors.awaiting)
+  const signedOut = Object.values(errors).includes(GITHUB_SIGNED_OUT), trouble = !signedOut && (noCfg || errors.list || (tab === 'reviewed' || tab === 'merged' ? errors[tab] : errors.requested ?? errors.awaiting))
   const gauges = (['claude', 'codex'] as const).map((e) => ({ e, left: planLeft(engines, e) })).filter((g) => g.left !== null)
   const gauge = gauges.map((g) => `${g.e === 'claude' ? 'Claude' : 'Codex'} ${g.left}% left`).join(', ')
   const count = isle ? toLookAt(isle).length : 0, readable = leaves.filter((l) => l.kind !== 'quiet'), done = isle ? readable.filter((l) => seenIn(isle)(l.path) >= 1).length : 0
   const team = cfg?.reviewers ?? [], at = tour?.spot.file ?? here
 
   const room: Room | null = cfg && {
-    isle, isles, me, leaves, threads: threads.key === key ? threads.list : [], since: since.id === review?.id ? since.value : null, cfg, setCfg, putCfg,
+    isle, isles, me, leaves, threads: threads.value ?? [], since: since.value ?? null, lost, cfg, setCfg, putCfg,
     seen: isle ? seenIn(isle) : () => 0, see: (path, value) => { if (isle) see(mark(isle), path, value) },
     shown, showFix: (id) => setShown((s) => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n }),
     go: reading, open: (k) => { const to = isles.find((i) => i.key === k); if (to) enter(k, to.review?.id) }, pane: setPane, shut,
@@ -282,8 +294,9 @@ export function CodeReviewPage() {
           {tab === 'merged' && older.cursor && <div className="isle-more"><button type="button" className="btn sm" disabled={older.busy} onClick={() => void merges(older.cursor)}>{older.busy ? 'Looking' : 'Look for older ones'}</button></div>}</div></section>}
         {!listing && !drawn.length && <p className="isle-none" role="status">{loading ? 'Loading your pull requests' : find.trim() ? 'Nothing matches.' : tab === 'needs' ? 'Nobody is waiting for you.' : 'Paste a pull request link to start.'}</p>}
         {!listing && afloat.length > LAYERS && <button type="button" className="btn sm isle-extra" onClick={() => setFlat(true)}>{afloat.length - LAYERS} more</button>}
-        {(signedOut || trouble) && <div className="isle-trouble" role="alert"><span>{signedOut ? 'Sign in to GitHub to see your pull requests.' : trouble}</span>{signedOut ? <button type="button" className="btn sm pr" onClick={() => set({ settingsOpen: true })}>Open settings</button> : <button type="button" className="btn sm" onClick={() => tab === 'merged' ? void merges(older.cursor) : tab === 'reviewed' ? void queue('reviewed') : refresh()}>Try again</button>}</div>}</>}
+        {(signedOut || trouble) && <div className="isle-trouble" role="alert"><span>{signedOut ? 'Sign in to GitHub to see your pull requests.' : trouble}</span>{signedOut ? <button type="button" className="btn sm pr" onClick={() => set({ settingsOpen: true })}>Open settings</button> : <button type="button" className="btn sm" onClick={() => noCfg || errors.list ? (loadCfg(), load(), refresh()) : tab === 'merged' ? void merges(older.cursor) : tab === 'reviewed' ? void queue('reviewed') : refresh()}>Try again</button>}</div>}</>}
 
+      {mode !== 'home' && noCfg && <div className="isle-trouble" role="alert"><span>{noCfg}</span><button type="button" className="btn sm" onClick={loadCfg}>Try again</button></div>}
       {room && <RoomContext.Provider value={room}>
         {mode === 'read' && isle && review && <>
           {nav > 0 && <nav className="isle-nav scroll" aria-label="Files, in reading order">{leaves.map((l) => { const worst = commentsOf(isle).filter((c) => c.file === l.path && openComment(c) && !c.aside).sort((a, b) => level(a) - level(b))[0]; return <button key={l.path} type="button" aria-current={at === l.path} title={l.path} onClick={() => reading({ file: l.path, line: null })}><i style={{ '--k': `${room.seen(l.path) * 360}deg` } as React.CSSProperties} /><span>{l.name}</span>{worst && <Dot tone={level(worst)} />}</button> })}</nav>}
@@ -295,10 +308,10 @@ export function CodeReviewPage() {
       </RoomContext.Provider>}
 
       {mode !== 'read' && <form className="isle-say" onSubmit={(e) => { e.preventDefault(); void say() }}>
-        {mode === 'home' && asks.length > 0 && <div className="isle-next">{asks.map((a, i) => <span key={i}><small>Next review</small>{a}<button type="button" className="ib sm" title="Remove" aria-label={`Remove: ${a}`} onClick={() => setAsks(asks.filter((_, n) => n !== i))}><I n="x" s={14} /></button></span>)}</div>}
+        {(mode === 'home' && asks.length > 0 || off && (nudge || starting)) && <div className="isle-next">{mode === 'home' && asks.map((a, i) => <span key={i}><small>Next review</small>{a}<button type="button" className="ib sm" title="Remove" aria-label={`Remove: ${a}`} onClick={() => setAsks(asks.filter((_, n) => n !== i))}><I n="x" s={14} /></button></span>)}{off && (nudge || starting) && <p id="isle-why" className="isle-why" role="status">{off}</p>}</div>}
         <input ref={box} aria-label={mode === 'home' ? 'Pull request links or instructions' : 'Tell the reviewers something'} placeholder={mode === 'home' ? 'Paste pull request links, and say what to look for' : 'Tell the reviewers something'} spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
         {mode === 'home' && <button type="button" className="isle-team" title={`${team.length} ${team.length === 1 ? 'reviewer' : 'reviewers'}`} aria-label="Choose reviewers" onClick={() => setPane('setup')}>{team.map((r) => <Dot key={r.model} local={!!localModelName(r.model)} />)}</button>}
-        <button className="ib send" title={mode === 'home' ? 'Start review' : 'Tell them'} aria-label={mode === 'home' ? 'Start review' : 'Tell them'} disabled={!text.trim() || (mode !== 'home' && !review)}><I n="send" s={16} /></button></form>}
+        <button className={`ib send${off ? ' off' : ''}`} title={off || sends} aria-label={sends} aria-disabled={!!off} aria-describedby={off && (nudge || starting) ? 'isle-why' : undefined}><I n="send" s={16} /></button></form>}
       {tour && <><div ref={orb} className="isle-orb" /><div className="isle-caption" role="status"><span>{tour.say}</span><button type="button" className="ib" title="Stop" aria-label="Stop the walk" onClick={stopTour}><I n="stop" s={14} /></button></div></>}
     </div>
   </div>

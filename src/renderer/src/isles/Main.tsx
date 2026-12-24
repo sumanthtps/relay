@@ -5,6 +5,7 @@ import type { ReviewComment } from '../../../core/codereview'
 import type { QueueReviewer } from '../../../core/pullQueues'
 import { Care } from './Care'
 import { useRoom } from './ctx'
+import { Lost, useAsked } from './Lost'
 import { ago, commentsOf, fileName, level, openComment, says, stateOf, toLookAt, together, type Isle } from './model'
 import { Dot, openLink, takeBack, Words } from './Notes'
 import { CheckRows, Head, Item, reviewerName, Switch } from './Setup'
@@ -34,12 +35,11 @@ function People({ isle }: { isle: Isle }) {
 }
 
 function Builds({ id }: { id: string }) {
-  const [groups, setGroups] = useState<Awaited<ReturnType<typeof api.call<'crChecks'>>> | null>(null)
-  useEffect(() => { let live = true; void api.call('crChecks', id).then((g) => { if (live) setGroups(g) }).catch(() => {}); return () => { live = false } }, [id])
-  const runs = groups?.flatMap((g) => g.runs) ?? []
-  if (!runs.length) return null
+  const asked = useAsked(id, () => api.call('crChecks', id)), groups = asked.value, runs = groups?.flatMap((g) => g.runs) ?? []
+  const lost = <Lost {...asked} what="The checks could not be loaded." why={asked.why ?? groups?.find((g) => g.error)?.why} />
+  if (!runs.length) return lost
   const bad = runs.filter((r) => ['failure', 'timed_out', 'action_required', 'startup_failure'].includes(r.conclusion ?? '')), waiting = runs.filter((r) => r.status !== 'completed')
-  return <><h4>On GitHub</h4>{bad.map((r) => <button key={r.id} type="button" className="isle-li" onClick={() => { if (r.url) openLink(r.url) }}><span className="lead no"><I n="x" s={16} /></span><span>{r.name}</span><span className="end">Failed</span></button>)}
+  return <><h4>On GitHub</h4>{lost}{bad.map((r) => <button key={r.id} type="button" className="isle-li" onClick={() => { if (r.url) openLink(r.url) }}><span className="lead no"><I n="x" s={16} /></span><span>{r.name}</span><span className="end">Failed</span></button>)}
     <Item lead={<span className={bad.length ? '' : 'yes'}><I n={bad.length ? 'none' : waiting.length ? 'clock' : 'check'} s={16} /></span>} title={waiting.length ? `${waiting.length} still running` : `${runs.length - bad.length} of ${runs.length} passed`} /></>
 }
 
@@ -59,7 +59,7 @@ export function MainPane({ read }: { read: () => void }) {
   const [sure, setSure] = useState(false)
   useEffect(() => setSure(false), [r?.id])
   const i = isle!
-  if (!r) return <><h3>{i.title}</h3><p role="status">Opening the pull request</p><People isle={i} />{i.mine && i.url && <Care url={i.url} />}</>
+  if (!r) return <><h3>{i.title}</h3>{room.lost.open.why === undefined ? <p role="status">Opening the pull request</p> : <Lost {...room.lost.open} />}<People isle={i} />{i.mine && i.url && <Care url={i.url} />}</>
   const comments = commentsOf(i), found = comments.filter((c) => !c.aside).sort((a, b) => +!openComment(a) - +!openComment(b) || level(a) - level(b)), aside = comments.filter((c) => c.aside && openComment(c)), count = toLookAt(i).length
   const unread = leaves.filter((l) => l.kind !== 'quiet' && seen(l.path) < 1).length, all = leaves.filter((l) => l.kind !== 'quiet').length
   const row = (c: ReviewComment) => <button key={c.id} type="button" className={`isle-li${c.disposition === 'false-positive' ? ' x' : ''}`} onClick={() => go({ file: c.file, line: c.line, id: c.id })}><span className="lead"><Dot tone={level(c)} /></span><span><Words text={c.title} /></span><span className="end">{c.sending ? 'Sending' : c.resolved ? 'Resolved' : c.published ? 'On GitHub' : c.disposition === 'false-positive' ? 'Dropped' : fileName(c.file)}</span></button>
@@ -84,6 +84,7 @@ export function MainPane({ read }: { read: () => void }) {
     {r.status === 'failed' ? <><h3>{r.error === 'Stopped' ? 'You stopped this review.' : 'This review stopped.'}</h3>{r.error !== 'Stopped' && <p role="alert">{r.error}</p>}</> : <h3 className={(r.summary || i.title).length > 180 ? 'long' : ''}><Words text={r.quick ? i.title : r.summary || (count ? i.title : 'Nothing stood out.')} /></h3>}
     {r.sendError && <p role="alert">{r.sendError}</p>}
     {!r.quick && r.status === 'done' && r.reviewers.filter((x) => x.status === 'failed').map((x) => <p key={x.model} role="alert">{reviewerName(x.model, catalog)} did not read this. {x.error}</p>)}
+    <Lost {...room.lost.diff} />{room.lost.rest.map((l) => <Lost key={l.what} {...l} />)}
     {since && !!since.lines && <div className="isle-new"><span>{since.lines} new {since.lines === 1 ? 'line' : 'lines'} since this was read{since.answered.length ? `. ${since.answered.length === 1 ? 'One comment was' : `${since.answered.length} comments were`} answered by a change` : ''}.</span><button type="button" className="btn sm pr" onClick={() => again(since.files)}>Read the new part</button></div>}
     <div className="isle-row">
       {r.status === 'failed' ? <button type="button" className="btn pr" onClick={() => again()}>Try again</button>
