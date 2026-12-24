@@ -28,11 +28,11 @@ try {
   await w.getByRole('button', { name: 'New project', exact: true }).click()
   const dlg = w.getByRole('dialog', { name: 'New project' })
   await dlg.getByLabel('Name').fill('Checkout redesign')
-  await dlg.getByLabel('Instructions optional').fill('Money is always in cents.')
-  await dlg.getByRole('button', { name: 'Add folders or files' }).click()
+  await dlg.getByLabel('Instructions').fill('Money is always in cents.')
+  await dlg.getByRole('button', { name: 'Drop a folder, or choose one' }).click()
   await dlg.locator('.np-item').nth(1).waitFor()
   await w.screenshot({ path: join(shots, 'new-project.png') })
-  await dlg.getByRole('button', { name: 'Create project' }).click()
+  await dlg.getByRole('button', { name: 'Create', exact: true }).click()
   await dlg.waitFor({ state: 'detached' })
   const st = await w.evaluate(async () => {
     const r = (window as any).relay

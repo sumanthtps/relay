@@ -631,15 +631,6 @@ button.cx-row{width:100%;gap:10px}
 @keyframes np-in{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
 .np-head{display:flex;align-items:center;justify-content:space-between}
 .np-head h2{margin:0;font-size:17px}
-.np-field{display:flex;flex-direction:column;gap:6px}
-.np-field>span{font-size:12.5px;font-weight:600;color:var(--tx2)}
-.np-field em{font-style:normal;font-weight:400;color:var(--tx3);margin-left:4px}
-.np-field textarea{resize:vertical;min-height:84px}
-.np-ctx{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
-.np-item{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:1px solid var(--ln);border-radius:9px;font-size:12.5px}
-.np-item .mono{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.np-item small{color:var(--ac);font-size:11px}
-.np-hint{color:var(--tx3);font-size:12px}
 .np-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
 @media (prefers-reduced-motion:reduce){.np-modal{animation:none}}
 .modal-bg>.np-modal{height:auto!important;max-height:86vh;overflow:auto;margin:auto!important;align-self:center}

@@ -1,3 +1,4 @@
+import { firstLook } from '../core/firstLook'
 import type { CheckCommand } from '../shared/checks'
 import { copiedFiles } from './copied'
 import { barState, hideBar, sizeBar, stopDiaInBar } from './menubar'
@@ -212,6 +213,13 @@ export function buildApi(relay: Relay, host: Host) {
     },
     addProject: (path: string) => relay.db.addProject(path),
     pickProjectContext: () => host.pickContext(),
+    lookAt: async (path: string) => {
+      const p = z.string().max(4000).startsWith('/').parse(path)
+      const look = await firstLook(p)
+      const had = relay.db.listProjects().find((x) => x.path === p)
+      return had ? { ...look, name: had.name, instructions: relay.projectInstructions(had.id), tasks: [], known: true } : look
+    },
+    startTasks: (id: string, tasks: string[]) => relay.startTasks(z.string().parse(id), z.array(z.string().trim().min(1).max(300)).max(5).parse(tasks)),
     createProject: async (o: { name: string; instructions?: string; paths?: string[] }) => {
       const name = String(o.name ?? '').trim().slice(0, 80)
       if (!name) throw new Error('Give the project a name')
