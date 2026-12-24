@@ -84,7 +84,7 @@ async function turn(threadId, turnId, params) {
     const wait = /SLOW_(\d+)/.exec(text)
     if (wait) await new Promise((r) => setTimeout(r, Number(wait[1])))
   }
-  if (text.includes('The user set a finish line')) reply += `\n\n<goal>${text.includes('CLAIM_DONE') ? 'done: tests pass' : 'working: two tests fail'}</goal>`
+  if (text.includes('The user set a finish line for')) reply += `\n\n<goal>${text.includes('CLAIM_DONE') ? 'done: tests pass' : 'working: two tests fail'}</goal>`
   for (const part of reply.match(/[^]{1,12}/g)) out({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'm1', delta: part } })
   out({ method: 'item/completed', params: { threadId, turnId, contentTokenCount: 7, item: { type: 'agentMessage', id: 'm1', text: reply, phase: 'final_answer' } } })
   t.total += 2000

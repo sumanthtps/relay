@@ -165,6 +165,8 @@ export interface ThreadDiff {
 }
 
 export interface Plan {
+  // Held for a limit, and when it carries on.
+  waitUntil?: number
   tree?: ThreadTree
   diff?: Omit<ThreadDiff, 'files'> & { files: Omit<ThreadDiff['files'][number], 'diff'>[] }
   mergedAt?: number | null

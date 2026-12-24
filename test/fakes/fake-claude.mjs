@@ -181,6 +181,7 @@ rl.on('line', async (line) => {
     task('u3', 'TaskUpdate', { taskId: '2', status: 'in_progress' }, 'Updated task #2 status')
   }
   const wait = /SLOW_(\d+)/.exec(text)
+  if (text.startsWith('The finish line is not reached')) await new Promise((r) => setTimeout(r, Number(process.env.FAKE_ROUND_MS ?? 0)))
   if (wait) await new Promise((r) => setTimeout(r, Number(wait[1])))
   if (listed) {
     task('u4', 'TaskUpdate', { taskId: '2', status: 'completed' }, 'Updated task #2 status')
@@ -214,7 +215,7 @@ rl.on('line', async (line) => {
   if (text.includes('WEB[')) reply = (/REPLY\[([^]*?)\]END/.exec(text)?.[1] ?? '') + (text.includes('SHOW_PAGE') ? await browse(text) : (await browse(text), ''))
   reply ||= 'ok'
   // A finish line. Its own words choose the claim.
-  if (text.includes('The user set a finish line')) reply += `\n\n<goal>${text.includes('CLAIM_DONE') ? 'done: tests pass' : text.includes('CLAIM_STUCK') ? 'stuck: I need the staging password' : 'working: two tests fail'}</goal>`
+  if (text.includes('The user set a finish line for')) reply += `\n\n<goal>${text.includes('CLAIM_DONE') ? 'done: tests pass' : text.includes('CLAIM_STUCK') ? 'stuck: I need the staging password' : 'working: two tests fail'}</goal>`
   if (cmd) reply += ` ran=${(await askApproval('Bash', { command: cmd[1] })).behavior}`
   for (const part of reply.match(/[^]{1,10}/g)) out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: part } }, session_id: sessionId, parent_tool_use_id: null })
   out({ type: 'assistant', uuid: randomUUID(), message: { content: [{ type: 'text', text: reply }] }, session_id: sessionId, parent_tool_use_id: null })

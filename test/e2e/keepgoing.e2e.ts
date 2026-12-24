@@ -32,7 +32,7 @@ const main = db.createSession({ title: 'Shop', projectId: project.id, engine: 'c
 db.updateSession(main.id, { permMode: 'full' })
 db.close()
 const board = `thunder-keep-${process.pid}`
-const start = () => electron.launch({ args: ['-r', './test/e2e/helpers/quiet.cjs', '-r', './test/e2e/helpers/no-ollama.cjs', '.'], env: { ...process.env, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud'), RELAY_PASTEBOARD: board, HOME: data } })
+const start = () => electron.launch({ args: ['-r', './test/e2e/helpers/quiet.cjs', '-r', './test/e2e/helpers/no-ollama.cjs', '.'], env: { ...process.env, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud'), RELAY_PASTEBOARD: board, FAKE_ROUND_MS: '1500', HOME: data } })
 let app = await start()
 let win: Page = await app.firstWindow()
 const errors: string[] = []

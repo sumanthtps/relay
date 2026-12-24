@@ -270,8 +270,22 @@ else app.whenReady().then(async () => {
     if (prev === p.status) return
     if (p.status === 'paused' && relay!.getSettings().notifyApproval) notify('Wave ready for review', p.title, p.sessionId)
     if (!relay!.getSettings().notifyDone) return
-    if (p.status === 'done') notify('Task finished', p.title, p.sessionId)
-    if (p.status === 'failed') notify('Task finished with problems', p.title, p.sessionId)
+    if (p.status !== 'done' && p.status !== 'failed') return
+    // Work that waits for a limit, or goes another round, has not finished.
+    setTimeout(() => {
+      const goal = relay!.goals()[p.id]
+      if (relay!.waits()[p.id] || goal && goal.state !== 'paused') return
+      notify(p.status === 'done' ? 'Task finished' : 'Task finished with problems', p.title, p.sessionId)
+    }, 1000)
+  })
+  const lastGoal = new Map<string, string>()
+  relay.on('goal', ({ key, goal }: any) => {
+    const prev = lastGoal.get(key)
+    lastGoal.set(key, goal?.state)
+    if (!prev || prev === goal?.state || !relay!.getSettings().notifyDone) return
+    const sessionId = relay!.db.getPlan(key)?.sessionId ?? key
+    if (goal?.state === 'done') notify('Finish line reached', goal.text, sessionId)
+    if (goal?.state === 'paused' && goal.why) notify('Paused before the finish line', goal.why, sessionId)
   })
   relay.on('approval', (r: any) => {
     if (relay!.getSettings().notifyApproval) notify('Thunder needs your approval', r.summary, r.sessionId)

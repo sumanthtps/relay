@@ -1,5 +1,5 @@
 import { Rewinder, CannotKeep } from './rewind'
-import { JUDGE_SCHEMA, MAX_ROUNDS, goalAsk, goalNext, judgeAsk, runCheck, takeClaim, type Claim } from './goals'
+import { GOAL_OVER, JUDGE_SCHEMA, MAX_ROUNDS, goalAsk, goalNext, judgeAsk, runCheck, takeClaim, type Claim } from './goals'
 import type { Goal, GoalDraft, RewindPreview, Rewound, Wait } from '../shared/types'
 import { addSpend, allTokens, noSpend, type Spend, type SpendReport, type SpendRow } from '../shared/prices'
 import { Dia } from './dia/jobs'
@@ -1608,7 +1608,10 @@ export class Relay extends EventEmitter {
       let said = ''
       let spent: Usage | null = null
       if (line) {
-        if (line.ask) req.prompt = `${req.prompt}\n\n${goalAsk(line.goal)}`
+        if (line.ask) {
+          req.prompt = `${req.prompt}\n\n${goalAsk(line.goal)}`
+          this.db.kvSet(`goaltold:${line.key}`, true)
+        }
         const emit = req.emit
         req = {
           ...req,
@@ -1620,6 +1623,11 @@ export class Relay extends EventEmitter {
             if (g?.state === 'working' && g.used + this.percent(req.engine, heavyEquivalent(u, model?.tier ?? 'mid')) >= g.cap) cap.abort()
           }
         }
+      }
+      const told = [req.ctx.subtaskId?.split('/')[0], req.ctx.subtaskId ? null : req.ctx.sessionId].find((k) => k && this.db.kvGet(`goaltold:${k}`))
+      if (!line && !req.noTools && told) {
+        req.prompt = `${req.prompt}\n\n${GOAL_OVER}`
+        this.db.kvDelete(`goaltold:${told}`)
       }
       let result = await guardedTurn({ ...req, effort: supportedEffort(model, req.effort) }, {
         run: (attempt) => this.runTurnInner(attempt),
@@ -1638,6 +1646,7 @@ export class Relay extends EventEmitter {
           if (claim) { this.claims.set(line.key, claim); result = { ...result, text: text || claim.why } }
         }
       }
+      else if (result.ok && !req.noTools) result = { ...result, text: takeClaim(result.text).text || result.text }
       // The child can lack access even when Thunder itself passes the folder check.
       if (!result.ok && !result.cancelled && isFolderError(result.error)) {
         return { ...result, error: `Cannot open the working folder “${req.cwd}”. ${engineName(req.engine)} needs read access.` }
@@ -2271,6 +2280,7 @@ export class Relay extends EventEmitter {
     const held = this.waits()[planId]
     if (held) {
       this.saveWait(planId, null)
+      delete plan.waitUntil
       text = `${held.kind === 'steer' ? held.text : 'Finish what you were asked before.'}\n\n${text}`
     }
     if (row && plan.status === 'running' && plan.rows.length === 1) {
@@ -2345,6 +2355,7 @@ export class Relay extends EventEmitter {
       if (res.limitReached && !local) {
         this.engines.markExhausted(row.assignment.engine, res.limitReached.resetsAt)
         this.hold(session, { kind: 'steer', planId, text, partway: true, own: res.retryBlocked }, row.assignment.engine)
+        fresh.waitUntil = this.waits()[planId]?.until
       }
       this.writeBrief(fresh, session)
       this.addMessage({ sessionId: session.id, role: 'assistant', content: out || frow.resultSummary, meta: { kind: 'final', planId, model: row.assignment.model, engine: local ? 'ollama' : row.assignment.engine, ...(local ? {} : { effort: row.assignment.effort }), usage: res.usage, contentTokenCount: out === raw.text ? raw.contentTokenCount : undefined, steer: true } })
@@ -2785,6 +2796,7 @@ export class Relay extends EventEmitter {
     const plan = this.db.getPlan(planId)
     if (!plan || (plan.status !== 'failed' && plan.status !== 'cancelled')) throw new Error('Only failed or interrupted plans can be reopened.')
     this.saveWait(planId, null)
+    delete plan.waitUntil
     const revise = plan.rows.find((r) => r.id === reviseId)
     if (reviseId && (!revise || revise.status !== 'done' || revise.kind === 'connector_write')) throw new Error('Cannot revise this step.')
     const reset = new Set<string>()
@@ -3170,6 +3182,12 @@ export class Relay extends EventEmitter {
     else delete all[key]
     this.db.kvSet('waits', all)
     this.emit('wait', { key, wait })
+    const plan = this.db.getPlan(key)
+    if (plan && plan.waitUntil !== wait?.until) {
+      if (wait) plan.waitUntil = wait.until
+      else delete plan.waitUntil
+      this.savePlan(plan)
+    }
   }
 
   private heldFrom(opts: SendOptions, text: string): Pick<Wait, 'messageId' | 'text' | 'images' | 'files' | 'quote' | 'to'> {
@@ -3499,8 +3517,8 @@ export class Relay extends EventEmitter {
       }
       this.saveRewound(sessionId, next)
       const about = m.content.slice(0, 160)
-      const note = o.chat && !o.files?.length ? 'The user went back to this point in the chat. Files keep the later edits, so look at them before you change them.'
-        : !o.chat ? `The user put ${o.files!.length} file${o.files!.length === 1 ? '' : 's'} back to how they were before the message “${about}”. Look at files again before you change them.` : ''
+      const note = o.chat && !o.files?.length ? 'The user went back to this point in the chat. Files keep the later edits, so read them again before you answer or act.'
+        : !o.chat ? `The user put these files back to how they were before the message “${about}”: ${o.files!.slice(0, 20).join(', ')}${o.files!.length > 20 ? ` and ${o.files!.length - 20} more` : ''}. What you remember of them is out of date. Read them again before you answer or act, and do not redo the undone work unless asked.` : ''
       if (note) this.db.kvSet(`rewindnote:${sessionId}`, `Note from Thunder: ${note}`)
       else this.db.kvDelete(`rewindnote:${sessionId}`)
       return { failed, text: o.chat ? m.content : '', images: o.chat ? ((m.meta?.imagePaths as string[]) ?? []).filter((p) => existsSync(p)) : [], files: o.chat ? ((m.meta?.files as string[]) ?? []).filter((p) => existsSync(p)) : [] }
@@ -3542,7 +3560,7 @@ export class Relay extends EventEmitter {
       this.saveWait(key, null)
       if (this.goals()[key]) this.saveGoal(key, null)
     }
-    for (const k of ['rewound', 'rewindnote']) this.db.kvDelete(`${k}:${sessionId}`)
+    for (const k of ['rewound', 'rewindnote', 'goaltold']) this.db.kvDelete(`${k}:${sessionId}`)
     if (session) await this.rewinder.forget(this.cwdFor(session), sessionId).catch(() => undefined)
   }
 

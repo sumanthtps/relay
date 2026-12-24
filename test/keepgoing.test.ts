@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { takeClaim } from '../src/core/goals'
+import { threadState } from '../src/shared/threadState'
 import type { Relay as RelayType } from '../src/core/relay'
 import type { Session } from '../src/shared/types'
 
@@ -139,8 +140,10 @@ describe('carrying on after a limit resets', () => {
     const plan = relay.db.listPlans(s.id)[0]!
     await until(() => relay.waits()[plan.id])
     expect(relay.waits()[plan.id]).toMatchObject({ kind: 'plan', engines: ['claude'] })
+    expect(threadState(relay.db.getPlan(plan.id)!)).toBe('lined')
     relay.stop(s.id, plan.id)
     expect(relay.waits()).toEqual({})
+    expect(relay.db.getPlan(plan.id)!.waitUntil).toBeUndefined()
   })
 })
 
@@ -164,6 +167,15 @@ describe('working until it is done', () => {
     await relay.send(d.id, 'fix it', { goal: { text: 'CLAIM_DONE DOUBT', cap: 50 } })
     await until(() => relay.goals()[d.id]?.state === 'paused')
     expect(relay.goals()[d.id]!.why).toContain('same way')
+  })
+  it('tells the model once when the finish line is over', async () => {
+    const s = chat()
+    await relay.send(s.id, 'fix it', { goal: { text: 'CLAIM_DONE', cap: 50 } })
+    await until(() => relay.goals()[s.id]?.state === 'done')
+    await relay.send(s.id, 'one CHECK_CONTEXT')
+    expect(said(s.id).at(-1)!.content).toContain('no longer applies')
+    await relay.send(s.id, 'two CHECK_CONTEXT')
+    expect(said(s.id).at(-1)!.content).not.toContain('no longer applies')
   })
   it('stops when it needs the person', async () => {
     const s = chat()

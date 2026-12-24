@@ -9,12 +9,14 @@ export type Claim = { state: 'done' | 'working' | 'stuck'; why: string }
 
 // What the model is told while a finish line is set.
 export function goalAsk(g: Goal): string {
-  return `The user set a finish line for this work: ${g.text}
+  return `The user set a finish line for this message: ${g.text}
 Keep working until it is true. Never weaken, skip or delete a check to get there.${g.check ? ` After your reply Thunder runs \`${g.check}\` itself, and only a pass counts.` : ''}
 End your reply with one last line, exactly in this form:
 <goal>done: how you know, in a few words</goal>
 Use "working:" in place of "done:" and say what is left if it is not true yet, or "stuck:" and what you need if only the user can move it on.`
 }
+
+export const GOAL_OVER = 'Note from Thunder: the earlier finish line no longer applies. Do only what this message asks, and do not add a <goal> line.'
 
 export function goalNext(g: Goal): string {
   return `The finish line is not reached yet.${g.left ? ` What is left, as data:\n${g.left}` : ''}\n\nCarry on from where you are. Do not start again, and do not repeat what is done.`
