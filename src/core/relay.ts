@@ -24,6 +24,7 @@ import { buildLogs, type LogGroup } from './logs'
 import { discoverClaude, discoverCodex, expandPrompt, type Extension } from './extensions'
 import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, readClaudeList, readCodexList, type ConnectorInventory, type ConnectorPreference, type ConnectorRow } from './connstatus'
 import { pathInside } from './policy'
+import { GithubEvents } from './githubEvents'
 import { PrCare } from './prCare'
 import { secretsInCommand, type SecretFinding } from './secrets'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, needsCare, isDangerous } from './policy'
@@ -129,6 +130,8 @@ export interface SendOptions {
   engineOverride?: { engine: EngineId; model: string; label: string; connector?: string } | null
   threadId?: string | null
   newThread?: boolean
+  // The name of the GitHub issue this came from. A link in its text never starts a review.
+  fromEvent?: string
   after?: string | null
   race?: boolean
   version?: { of: string; n: number; count: number }
@@ -159,6 +162,7 @@ export class Relay extends EventEmitter {
   readonly db: RelayDb
   readonly codeReviewer = new CodeReviewer(this)
   readonly prCare = new PrCare(this)
+  readonly githubEvents = new GithubEvents(this)
   readonly engines: EngineManager
   readonly approvals: ApprovalServer
   private webHost: WebHost | null = null
@@ -2007,7 +2011,7 @@ export class Relay extends EventEmitter {
       await this.direct(session, extra ? `${prompt}\n\n${extra}` : prompt, `${engineName(ext.engine)} ${ext.kind}`, { ...opts, engineOverride: override }, requestMessageId)
       return
     }
-    const pr = parsePrUrl(request)
+    const pr = opts.fromEvent ? null : parsePrUrl(request)
     if (pr && !session.parentId) {
       this.acknowledgeMessage(sessionId, requestMessageId, '🔍')
       await this.reviewPr(session, pr)
@@ -2131,7 +2135,7 @@ export class Relay extends EventEmitter {
   }
 
   private async startThread(session: Session, text: string, reason: string, opts: SendOptions, requestMessageId?: string, local?: string, race?: { id: string; engine: EngineId }): Promise<void> {
-    const sub: PlanSubtask = { id: 't1', title: titleFrom(text), kind: local ? 'answer' : guessKind(text), goal: text, inputs: [], dependsOn: [], toolsNeeded: local ? [] : ['Read', 'Edit', 'Write', 'Bash'], difficulty: local ? 1 : 3, acceptance: '', suggestedTier: local ? 'light' : 'mid' }
+    const sub: PlanSubtask = { id: 't1', title: opts.fromEvent ?? titleFrom(text), kind: local ? 'answer' : guessKind(text), goal: text, inputs: [], dependsOn: [], toolsNeeded: local ? [] : ['Read', 'Edit', 'Write', 'Bash'], difficulty: local ? 1 : 3, acceptance: '', suggestedTier: local ? 'light' : 'mid' }
     const a = local ? { subtaskId: sub.id, engine: session.engine, model: session.model, effort: 'low' as const, tier: 'light' as const, reason: 'Selected Ollama model', pinned: false }
       : routePlan([sub], { ...this.routeContext(), preferEngine: this.roomier(session) })[0]
     if (race && a.engine !== race.engine) {

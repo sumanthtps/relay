@@ -380,6 +380,26 @@ export interface MemoryItem {
   createdAt: number
 }
 
+export interface EventStart { at: number; number: number; title: string; url: string; sessionId: string | null; why: string; byHand?: boolean }
+
+// Starts work in a project when something happens to an issue on GitHub.
+export interface EventRule {
+  id: string
+  repo: string
+  on: 'opened' | 'labeled' | 'assigned'
+  label: string
+  projectId: string
+  prompt: string
+  anyone: boolean
+  perDay: number
+  enabled: boolean
+  since: number
+  seen: string[]
+  started: EventStart[]
+  lookedAt: number | null
+  error: string | null
+}
+
 export interface ScheduledTask {
   id: string
   title: string
