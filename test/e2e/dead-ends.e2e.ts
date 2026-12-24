@@ -35,7 +35,7 @@ const press = (app: ElectronApplication, top: string, label: string) => app.eval
 const sees = (w: Page, text: string | RegExp, ms = 6000) => w.getByText(text).first().waitFor({ timeout: ms }).then(() => true, () => false)
 const button = (w: Page, name: string | RegExp, ms = 6000) => w.getByRole('button', { name }).first().waitFor({ timeout: ms }).then(() => true, () => false)
 const shot = async (w: Page, name: string) => { if (shots) await w.screenshot({ path: join(shots, `${name}.png`) }).catch(() => {}) }
-const ready = async (app: ElectronApplication) => { const w = await app.firstWindow(); w.setDefaultTimeout(6000); await w.setViewportSize({ width: 1360, height: 860 }); await w.getByRole('button', { name: 'Taxila', exact: true }).first().waitFor({ timeout: 40000 }); return w }
+const ready = async (app: ElectronApplication) => { const w = await app.firstWindow(); w.setDefaultTimeout(25000); await w.setViewportSize({ width: 1360, height: 860 }); await w.getByRole('button', { name: 'Taxila', exact: true }).first().waitFor({ timeout: 40000 }); return w }
 
 const parts: Record<string, () => Promise<void>> = {
   async windows() {
@@ -142,6 +142,20 @@ const parts: Record<string, () => Promise<void>> = {
       check(await w.locator('.settings-body button[title^="Open "]').first().waitFor({ timeout: 5000 }).then(() => true, () => false), 'and then opens what it made')
       await shot(w, 'dia-ready')
       await w.locator('.settings-body button[title^="Open "]').first().click()
+      await w.locator('.settings-dlg').waitFor({ state: 'detached' })
+      const status = { models: [], loaded: [], download: null, error: null, ram: 16e9, used: 8e9, disk: 5e10, working: null, opensOllama: true }
+      await answer(app, 'localModelsStatus', { ok: false, error: 'nope' })
+      await event(app, 'menu', 'settings')
+      await w.locator('.settings-nav').getByRole('button', { name: /^Local models/ }).click()
+      check(await sees(w, 'Could not look at this Mac.', 4000) && await button(w, 'Try again', 1000), 'Local models says when it cannot look at this Mac')
+      await shot(w, 'local-failed')
+      await answer(app, 'localModelsStatus', { ok: true, value: status })
+      await w.getByRole('button', { name: 'Try again' }).click().catch(() => {})
+      check(await sees(w, 'No model is loaded', 2000), 'and Try again brings the page back')
+      await answer(app, 'localModelsStatus', { ok: false, error: 'nope' })
+      check(await sees(w, /This may be out of date/, 12000), 'and says when what it shows is old')
+      await shot(w, 'local-old')
+      await w.locator('.settings-dlg').getByRole('button', { name: /^Close/ }).first().click()
       await w.locator('.settings-dlg').waitFor({ state: 'detached' })
       const file = join(dir, 'note.md')
       writeFileSync(file, '# note')

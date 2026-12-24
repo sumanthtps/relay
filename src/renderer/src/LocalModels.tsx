@@ -49,10 +49,14 @@ export function LocalModelsPage() {
   const labels = useRef<(HTMLElement | null)[]>([])
   const picture = useRef<MemoryPicture | null>(null)
   const alive = useRef(true)
+  // How many looks in a row have failed. One miss after a good look is no news, three are.
+  const [misses, setMisses] = useState(0)
 
   const refresh = async () => {
     const next = await api.call('localModelsStatus').catch(() => null)
-    if (!next || !alive.current) return
+    if (!alive.current) return
+    if (!next) return setMisses((n) => n + 1)
+    setMisses(0)
     setStatus(next)
     if (!next.error) { set({ localModels: next.models }); setOpening(false) } else setHover(null)
   }
@@ -132,7 +136,8 @@ export function LocalModelsPage() {
     finally { setLooking(false) }
   }
 
-  if (!status) return <p className="lm-wait" role="status">Looking at this Mac…</p>
+  const again = <button type="button" className="btn sm" onClick={() => { setMisses(0); void refresh() }}>Try again</button>
+  if (!status) return misses ? <p className="lm-wait" role="alert">Could not look at this Mac. {again}</p> : <p className="lm-wait" role="status">Looking at this Mac…</p>
   const say = words()
   function words(): { title: string; sub: string; bad?: boolean; button?: ReactNode } {
     const s = status!
@@ -164,6 +169,7 @@ export function LocalModelsPage() {
 
   return (
     <section className="lm" aria-label="Local Models">
+      {misses > 2 && <p className="lm-wait" role="alert">This may be out of date: could not look at this Mac. {again}</p>}
       <div className="lm-top">
         <div className="lm-say">
           <div role="status"><h3 className={say.bad ? 'bad' : ''}>{say.title}</h3><p>{say.sub}</p></div>
