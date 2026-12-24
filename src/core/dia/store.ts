@@ -48,15 +48,20 @@ export class DiaStore {
   get settings() {
     return { ...defaults, ...this.db.kvGet<DiaSettings>('dia:settings') }
   }
+  // JSON leaves out what is undefined, so an old row can lack text the pages count on.
+  private read<K extends keyof Tables>(table: K, body: unknown): Tables[K] {
+    const row = JSON.parse(String(body))
+    return table === 'items' ? { url: '', detail: '', source: 'Manual', ...row } : table === 'meetings' ? { url: '', detail: '', notes: '', ...row } : row
+  }
   all<K extends keyof Tables>(table: K): Tables[K][] {
     return this.db.db
       .prepare('SELECT body FROM dia_' + table + ' ORDER BY at DESC')
       .all()
-      .map((x) => JSON.parse(String(x.body)))
+      .map((x) => this.read(table, x.body))
   }
   get<K extends keyof Tables>(table: K, id: string): Tables[K] | undefined {
     const row = this.db.db.prepare('SELECT body FROM dia_' + table + ' WHERE id=?').get(id)
-    return row ? JSON.parse(String(row.body)) : undefined
+    return row ? this.read(table, row.body) : undefined
   }
   put<K extends keyof Tables>(table: K, row: Tables[K]) {
     this.db.db.prepare('INSERT OR REPLACE INTO dia_' + table + ' VALUES (?,?,?)').run(row.id, row.at, JSON.stringify(row))

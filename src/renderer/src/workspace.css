@@ -287,3 +287,5 @@
   color: var(--tx3);
   font-size: 12px;
 }
+
+.contain{margin:auto;padding:32px;max-width:460px;display:grid;gap:10px;color:var(--tx)}.contain h2{margin:0;font-size:20px;font-weight:500}.contain p{margin:0;color:var(--tx2)}.contain div{display:flex;gap:8px;margin-top:6px}.contain small{color:var(--tx2);overflow-wrap:anywhere}
