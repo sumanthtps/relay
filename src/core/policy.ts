@@ -138,6 +138,13 @@ export function isDangerous(tool: string, input: any): boolean {
   return tool.startsWith('mcp__') && needsCare(tool, input)
 }
 
+// Commands that open, script or picture an app. Returns the app they name, if it is one of these.
+export function commandReaches(command: string, names: string[]): string | undefined {
+  if (!names.length || !/\b(osascript|open|automator|shortcuts|screencapture|cliclick|defaults|sqlite3)\b/i.test(command)) return
+  const text = command.toLowerCase()
+  return names.find((n) => text.includes(n.toLowerCase()))
+}
+
 export interface PolicyInput {
   tool: string
   input: any

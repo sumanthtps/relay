@@ -157,3 +157,11 @@
   .st-nav small { display: none; }
   .st-main { padding: 0 18px 32px; }
 }
+
+/* Apps Dia never touches */
+.st-off{display:grid;gap:10px;width:100%}.st-off>div{display:flex;flex-wrap:wrap;gap:7px;align-items:center}.st-off>div>.btn{display:inline-flex;align-items:center;gap:5px}
+.st-off>div>span{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:0 4px 0 9px;border-radius:16px;background:var(--hv2);font-size:13px}.st-off span .ib{width:26px;height:26px;border-radius:50%}
+.st-off img,.st-off i{width:20px;height:20px;flex:none}.st-off i{display:grid;place-items:center;border-radius:5px;background:var(--ln);font:600 11px var(--font);color:var(--tx2)}
+.st-off section{border-radius:14px;background:var(--hv);padding:9px}.st-off header{display:flex;gap:8px}.st-off header .inp{flex:1;min-width:0}
+.st-off section>div{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:2px;max-height:236px;overflow:auto;margin-top:8px}.st-off section>div>button{display:flex;align-items:center;gap:9px;min-height:34px;padding:0 8px;border:0;border-radius:8px;background:none;color:var(--tx);font-size:13px;text-align:left;cursor:pointer}
+.st-off section>div>button:hover{background:var(--hv2)}.st-off p{margin:6px 8px;color:var(--tx3);font-size:13px}

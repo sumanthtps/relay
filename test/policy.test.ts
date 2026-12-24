@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { evaluatePolicy, classifyTool, isDestructiveCommand, needsCare, ruleKey } from '../src/core/policy'
+import { commandReaches, evaluatePolicy, classifyTool, isDestructiveCommand, needsCare, ruleKey } from '../src/core/policy'
 
 const base = { cwd: '/repo', allowedTools: ['Read', 'Edit', 'Bash(npm test*)', 'Bash', 'mcp__linear__*'], sessionAllowed: new Set<string>(), alwaysAllowed: new Set<string>(), untrustedSeen: false, writeNeedsApproval: true }
 
@@ -10,6 +10,14 @@ describe('policy', () => {
     expect(classifyTool('Bash')).toBe('exec')
     expect(classifyTool('mcp__slack__post_message')).toBe('write')
     expect(classifyTool('mcp__linear__list_issues')).toBe('read')
+  })
+  it('spots a command that reaches an app that is off limits', () => {
+    const off = ['Mail', 'com.apple.mail']
+    expect(commandReaches(`osascript -e 'tell application "Mail" to activate'`, off)).toBe('Mail')
+    expect(commandReaches('/usr/bin/open -b com.apple.mail', off)).toBeTruthy()
+    expect(commandReaches('open -a Notes', off)).toBeUndefined()
+    expect(commandReaches('grep -r mail src', off)).toBeUndefined()
+    expect(commandReaches('open -a Mail', [])).toBeUndefined()
   })
   it('allows reads and planned edits inside the project', () => {
     expect(evaluatePolicy({ ...base, tool: 'Read', input: { file_path: '/etc/hosts' } }).decision).toBe('allow')

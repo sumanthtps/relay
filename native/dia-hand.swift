@@ -14,6 +14,7 @@ struct Request: Decodable {
     var text: String?
     var replace: Bool?
     var real: Bool?
+    var avoid: [String]?
 }
 
 let me = getppid()
@@ -26,6 +27,15 @@ var elements: [Int: AXUIElement] = [:]
 var frames: [Int: CGRect] = [:]
 var windowFrame = CGRect.zero
 var current: pid_t = 0
+// Apps the user put off limits. She may not read, picture, bring forward, click or type in them.
+var avoided: [String] = []
+func refuse(_ pid: pid_t?) throws {
+    guard !avoided.isEmpty, let pid, pid > 0, let app = NSRunningApplication(processIdentifier: pid) else { return }
+    let id = (app.bundleIdentifier ?? "").lowercased()
+    if avoided.contains(where: { id == $0 || id.hasPrefix($0 + ".") }) { throw Failure("blocked", app.localizedName ?? "That app") }
+}
+// The window on top at a point, for things that only take the pointer.
+func refuse(at p: CGPoint) throws { if !avoided.isEmpty { try refuse(owner(at: p)) } }
 var woken: [pid_t: Int] = [:]
 
 func reply(_ id: Int, _ body: [String: Any]) {
@@ -204,6 +214,7 @@ func look(_ r: Request) throws -> [String: Any] {
     }
     guard let app, app.processIdentifier != me else { throw Failure("front", "Click the app you want first.") }
     let pid = app.processIdentifier
+    try refuse(pid)
     current = pid
     elements = [:]; frames = [:]
     let ax = AXUIElementCreateApplication(pid)
@@ -303,6 +314,7 @@ func press(_ text: String) throws {
 }
 func front(_ pid: pid_t) throws {
     guard let app = NSRunningApplication(processIdentifier: pid) else { throw Failure("gone", "That app has closed.") }
+    try refuse(pid)
     if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return }
     let ax = AXUIElementCreateApplication(pid)
     app.activate(options: [])
@@ -325,6 +337,7 @@ func clickAt(_ p: CGPoint, _ kind: String) throws {
         if tries == 11 { throw Failure("covered", "\(a.localizedName ?? "Another app") is covering that spot.") }
         try pause(0.04)
     }
+    try refuse(at: p)
     let home = pointer()
     defer { CGWarpMouseCursorPosition(home); expected = home }
     post(.mouseMoved, p)
@@ -380,6 +393,7 @@ func write(_ text: String) throws {
         }
         chunk = ""
         try pause(0.012)
+        try refuse(NSWorkspace.shared.frontmostApplication?.processIdentifier)
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == current else { throw Failure("taken", "Another app came to the front.") }
     }
     for ch in text { chunk.append(ch); if single || chunk.utf16.count >= 3 { try flush() } }
@@ -451,6 +465,7 @@ func verb(_ r: Request) -> String { r.kind == "name" ? "click" : r.kind ?? "" }
 func act(_ r: Request) throws -> [String: Any] {
     guard AXIsProcessTrusted() else { throw Failure("access", "Allow Accessibility for Thunder in System Settings.") }
     guard current != 0, let kind = r.kind else { throw Failure("look", "Look first.") }
+    try refuse(current)
     expected = pointer()
     let e = r.target.flatMap { elements[$0] }
     if r.target != nil, e == nil { throw Failure("target", "That control is not on the list.") }
@@ -473,6 +488,7 @@ func act(_ r: Request) throws -> [String: Any] {
     } else if let x = r.x, let y = r.y { spot = CGPoint(x: x, y: y) }
     if kind == "name" {
         guard let spot else { return ["ok": true, "target": describe(e), "focus": describe(focused())] }
+        if r.target == nil { try refuse(at: spot) }
         var hit: AXUIElement?
         AXUIElementCopyElementAtPosition(system, Float(spot.x), Float(spot.y), &hit)
         return ["ok": true, "x": spot.x, "y": spot.y, "at": describe(hit), "target": describe(e), "focus": describe(focused())]
@@ -506,6 +522,8 @@ func act(_ r: Request) throws -> [String: Any] {
     case "drag":
         guard let spot, let x2 = r.x2, let y2 = r.y2 else { throw Failure("target", "A drag needs a start and an end.") }
         try front(current)
+        // What she drops must not land in one of those apps either.
+        try refuse(at: spot); try refuse(at: CGPoint(x: x2, y: y2))
         let home = pointer()
         defer { CGWarpMouseCursorPosition(home); expected = home }
         post(.mouseMoved, spot); Thread.sleep(forTimeInterval: 0.05)
@@ -520,6 +538,7 @@ func act(_ r: Request) throws -> [String: Any] {
     case "scroll":
         try front(current)
         let p = spot ?? CGPoint(x: windowFrame.midX, y: windowFrame.midY)
+        try refuse(at: p)
         let home = pointer()
         defer { CGWarpMouseCursorPosition(home); expected = home }
         post(.mouseMoved, p); Thread.sleep(forTimeInterval: 0.03)
@@ -624,6 +643,7 @@ let input = Thread {
         if r.op == "pointer" { let p = pointer(); reply(r.id, ["ok": true, "x": p.x, "y": p.y]); continue }
         if r.op == "stop" { cancelled = true; work.async { cancelled = false; reply(r.id, ["ok": true]) }; continue }
         work.async {
+            avoided = (r.avoid ?? []).map { $0.lowercased() }.filter { !$0.isEmpty }
             do { reply(r.id, r.op == "look" ? try look(r) : r.op == "front" ? frontWindow() : r.op == "behind" ? try behind() : try act(r)) }
             catch let f as Failure { reply(r.id, ["ok": false, "code": f.code, "error": f.message]) }
             catch { reply(r.id, ["ok": false, "code": "error", "error": error.localizedDescription]) }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { DEFAULT_SETTINGS, type AccentColor, type EngineId, type Settings } from '../../../shared/types'
 import { defaults as diaDefaults, type DiaSettings } from '../../../shared/dia'
-import { diaPrefs } from '../../../shared/dia-light'
+import { diaPrefs, type DiaApp } from '../../../shared/dia-light'
 import { clock } from '../../../shared/dia-day'
 import { assistantName, assistantTitle } from '../../../shared/assistant'
 import { JOBS, type JobId, type JobModel } from '../../../shared/jobModels'
@@ -16,6 +16,7 @@ import { ConnectorIcon, ProviderLogo } from '../icons'
 import { ProviderCard } from '../Providers'
 import { api, safe, set, toast, useStore } from '../store'
 import { EFFORT_OPTIONS, modelOptions, Toggle } from './kit'
+import { OffLimits } from './OffLimits'
 import { tankOf, type DiaTime } from './stages'
 import { learnLine } from '../LearnCard'
 import type { LearnView } from '../../../shared/learn'
@@ -263,7 +264,9 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
       { p: 'dia', id: 'allowance', t: 'Most she may use in a day', d: 'In thousands of tokens. What you start yourself doesn’t count.', w: 'budget allowance limit tokens', back: diaBase('allowance'),
         c: <Slide label="Most she may use in a day" value={Math.round(dia.allowance / 1000)} min={50} max={Math.max(1000, Math.ceil(dia.allowance / 50000) * 50)} step={50} show={`${Math.round(dia.allowance / 1000)}k`} live={(v) => d.liveDia({ allowance: v * 1000 })} done={() => d.doneDia('allowance')} /> }
     )
-    if (setup) access.forEach((a, i) => add({ p: 'dia', id: `mac-${a.key}`, h: i ? undefined : 'What she may use on this Mac', t: a.name, d: `${a.why[0].toUpperCase()}${a.why.slice(1)}.`, w: 'access permission allow',
+    if (prefs) add({ p: 'dia', id: 'blocked', h: 'What she may use on this Mac', t: 'Apps she never touches', d: 'She can’t see, click or type in these. If a task needs one, she stops and tells you.', w: 'block blocked off limits private exclude deny list apps password bank', full: true,
+      back: prefs.blocked.length ? () => void safe(api.call('diaSetPrefs', { blocked: [] })) : undefined, c: <OffLimits apps={prefs.blocked} save={(blocked: DiaApp[]) => void safe(api.call('diaSetPrefs', { blocked }))} /> })
+    if (setup) access.forEach((a, i) => add({ p: 'dia', id: `mac-${a.key}`, h: i || prefs ? undefined : 'What she may use on this Mac', t: a.name, d: `${a.why[0].toUpperCase()}${a.why.slice(1)}.`, w: 'access permission allow',
       c: allowed(setup, a.key) ? <span className="st-ok">Allowed</span> : <button type="button" className="btn" onClick={() => void safe(Promise.resolve(a.open()))}>Allow</button> }))
     add(
       { p: 'dia', id: 'run-now', h: 'Now, and before', t: 'Make one now', w: 'run brief summary digest', full: true, c: <DiaRunNow /> },

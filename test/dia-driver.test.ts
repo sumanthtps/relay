@@ -23,6 +23,7 @@ function setup(replies: object[], views: DiaView[], over: Partial<DriverDeps> = 
   }
   return { deps, act, states, turns, move: (x: number) => { pointer = { x, y: 0 } } }
 }
+const off = () => { throw new HandError('blocked', 'Bank') }
 const done = { steps: [{ do: 'done', say: 'Finished' }] }
 
 describe('drive', () => {
@@ -60,6 +61,35 @@ describe('drive', () => {
     t.deps.hand.locate = locate
     await drive('Reply', t.deps, new AbortController().signal)
     expect(t.act).toHaveBeenCalledWith(expect.objectContaining({ target: 5 }))
+  })
+  it('sees nothing of an app that is off limits, and says why', async () => {
+    const capture = vi.fn(async () => null)
+    const t = setup([done], [], { capture })
+    t.deps.hand.look = async () => off()
+    const r = await drive('Read this', t.deps, new AbortController().signal)
+    expect(r).toMatchObject({ ok: false, steps: [] })
+    expect(r.say).toContain('Bank is on your list of apps I never touch')
+    expect(t.turns).toEqual([])
+    expect(capture).not.toHaveBeenCalled()
+  })
+  it.each(['click', 'double_click', 'right_click', 'drag', 'type', 'key', 'scroll', 'menu', 'pick'])('stops at once when the app is off limits: %s', async (kind) => {
+    const t = setup([{ steps: [{ do: kind, id: 1, text: 'down', x: 0.1, y: 0.1, x2: 0.5, y2: 0.5, say: 'Trying' }, { do: 'click', id: 1 }] }, done], [view(button(1, 'One'))])
+    t.act.mockImplementation(async () => off())
+    const r = await drive('Go', t.deps, new AbortController().signal)
+    expect(r.say).toContain('Bank is on your list')
+    expect(t.act).toHaveBeenCalledTimes(1)
+    expect(t.turns).toHaveLength(1)
+  })
+  it('does not open an app that is off limits', async () => {
+    const t = setup([{ steps: [{ do: 'app', text: 'Bank' }] }, done], [view(button(1, 'One'))], { openApp: async () => off() })
+    expect((await drive('Open my bank', t.deps, new AbortController().signal)).say).toContain('Bank is on your list')
+  })
+  it('stops when one of her own steps leads into such an app', async () => {
+    const t = setup([{ steps: [{ do: 'click', id: 1 }] }, done], [])
+    let looks = 0
+    t.deps.hand.look = async () => looks++ ? off() : view(button(1, 'Open in Bank'))
+    expect((await drive('Go', t.deps, new AbortController().signal)).say).toContain('Bank is on your list')
+    expect(t.turns).toHaveLength(1)
   })
   it('looks past what is showing before saying something is not there', async () => {
     const t = setup([{ steps: [{ do: 'done', say: 'I can’t find the guest password here.' }] }, done], [view(button(1, 'One'))])

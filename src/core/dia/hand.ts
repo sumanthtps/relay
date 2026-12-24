@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline'
 import { cleanEnv } from '../env'
 import type { DiaView } from '../../shared/dia-guard'
 
-export type HandCode = 'access' | 'front' | 'target' | 'moved' | 'gone' | 'covered' | 'off' | 'disabled' | 'menu' | 'key' | 'password' | 'lines' | 'taken' | 'stopped' | 'look' | 'kind' | 'error'
+export type HandCode = 'access' | 'front' | 'target' | 'moved' | 'gone' | 'covered' | 'off' | 'disabled' | 'menu' | 'key' | 'password' | 'lines' | 'taken' | 'stopped' | 'look' | 'kind' | 'blocked' | 'error'
 export class HandError extends Error {
   constructor(readonly code: HandCode, message: string) { super(message) }
 }
@@ -20,7 +20,8 @@ export interface Hand {
   close(): void
 }
 
-export function openHand(bin: string): Hand {
+// `avoid` is read for every request, so a change to the list counts at once, even in the middle of a task.
+export function openHand(bin: string, avoid: () => string[] = () => []): Hand {
   let proc: ChildProcessWithoutNullStreams | undefined
   let next = 0
   const waiting = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>()
@@ -58,7 +59,7 @@ export function openHand(bin: string): Hand {
         p.kill()
       }, ms)
       waiting.set(id, { resolve, reject, timer })
-      p.stdin.write(JSON.stringify({ ...body, id, op }) + '\n')
+      p.stdin.write(JSON.stringify({ ...body, avoid: avoid(), id, op }) + '\n')
     })
   return {
     look: (pid) => call<DiaView>('look', { pid }),

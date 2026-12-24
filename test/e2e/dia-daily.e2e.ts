@@ -150,7 +150,8 @@ try {
   await snap(w, 'live')
   await button('Close').click()
   await read.getByText('Where').waitFor()
-  assert.equal(await w.evaluate(async () => (await (window as any).relay.call('diaState')).meetings.find((m: any) => m.id === 'launch').notes), 'Ask about Thursday', 'notes are kept when the light moves on')
+  // Saved a moment after the page changes, so look until it is there: notes are kept when the light moves on.
+  await w.waitForFunction(async () => (await (window as any).relay.call('diaState')).meetings.find((m: any) => m.id === 'launch').notes === 'Ask about Thursday')
   await snap(w, 'close')
   await button(/^Free/).click()
   await snap(w, 'free')

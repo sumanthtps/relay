@@ -1,4 +1,4 @@
-import { app, systemPreferences, shell, globalShortcut, BrowserWindow, dialog, powerMonitor, Notification } from 'electron'
+import { app, systemPreferences, shell, globalShortcut, BrowserWindow, dialog, powerMonitor, Notification, nativeImage } from 'electron'
 import { diaInBar } from './menubar'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
@@ -11,7 +11,7 @@ import { planGoals, sources, type DiaSettings, type Job, type Level, type Source
 import { wakeCommand } from '../shared/dia-control'
 import { addTask as capture, editTask, place, setStatuses } from '../core/dia/tasks'
 import { applyChanges, undoChanges } from '../core/dia/changes'
-import { findApplication } from '../core/dia/apps'
+import { bundleId, findApplication, installedApps } from '../core/dia/apps'
 import { DiaCall } from '../core/dia/realtime'
 import { cleanEnv } from '../core/env'
 import type { EngineId } from '../shared/types'
@@ -70,10 +70,11 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
   let wakeReady = false
   let wakeError = ''
   let wakeTimer: ReturnType<typeof setTimeout> | undefined
-  async function openApp(name: string, signal?: AbortSignal) {
-    const path = await findApplication(name, ['/System/Applications', '/System/Applications/Utilities', '/Applications',
-      '/Applications/Utilities', ...(name.toLowerCase() === 'finder' ? ['/System/Library/CoreServices'] : []), join(app.getPath('home'), 'Applications')])
+  const appFolders = () => ['/System/Applications', '/System/Applications/Utilities', '/Applications', '/Applications/Utilities', join(app.getPath('home'), 'Applications')]
+  async function openApp(name: string, signal?: AbortSignal, allowed?: (id: string) => void) {
+    const path = await findApplication(name, [...appFolders(), ...(name.toLowerCase() === 'finder' ? ['/System/Library/CoreServices'] : [])])
     if (!path) return false
+    allowed?.(await bundleId(path))
     signal?.throwIfAborted()
     const error = await shell.openPath(path)
     if (error) throw Error(error)
@@ -153,7 +154,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
   powerMonitor.on('unlock-screen', () => { locked = false; wakeError = ''; wakeSoon(1500) })
   powerMonitor.on('resume', () => { wakeError = ''; wakeSoon(2500) })
   const light: DiaLight = new DiaLight({
-    relay, ...panels, openApp: (name, signal) => openApp(name, signal),
+    relay, ...panels, openApp,
     failed: (sessionId, message) => send('error', { sessionId, message }),
     changed: (open) => {
       if (!open) hangUp()
@@ -183,7 +184,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     diaForgetRun: (id?: string) => { light.forget(id); dia.changed() },
     diaPrefs: () => ({ ...light.prefs(), listening: wakeReady, error: wakeError }),
     diaSetPrefs: (patch: Partial<DiaPrefs>) => {
-      light.setPrefs(z.object({ wake: z.boolean(), talk: z.boolean(), voice: z.boolean() }).partial().parse(patch))
+      light.setPrefs(z.object({ wake: z.boolean(), talk: z.boolean(), voice: z.boolean(), blocked: z.array(z.object({ id: z.string().min(1).max(300), name: z.string().min(1).max(200) })).max(200) }).partial().parse(patch))
       if (patch.wake !== undefined) {
         wakeError = ''
         if (patch.wake) wakeSoon(0)
@@ -448,6 +449,9 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
         }
       })
     },
+    // For the list of apps she never touches.
+    diaMacApps: async () => Promise.all([...await installedApps(appFolders()), { id: 'com.apple.finder', name: 'Finder', path: '/System/Library/CoreServices/Finder.app' }].map(async ({ id, name, path }) =>
+      ({ id, name, icon: await nativeImage.createThumbnailFromPath(path, { width: 40, height: 40 }).then((i) => i.toDataURL(), () => '') }))),
     diaOpenApp: (name: string) => openApp(name),
     diaSetup: () => {
       const provider = (id: EngineId) => {
