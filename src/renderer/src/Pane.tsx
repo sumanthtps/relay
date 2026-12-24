@@ -13,7 +13,7 @@ import { PlanCard } from './PlanCard'
 import { canSteer } from '../../shared/waves'
 import { estLine, fmtPct } from './Chat'
 import { engineColor } from './Composer'
-import { api, openSession, safe, set, useStore } from './store'
+import { api, openSession, safe, set, useStore, useKept } from './store'
 import { ChatView } from './Chat'
 import { PathLabel, openFile } from './files'
 import type { Plan, Session } from '../../shared/types'
@@ -155,7 +155,7 @@ function UsageDetails({ session }: { session: Session }) {
 function ProjectThreads({ session }: { session: Session }) {
   const plans = useStore((s) => s.plans[session.id]) ?? []
   const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id)
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useKept(`new-thread:${session.id}`, '')
   const newRef = useRef<HTMLInputElement>(null)
   const newThread = useStore((s) => s.newThreadTick)
   useEffect(() => { if (newThread) newRef.current?.focus() }, [newThread])
@@ -221,7 +221,7 @@ function ThreadDetail({ session, bare }: { session: Session; bare?: boolean }) {
 }
 
 function Steer({ plan }: { plan: Plan }) {
-  const [t, setT] = useState('')
+  const [t, setT] = useKept(`steer:${plan.id}`, '')
   const busy = !['done', 'failed'].includes(plan.status)
   const send = () => {
     if (!t.trim() || busy) return
@@ -314,7 +314,9 @@ function Instructions({ session }: { session: Session }) {
   const project = session.projectId
   const name = useStore((s) => s.projects.find((p) => p.id === project)?.name)
   const [saved, setSaved] = useState<string | null>(null)
-  const [draft, setDraft] = useState('')
+  // Undefined until something is typed. Closing keeps it; Cancel forgets it.
+  const [typed, setTyped] = useKept<string | undefined>(`instructions:${project ?? session.id}`, undefined)
+  const draft = typed ?? saved ?? ''
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -328,13 +330,13 @@ function Instructions({ session }: { session: Session }) {
       if (project) await api.call('setInstructions', project, draft)
       else await api.call('setChatInstructions', session.id, draft)
       setSaved(draft)
+      setTyped((now) => now === draft ? undefined : now)
       dialog.current?.close()
     } catch (e) { setError((e as Error).message) }
     finally { setSaving(false) }
   }
   return <>
     <button type="button" className="erow" disabled={saved === null} aria-haspopup="dialog" onClick={() => {
-      setDraft(saved ?? '')
       setError('')
       dialog.current?.showModal()
       dialog.current?.querySelector('textarea')?.focus()
@@ -350,10 +352,10 @@ function Instructions({ session }: { session: Session }) {
         <button className="ib" aria-label="Close instructions" onClick={() => dialog.current?.close()}><I n="x" /></button>
       </div>
       <p style={{ color: 'var(--tx2)', margin: '4px 0 14px' }}>{project ? `Applies to every chat and thread in ${name}.` : 'Applies to this chat and its side chats.'}</p>
-      <textarea aria-label="Instructions" className="inp" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="How should Thunder work on your requests?" />
+      <textarea aria-label="Instructions" className="inp" value={draft} onChange={(e) => setTyped(e.target.value)} placeholder="How should Thunder work on your requests?" />
       {error && <div role="alert">{error}</div>}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
-        <button className="btn gh" onClick={() => dialog.current?.close()}>Cancel</button>
+        <button className="btn gh" onClick={() => { setTyped(undefined); dialog.current?.close() }}>Cancel</button>
         <button className="btn pr" disabled={saving} onClick={() => void save()}>Save</button>
       </div>
     </dialog>

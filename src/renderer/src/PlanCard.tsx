@@ -3,7 +3,7 @@ import { I } from './icons'
 import { Markdown } from './md'
 import { ActivityLine, ApprovalCard, StepsRow, estLine, fmtPct } from './Chat'
 import { EffortPicker, EffortIcon } from './Composer'
-import { api, approveDraft, laneKey, safe, set, useStore } from './store'
+import { api, approveDraft, getState, laneKey, safe, set, specLocked, specOpen, useStore, useKept } from './store'
 import { hideBrief } from '../../shared/brief'
 import { Dropdown } from './Dropdown'
 import { modelOptions } from './Settings'
@@ -26,7 +26,8 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
   const localModels = useStore((s) => s.localModels)
   const lane = useStore((s) => s.lanes[laneKey(session.id, stepKey(plan, r))])
   const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id && a.subtaskId === stepKey(plan, r))
-  const [open, setOpen] = useState(false)
+  // A step with an unsaved edit comes back open.
+  const [open, setOpen] = useState(() => `spec:${plan.id}:${r.id}` in getState().kept)
   const editable = plan.status === 'draft' && ['pending', 'skipped'].includes(r.status)
   const excluded = r.status === 'skipped' && r.skipRequested === false
   const deps = plan.rows.filter((step) => r.dependsOn.includes(step.id))
@@ -205,17 +206,16 @@ function seconds(ms: number) {
 }
 
 function Spec({ plan, row, editable }: { plan: Plan; row: PlanRow; editable: boolean }) {
-  const [editing, setEditing] = useState(false)
-  const [goal, setGoal] = useState(row.goal)
-  const [acceptance, setAcceptance] = useState(row.acceptance)
-  const locked = row.role === 'implementer' && plan.rows.some((r) => r.role === 'oracle' && r.status === 'done' && row.dependsOn.includes(r.id))
-  const canEdit = editable && !locked && !['oracle', 'evaluator'].includes(row.role ?? '')
-  if (editing && canEdit) return <>
-    <label>Goal<textarea aria-label="Goal" data-spec-plan={plan.id} className="inp" maxLength={12000} value={goal} onChange={(e) => setGoal(e.target.value)} /></label>
-    <label>Acceptance criteria<textarea aria-label="Acceptance criteria" className="inp" maxLength={4000} value={acceptance} onChange={(e) => setAcceptance(e.target.value)} /></label>
+  const [draft, setDraft] = useKept<{ goal: string; acceptance: string } | undefined>(`spec:${plan.id}:${row.id}`, undefined)
+  const { goal, acceptance } = draft ?? row
+  const locked = specLocked(plan, row)
+  const canEdit = editable && specOpen(plan, row)
+  if (draft && canEdit) return <>
+    <label>Goal<textarea aria-label="Goal" data-spec-plan={plan.id} className="inp" maxLength={12000} value={goal} onChange={(e) => setDraft({ goal: e.target.value, acceptance })} /></label>
+    <label>Acceptance criteria<textarea aria-label="Acceptance criteria" className="inp" maxLength={4000} value={acceptance} onChange={(e) => setDraft({ goal, acceptance: e.target.value })} /></label>
     <div>
-      <button className="btn pr" disabled={!goal.trim()} onClick={() => void safe(api.call('editPlanRow', plan.id, row.id, { goal, acceptance })).then((p) => p && setEditing(false))}>Save spec</button>
-      <button className="btn gh" onClick={() => { setEditing(false); setGoal(row.goal); setAcceptance(row.acceptance) }}>Discard</button>
+      <button className="btn pr" disabled={!goal.trim()} onClick={() => void safe(api.call('editPlanRow', plan.id, row.id, { goal, acceptance })).then((p) => p && setDraft(undefined))}>Save spec</button>
+      <button className="btn gh" onClick={() => setDraft(undefined)}>Discard</button>
     </div>
   </>
   return <>
@@ -223,7 +223,7 @@ function Spec({ plan, row, editable }: { plan: Plan; row: PlanRow; editable: boo
     {row.acceptance && <span>Done when {row.acceptance}</span>}
     {editable && locked && <span>Using the specification tested by the completed Oracle.</span>}
     {canEdit && <div>
-      <button className="btn gh" onClick={() => { setEditing(true); if (plan.autoApprove) void safe(api.call('cancelAutoApprove', plan.id)) }}>Edit spec</button>
+      <button className="btn gh" onClick={() => { setDraft({ goal, acceptance }); if (plan.autoApprove) void safe(api.call('cancelAutoApprove', plan.id)) }}>Edit spec</button>
       {!row.role && implementationKinds.has(row.kind) && plan.rows.length < 12 &&
         <button className="btn gh" title="Add an Oracle worker to write and run a failing test. Uses an extra model call." onClick={() => void safe(api.call('configureBuild', plan.id, 'oracle', row.id))}>Test first</button>}
     </div>}
@@ -231,7 +231,7 @@ function Spec({ plan, row, editable }: { plan: Plan; row: PlanRow; editable: boo
 }
 
 function Checkpoint({ plan, wave }: { plan: Plan; wave: number }) {
-  const [note, setNote] = useState('')
+  const [note, setNote] = useKept(`wave:${plan.id}:${wave}`, '')
   return <div className="build-options">
     <strong>Review completed work before wave {wave}</strong>
     <textarea className="inp" maxLength={2000} aria-label="Reviewer note" placeholder="Optional guidance for the next wave" value={note} onChange={(e) => setNote(e.target.value)} />
