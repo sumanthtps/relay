@@ -24,6 +24,19 @@ export function threadState(p: Plan, approvals: ApprovalRequest[] = [], now = Da
   return 'ready'
 }
 
+// The four groups a list of threads falls into.
+export type ThreadGroup = 'need' | 'work' | 'idle' | 'done'
+export function threadGroup(p: Plan, approvals: ApprovalRequest[] = [], now = Date.now()): ThreadGroup {
+  const state = threadState(p, approvals, now)
+  if (p.resolvedAt && !threadApprovals(p, approvals).length || state === 'merged') return 'done'
+  return state === 'need' || state === 'work' ? state : 'idle'
+}
+
+// When a thread last did something worth reading: it finished a turn, or it asked.
+export function newsAt(p: Plan, approvals: ApprovalRequest[] = []): number {
+  return Math.max(p.finishedAt ?? 0, ...p.rows.map((r) => r.finishedAt ?? 0), ...threadApprovals(p, approvals).map((a) => a.createdAt))
+}
+
 export function projectState(plans: Plan[], approvals: ApprovalRequest[] = [], now = Date.now()): ThreadState {
   const states = new Set(plans.filter((p) => !p.resolvedAt).map((p) => threadState(p, approvals, now)))
   return (['need', 'work', 'ready'] as const).find((s) => states.has(s)) ?? 'quiet'

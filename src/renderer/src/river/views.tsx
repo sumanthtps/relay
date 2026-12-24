@@ -23,51 +23,22 @@ export function Head({ title, back, children }: { title: string; back: () => voi
 const Name = ({ p, hot }: { p: Plan; hot: Hot }) => (
   <button type="button" onClick={() => openPlan(p.id)} onPointerEnter={() => hot([p.id])} onPointerLeave={() => hot([])} onFocus={() => hot([p.id])} onBlur={() => hot([])}>{p.title}</button>
 )
-const names = (list: Plan[], hot: Hot) => list.slice(0, 3).map((p, i) => <span key={p.id}>{i ? i === Math.min(list.length, 3) - 1 && list.length <= 3 ? ' and ' : ', ' : ''}<Name p={p} hot={hot} /></span>).concat(list.length > 3 ? [<span key="more"> and {list.length - 3} more</span>] : [])
 
 export const summaryOf = (p: Plan) => hideBrief(p.rows.at(-1)?.resultSummary ?? '').trim()
 
-export function NeedCard({ plan, approvals, hot }: { plan: Plan; approvals: ApprovalRequest[]; hot: Hot }) {
-  const asks = threadApprovals(plan, approvals)
-  return (
-    <section className="rv2-need" aria-label={plan.title} onPointerEnter={() => hot([plan.id])} onPointerLeave={() => hot([])}>
-      <button type="button" className="rv2-need-name" onClick={() => openPlan(plan.id)}>{plan.title}<I n="chevr" s={14} /></button>
-      {asks.map((a) => <ApprovalCard key={a.id} a={a} />)}
-      {!asks.length && canMerge(plan) && <>
-        {summaryOf(plan) && <div className="rv2-clip"><Markdown text={summaryOf(plan)} reply /></div>}
-        <MergeBar plan={plan} toggle={() => openPlan(plan.id)} />
-      </>}
-      {!asks.length && plan.status === 'draft' && <div className="rv2-row">
-        <button type="button" className="btn pr" onClick={() => plan.race ? openPlan(plan.id) : approveDraft(plan.id)}>{plan.race ? 'Race' : 'Start'}</button>
-        {!plan.race && <button type="button" className="btn gh" onClick={() => openPlan(plan.id)}>{plan.rows.length > 1 ? `${plan.rows.length} steps` : 'Review'}</button>}
-      </div>}
-      {!asks.length && plan.status === 'paused' && <div className="rv2-row"><button type="button" className="btn pr" onClick={() => openPlan(plan.id)}>Check and go on</button></div>}
-      {!asks.length && plan.status === 'failed' && !canMerge(plan) && <div className="rv2-row"><button type="button" className="btn" onClick={() => openPlan(plan.id)}>See what went wrong</button></div>}
-    </section>
-  )
-}
-
-export function HomeView({ plans, approvals, now, hot, onQuiet }: { plans: Plan[]; approvals: ApprovalRequest[]; now: number; hot: Hot; onQuiet: () => void }) {
-  const open = plans.filter((p) => !p.resolvedAt)
-  const by = (s: string) => open.filter((p) => threadState(p, approvals, now) === s).sort((a, b) => lastTouched(b) - lastTouched(a))
-  // Two tries of one race read as one thread.
-  const [work, need, ready, lined, quiet] = ['work', 'need', 'ready', 'lined', 'quiet'].map(by).map((list) => list.filter((p, i) => !p.race || list.findIndex((x) => x.race === p.race) === i))
-  const made = plans.flatMap((p) => (p.diff?.files ?? []).filter((f) => f.status !== 'deleted' && /\.(md|pdf|docx|pptx|xlsx|csv|png|jpe?g|svg|gif|html)$/i.test(f.path)).map((f) => ({ p, path: f.path }))).slice(-5).reverse()
-  const calm = !work.length && !need.length && !ready.length && !lined.length
-  return (
-    <div className="rv2-view scroll" tabIndex={0} role="region" aria-label="Overview">
-      <p className="rv2-say" role="status">
-        {work.length > 0 && <>{names(work, hot)} {work.length > 1 ? 'are' : 'is'} working. </>}
-        {need.length > 0 && <>{names(need, hot)} {need.length > 1 ? 'need' : 'needs'} you. </>}
-        {lined.length > 0 && <>{names(lined, hot)} {lined.length > 1 ? 'are' : 'is'} lined up. </>}
-        {ready.length > 0 && <>{names(ready, hot)} {ready.length > 1 ? 'are' : 'is'} ready to look at. </>}
-        {calm && (plans.length ? 'All quiet. Nothing needs you.' : 'Nothing started yet.')}
-      </p>
-      {need.filter((p, i) => !p.race || need.findIndex((x) => x.race === p.race) === i).slice(0, 3).map((p) => <NeedCard key={p.id} plan={p} approvals={approvals} hot={hot} />)}
-      {quiet.length > 0 && <button type="button" className="rv2-li" onClick={onQuiet}><span className="river-dot quiet" /><span>{words(quiet.length)} quiet thread{quiet.length === 1 ? '' : 's'}</span><I n="chevr" s={14} /></button>}
-      {made.length > 0 && <><h3>Made here</h3>{made.map(({ p, path }) => <button key={p.id + path} type="button" className="rv2-li" title={path} onPointerEnter={() => hot([p.id])} onPointerLeave={() => hot([])} onClick={() => p.mergedAt || !p.tree ? openFile(mergedFile(p, path)) : openPlan(p.id)}>{fileIcon(path, false, 16)}<span>{path.split('/').pop()}</span><small>{p.title}</small></button>)}</>}
-    </div>
-  )
+// What a waiting thread needs, answered where it stands.
+export function NeedActions({ plan, asks }: { plan: Plan; asks: ApprovalRequest[] }) {
+  if (asks.length) return <>{asks.map((a) => <ApprovalCard key={a.id} a={a} />)}</>
+  if (canMerge(plan)) return <>
+    {summaryOf(plan) && <div className="rv2-clip"><Markdown text={summaryOf(plan)} reply /></div>}
+    <MergeBar plan={plan} toggle={() => openPlan(plan.id)} />
+  </>
+  if (plan.status === 'draft') return <div className="rv2-row">
+    <button type="button" className="btn pr" onClick={() => plan.race ? openPlan(plan.id) : approveDraft(plan.id)}>{plan.race ? 'Race' : 'Start'}</button>
+    {!plan.race && <button type="button" className="btn gh" onClick={() => openPlan(plan.id)}>{plan.rows.length > 1 ? `${plan.rows.length} steps` : 'Review'}</button>}
+  </div>
+  return plan.status === 'paused' ? <div className="rv2-row"><button type="button" className="btn pr" onClick={() => openPlan(plan.id)}>Check and go on</button></div>
+    : <div className="rv2-row"><button type="button" className="btn" onClick={() => openPlan(plan.id)}>See what went wrong</button></div>
 }
 
 export function QuietView({ plans, back }: { plans: Plan[]; back: () => void }) {

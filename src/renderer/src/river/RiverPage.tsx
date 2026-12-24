@@ -20,7 +20,9 @@ import type { OrchestratorMode, Plan, Project } from '../../../shared/types'
 import { clock, mergeWaits, momentsSince, projectRiver, type Moment } from './model'
 import { RiverScene } from './scene'
 import { OPEN_PROJECT_USAGE, UsageMenu } from '../UsagePopover'
-import { CrossView, HomeView, openPlan, PlanView, planLeft, QuietView, RaceView, SourceView, useEngines } from './views'
+import { CrossView, openPlan, PlanView, planLeft, QuietView, RaceView, SourceView, useEngines } from './views'
+import { ThreadList } from './ThreadList'
+import { Resizer, usePanelWidth } from '../resize'
 import './river.css'
 
 type View = 'home' | 'quiet' | 'plan' | 'source' | 'cross'
@@ -123,6 +125,9 @@ export function RiverPage() {
   const reading = useStore((s) => s.readingChanges)
   const tuck = tucked || reading
   const autoTuck = useRef(false)
+  // The thread list can be put away. An opened thread still shows.
+  const [away, setAway] = useState(() => localStorage.getItem('relay.river.side') === 'off')
+  const [side, setSide] = usePanelWidth('river-side', 0)
   const [caption, setCaption] = useState('')
   const [past, setPast] = useState(false)
   const [seen, setSeen] = useState<number | null>(null)
@@ -348,6 +353,9 @@ export function RiverPage() {
     else if (e.deltaY > 0 && autoTuck.current && box.scrollTop + box.clientHeight > box.scrollHeight - 4) { autoTuck.current = false; setTuck(false) }
   }
   const toggleView = (v: View) => { openPlan(null); setView(view === v && !openId ? 'home' : v) }
+  const sided = !away || !!openId || view !== 'home'
+  const toggleSide = () => { localStorage.setItem('relay.river.side', sided ? 'off' : 'on'); setAway(sided); if (sided) home() }
+  const wide = () => stage.current?.clientWidth ?? window.innerWidth
   const home = () => { openPlan(null); setView('home') }
   const sched = openId?.startsWith('sched:') ? schedules.find((t) => `sched:${t.id}` === openId) : undefined
   const owner = selected && sessions.find((s) => s.id === selected.sessionId)
@@ -364,6 +372,7 @@ export function RiverPage() {
           <span className="river-gap" />
           {moments.length > 0 && <button type="button" className="btn nodrag river-since" title="Replay what happened while you were away" onClick={since}><I n="history" />Since you left</button>}
           {gauges.length > 0 && session && <UsageMenu projectId={project.id} sessionId={session.id} className={`ib nodrag river-gauge${view === 'plan' && !openId ? ' on' : ''}`} label={gauges.map((g) => `${g.e === 'claude' ? 'Claude' : 'Codex'} ${g.left}% left`).join(', ')}>{gauges.map((g) => <span key={g.e}><i style={{ height: `${g.left}%`, background: g.left! <= 10 ? 'var(--bd)' : g.left! <= 25 ? 'var(--wn)' : undefined }} /></span>)}</UsageMenu>}
+          {session && <button type="button" className={`ib nodrag${sided ? ' on' : ''}`} aria-pressed={sided} title={sided ? 'Hide threads' : 'Show threads'} aria-label="Threads" onClick={toggleSide}><I n="pane" s={16} /></button>}
           <button type="button" className={`ib nodrag${view === 'source' && !openId ? ' on' : ''}`} aria-pressed={view === 'source' && !openId} title="Brief, files and instructions" aria-label="Brief, files and instructions" onClick={() => toggleView('source')}><I n="library" s={17} /></button>
           {session && <button type="button" className="ib nodrag" title="Shared memory" aria-label="Shared memory" onClick={() => openMemory(session.id)}><I n="brain" s={17} /></button>}
           <button type="button" className="ib nodrag" title="Project settings" aria-label="Project settings" onClick={() => set({ projectSettings: project.id })}><I n="gear" s={16} /></button>
@@ -413,10 +422,11 @@ export function RiverPage() {
           }} />
         {over && overPlan && working(overPlan) && <StepCard plan={overPlan} at={over.at} line={data?.streams.find((x) => x.id === over.id)?.sub} />}
         <div className={`river-caption${caption ? '' : ' river-off'}`} role="status">{caption}{past && !replay.current && <button type="button" onClick={() => scene.current?.seek(1)}>Now</button>}</div>
-        {river && session && <section className="river-sheet" data-river-sheet aria-label={project?.name} onWheel={onWheel}>
+        {river && session && <section className={`river-sheet${sided ? '' : ' alone'}`} style={side ? { '--side': `${side}px` } as React.CSSProperties : undefined} data-river-sheet aria-label={project?.name} onWheel={onWheel}>
           <button type="button" className="river-grab" title={tuck ? 'Grow the river' : 'Shrink the river'} aria-label={tuck ? 'Grow the river' : 'Shrink the river'} aria-pressed={tuck} onClick={() => { autoTuck.current = false; setTuck(!tuck) }} />
           <div className="river-talk"><ChatView key={session.id} session={session} to={to} /><ChatNotice id={session.id} archived={session.archived} /></div>
-          <aside className="river-side" aria-label="Details">
+          {sided && <aside className="river-side" aria-label="Details">
+            <Resizer side="left" label="Resize threads" width={side || Math.round(wide() * 0.465)} setWidth={setSide} min={320} max={() => wide() - 500} def={Math.round(wide() * 0.465)} />
             {tries.length > 1 ? <RaceView tries={tries} back={home} hot={hot} solo={(id) => { setSolo(id); openPlan(id) }} />
               : selected && owner ? <div className="rv2-fill" key={selected.id}>
                 {selected.after && selected.status === 'draft' && <div className="rv2-lined"><span>Starts after {plans.find((p) => p.id === selected.after)?.title ?? 'another thread'}</span><button type="button" className="btn" onClick={() => void safe(api.call('startLined', selected.id))}>Start now</button></div>}
@@ -428,8 +438,8 @@ export function RiverPage() {
               : view === 'plan' ? <PlanView back={home} projectId={project!.id} sessionId={session!.id} />
               : view === 'source' ? <SourceView session={session} plans={plans} back={home} hot={hot} />
               : view === 'cross' && pair ? <CrossView pair={pair} back={home} hot={hot} leave={() => { setLeft([...left, pair.a.id + pair.b.id]); home() }} />
-              : <HomeView plans={plans} approvals={approvals} now={now} hot={hot} onQuiet={() => setView('quiet')} />}
-          </aside>
+              : <ThreadList key={river} plans={plans} approvals={approvals} now={now} hot={hot} />}
+          </aside>}
         </section>}
         <span ref={spark} className="river-spark" aria-hidden="true" />
       </div>
