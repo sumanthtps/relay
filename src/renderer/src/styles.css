@@ -620,7 +620,7 @@ button.cx-row{width:100%;gap:10px}
   20%{filter:brightness(1.28);opacity:1}
 }
 @media(prefers-reduced-motion:reduce){.composer-card:has(textarea:focus-visible)::after{animation:none}}
-.app :is(.composer-card,.cr-composer,.dia-add,.cr-search,.surface-search,.sheet-search) :is(textarea,input:not([type=checkbox],[type=radio]),[contenteditable]):focus-visible{outline:none!important}
+.app :is(.composer-card,.cr-composer,.dia-add,.cr-search,.surface-search,.sheet-search,.dh-ask) :is(textarea,input:not([type=checkbox],[type=radio]),[contenteditable]):focus-visible{outline:none!important}
 .app :is(.dia-add,.sheet-search):has(input:focus-visible){outline:1px solid var(--ac);outline-offset:0}
 @media (forced-colors:active){
   .composer-card:has(textarea:focus-visible)::after{animation:none;background:none;border-color:Highlight;mask:none}

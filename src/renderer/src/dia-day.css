@@ -5,6 +5,8 @@
 .day-scene button{border:0;cursor:pointer}
 .day-left,.day-zoom{position:absolute;z-index:5;top:12px;display:flex;gap:7px}
 .day-left{left:16px;flex-wrap:wrap;right:330px}
+/* With the sidebar hidden, the window's own buttons sit over the sky, before these. */
+.without-sidebar .day-left{left:284px}.app:has(.without-sidebar .day) .titlenav{border-radius:14px;background:light-dark(#fffffff0,#23343bf0)}
 .day-pill{display:flex;align-items:center;gap:7px;height:36px;padding:0 14px;border-radius:18px;background:var(--glass);font-weight:500;white-space:nowrap}
 .day-pill[aria-pressed=true]{background:var(--sendb);color:var(--sendf)}
 .day-pill.busy{background-image:linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--ac) 26%,transparent) 50%,transparent 70%);background-size:240% 100%;animation:day-wait 1.9s linear infinite}
@@ -73,5 +75,5 @@
 .day-steps{margin:4px 0 14px}.day-steps>div,.day-steps form{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:4px 0}.day-steps form input{flex:1}
 .day-field{display:grid;grid-template-columns:82px minmax(0,1fr);align-items:center;gap:8px;padding:4px 0}.day-field>span:first-child{color:var(--tx2);font-size:14px}.day-field>span+span{display:flex;gap:7px}.day-field>span+span input{flex:1}
 @container day (width >= 760px){.day-read:has(.day-grid.month){grid-template-columns:minmax(0,1fr) minmax(0,1.55fr);column-gap:clamp(20px,3cqw,40px)}}
-@container day (width < 760px){.day-read{grid-template-columns:minmax(0,1fr)}.day-left{top:58px;right:16px}.day-zoom{left:12px;right:12px}.day-zoom button{flex:1;padding:0}.day-zoom .gear{flex:0 0 40px}.day-stop{max-width:130px}.day .day-drop{max-width:21cqw;font-size:13px}.day-cell{min-height:52px}}
+@container day (width < 760px){.day-read{grid-template-columns:minmax(0,1fr)}.day-left,.without-sidebar .day-left{left:16px;top:58px;right:16px}.day-zoom{left:12px;right:12px}.without-sidebar .day-zoom{top:52px}.without-sidebar .day-left{top:100px}.day-zoom button{flex:1;padding:0}.day-zoom .gear{flex:0 0 40px}.day-stop{max-width:130px}.day .day-drop{max-width:21cqw;font-size:13px}.day-cell{min-height:52px}}
 @media(prefers-reduced-motion:reduce){.day *{animation:none!important;transition-duration:.01s!important}}

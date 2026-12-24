@@ -103,6 +103,10 @@ try {
       await there.waitFor({ state: 'detached' })
       await w.keyboard.press('Meta+2')
       await there.waitFor()
+      if (hidden && !broken) {
+        const nav = (await w.locator('.titlenav').boundingBox())!, first = (await w.locator('.day-left').boundingBox())!
+        assert(first.x >= nav.x + nav.width, 'the window buttons do not cover the date')
+      }
       if (hidden) { await w.screenshot({ path: join(shots, broken ? 'broken-hidden.png' : 'hidden.png') }); await bar.click(); await w.locator('.sb').waitFor() }
       console.log('ok', broken ? 'broken page' : 'page', hidden ? 'without' : 'with', 'the sidebar')
     }
