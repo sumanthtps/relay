@@ -73,9 +73,9 @@ export function plansSay(d: Pick<SettingsData, 's' | 'engines' | 'pace'>): Said 
   const spare = 'Thunder asks before it uses any credits.'
   if (used.every((u, i) => u || !signed[i])) {
     const which = used[0] && used[1] ? 'Both plans are' : `Your ${names[used[0] ? 0 : 1]} plan is`
-    return { title: `${which} used up`, sub: credit(0) || credit(1) ? spare : 'Work waits until one resets.' }
+    return { title: `${which} used up`, sub: credit(0) || credit(1) ? spare : d.s.waitForReset ? 'Work waits until one resets, then carries on.' : 'New work stops until one resets.' }
   }
-  if (used[0] || used[1]) { const i = used[0] ? 0 : 1; return { title: `${names[i]} is used up`, sub: d.s.failover ? `New work goes to ${names[1 - i]}.` : credit(i) ? spare : 'Its work waits for the reset.' } }
+  if (used[0] || used[1]) { const i = used[0] ? 0 : 1; return { title: `${names[i]} is used up`, sub: d.s.failover ? `New work goes to ${names[1 - i]}.` : credit(i) ? spare : d.s.waitForReset ? 'Its work waits for the reset, then carries on.' : 'Its work stops until the reset.' } }
   if (low[0] !== low[1] && signed[0] && signed[1]) {
     const i = low[0] ? 0 : 1
     return { title: ends[i] ? `${names[i]} runs out at ${clock(ends[i]!)}` : `${names[i]} is running low`, sub: d.s.failover ? `So new work goes to ${names[1 - i]}.` : 'Work stays there until it runs out.' }

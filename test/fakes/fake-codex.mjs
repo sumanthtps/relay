@@ -37,6 +37,7 @@ async function turn(threadId, turnId, params) {
   }
   if (text.startsWith('Give a second opinion')) reply = JSON.stringify({ verdict: 'agree', summary: 'Same answer.', differences: [] })
   else if (params.outputSchema?.properties?.verdict) reply = JSON.stringify({ verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' })
+  else if (params.outputSchema?.properties?.met) reply = JSON.stringify({ met: !text.includes('DOUBT'), missing: '' })
   else if (params.outputSchema) reply = JSON.stringify({ title: 'Codex plan', needs_plan: true, direct_answer: null, subtasks: [{ id: 's1', title: 'Summarise', kind: 'summarize', goal: 'sum', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }] })
   if (text.includes('ASK_INPUT')) {
     const a = await ask('item/tool/requestUserInput', { threadId, turnId, questions: [{ id: 'color', question: 'Which color?', options: [{ label: 'Blue' }] }] })
@@ -83,7 +84,8 @@ async function turn(threadId, turnId, params) {
     const wait = /SLOW_(\d+)/.exec(text)
     if (wait) await new Promise((r) => setTimeout(r, Number(wait[1])))
   }
-  for (const part of reply.match(/.{1,12}/g)) out({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'm1', delta: part } })
+  if (text.includes('The user set a finish line for')) reply += `\n\n<goal>${text.includes('CLAIM_DONE') ? 'done: tests pass' : 'working: two tests fail'}</goal>`
+  for (const part of reply.match(/[^]{1,12}/g)) out({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'm1', delta: part } })
   out({ method: 'item/completed', params: { threadId, turnId, contentTokenCount: 7, item: { type: 'agentMessage', id: 'm1', text: reply, phase: 'final_answer' } } })
   t.total += 2000
   out({ method: 'thread/tokenUsage/updated', params: { threadId, turnId, tokenUsage: { total: { totalTokens: t.total, inputTokens: t.total, cachedInputTokens: t.total / 2, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 0 }, last: { totalTokens: 2000, inputTokens: 2000, cachedInputTokens: 1000, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 0 }, modelContextWindow: null } } })

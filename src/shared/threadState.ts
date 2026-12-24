@@ -18,7 +18,7 @@ export function threadState(p: Plan, approvals: ApprovalRequest[] = [], now = Da
   if (p.status === 'running' || p.status === 'approved') return 'work'
   if (p.status === 'cancelled') return 'stopped'
   if (p.mergedAt) return 'merged'
-  if (p.after && p.status === 'draft') return 'lined'
+  if (p.after && p.status === 'draft' || p.waitUntil) return 'lined'
   if (now - lastTouched(p) > QUIET_MS) return 'quiet'
   if (['draft', 'paused', 'failed'].includes(p.status) || canMerge(p)) return 'need'
   return 'ready'

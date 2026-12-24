@@ -51,6 +51,11 @@ afterEach(async () => {
 })
 
 describe('Thunder backend with fake CLIs', () => {
+  it('ignores a usage reading that arrives after Thunder closes', async () => {
+    await relay.shutdown()
+    expect(() => relay.engines.recordClaudeRateLimit({ status: 'allowed', resetsAt: Date.now() + 3_600_000, limitType: 'five_hour', utilization: 0.31 })).not.toThrow()
+    await boot()
+  })
   it('detects both engines as signed in and loads the Codex catalog', () => {
     const st = relay.engines.getStatus()
     expect(st.map((s) => [s.engine, s.signedIn, s.state])).toEqual([['claude', true, 'available'], ['codex', true, 'available']])

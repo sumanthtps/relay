@@ -57,6 +57,8 @@ export interface TurnRequest {
   signal?: AbortSignal
   // Called once the reply has started, with a way to add a message to it.
   onLive?: (steer: Steer) => void
+  // How much this turn has used so far.
+  onSpend?: (usage: Usage) => void
 }
 
 export type TurnImage = { mediaType: string; base64: string; path?: string }
@@ -127,7 +129,12 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   }
   req.signal?.addEventListener('abort', onAbort)
   let retryBlocked = false
+  const spent = new Map<string, Usage>()
   proc.on('event', (ev: ClaudeStreamEvent) => {
+    if (ev.type === 'spend' && req.onSpend) {
+      spent.set(ev.id, ev.usage)
+      req.onSpend([...spent.values()].reduce(sumUsage, ZERO_USAGE))
+    }
     if (ev.type === 'tool_use' && ev.name.startsWith('mcp__') && classifyTool(ev.name) !== 'read') retryBlocked = true
     forwardClaudeEvent(ev, req)
   })
@@ -346,6 +353,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
             const u: Usage = { inputTokens: t.inputTokens - t.cachedInputTokens, outputTokens: t.outputTokens, cacheReadTokens: t.cachedInputTokens, cacheWriteTokens: t.cacheWriteInputTokens ?? 0 }
             if (!startTotal) startTotal = req.resumeId ? subtractUsage(u, lastUsageOf(params.tokenUsage.last)) : ZERO_USAGE
             lastTotal = u
+            req.onSpend?.(subtractUsage(u, startTotal))
           }
           break
         }

@@ -1,3 +1,5 @@
+import { RewindDialog } from './Keep'
+import { hideBrief } from '../../shared/brief'
 import { useSteps, WorkDots, working } from './StepCard'
 import { openMemory } from './SharedMemory'
 import { dollars, spendOf, spendTip } from '../../shared/prices'
@@ -404,8 +406,8 @@ function MessageView({ m, session, plans, until, links, before }: { m: ChatMessa
   if (meta.kind === 'side') return <SideNote m={m} />
   if (m.role === 'system')
     return (
-      <div style={{ fontSize: 12.5, color: meta.kind === 'error' ? 'var(--bd)' : 'var(--wn)', display: 'flex', gap: 6, alignItems: 'center' }}>
-        <I n={meta.kind === 'error' ? 'x' : 'refresh'} s={12} />
+      <div style={{ fontSize: 12.5, color: meta.kind === 'error' ? 'var(--bd)' : meta.kind === 'goal' ? 'var(--tx3)' : 'var(--wn)', display: 'flex', gap: 6, alignItems: 'center' }}>
+        <I n={meta.kind === 'error' ? 'x' : meta.kind === 'goal' ? 'goal' : 'refresh'} s={12} />
         {m.content}
       </div>
     )
@@ -421,7 +423,7 @@ function MessageView({ m, session, plans, until, links, before }: { m: ChatMessa
     return <ProgressCard plan={plan} />
   }
   const streaming = meta.streaming === true
-  const text = streaming ? (lane?.text ?? '') : m.content
+  const text = streaming ? hideBrief(lane?.text ?? '') : m.content
   const claude = meta.engine === 'claude'
   const local = meta.engine === 'ollama'
   const name = local ? 'Ollama' : claude ? 'Claude' : 'Codex'
@@ -825,12 +827,15 @@ function ReactButton({ m, session }: { m: ChatMessage; session: Session }) {
 }
 
 function UserTools({ m, session, onEdit }: { m: ChatMessage; session: Session; onEdit?: () => void }) {
+  const [rewind, setRewind] = useState(false)
   return (
     <div className="user-tools">
       {session.projectId && <ReactButton m={m} session={session} />}
       {onEdit && <button type="button" className="ib" style={{ height: 28, minWidth: 28 }} title={session.status === 'idle' ? 'Edit and send again' : 'Edit when the reply is done'} aria-label="Edit message" disabled={session.status !== 'idle'} onClick={onEdit}><I n="edit" s={14} /></button>}
       <button type="button" className="ib" style={{ height: 28, minWidth: 28 }} title="Reply" aria-label="Reply" onClick={() => addQuote(session.id, m.content.slice(0, 600))}><I n="reply" s={14} /></button>
+      {onEdit && <button type="button" className="ib" style={{ height: 28, minWidth: 28 }} title={session.status === 'idle' ? 'Rewind to here' : 'Rewind when the reply is done'} aria-label="Rewind to here" disabled={session.status !== 'idle'} onClick={() => setRewind(true)}><I n="history" s={14} /></button>}
       <CopyMessage text={m.content} label="Copy message" />
+      {rewind && <RewindDialog m={m} session={session} close={() => setRewind(false)} />}
     </div>
   )
 }

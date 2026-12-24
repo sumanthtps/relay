@@ -132,6 +132,10 @@ rl.on('line', async (line) => {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { verdict: 'partly', summary: 'Mostly right.', differences: ['The date is a day out.'] }, session_id: sessionId, usage, num_turns: 1 })
     return
   }
+  if (schema && JSON.parse(schema).properties?.met) {
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: text.includes('DOUBT') ? { met: false, missing: 'No test run in the record.' } : { met: true, missing: '' }, session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
   if (schema) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: JSON.parse(schema).properties?.verdict ? { verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' } : plan(text), session_id: sessionId, usage, num_turns: 1 })
     return
@@ -182,6 +186,7 @@ rl.on('line', async (line) => {
     task('u3', 'TaskUpdate', { taskId: '2', status: 'in_progress' }, 'Updated task #2 status')
   }
   const wait = /SLOW_(\d+)/.exec(text)
+  if (text.startsWith('The finish line is not reached')) await new Promise((r) => setTimeout(r, Number(process.env.FAKE_ROUND_MS ?? 0)))
   if (wait) await new Promise((r) => setTimeout(r, Number(wait[1])))
   if (listed) {
     task('u4', 'TaskUpdate', { taskId: '2', status: 'completed' }, 'Updated task #2 status')
@@ -214,8 +219,10 @@ rl.on('line', async (line) => {
   const cmd = /RUN_CMD\[(.+?)\]/.exec(text)
   if (text.includes('WEB[')) reply = (/REPLY\[([^]*?)\]END/.exec(text)?.[1] ?? '') + (text.includes('SHOW_PAGE') ? await browse(text) : (await browse(text), ''))
   reply ||= 'ok'
+  // A finish line. Its own words choose the claim.
+  if (text.includes('The user set a finish line for')) reply += `\n\n<goal>${text.includes('CLAIM_DONE') ? 'done: tests pass' : text.includes('CLAIM_STUCK') ? 'stuck: I need the staging password' : 'working: two tests fail'}</goal>`
   if (cmd) reply += ` ran=${(await askApproval('Bash', { command: cmd[1] })).behavior}`
-  for (const part of reply.match(/.{1,10}/g)) out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: part } }, session_id: sessionId, parent_tool_use_id: null })
+  for (const part of reply.match(/[^]{1,10}/g)) out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: part } }, session_id: sessionId, parent_tool_use_id: null })
   out({ type: 'assistant', uuid: randomUUID(), message: { content: [{ type: 'text', text: reply }] }, session_id: sessionId, parent_tool_use_id: null })
   out({ type: 'result', subtype: 'success', is_error: false, result: reply, session_id: sessionId, usage, total_cost_usd: 0.001, num_turns: 1, duration_ms: 5 })
   running = false

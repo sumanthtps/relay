@@ -76,6 +76,10 @@ export interface State {
   filing: boolean
   filesVersion: number
   tidies: Record<string, TidyPlan | null>
+  waits: Record<string, import('../../shared/types').Wait>
+  goals: Record<string, import('../../shared/types').Goal>
+  goalDrafts: Record<string, import('../../shared/types').GoalDraft | null>
+  rewound: Record<string, import('../../shared/types').Rewound | null>
   repeats: Record<string, Repeat | null>
   // One suggestion at a time, in the chat whose work brought it.
   learnAsk: { sessionId: string; ask: LearnAsk } | null
@@ -101,6 +105,10 @@ let state: State = {
   filing: false,
   filesVersion: 0,
   tidies: {},
+  waits: {},
+  goals: {},
+  goalDrafts: {},
+  rewound: {},
   repeats: {},
   learnAsk: null,
   behind: {},
@@ -295,7 +303,7 @@ export async function loadState(initialChatId?: string, restore = true): Promise
   void api.call('schedules').then((schedules) => set({ schedules }))
   void api.call('eventRules').then((eventRules) => set({ eventRules }))
   void api.call('chores').then((chores) => set({ chores }))
-  set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, currentProjectId: firstProject })
+  set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, waits: s.waits, goals: s.goals, currentProjectId: firstProject })
   void refreshLocalModels()
   if (!restore) return
   refreshReviewAsks()
@@ -349,6 +357,7 @@ export async function loadSessionData(id: string): Promise<void> {
     messages: { ...st.messages, [id]: d.messages },
     queues: { ...st.queues, [id]: d.queue },
     handovers: { ...st.handovers, [id]: d.handover },
+    rewound: { ...st.rewound, [id]: d.rewound },
     plans: { ...st.plans, [id]: d.plans },
     lanes,
     currentProjectId: isSide ? st.currentProjectId : d.session!.projectId,
@@ -439,6 +448,19 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'tidy':
       set((s) => ({ tidies: { ...s.tidies, [d.sessionId]: d.plan }, filesVersion: s.filesVersion + 1, ...(d.plan?.state === 'planned' && s.currentSessionId === d.sessionId && s.page === 'chat' ? { filing: true, viewer: null } : {}) }))
+      break
+    case 'wait':
+    case 'goal':
+      set((s) => {
+        const [k, value] = msg.type === 'wait' ? ['waits', d.wait] as const : ['goals', d.goal] as const
+        const next: Record<string, unknown> = { ...s[k] }
+        if (value) next[d.key] = value
+        else delete next[d.key]
+        return { [k]: next }
+      })
+      break
+    case 'rewound':
+      set((s) => ({ rewound: { ...s.rewound, [d.sessionId]: d.rewound } }))
       break
     case 'behind':
       set((s) => ({ behind: { ...s.behind, [d.sessionId]: d.list } }))

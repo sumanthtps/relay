@@ -97,6 +97,10 @@
         {
           "from": "out/native/dia-hand",
           "to": "dia-hand"
+        },
+        {
+          "from": "out/native/paste-files",
+          "to": "paste-files"
         }
       ]
     },

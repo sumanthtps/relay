@@ -314,6 +314,7 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
     { p: 'plans', id: 'low', h: 'When a plan runs low', t: 'Low means', d: 'Or drag the line in the picture.', w: 'limit threshold near', back: base('nearLimitPercent'),
       c: <Slide label="Low means" value={100 - s.nearLimitPercent} min={5} max={60} step={5} show={`${100 - s.nearLimitPercent}% left`} live={(v) => d.live({ nearLimitPercent: 100 - v })} done={() => d.done('nearLimitPercent')} /> },
     { p: 'plans', id: 'failover', t: 'Move work to the other plan', w: 'failover switch limit', back: base('failover'), c: <Toggle label="Move work to the other plan" on={s.failover} onChange={(failover) => void save({ failover })} /> },
+    { p: 'plans', id: 'wait-reset', t: 'Carry on after a limit resets', d: 'When every plan is used up, work waits, then carries on by itself. Waiting never uses credits.', w: 'wait continue resume used up hold limit reset', back: base('waitForReset'), c: <Toggle label="Carry on after a limit resets" on={s.waitForReset} onChange={(waitForReset) => void save({ waitForReset })} /> },
     { p: 'plans', id: 'balance', t: 'Give new project work to the fuller plan', w: 'balance share limit', back: base('balancePlans'), c: <Toggle label="Give new project work to the fuller plan" on={s.balancePlans !== false} onChange={(balancePlans) => void save({ balancePlans })} /> }
   )
   ;(['claude', 'codex'] as const).filter((e) => d.engines.find((x) => x.engine === e)?.signedIn).forEach((e, i) => {

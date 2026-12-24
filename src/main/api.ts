@@ -1,3 +1,5 @@
+import { copiedFiles } from './copied'
+import type { GoalDraft } from '../shared/types'
 import { addSpend, noSpend, type Spend } from '../shared/prices'
 import { diaApi } from './dia'
 import { localModelsApi } from './localModels'
@@ -163,8 +165,17 @@ export function buildApi(relay: Relay, host: Host) {
       sessions: relay.db.listSessions({}),
       engines: relay.engines.getStatus(),
       catalog: relay.catalog(),
-      approvals: relay.pendingApprovals()
+      approvals: relay.pendingApprovals(),
+      waits: relay.waits(),
+      goals: relay.goals()
     }),
+    cancelWait: (key: string) => relay.cancelWait(key),
+    goNow: (key: string) => void relay.goNow(key).catch((e) => host.emit('error', { message: (e as Error).message })),
+    setGoal: (key: string, goal: GoalDraft) => relay.setGoal(key, goal),
+    changeGoal: (key: string, change: 'pause' | 'resume' | 'clear', more?: number) => relay.changeGoal(key, change, more),
+    rewindPreview: (id: string, messageId: string) => relay.rewindPreview(id, messageId),
+    rewind: (id: string, messageId: string, o: { files: string[] | null; chat: boolean; now: string | null }) => relay.rewind(id, messageId, o),
+    undoRewind: (id: string) => relay.undoRewind(id),
     refreshEngines: async () => {
       await relay.refreshEngines()
       return { engines: relay.engines.getStatus(), catalog: relay.catalog() }
@@ -223,6 +234,7 @@ export function buildApi(relay: Relay, host: Host) {
     updateSession: (id: string, patch: Record<string, unknown>) => relay.updateSession(id, patch as any),
     deleteSession: (id: string) => {
       relay.stop(id)
+      void relay.forgetChat(id)
       relay.db.deleteSession(id)
     },
     sessionDetail: (id: string) => relay.sessionDetail(id),
@@ -428,7 +440,8 @@ export function buildApi(relay: Relay, host: Host) {
       return file
     },
     clipboardFiles: async () => {
-      const out: string[] = []
+      // Electron can miss some of several copied files, so macOS is asked directly as well.
+      const out: string[] = await copiedFiles()
       const items: any[] = await (clipboard as any).read().catch(() => [])
       for (const it of items) {
         if (!it.types?.includes('text/uri-list')) continue
@@ -451,12 +464,13 @@ export function buildApi(relay: Relay, host: Host) {
     },
     externalSessions: (projectId: string | null) => relay.externalSessions(projectId),
     importSession: (e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null) => relay.importSession(e, projectId),
-    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = [], extra: { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean; when?: 'now' | 'after' } = {}) => {
+    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = [], extra: { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean; when?: 'now' | 'after'; goal?: GoalDraft | null } = {}) => {
       const kept = files.filter((f) => existsSync(f))
+      if (extra.goal && extra.when && relay.isBusy(id)) relay.setGoal(id, extra.goal)
       if (extra.when && relay.isBusy(id)) return relay.post(id, text, { images: imagePaths, files: kept, quote, when: extra.when })
       relay.checkSend(id)
       const images = loadImages(imagePaths)
-      relay.send(id, text, { images, forceMode, quote, files: kept, newThread: !!extra.newThread, threadId: extra.threadId, after: extra.after, race: extra.race }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
+      relay.send(id, text, { images, forceMode, quote, files: kept, newThread: !!extra.newThread, threadId: extra.threadId, after: extra.after, race: extra.race, goal: extra.goal }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
       return 'sent' as const
     },
     changeQueue: (id: string, item: string, change: 'remove' | 'first' | 'now') => relay.changeQueue(id, item, change),
@@ -478,7 +492,8 @@ export function buildApi(relay: Relay, host: Host) {
     cancelAutoApprove: (planId: string) => relay.cancelAutoApprove(planId),
     setThreadModel: (planId: string, patch: { model?: string; effort?: Effort }) => relay.setThreadModel(planId, patch),
     editPlanRow: (planId: string, rowId: string, patch: StepEdit) => relay.editPlanRow(planId, rowId, patch),
-    steerThread: (planId: string, text: string) => {
+    steerThread: (planId: string, text: string, goal?: GoalDraft | null) => {
+      if (goal) relay.setGoal(planId, goal)
       relay.steerThread(planId, text).catch((e) => host.emit('error', { message: (e as Error).message }))
       return true
     },

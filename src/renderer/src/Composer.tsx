@@ -1,3 +1,5 @@
+import { GoalButton, GoalCard, RewoundStrip, WaitCards } from './Keep'
+import type { GoalDraft } from '../../shared/types'
 import { UsageMenu } from './UsagePopover'
 import { HandoverCard, QueueList, Behind, Speak } from './ChatBits'
 import { ApprovalCard } from './Chat'
@@ -159,6 +161,7 @@ function LimitBanner({ session, isProject }: { session: Session; isProject: bool
   const catalog = useStore((s) => s.catalog)
   const relevant = engines.filter((e) => e.signedIn && (isProject || e.engine === session.engine))
   const localModels = useStore((s) => s.localModels)
+  const useOther = useStore((s) => s.settings?.failover)
   const out = relevant.some((e) => e.state === 'exhausted')
   useEffect(() => { if (out) void refreshLocalModels() }, [out])
   const onMac = [...localModels].sort((a, b) => b.size - a.size)[0]
@@ -168,11 +171,12 @@ function LimitBanner({ session, isProject }: { session: Session; isProject: bool
     if (e.state === 'exhausted') {
       const other = engines.find((x) => x.engine !== e.engine && (x.state === 'available' || x.state === 'near_limit'))
       const tier = catalog.find((m) => m.id === session.model)?.tier ?? 'mid'
+      const goes = useOther && other
       const alt = other ? catalog.find((m) => m.engine === other.engine && m.tier === tier) : null
       return (
         <div className="limitbar bad" role="alert">
           <I n="shield" s={15} />
-          <span style={{ flexGrow: 1 }}>{name(e.engine)} has reached its limit. Resets {t(e.resetsAt)}.{alt ? ` New messages go to ${alt.label} on ${name(alt.engine)}.` : ' Wait for the reset.'}</span>
+          <span style={{ flexGrow: 1 }}>{name(e.engine)} has reached its limit. Resets {t(e.resetsAt)}.{alt && goes ? ` New messages go to ${alt.label} on ${name(alt.engine)}.` : ''}</span>
           {alt && session.engine === e.engine && <button type="button" className="btn gh" style={{ height: 26 }} onClick={() => void safe(api.call('updateSession', session.id, { model: alt.id }))}>Switch now</button>}
           {onMac && session.engine === e.engine && <button type="button" className="btn gh" style={{ height: 26 }} title="Runs on this Mac and uses no plan. It answers in text only, without tools." onClick={() => void safe(api.call('updateSession', session.id, { model: localModelInfo(onMac.name).id, effort: 'low' }))}>Carry on with {localModelInfo(onMac.name).label} on this Mac</button>}
         </div>
@@ -324,12 +328,21 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
   const onPaste = async (e: React.ClipboardEvent) => {
     const items = [...e.clipboardData.files]
     const withPath = items.map((f) => window.relay.pathForFile(f)).filter(Boolean)
-    const hasText = !!e.clipboardData.getData('text/plain')
+    const pasted = e.clipboardData.getData('text/plain')
+    const hasText = !!pasted
     const uris = e.clipboardData.getData('text/uri-list').split(/\r?\n/).filter((l) => l.startsWith('file://')).map((l) => { try { return decodeURIComponent(new URL(l).pathname).replace(/\/$/, '') } catch { return '' } }).filter(Boolean)
     if (withPath.length || uris.length) e.preventDefault()
     const viaApi = await api.call('clipboardFiles').catch(() => [] as string[])
     const finder = [...new Set([...uris, ...viaApi.map((p) => p.replace(/\/$/, ''))])]
     if (withPath.length || (finder.length && items.length)) { attach([...new Set([...withPath, ...finder])]); return }
+    // Finder also puts the names on the clipboard as text.
+    const names = new Set(finder.map((p) => p.split('/').pop()))
+    const onlyNames = hasText && pasted.split(/[\r\n]+/).filter(Boolean).every((l) => names.has(l) || finder.includes(l))
+    if (finder.length && onlyNames) {
+      { const now = ta.current?.value ?? ''; if (now.endsWith(pasted)) setText(now.slice(0, now.length - pasted.length)) }
+      attach(finder)
+      return
+    }
     if (finder.length && !hasText) { attach(finder); return }
     const imgs = items.filter((f) => f.type.startsWith('image/'))
     if (!imgs.length) return
@@ -384,17 +397,20 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     ta.current?.focus()
   }
 
+  const goal = useStore((s) => local ? null : s.goalDrafts[session.id] ?? null)
+  const setGoal = (g: GoalDraft | null) => { set((s) => ({ goalDrafts: { ...s.goalDrafts, [session.id]: g } })); ta.current?.focus() }
   const asking = !!quotes?.some((q) => splitQuote(q).ask.trim())
-  const message = text.trim() || (asking ? 'Answer my question on each quote.' : images.length || files.length ? 'See the attached files.' : '')
+  const message = text.trim() || (asking ? 'Answer my question on each quote.' : images.length || files.length ? 'See the attached files.' : goal ? `Work on this until it is true: ${goal.text}` : '')
   const asks = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id && !a.subtaskId)
   const send = async (when: 'now' | 'after' = 'now') => {
     if (!message || (busy && isProject) || sending.current) return
     if (ready === 'off') return loadButton.current?.focus()
     sending.current = true
     try {
-      const how = await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), joinQuotes(quotes), files, { ...to?.extra(), ...(isProject || local ? {} : { when }) })
+      const how = await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), joinQuotes(quotes), files, { ...to?.extra(), ...(goal ? { goal } : {}), ...(isProject || local ? {} : { when }) })
       if (how === 'lined' && when === 'now') toast('It goes next, right after this step.')
       to?.sent()
+      if (goal) set((s) => ({ goalDrafts: { ...s.goalDrafts, [session.id]: null } }))
       setBlocked(false)
     } catch (error) {
       const message = (error as Error).message
@@ -431,6 +447,9 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
         {!compact && !busy && <LearnCard sessionId={session.id} />}
         {!compact && !isProject && !busy && <RepeatCard key={`repeat${session.id}`} session={session} />}
         <HandoverCard key={session.model} session={session} />
+        <WaitCards session={session} />
+        {!isProject && <GoalCard id={session.id} />}
+        <RewoundStrip session={session} />
         <Behind session={session} />
         <QueueList session={session} busy={busy} />
         <QuoteList session={session} onDone={() => ta.current?.focus()} />
@@ -523,6 +542,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             </span>
             {to?.chip}
             {to?.race}
+            {!local && session.permMode !== 'plan' && !session.title.startsWith('Dia · ') && <GoalButton value={goal} onSet={setGoal} />}
             {!compact && !local && !to && <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Orchestrator">
               {(['off', 'auto', 'on'] as OrchestratorMode[]).map((m) => (
                 <button key={m} type="button" role="radio" aria-checked={session.mode === m} tabIndex={session.mode === m ? 0 : -1} className={session.mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'off' ? 'Direct: one model answers, no plan' : m === 'auto' ? 'Auto: plans only when splitting the work saves usage' : 'Plan: always split into steps and route each to the lightest model'}>

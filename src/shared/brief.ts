@@ -30,7 +30,13 @@ export function takeBrief(text: string): { text: string; note: BriefNote | null 
 }
 
 // Hide the block while it is still being written.
-export const hideBrief = (text: string): string => text.replace(/\s*<(?:b(?:r(?:i(?:e(?:f(?:>[\s\S]*)?)?)?)?)?)?$/, '')
+const TAGS = ['<brief>', '<goal>']
+export const hideBrief = (text: string): string => {
+  const at = Math.min(...TAGS.map((t) => text.lastIndexOf(t)).filter((n) => n >= 0), text.length)
+  if (at < text.length) return text.slice(0, at).trimEnd()
+  const open = text.lastIndexOf('<')
+  return open >= 0 && TAGS.some((t) => t.startsWith(text.slice(open))) ? text.slice(0, open).trimEnd() : text
+}
 
 export function briefText(entries: BriefEntry[], except?: string, room = 4000): string {
   const out: string[] = []

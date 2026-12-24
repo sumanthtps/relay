@@ -129,6 +129,7 @@ export type ClaudeStreamEvent =
       numTurns: number
       durationMs: number
     }
+  | { type: 'spend'; id: string; usage: Usage }
   | { type: 'other'; raw: any }
 
 export function detectLimitMessage(text: string, now = Date.now()): { resetsAt: number | null } | null {
@@ -180,6 +181,8 @@ export function parseClaudeLine(raw: any): ClaudeStreamEvent[] {
         if (block.type === 'text') out.push({ type: 'assistant_text', text: block.text, parentToolUseId: parent })
         else if (block.type === 'tool_use') out.push({ type: 'tool_use', id: block.id, name: block.name, input: block.input, parentToolUseId: parent })
       }
+      const u = raw.message?.usage
+      if (u && raw.message.id) out.push({ type: 'spend', id: raw.message.id, usage: { inputTokens: u.input_tokens ?? 0, outputTokens: u.output_tokens ?? 0, cacheReadTokens: u.cache_read_input_tokens ?? 0, cacheWriteTokens: u.cache_creation_input_tokens ?? 0 } })
       return out
     }
     case 'user': {

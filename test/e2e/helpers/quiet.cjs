@@ -13,6 +13,7 @@ dialog.showSaveDialog = async () => ({ canceled: true, filePath: '' })
 dialog.showErrorBox = (title, content) => console.error(title, content)
 // Tests copy to their own text, never to this Mac's clipboard. attach.e2e.ts needs the real one, so run it only when nobody minds.
 if (!process.env.RELAY_REAL_CLIPBOARD) {
+  process.env.RELAY_PASTEBOARD ??= `thunder-test-${process.pid}`
   let copied = ''
   clipboard.writeText = async (text) => { copied = text }
   clipboard.readText = async () => copied

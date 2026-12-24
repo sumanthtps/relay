@@ -27,6 +27,7 @@ const baseName = (f: string) => f.split('/').pop() ?? f
 export const mergeWaits = (p: Plan, all: Plan[]): Plan | undefined => p.mergeAfter ? all.find((x) => x.id === p.mergeAfter && !x.mergedAt && !x.resolvedAt) : undefined
 
 export function threadLine(p: Plan, state: ThreadState, approvals: ApprovalRequest[], all: Plan[]): string {
+  if (p.waitUntil) return `Carries on at ${new Date(p.waitUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
   if (state === 'need') {
     const ask = threadApprovals(p, approvals)[0]
     if (ask) return ask.questions?.length ? 'Has a question' : 'Needs your OK'
@@ -130,7 +131,7 @@ export function momentsSince(plans: Plan[], seen: number): Moment[] {
   const out: Moment[] = []
   for (const p of plans) {
     if (p.createdAt > seen) out.push({ at: p.createdAt, text: `${p.title} begins`, planId: p.id })
-    if (p.finishedAt && p.finishedAt > seen) out.push({ at: p.finishedAt, text: p.status === 'failed' ? `${p.title} did not finish` : canMerge(p) ? `${p.title} is waiting for your merge` : `${p.title} is ready`, planId: p.id })
+    if (p.finishedAt && p.finishedAt > seen && !p.waitUntil) out.push({ at: p.finishedAt, text: p.status === 'failed' ? `${p.title} did not finish` : canMerge(p) ? `${p.title} is waiting for your merge` : `${p.title} is ready`, planId: p.id })
     if (p.mergedAt && p.mergedAt > seen) out.push({ at: p.mergedAt, text: `${p.title} is merged`, planId: p.id })
   }
   return out.sort((a, b) => a.at - b.at)
