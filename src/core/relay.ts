@@ -24,6 +24,7 @@ import { buildLogs, type LogGroup } from './logs'
 import { discoverClaude, discoverCodex, expandPrompt, type Extension } from './extensions'
 import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, readClaudeList, readCodexList, type ConnectorInventory, type ConnectorPreference, type ConnectorRow } from './connstatus'
 import { pathInside } from './policy'
+import { PrCare } from './prCare'
 import { secretsInCommand, type SecretFinding } from './secrets'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, needsCare, isDangerous } from './policy'
 import { loadImages, saveWholeChat, shortBrief, wholeChat, withContext, type Versions } from './chat'
@@ -157,6 +158,7 @@ export class Relay extends EventEmitter {
   readonly dia: Dia
   readonly db: RelayDb
   readonly codeReviewer = new CodeReviewer(this)
+  readonly prCare = new PrCare(this)
   readonly engines: EngineManager
   readonly approvals: ApprovalServer
   private webHost: WebHost | null = null

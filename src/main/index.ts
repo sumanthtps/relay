@@ -387,7 +387,10 @@ else app.whenReady().then(async () => {
     note.on('click', () => { win?.show(); win?.focus(); send('open-review', null) })
     note.show()
   })
-  if (!process.env.RELAY_DATA_DIR) setInterval(() => void relay?.codeReviewer.autoTick(), 20 * 60 * 1000).unref()
+  if (!process.env.RELAY_DATA_DIR) {
+    setInterval(() => void relay?.codeReviewer.autoTick(), 20 * 60 * 1000).unref()
+    setInterval(() => void relay?.prCare.tick(), 5 * 60 * 1000).unref()
+  }
   createWindow()
   await relay.init().catch((e) => send('fatal', String(e)))
   wireDia(relay, (job, id) => {

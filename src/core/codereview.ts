@@ -504,7 +504,7 @@ export function newLines(before: string, after: string): Record<string, number[]
   return out
 }
 
-export interface PrThread { id: string; path: string; line: number | null; resolved: boolean; comments: { id: number; author: string; body: string; url: string; at: string }[] }
+export interface PrThread { id: string; path: string; line: number | null; resolved: boolean; comments: { id: number; author: string; association?: string; body: string; url: string; at: string }[] }
 
 export async function resolveThread(threadId: string, resolved: boolean): Promise<void> {
   const name = resolved ? 'resolveReviewThread' : 'unresolveReviewThread'
@@ -513,11 +513,11 @@ export async function resolveThread(threadId: string, resolved: boolean): Promis
 }
 
 export async function prThreads(ref: PrRef): Promise<PrThread[]> {
-  type Node = { id: string; path: string; line: number | null; isResolved: boolean; comments: { nodes: { databaseId: number; author: { login: string } | null; body: string; url: string; createdAt: string }[] } }
-  const query = `{ repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { pullRequest(number: ${Number(ref.number)}) { reviewThreads(last: 60) { nodes { id path line isResolved comments(first: 20) { nodes { databaseId author { login } body url createdAt } } } } } } }`
+  type Node = { id: string; path: string; line: number | null; isResolved: boolean; comments: { nodes: { databaseId: number; author: { login: string } | null; authorAssociation: string; body: string; url: string; createdAt: string }[] } }
+  const query = `{ repository(owner: ${JSON.stringify(ref.owner)}, name: ${JSON.stringify(ref.repo)}) { pullRequest(number: ${Number(ref.number)}) { reviewThreads(last: 60) { nodes { id path line isResolved comments(first: 20) { nodes { databaseId author { login } authorAssociation body url createdAt } } } } } } }`
   const res = await githubJson<{ data?: { repository: { pullRequest: { reviewThreads: { nodes: Node[] } } | null } | null } }>(['api', 'graphql', '-f', 'query=' + query])
   return (res.data?.repository?.pullRequest?.reviewThreads.nodes ?? []).map((node) => ({
     id: node.id, path: node.path, line: node.line, resolved: node.isResolved,
-    comments: node.comments.nodes.map((c) => ({ id: c.databaseId, author: c.author?.login ?? '', body: c.body, url: c.url, at: c.createdAt }))
+    comments: node.comments.nodes.map((c) => ({ id: c.databaseId, author: c.author?.login ?? '', association: c.authorAssociation, body: c.body, url: c.url, at: c.createdAt }))
   }))
 }
