@@ -383,10 +383,10 @@ try {
   const make = async (kind: string) => {
     await settings.getByRole('tab', { name: 'Skills', exact: true }).click()
     await btn('Make your own').click()
-    await settings.getByRole('button', { name: kind, exact: true }).click()
+    await settings.getByRole('radio', { name: kind, exact: true }).click()
+    await settings.getByRole('button', { name: kind === 'Command' ? 'Write it myself' : 'Start recording', exact: true }).click()
   }
   await make('Record a chat')
-  await btn('Start recording').click()
   await send('Review the sample report and check the totals.')
   await btn('Stop and review').click()
   const review = w.getByRole('dialog', { name: 'Review recording' })

@@ -161,6 +161,8 @@ export function buildApi(relay: Relay, host: Host) {
     removeSkill: (id: string) => relay.removeSkill(id),
     refuseRepeat: (words: string[]) => relay.refuseRepeat(words),
     draftSkill: (texts: string[]) => relay.draftSkill(texts),
+    writeSkill: (about: string, kind: 'skill' | 'command') => relay.writeSkill(about, kind),
+    makeCommand: (d: { name: string; description: string; body: string }) => relay.makeCommand(d),
     makeSkill: (d: { name: string; description: string; body: string }) => relay.makeSkill(d),
     chores: () => relay.chores(),
     saveChore: (c: Parameters<Relay['saveChore']>[0]) => relay.saveChore(c),

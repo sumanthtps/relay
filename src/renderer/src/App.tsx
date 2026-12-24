@@ -15,6 +15,7 @@ import { ChatView } from './Chat'
 import { Home } from './home/Home'
 import { Pane } from './Pane'
 import { TaxilaPage } from './Taxila'
+import { Toast } from './Toast'
 import { CheckupNote, ConnectorsPage } from './Connectors'
 import { Onboarding, Palette, UsagePage } from './Pages'
 import { RiverPage } from './river/RiverPage'
@@ -145,8 +146,6 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
   const settings = useStore((s) => s.settings)
   const page = useStore((s) => s.page)
   const sidebarHidden = useStore((s) => s.sidebarHidden)
-  const toastMsg = useStore((s) => s.toast)
-  const undo = useStore((s) => s.undo)
   const session = useStore((s) => s.sessions.find((x) => x.id === s.currentSessionId))
   const messages = useStore((s) => session ? s.messages[session.id] : undefined)
   const asked = useStore((s) => s.approvals.some((a) => a.sessionId === session?.id))
@@ -269,21 +268,13 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
     ;(document.body.style as any).zoom = settings ? String(settings.zoom / 100) : '1'
   }, [cls, settings?.zoom])
 
-  const toast = toastMsg && (
-    <div key={toastMsg} ref={(el) => { if (el && !el.matches(':popover-open')) el.showPopover() }} popover="manual" className="toast rise" role="status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-      <span style={{ flexGrow: 1 }}>{toastMsg}</span>
-      {undo && <button type="button" className="btn gh" style={{ height: 24, padding: '0 6px', color: 'var(--ac)' }} onClick={() => { set({ toast: null, undo: undefined }); undo() }}>Undo</button>}
-      {settings?.popups === 'keep' && <button type="button" className="ib" style={{ minWidth: 24, height: 24 }} aria-label="Dismiss" onClick={() => set({ toast: null })}><I n="x" s={14} /></button>}
-    </div>
-  )
-
   if (!ready || !settings) return <div className={`app ${cls}`} style={{ ...style, alignItems: 'center', justifyContent: 'center', color: 'var(--tx3)' }}>Starting Thunder…</div>
 
   if (!settings.onboarded)
     return (
       <div className={`app ${cls}`} style={style}>
         <Onboarding />
-        {toast}
+        <Toast />
         <CheckupNote />
       </div>
     )
@@ -311,7 +302,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
       <SettingsModal />
       <ProjectSettings />
       <TitleNav />
-      {toast}
+      <Toast />
     </div>
   )
 }
