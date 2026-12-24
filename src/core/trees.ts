@@ -61,14 +61,7 @@ async function tooBig(root: string): Promise<boolean> {
   return false
 }
 
-export async function openTree(folder: string, dir: string, id: string): Promise<ThreadTree | null> {
-  const repo = await repoOf(folder)
-  if (!repo || await tooBig(repo.root)) return null
-  const path = join(dir, id)
-  await closeTree({ ...repo, path, base: '' })
-  const base = await snapshot(repo.root, dir)
-  mkdirSync(dir, { recursive: true })
-  await git(repo.root, ['worktree', 'add', '--detach', '--force', path, base])
+async function linkInstalled(repo: { root: string; sub: string }, path: string): Promise<void> {
   for (const at of new Set(['', repo.sub])) for (const name of LINKED) {
     const from = join(repo.root, at, name)
     const to = join(path, at, name)
@@ -77,6 +70,17 @@ export async function openTree(folder: string, dir: string, id: string): Promise
     const ignored = await git(repo.root, ['check-ignore', '-q', '--no-index', join(at, name)]).then(() => true, () => false)
     if (ignored) symlinkSync(from, to)
   }
+}
+
+export async function openTree(folder: string, dir: string, id: string): Promise<ThreadTree | null> {
+  const repo = await repoOf(folder)
+  if (!repo || await tooBig(repo.root)) return null
+  const path = join(dir, id)
+  await closeTree({ ...repo, path, base: '' })
+  const base = await snapshot(repo.root, dir)
+  mkdirSync(dir, { recursive: true })
+  await git(repo.root, ['worktree', 'add', '--detach', '--force', path, base])
+  await linkInstalled(repo, path)
   return { ...repo, path: realpathSync(path), base }
 }
 
@@ -98,6 +102,37 @@ async function threadTree(t: ThreadTree, dir: string): Promise<string> {
     const tree = (await git(t.path, ['write-tree'], env)).trim()
     return (await git(t.path, ['commit-tree', tree, '-p', t.base, '-m', 'Thunder thread'])).trim()
   } finally { rmSync(index, { force: true }) }
+}
+
+// What the copy holds right now, as a commit to compare with or go back to.
+export async function markTree(t: ThreadTree, dir: string): Promise<{ commit: string; tree: string }> {
+  const commit = await threadTree(t, dir)
+  return { commit, tree: (await git(t.root, ['rev-parse', `${commit}^{tree}`])).trim() }
+}
+
+const changedNames = async (t: ThreadTree, from: string, to: string): Promise<{ kind: string; path: string }[]> => {
+  const parts = (await git(t.root, ['diff', '--name-status', '--no-renames', '--no-ext-diff', '-z', from, to])).split('\0')
+  return parts.flatMap((kind, i) => i % 2 || !kind ? [] : [{ kind, path: parts[i + 1]! }])
+}
+
+// A check may tidy the files the thread changed. Anything else it touched goes back to how it was.
+export async function keepOwn(t: ThreadTree, dir: string, mark: string, own: boolean): Promise<void> {
+  const mine = new Set(own ? (await changedNames(t, t.base, mark)).map((f) => f.path) : [])
+  const stray = (await changedNames(t, mark, await threadTree(t, dir))).filter((f) => !mine.has(f.path))
+  for (const f of stray) if (f.kind === 'A') rmSync(join(t.path, f.path), { force: true })
+  const back = stray.filter((f) => f.kind !== 'A').map((f) => f.path)
+  for (let i = 0; i < back.length; i += 200) await git(t.path, ['--literal-pathspecs', 'restore', `--source=${mark}`, '--worktree', '--', ...back.slice(i, i + 200)])
+}
+
+// The project as it was before the thread changed anything.
+export async function withBefore<T>(t: ThreadTree, dir: string, id: string, work: (folder: string) => Promise<T>): Promise<T> {
+  const path = join(dir, `${id}-before`)
+  await closeTree({ ...t, path })
+  try {
+    await git(t.root, ['worktree', 'add', '--detach', '--force', path, t.base])
+    await linkInstalled(t, path)
+    return await work(join(path, t.sub))
+  } finally { await closeTree({ ...t, path }) }
 }
 
 const DIFF = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '-M']

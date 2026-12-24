@@ -115,7 +115,9 @@ export function RiverPage() {
   const [search, setSearch] = useState('')
   const [view, setView] = useState<View>('home')
   const [solo, setSolo] = useState<string | null>(null)
-  const [tuck, setTuck] = useState(false)
+  const [tucked, setTuck] = useState(false)
+  const reading = useStore((s) => s.readingChanges)
+  const tuck = tucked || reading
   const autoTuck = useRef(false)
   const [caption, setCaption] = useState('')
   const [past, setPast] = useState(false)

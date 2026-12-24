@@ -52,7 +52,11 @@ import { findModel, preferredModel, effortForTier, supportedEffort } from './cat
 import { RemoteControl } from './remote'
 import { CodeReviewer } from './codereview-runner'
 import { parsePrUrl, fetchPr, trimDiff, firstPassPrompt, verifyPrompt, FINDINGS_SCHEMA, parseFindings, postReview, type PrRef, type Finding } from './review'
-import { catchUp, closeTree, mergeTree, MergeConflict, openTree, patchFile, refreshTree, repoOf, threadDiff, treesDir, undoMerge } from './trees'
+import { WALK_SCHEMA, readWalk, walkAsk, type ThreadWalk } from '../shared/walk'
+import { findChecks, plainOutput, sameFailure } from './checks'
+import { CHECK_KINDS, CHECK_NAMES, FIX_ROUNDS, failedAsk, type CheckCommand, type CheckStep, type ProjectChecks } from '../shared/checks'
+import { canMerge } from '../shared/threadState'
+import { catchUp, closeTree, mergeTree, MergeConflict, openTree, patchFile, keepOwn, markTree, refreshTree, repoOf, threadDiff, treesDir, undoMerge, withBefore } from './trees'
 import { BRIEF_ASK, briefText, takeBrief, threadFiles, type BriefEntry, type BriefNote } from '../shared/brief'
 import { STEPS_ASK, stepReader } from '../shared/steps'
 import { exportZip, keywords, memoryExtractionPrompt, newMemory, parseImport, searchHistory, syncGlobalInstructions, userLevelMemoryLines } from './memory'
@@ -133,6 +137,8 @@ export interface ProjectMeta {
   archived: boolean
   defaults: { model?: string; effort?: Effort; mode?: OrchestratorMode; permMode?: PermMode }
   disabledConnectors: string[]
+  // Not there until the person has decided.
+  checks?: ProjectChecks
 }
 
 interface TurnEnd { ok: boolean; cancelled: boolean; text: string; error?: string }
@@ -314,7 +320,10 @@ export class Relay extends EventEmitter {
     return this.cwdFor(session)
   }
 
+  private closing = false
+
   async shutdown(): Promise<void> {
+    this.closing = true
     this.dia.stop()
     this.remote.stopAll()
     for (const p of this.pending.values()) p.resolve('deny')
@@ -1328,6 +1337,7 @@ export class Relay extends EventEmitter {
         rmSync(patchFile(this.trees, plan.id), { force: true })
         plan.mergedAt = null
         plan.diff = undefined
+        plan.checks = undefined
       }
     } else if (plan.tree || (session.projectId && !session.parentId && writes && !started)) {
       plan.tree = await openTree(this.cwdFor(session), this.trees, plan.id) ?? undefined
@@ -1346,6 +1356,110 @@ export class Relay extends EventEmitter {
     plan.diff = { files: files.map(({ diff: _, ...f }) => f), added, removed }
     // Keep the record so a follow-up reopens the same folder and the model can resume there.
     if (!files.length) await closeTree(plan.tree)
+  }
+
+  findChecks(projectId: string): CheckCommand[] {
+    const project = this.db.getProject(projectId)
+    return project ? findChecks(project.path) : []
+  }
+
+  setChecks(projectId: string, on: boolean, steps: CheckCommand[]): ProjectMeta {
+    const clean = CHECK_KINDS.flatMap((kind) => steps.filter((s) => s.kind === kind && s.command.trim()).slice(0, 1).map((s) => ({ kind, command: s.command.trim().slice(0, 300) })))
+    return this.setProjectMeta(projectId, { checks: { on: on && clean.length > 0, steps: clean } })
+  }
+
+  // Threads Thunder started from someone else's words never run what they wrote without a press.
+  private checksFor(plan: Plan, session: Session): CheckCommand[] {
+    const checks = session.projectId ? this.projectMeta(session.projectId).checks : undefined
+    return checks?.on && plan.diff?.files.length && !this.db.kvGet(`careful:${session.id}`) ? checks.steps : []
+  }
+
+  private fixing = new Set<string>()
+  private checkLine: Promise<unknown> = Promise.resolve()
+
+  // Runs the project's own commands in the thread's copy. Uses none of either plan.
+  private async runChecks(plan: Plan, session: Session, steps: CheckCommand[]): Promise<void> {
+    const t = plan.tree
+    const had = plan.checks
+    const fixed = this.fixing.delete(plan.id)
+    if (!steps.length || !t || !existsSync(t.path)) return
+    const start = await markTree(t, this.trees)
+    if (had && had.tree === start.tree && had.state !== 'skipped') {
+      // It answered without changing anything, so asking again would not help.
+      if (fixed) had.rounds = FIX_ROUNDS
+      return
+    }
+    const run = this.trackRun(session.id, plan.id)
+    const { signal } = run.controller
+    const list: CheckStep[] = steps.map((s) => ({ ...s, state: 'wait' }))
+    plan.checks = { state: 'running', steps: list, rounds: fixed ? (had?.rounds ?? 0) : 0, tree: start.tree }
+    this.saveProgress(plan)
+    // One thread's checks at a time, so they do not slow each other into failing.
+    const turn = this.checkLine
+    let leave = () => {}
+    this.checkLine = new Promise<void>((r) => { leave = r })
+    try {
+      await Promise.race([turn, new Promise((r) => signal.addEventListener('abort', r, { once: true }))])
+      const env = { CI: '1', NO_COLOR: '1', FORCE_COLOR: '0' }
+      for (const step of list) {
+        if (signal.aborted) break
+        step.state = 'run'
+        this.saveProgress(plan)
+        const began = Date.now()
+        const mark = await markTree(t, this.trees)
+        const res = await runCheck(step.command, join(t.path, t.sub), signal, undefined, env)
+        await keepOwn(t, this.trees, mark.commit, step.kind === 'format' || step.kind === 'lint')
+        if (signal.aborted) break
+        step.said = res.ok ? undefined : plainOutput(res.tail)
+        const old = !res.ok && await withBefore(t, this.trees, plan.id, (folder) => runCheck(step.command, folder, signal, undefined, env)).then((b) => !b.ok && sameFailure(b.tail, res.tail), () => false)
+        if (signal.aborted) break
+        step.state = res.ok ? 'ok' : old ? 'old' : 'bad'
+        step.ms = Date.now() - began
+      }
+      for (const step of list) if (step.state === 'wait' || step.state === 'run') step.state = 'skip'
+      plan.checks.state = signal.aborted ? 'skipped' : list.some((s) => s.state === 'bad') ? 'failed' : 'passed'
+      if (existsSync(t.path)) {
+        plan.checks.tree = (await markTree(t, this.trees)).tree
+        await this.settleTree(plan)
+      }
+    } finally {
+      leave()
+      this.untrackRun(session.id, run)
+    }
+  }
+
+  // For a thread that has finished: on request, whatever the project's setting is.
+  async checkThread(planId: string): Promise<void> {
+    const { plan, session } = this.threadOf(planId)
+    const steps = session.projectId ? this.projectMeta(session.projectId).checks?.steps ?? this.findChecks(session.projectId) : []
+    if (!steps.length) throw new Error('This project has no commands to check with. Add them in its settings.')
+    if (!canMerge(plan) || !plan.tree || !existsSync(plan.tree.path)) throw new Error('This thread has nothing to check.')
+    const was = plan.status
+    plan.checks = undefined
+    plan.status = 'running'
+    this.savePlan(plan)
+    this.setStatus(session.id, 'running')
+    try { await this.runChecks(plan, session, steps) } finally {
+      if (this.db.getPlan(planId)?.status === 'running') {
+        this.saveProgress(plan)
+        this.savePlan({ ...this.db.getPlan(planId)!, status: was })
+      }
+      if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
+      this.afterThread(planId)
+    }
+  }
+
+  async sendChecks(planId: string): Promise<void> {
+    const { plan } = this.threadOf(planId)
+    if (plan.checks?.state !== 'failed') return
+    const failed = plan.checks.steps.filter((s) => s.state === 'bad').map((s) => CHECK_NAMES[s.kind])
+    this.addMessage({ sessionId: plan.sessionId, role: 'system', content: `${failed.join(' and ')} failed. Sent back to fix.`, meta: { kind: 'checks', planId } })
+    await this.steerThread(planId, failedAsk(plan.checks.steps), {}, true)
+  }
+
+  skipChecks(planId: string): void {
+    const plan = this.db.getPlan(planId)
+    for (const r of plan ? this.active.get(plan.sessionId) ?? [] : []) if (r.planId === planId) r.controller.abort()
   }
 
   private threadOf(planId: string): { plan: Plan; session: Session } {
@@ -1368,6 +1482,37 @@ export class Relay extends EventEmitter {
     const { plan } = this.threadOf(planId)
     if (!plan.tree || !existsSync(plan.tree.path)) return null
     return threadDiff(plan.tree, this.trees)
+  }
+
+  private walking = new Map<string, Promise<ThreadWalk>>()
+
+  // A light model puts the changes in a good reading order. Made once for each state of the files, and only when asked for.
+  walkThread(planId: string): Promise<ThreadWalk> {
+    const busy = this.walking.get(planId)
+    if (busy) return busy
+    const work = this.makeWalk(planId).finally(() => this.walking.delete(planId))
+    this.walking.set(planId, work)
+    return work
+  }
+
+  private async makeWalk(planId: string): Promise<ThreadWalk> {
+    const { plan } = this.threadOf(planId)
+    if (!plan.tree || !existsSync(plan.tree.path)) throw new Error('These changes are no longer kept.')
+    const { tree } = await markTree(plan.tree, this.trees)
+    const kept = this.db.kvGet<ThreadWalk>(`walk:${planId}`)
+    if (kept?.tree === tree) return kept
+    const diff = await threadDiff(plan.tree, this.trees)
+    if (!diff.files.length) throw new Error('This thread has changed nothing.')
+    const row = plan.rows.at(-1)
+    const own = row?.assignment.engine ?? 'claude'
+    const engine = [own, own === 'claude' ? 'codex' as const : 'claude' as const].find((e) => this.engineAvailable(e))
+    const model = engine && preferredModel(this.catalog(), engine, 'light')
+    if (!engine || !model) throw new Error('A walk needs Claude Code or Codex.')
+    const res = await this.oneShot({ engine, model: model.id, effort: 'low', jsonSchema: WALK_SCHEMA, prompt: walkAsk(plan.title, plan.request ?? row?.goal ?? '', row?.resultSummary ?? '', diff) })
+    const walk = res.ok ? readWalk(res.structured ?? tryJson(res.text), tree, diff) : null
+    if (!walk) throw new Error(res.error?.slice(0, 200) || 'It could not put a walk together. Try again.')
+    if (this.db.getPlan(planId)) this.db.kvSet(`walk:${planId}`, walk)
+    return walk
   }
 
   mergeThread(planId: string): Promise<{ merged: number; conflicts: string[] }> {
@@ -1485,6 +1630,7 @@ export class Relay extends EventEmitter {
 
   // Work lined up behind a thread, and replies sent while it was busy, start when it finishes.
   private afterThread(planId: string): void {
+    if (this.closing) return
     const plan = this.db.getPlan(planId)
     if (!plan || plan.status !== 'done' && plan.status !== 'failed' || this.waits()[planId]) return
     if (plan.queued?.length && canSteer(plan)) {
@@ -1492,6 +1638,13 @@ export class Relay extends EventEmitter {
       plan.queued = []
       this.savePlan(plan)
       void this.steerThread(planId, text, {}, true).catch((e) => this.emit('error-message', e))
+      return
+    }
+    if (plan.status === 'done' && plan.checks?.state === 'failed' && plan.checks.rounds < FIX_ROUNDS && canSteer(plan)) {
+      plan.checks.rounds++
+      this.savePlan(plan)
+      this.fixing.add(planId)
+      void this.sendChecks(planId).catch((e) => this.emit('error-message', e))
       return
     }
     const goal = this.goals()[planId]
@@ -1573,6 +1726,8 @@ export class Relay extends EventEmitter {
   }
 
   stop(sessionId: string, planId?: string): void {
+    // The work itself is finished, so stopping only leaves out the rest of the checks.
+    if (planId && this.db.getPlan(planId)?.checks?.state === 'running') return this.skipChecks(planId)
     this.flowing.delete(sessionId)
     for (const key of planId ? [planId] : [sessionId, ...this.db.listPlans(sessionId).map((p) => p.id), ...Object.entries(this.waits()).filter(([, w]) => w.sessionId === sessionId).map(([k]) => k)]) {
       this.saveWait(key, null)
@@ -1625,6 +1780,7 @@ export class Relay extends EventEmitter {
     const msgs = this.db.listMessages(plan.sessionId).filter((m) => (m.meta as any)?.planId === planId)
     for (const m of msgs) this.db.prepare('DELETE FROM message WHERE id = ?').run(m.id)
     this.db.deletePlan(planId)
+    this.db.kvDelete(`walk:${planId}`)
     if (plan.tree) void closeTree(plan.tree)
     rmSync(patchFile(this.trees, planId), { force: true })
     const project = this.db.getSession(plan.sessionId)?.projectId
@@ -2743,6 +2899,13 @@ export class Relay extends EventEmitter {
       fresh.tree = plan.tree
       fresh.mergedAt = plan.mergedAt
       await this.settleTree(fresh)
+      const checks = res.ok ? this.checksFor(fresh, session) : []
+      const say = () => this.addMessage({ sessionId: session.id, role: 'assistant', content: out || frow.resultSummary || '', meta: { kind: 'final', planId, model: row.assignment.model, engine: local ? 'ollama' : row.assignment.engine, ...(local ? {} : { effort: row.assignment.effort }), usage: res.usage, contentTokenCount: out === raw.text ? raw.contentTokenCount : undefined, steer: true } })
+      if (checks.length) {
+        say()
+        await this.runChecks(fresh, session, checks)
+        if (this.db.getPlan(planId)?.status !== 'running') return
+      }
       fresh.queued = this.db.getPlan(planId)?.queued
       fresh.status = res.ok ? 'done' : 'failed'
       this.savePlan(fresh)
@@ -2753,7 +2916,7 @@ export class Relay extends EventEmitter {
         fresh.waitUntil = this.waits()[planId]?.until
       }
       this.writeBrief(fresh, session)
-      this.addMessage({ sessionId: session.id, role: 'assistant', content: out || frow.resultSummary, meta: { kind: 'final', planId, model: row.assignment.model, engine: local ? 'ollama' : row.assignment.engine, ...(local ? {} : { effort: row.assignment.effort }), usage: res.usage, contentTokenCount: out === raw.text ? raw.contentTokenCount : undefined, steer: true } })
+      if (!checks.length) say()
     } finally {
       this.untrackRun(session.id, run)
       if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
@@ -3419,6 +3582,8 @@ export class Relay extends EventEmitter {
     } else await this.finalAnswer(session, plan)
     if (stopped()) return
     await this.settleTree(plan)
+    if (stopped()) return
+    if (!anyFailed) await this.runChecks(plan, session, this.checksFor(plan, session))
     if (stopped()) return
     plan.status = anyFailed ? 'failed' : 'done'
     this.saveProgress(plan)

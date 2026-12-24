@@ -166,6 +166,12 @@ rl.on('line', async (line) => {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: text.includes('DOUBT') ? { met: false, missing: 'No test run in the record.' } : { met: true, missing: '' }, session_id: sessionId, usage, num_turns: 1 })
     return
   }
+  if (schema && JSON.parse(schema).properties?.stops) {
+    const files = [...text.matchAll(/^File: (\S+)/gm)].map((m) => m[1])
+    const stops = files.slice(0, 3).map((file, i) => ({ file, line: i ? 999 : 1, say: `Stop ${i + 1}: this is the part that changes ${file}.` }))
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { stops: [...stops, { file: 'made-up.ts', line: 1, say: 'Not in the changes.' }] }, session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
   if (schema) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: JSON.parse(schema).properties?.verdict ? { verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' } : plan(text), session_id: sessionId, usage, num_turns: 1 })
     return

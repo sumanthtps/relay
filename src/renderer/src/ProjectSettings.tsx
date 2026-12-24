@@ -1,4 +1,5 @@
 import { Modal } from './Modal'
+import './project-settings.css'
 import { useEffect, useState } from 'react'
 import { ConnectorIcon, I } from './icons'
 import { Dropdown } from './Dropdown'
@@ -6,6 +7,7 @@ import { H, Row, Seg, Toggle, modelOptions } from './Settings'
 import { api, getState, safe, set, toast, useStore } from './store'
 import { openFile } from './files'
 import type { Effort, OrchestratorMode, PermMode } from '../../shared/types'
+import { CHECK_KINDS, CHECK_NAMES, type CheckCommand } from '../../shared/checks'
 import { localModelInfo } from '../../shared/localModels'
 
 type Meta = Awaited<ReturnType<typeof api.call<'projectMeta'>>>
@@ -17,6 +19,7 @@ const NAV = [
   { id: 'instructions', label: 'Instructions', icon: 'doc' },
   { id: 'folders', label: 'Folders and output', icon: 'archive' },
   { id: 'defaults', label: 'New threads', icon: 'sliders' },
+  { id: 'checks', label: 'Checks', icon: 'check' },
   { id: 'connectors', label: 'Connectors', icon: 'plug' },
   { id: 'memory', label: 'Memory', icon: 'brain' },
   { id: 'danger', label: 'Archive and delete', icon: 'trash' }
@@ -67,7 +70,7 @@ export function ProjectSettings() {
   const on = conns.filter((c) => c.claude.state === 'connected' || c.codex.state === 'connected')
   return (
     <Modal label={`${project.name} settings`} close={close}>
-      <div className="settings-dlg rise" style={{ maxWidth: 900, height: 'min(640px, 100%)' }} onClick={(e) => e.stopPropagation()}>
+      <div className="settings-dlg proj-dlg rise" style={{ maxWidth: 900, height: 'min(640px, 100%)' }} onClick={(e) => e.stopPropagation()}>
         <div className="settings-title"><span style={{ display: 'flex', alignItems: 'center', gap: 10 }}><ProjectIcon projectId={projectId} size={24} />{project.name} settings</span><button type="button" className="ib" aria-label="Close" onClick={close}><I n="x" s={16} /></button></div>
         <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
           <nav className="settings-nav" aria-label="Project settings sections">
@@ -104,6 +107,7 @@ export function ProjectSettings() {
               <Row label="Routing" hint="Direct answers in one session, Auto plans when it helps, Plan always plans"><Seg<OrchestratorMode> value={(d.mode ?? session?.mode ?? 'auto') as OrchestratorMode} options={[{ v: 'off', l: 'Direct' }, { v: 'auto', l: 'Auto' }, { v: 'on', l: 'Plan' }]} onChange={(v) => void save({ defaults: { ...d, mode: v } })} /></Row>
               <Row label="Permissions"><Seg<PermMode> value={(d.permMode ?? session?.permMode ?? 'auto') as PermMode} options={[{ v: 'manual', l: 'Ask' }, { v: 'auto', l: 'Auto-run' }, { v: 'plan', l: 'Read-only' }, { v: 'full', l: 'Full access' }]} onChange={(v) => void save({ defaults: { ...d, permMode: v } })} /></Row>
             </>}
+            {tab === 'checks' && <ChecksPage projectId={projectId} meta={meta} setMeta={setMeta} />}
             {tab === 'connectors' && <>
               <H>Connectors</H>
               <div className="srow-d" style={{ marginBottom: 4 }}>Turn a connector off to keep it out of this project. Connect new ones in Settings, under Connectors.</div>
@@ -126,4 +130,23 @@ export function ProjectSettings() {
       </div>
     </Modal>
   )
+}
+
+function ChecksPage({ projectId, meta, setMeta }: { projectId: string; meta: Meta; setMeta: (m: Meta) => void }) {
+  const [found, setFound] = useState<CheckCommand[]>([])
+  const [text, setText] = useState<Partial<Record<CheckCommand['kind'], string>>>(() => Object.fromEntries((meta.checks?.steps ?? []).map((s) => [s.kind, s.command])))
+  useEffect(() => {
+    void safe(api.call('findChecks', projectId)).then((list) => {
+      if (!list) return
+      setFound(list)
+      if (!meta.checks) setText(Object.fromEntries(list.map((s) => [s.kind, s.command])))
+    })
+  }, [projectId])
+  const steps = CHECK_KINDS.flatMap((kind) => text[kind]?.trim() ? [{ kind, command: text[kind]!.trim() }] : [])
+  const save = async (on: boolean) => { const m = await safe(api.call('setChecks', projectId, on, steps)); if (m) setMeta(m) }
+  return <>
+    <H>Checks</H>
+    <Row label="Check after every edit" hint="These run on this Mac without asking, in the thread's own copy. They use none of your plans. Only what fails goes back to the thread, at most twice."><Toggle label="Check after every edit" on={!!meta.checks?.on} onChange={(v) => void save(v)} /></Row>
+    {CHECK_KINDS.map((kind) => <Row key={kind} label={CHECK_NAMES[kind]}><input className="inp mono" style={{ width: 300 }} spellCheck={false} aria-label={`${CHECK_NAMES[kind]} command`} placeholder={found.find((f) => f.kind === kind)?.command ?? 'None'} value={text[kind] ?? ''} onChange={(e) => setText({ ...text, [kind]: e.target.value })} onBlur={() => { if (meta.checks) void save(meta.checks.on) }} /></Row>)}
+  </>
 }

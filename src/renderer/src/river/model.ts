@@ -37,9 +37,11 @@ export function threadLine(p: Plan, state: ThreadState, approvals: ApprovalReque
     if (p.race) return 'Compare the two'
     const first = mergeWaits(p, all)
     if (first) return `After ${first.title.toLowerCase()}`
-    return 'Merge it?'
+    return p.checks?.state === 'failed' ? 'Checks fail' : 'Merge it?'
   }
   if (state === 'work') {
+    if (p.checks?.state === 'running') return 'Checking'
+    if (p.checks?.state === 'failed') return 'Fixing what failed'
     const row = activeRow(p)
     const file = row?.evidence?.files.at(-1)
     const where = row?.waitReason ? 'Waiting for a free slot' : file ? `Editing ${baseName(file)}` : 'Working'
