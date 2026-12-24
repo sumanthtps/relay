@@ -157,7 +157,8 @@ export function LocalModelsPage() {
     return { title: `${mainLabel} is ready`, sub: models.find((m) => m.name === main)?.prefs.keep ? 'Stays loaded until you unload it.' : 'Unloads after 5 quiet minutes.', button }
   }
   const point = (name: string) => ({
-    onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') setHover(name) },
+    // Not pointerenter: it also fires when the list moves under a mouse that is resting.
+    onPointerMove: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') setHover(name) },
     onPointerLeave: () => setHover((h) => h === name ? null : h)
   })
 
