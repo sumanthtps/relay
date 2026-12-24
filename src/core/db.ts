@@ -68,6 +68,8 @@ export class RelayDb {
     this.db.exec(`UPDATE message SET content = CASE WHEN content = '' THEN 'Interrupted when Thunder closed.' ELSE content END,
       meta = json_set(meta, '$.streaming', json('false'), '$.cancelled', json('true'))
       WHERE role = 'assistant' AND json_extract(meta, '$.streaming') = 1;
+      UPDATE message SET meta = json_set(meta, '$.second.state', 'failed', '$.second.error', 'Thunder closed before it finished.')
+      WHERE json_extract(meta, '$.second.state') = 'working';
       UPDATE session SET status = 'idle' WHERE status != 'idle';
       UPDATE session SET status = 'awaiting_approval' WHERE id IN (SELECT session_id FROM plan WHERE status = 'paused')`)
   }

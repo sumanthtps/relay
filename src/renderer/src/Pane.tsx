@@ -215,25 +215,28 @@ function ThreadDetail({ session, bare }: { session: Session; bare?: boolean }) {
         <span className="pill">v{open.version}</span>
       </div>
       <PlanCard plan={open} session={session} />
-      {canSteer(open) && <Steer key={open.id} plan={open} />}
+      {(canSteer(open) || open.status === 'running' && !open.rows.some((r) => r.role)) && <Steer key={open.id} plan={open} />}
     </div>
   )
 }
 
 function Steer({ plan }: { plan: Plan }) {
   const [t, setT] = useKept(`steer:${plan.id}`, '')
-  const busy = !['done', 'failed'].includes(plan.status)
+  const running = plan.status === 'running'
+  // A thread with one step takes the message now and reads it when it is free. A plan has to finish first.
+  const busy = running && plan.rows.length > 1
   const send = () => {
     if (!t.trim() || busy) return
     void safe(api.call('steerThread', plan.id, t.trim()))
     setT('')
   }
-  return (
+  return <>
     <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 6px 6px 12px', borderRadius: 12 }}>
-      <input aria-label="Steer this thread" placeholder={busy ? 'Wait for the thread to finish to follow up' : 'Follow up in this thread…'} disabled={busy} value={t} onChange={(e) => setT(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} style={{ flexGrow: 1, border: 0, outline: 'none', background: 'none', fontSize: 13.5 }} />
+      <input aria-label="Steer this thread" placeholder={running && !busy ? 'Line up what’s next…' : 'Follow up in this thread…'} value={t} onChange={(e) => setT(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} style={{ flexGrow: 1, border: 0, outline: 'none', background: 'none', fontSize: 13.5 }} />
       <button type="button" className="ib" style={{ background: t.trim() && !busy ? 'var(--sendb)' : 'var(--hv2)', color: t.trim() && !busy ? 'var(--sendf)' : 'var(--tx3)', width: 30, height: 30 }} aria-label="Send to thread" disabled={!t.trim() || busy} onClick={send}><I n="send" s={15} /></button>
     </div>
-  )
+    {busy ? <span className="why-off">You can send this when all steps are done.</span> : !!plan.queued?.length && <span className="why-off">{plan.queued.length === 1 ? 'Your message goes' : `${plan.queued.length} messages go`} when this is done.</span>}
+  </>
 }
 
 function RemoteRow({ session }: { session: Session }) {
@@ -320,9 +323,8 @@ function Instructions({ session }: { session: Session }) {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    void safe(project ? api.call('instructions', project) : api.call('chatInstructions', session.id)).then(setSaved)
-  }, [project, session.id])
+  const read = () => safe(project ? api.call('instructions', project) : api.call('chatInstructions', session.id)).then((now) => { setSaved(now); return now })
+  useEffect(() => void read(), [project, session.id])
   const save = async () => {
     if (saving) return
     setSaving(true)
@@ -336,7 +338,9 @@ function Instructions({ session }: { session: Session }) {
     finally { setSaving(false) }
   }
   return <>
-    <button type="button" className="erow" disabled={saved === null} aria-haspopup="dialog" onClick={() => {
+    <button type="button" className="erow" aria-haspopup="dialog" onClick={async () => {
+      // Not read yet, or it could not be read: try again before editing over it.
+      if (saved === null && await read() === null) return
       setError('')
       dialog.current?.showModal()
       dialog.current?.querySelector('textarea')?.focus()

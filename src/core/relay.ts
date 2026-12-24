@@ -2821,7 +2821,8 @@ export class Relay extends EventEmitter {
         }
       } else if (!this.canAskForCredits(session.engine)) {
         if (this.hold(session, { kind: 'send', ...this.heldFrom(opts, text), forceMode: opts.forceMode }, session.engine)) return
-        this.addMessage({ sessionId, role: 'system', content: `${engineName(session.engine)} is ${this.engines.statusOf(session.engine).state.replace('_', ' ')}. Check your accounts in Settings or select another model.`, meta: { kind: 'error' } })
+        const state = this.engines.statusOf(session.engine).state, out = state === 'signed_out' || state === 'missing'
+        this.addMessage({ sessionId, role: 'system', content: out ? `${engineName(session.engine)} is ${state === 'missing' ? 'not installed' : 'signed out'}.` : `${engineName(session.engine)} is ${state.replace('_', ' ')}. Check your accounts in Settings or select another model.`, meta: { kind: 'error', ...(out ? { signIn: session.engine } : {}) } })
         return
       }
     }
