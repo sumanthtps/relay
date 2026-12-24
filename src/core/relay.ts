@@ -3,8 +3,8 @@ import { Dia } from './dia/jobs'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
-import { accessSync, constants, existsSync, lstatSync, realpathSync, rmSync, mkdirSync, opendirSync, readdirSync, statSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { accessSync, constants, existsSync, lstatSync, realpathSync, rmSync, mkdirSync, opendirSync, readFileSync, readdirSync, statSync, symlinkSync } from 'node:fs'
 import { isFolderError } from '../shared/folder'
 import { canSteer, waves, nextWave, downstreamDepth, refreshSkips, setSkipped, usageTokens } from '../shared/waves'
 import { addEvaluator, addOracle, removeExtra, buildReport, captureEvidence, checkOutcome, evidenceSummary, EVALUATION_SCHEMA, roleInstructions } from './build'
@@ -22,6 +22,8 @@ import { pressRisk, runWebTool, siteOf, WEB_NOTE, type WebDeps, type WebHost, ty
 import { ApprovalServer, type DeskTool, type ApprovalAnswer, type ApprovalAsk } from './approval-server'
 import { buildLogs, type LogGroup } from './logs'
 import { discoverClaude, discoverCodex, expandPrompt, type Extension } from './extensions'
+import { appThings, idle, skillThings, type UseReport } from './checkup'
+import { EMPTY_REACH, turnReach, withReach, type AppRule, type Reach, type TurnReach } from './reach'
 import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, readClaudeList, readCodexList, type ConnectorInventory, type ConnectorPreference, type ConnectorRow } from './connstatus'
 import { pathInside } from './policy'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, needsCare, isDangerous } from './policy'
@@ -130,7 +132,11 @@ export interface SendOptions {
   after?: string | null
   race?: boolean
   version?: { of: string; n: number; count: number }
+  // Apps that are off, which the person chose to go without.
+  withoutApps?: string[]
 }
+
+const switchedOff = (row: ConnectorRow): boolean => (['claude', 'codex'] as const).some((e) => row[e].off) && (['claude', 'codex'] as const).every((e) => row[e].off || row[e].state !== 'connected')
 
 // How long a dangerous step waits in Auto before Thunder says yes.
 export const AUTO_YES_MS = Number(process.env.RELAY_AUTO_YES_MS) || 30_000
@@ -205,10 +211,17 @@ export class Relay extends EventEmitter {
     }
   }
 
+  // The first look at who is signed in. Apps and skills asked for before it ends would come back empty, and be remembered.
+  private looked: Promise<void> = Promise.resolve()
+
   async init(): Promise<void> {
+    let done = () => {}
+    this.looked = new Promise((r) => { done = r })
     this.db.recoverInterrupted()
-    await this.approvals.start()
-    await this.engines.refreshAll().catch(() => undefined)
+    try {
+      await this.approvals.start()
+      await this.engines.refreshAll().catch(() => undefined)
+    } finally { done() }
     this.engines.seedClaudeWindows(this.db.latestLimits('claude').map((w) => ({ label: w.label, usedPercent: w.usedPercent, resetsAt: w.resetsAt, windowMins: w.label === 'Weekly' ? 10080 : 300, exact: w.exact })))
     if (this.engines.codex) this.attachCodexHandlers()
     this.scheduleTimer = setInterval(() => {
@@ -631,13 +644,135 @@ export class Relay extends EventEmitter {
     return next
   }
 
-  private connectorOff(session: Session | null, tool: string): boolean {
-    if (!session?.projectId || !tool.startsWith('mcp__')) return false
-    const off = this.projectMeta(session.projectId).disabledConnectors.map(connectorIdentity)
-    if (!off.length) return false
-    const rows = this.connCache.get(this.cwdFor(session))?.inventory.rows ?? []
-    const matches = connectorRowsForTools(rows, [tool])
-    return off.some((id) => connectorIdForTool(tool) === id || matches.some((row) => row.id === id))
+  private connectorOff(session: Session | null, engine: EngineId, tool: string): boolean {
+    if (!tool.startsWith('mcp__')) return false
+    const reach = this.reach()
+    const off = [...this.projectOff(session?.projectId ?? null), ...Object.keys(reach.apps).filter((id) => reach.apps[id]!.includes(engine))]
+    return off.length > 0 && this.appsForTool(session, tool).some((id) => off.includes(id))
+  }
+
+  private projectOff(projectId: string | null): string[] {
+    return projectId ? this.projectMeta(projectId).disabledConnectors.map(connectorIdentity) : []
+  }
+
+  private appsForTool(session: Session | null, tool: string): string[] {
+    const rows = (session && this.connCache.get(this.cwdFor(session))?.inventory.rows) || []
+    const id = connectorIdForTool(tool)
+    return [...(id ? [id] : []), ...connectorRowsForTools(rows, [tool]).map((row) => row.id)]
+  }
+
+  private appRule(session: Session | null, tool: string): AppRule | null {
+    if (!tool.startsWith('mcp__')) return null
+    const { rules } = this.reach()
+    if (!Object.keys(rules).length) return null
+    const found = this.appsForTool(session, tool).map((id) => rules[id]).filter(Boolean)
+    return found.includes('read') ? 'read' : found[0] ?? null
+  }
+
+  reach(): Reach {
+    return { ...EMPTY_REACH, ...(this.db.kvGet<Partial<Reach>>('reach') ?? {}) }
+  }
+
+  setReach(patch: Partial<Reach>): Reach {
+    const tidy = <T,>(map: Record<string, T>, keep: (v: T) => boolean) => Object.fromEntries(Object.entries(map).filter(([k, v]) => k.length < 200 && keep(v)))
+    const engines = (v: EngineId[]) => Array.isArray(v) && v.length > 0 && v.every((e) => e === 'claude' || e === 'codex')
+    const merged = { ...this.reach(), ...patch }
+    const next: Reach = { apps: tidy(merged.apps, engines), skills: tidy(merged.skills, engines), plugins: tidy(merged.plugins, engines),
+      typed: [...new Set(merged.typed)], rules: tidy(merged.rules, (v) => v === 'ask' || v === 'read') }
+    this.db.kvSet('reach', next)
+    this.emit('reach', next)
+    return next
+  }
+
+  private codexDisabled = new Map<string, string[]>()
+  private claudeTools = new Map<string, string[]>()
+
+  private async turnReach(req: TurnRequest): Promise<TurnReach | null> {
+    if (req.noTools) return null
+    const reach = this.reach()
+    const session = this.db.getSession(req.ctx.sessionId)
+    const off = this.projectOff(session?.projectId ?? null)
+    const home = session ? this.cwdFor(session) : req.cwd
+    const aboutApps = off.length || Object.keys(reach.apps).length || Object.keys(reach.rules).length
+    const rows = aboutApps ? this.connCache.get(home)?.inventory.rows ?? await this.connectorStatus(home) : []
+    const hidden = this.codexDisabled.get(home) ?? (req.engine === 'codex' && Object.keys(reach.skills).length ? (await this.extensions(home).catch(() => []), this.codexDisabled.get(home)) : [])
+    return turnReach(req.engine, reach, rows, off, req.prompt, hidden)
+  }
+
+  /** What was used in the last 30 days, from Thunder's own records. */
+  useReport(cwd: string): UseReport {
+    const month = Date.now() - 30 * 86_400_000
+    const { first, calls, answers, typed } = this.db.toolUse(month)
+    const rows = this.connCache.get(cwd)?.inventory.rows ?? []
+    const idOf = (tool: string) => connectorRowsForTools(rows, [tool])[0]?.id ?? connectorIdForTool(tool)
+    const out: UseReport = { since: Math.max(month, first ?? Date.now()), full: first !== null && first <= month, apps: {}, skills: {}, tools: {} }
+    const app = (id: string) => (out.apps[id] ??= { uses: 0, words: 0 })
+    const skill = (name: string, n = 1) => { out.skills[name] = (out.skills[name] ?? 0) + n }
+    for (const c of calls) {
+      if (c.tool === 'Skill') { if (c.name) skill(c.name, c.uses) }
+      else if (c.tool === 'Bash') { const m = /([\w.-]+)\/SKILL\.md/.exec(c.name ?? ''); if (m) skill(m[1]!, c.uses) }
+      else { const id = idOf(c.tool); if (id) app(id).uses += c.uses }
+    }
+    const size: Record<string, { chars: number; n: number }> = {}
+    for (const a of answers) { const id = idOf(a.tool); if (!id) continue; const t = (size[id] ??= { chars: 0, n: 0 }); t.chars += a.chars; t.n += a.n }
+    // About six characters to a word, spaces included.
+    for (const [id, t] of Object.entries(size)) app(id).words = Math.round(t.chars / t.n / 6)
+    for (const t of typed) { const m = /^[/$]([\w:-]+)/.exec(t); if (m) skill(m[1]!.replace(/^prompts:/, '')) }
+    for (const tool of this.claudeTools.get(cwd) ?? []) { const id = idOf(tool); if (id) out.tools[id] = (out.tools[id] ?? 0) + 1 }
+    return out
+  }
+
+  /** Once a month, what sat unused. Null when there is nothing to say, or not enough records to be fair. */
+  async checkupDue(): Promise<{ names: string[] } | null> {
+    const month = 30 * 86_400_000
+    if (Date.now() - (this.db.kvGet<number>('checkup:seen') ?? 0) < month) return null
+    const cwd = homedir()
+    if (!this.useReport(cwd).full) return null
+    const [rows, list] = [await this.connectorStatus(cwd), await this.extensions(cwd)]
+    const use = this.useReport(cwd)
+    const waste = idle([...appThings(rows, use), ...skillThings(list, this.reach(), use)])
+    return waste.length ? { names: waste.map((t) => t.label) } : null
+  }
+
+  checkupSeen(): void {
+    this.db.kvSet('checkup:seen', Date.now())
+  }
+
+  private skillDirs(name: string): Record<EngineId, string | null> {
+    if (!/^[\w.-]+$/.test(name) || name.startsWith('.')) throw new Error('This skill can’t be shared.')
+    const home = homedir()
+    const have = (d: string) => existsSync(join(d, 'SKILL.md')) ? d : null
+    return { claude: have(join(home, '.claude', 'skills', name)), codex: have(join(home, '.agents', 'skills', name)) ?? have(join(home, '.codex', 'skills', name)) }
+  }
+
+  /** Lets the other tool read the same copy, through a link. */
+  shareSkill(name: string): void {
+    const at = this.skillDirs(name)
+    if (at.claude && at.codex) return
+    const from = at.claude ?? at.codex
+    if (!from) throw new Error('Only skills in your own skills folder can be shared.')
+    const link = join(homedir(), at.claude ? '.agents' : '.claude', 'skills', name)
+    mkdirSync(dirname(link), { recursive: true })
+    symlinkSync(realpathSync(from), link)
+    this.refreshExtensions()
+  }
+
+  skillCopies(name: string): Record<EngineId, { text: string; at: number } | null> {
+    const at = this.skillDirs(name)
+    const read = (d: string | null) => { if (!d) return null; const f = join(d, 'SKILL.md'); return { text: readFileSync(f, 'utf8').slice(0, 60_000), at: statSync(f).mtimeMs } }
+    return { claude: read(at.claude), codex: read(at.codex) }
+  }
+
+  /** Keeps one copy for both. The other goes to the Bin. */
+  async keepSkill(name: string, engine: EngineId): Promise<void> {
+    const at = this.skillDirs(name)
+    const keep = at[engine]
+    const drop = at[engine === 'claude' ? 'codex' : 'claude']
+    if (!keep || !drop || realpathSync(keep) === realpathSync(drop)) throw new Error('There is only one copy now. Check again.')
+    if (lstatSync(drop).isSymbolicLink()) rmSync(drop)
+    else await this.trash(drop)
+    symlinkSync(realpathSync(keep), drop)
+    this.refreshExtensions()
   }
 
   projectInstructions(projectId: string | null): string {
@@ -791,12 +926,12 @@ export class Relay extends EventEmitter {
     const hit = this.connCache.get(cwd)
     let pending = this.connPending.get(cwd)
     if (!pending && (refresh || !hit || Date.now() - hit.at > (hit.inventory.failures.length ? 15000 : 120000))) {
-      const request = this.engines.statusOf('codex').signedIn ? async <T>(method: string, params: unknown, timeout: number) =>
+      const request = () => this.engines.statusOf('codex').signedIn ? async <T>(method: string, params: unknown, timeout: number) =>
         (await this.engines.ensureCodex()).request<T>(method, params, timeout) : null
-      pending = Promise.all([
+      pending = this.looked.then(() => Promise.all([
         readClaudeList(this.engines.claudeCli.path, cwd),
-        readCodexList(this.engines.codexCli.path, cwd, request, refresh)
-      ]).then(([claude, codex]) => {
+        readCodexList(this.engines.codexCli.path, cwd, request(), refresh)
+      ])).then(([claude, codex]) => {
         const inventory = { rows: buildRows(claude.servers, codex.servers), failures: [...(claude.failed ? ['Claude Code'] : []), ...(codex.failed ? ['Codex'] : [])] }
         this.connCache.set(cwd, { at: Date.now(), inventory })
         return inventory
@@ -805,7 +940,8 @@ export class Relay extends EventEmitter {
     }
     const inventory = pending ? await pending : hit!.inventory
     const preferences = this.connectorPreferences()
-    return { ...inventory, rows: inventory.rows.map((row) => ({ ...row, preference: Object.hasOwn(preferences, row.id) ? preferences[row.id] : undefined })) }
+    const reach = this.reach()
+    return { ...inventory, rows: inventory.rows.map((row) => withReach({ ...row, preference: Object.hasOwn(preferences, row.id) ? preferences[row.id] : undefined }, reach)) }
   }
 
   private connectorPreferences(): Record<string, ConnectorPreference> {
@@ -817,7 +953,7 @@ export class Relay extends EventEmitter {
     if (preference) {
       const model = this.catalog().find((model) => model.id === preference.model && model.engine === preference.engine)
       const row = (await this.connectorStatus(projectPath)).find((row) => row.id === id)
-      if (!model || row?.claude.state !== 'connected' || row.codex.state !== 'connected') throw new Error('Select an available model for a connector connected in both providers.')
+      if (!model || row?.[preference.engine].state !== 'connected') throw new Error('Choose a model from a tool this app is connected to.')
     }
     const preferences = this.connectorPreferences()
     if (preference) preferences[id] = preference
@@ -838,9 +974,11 @@ export class Relay extends EventEmitter {
     }
     const matched = !explicit.length && ['connector_read', 'connector_write'].includes(step.kind)
       ? connectorRowsMentioned(rows, `${step.title}\n${step.goal}`) : explicit
-    const off = session.projectId ? this.projectMeta(session.projectId).disabledConnectors.map(connectorIdentity) : []
+    const off = this.projectOff(session.projectId)
     const disabled = matched.find((row) => off.includes(row.id))
-    if (disabled) throw new Error(`${disabled.label} is disabled for this project.`)
+    if (disabled) throw new Error(`${disabled.label} is off for this project.`)
+    const closed = matched.find(switchedOff)
+    if (closed) throw new Error(`${closed.label} is off. Turn it on in Connectors.`)
     return connectorRoute(matched)
   }
 
@@ -853,8 +991,9 @@ export class Relay extends EventEmitter {
     const pending = this.extPending.get(cwd)
     if (pending) return pending
     const job = (async () => {
+      await this.looked
       const codex = this.engines.codexCli.path ? await this.engines.ensureCodex().catch(() => null) : null
-      const [a, b] = await Promise.all([discoverClaude(this.engines.claudeCli.path, cwd), discoverCodex(codex ? (m, p) => codex.request(m, p) : null, cwd, refresh)])
+      const [a, b] = await Promise.all([discoverClaude(this.engines.claudeCli.path, cwd, (tools) => this.claudeTools.set(cwd, tools)), discoverCodex(codex ? (m, p) => codex.request(m, p) : null, cwd, refresh, (names) => this.codexDisabled.set(cwd, names))])
       const list = [...a, ...b]
       this.extCache.set(cwd, { at: Date.now(), list })
       this.emit('extensions', { cwd, list })
@@ -1596,6 +1735,8 @@ export class Relay extends EventEmitter {
   }
 
   private async runTurnInner(req: TurnRequest): Promise<TurnResult> {
+    req = { ...req, reach: await this.turnReach(req) }
+    if (req.signal?.aborted) return { ...failed('Stopped.'), cancelled: true }
     if (req.engine === 'claude') {
       const bin = this.engines.claudeCli.path
       if (!bin) return failed('Claude Code is not installed')
@@ -2064,9 +2205,48 @@ export class Relay extends EventEmitter {
       }
     }
     if (!this.engineAvailable(session.engine)) throw new Error('No compatible model available.')
+    if (await this.offerApp(session, request, opts, userMsg.id)) return
     if (quickThread) await this.startThread(session, text, reason, opts, requestMessageId)
     else if (plan) await this.planAndMaybeRun(session, text, reason, opts, requestMessageId)
     else await this.direct(session, text, reason, opts, requestMessageId)
+  }
+
+  // Asked for an app that is off. Offers to turn it on, and waits.
+  private async offerApp(session: Session, text: string, opts: SendOptions, messageId: string): Promise<boolean> {
+    const reach = this.reach()
+    const off = this.projectOff(session.projectId)
+    if (!off.length && !Object.keys(reach.apps).length) return false
+    const row = connectorRowsMentioned(await this.sessionConnectors(session), text)
+      .find((r) => !opts.withoutApps?.includes(r.id) && (off.includes(r.id) || switchedOff(r)))
+    if (!row) return false
+    this.offered.set(messageId, { text, opts })
+    this.addMessage({ sessionId: session.id, role: 'system', content: `${row.label} is off${off.includes(row.id) ? ' for this project' : ''}.`, meta: { kind: 'app-off', app: row.id, label: row.label, of: messageId } })
+    return true
+  }
+
+  private offered = new Map<string, { text: string; opts: SendOptions }>()
+
+  /** Answers the offer: turn the app on and carry on, or carry on without it. */
+  async answerApp(sessionId: string, noteId: string, on: boolean): Promise<void> {
+    const session = this.checkSend(sessionId)
+    const messages = this.db.listMessages(sessionId)
+    const note = messages.find((m) => m.id === noteId)
+    const app = String(note?.meta?.app ?? '')
+    if (note?.meta?.kind !== 'app-off') return
+    const asked = messages.find((m) => m.id === note.meta!.of)
+    const held = this.offered.get(String(note.meta.of)) ?? (asked && { text: asked.content, opts: { ...(asked.meta?.files ? { files: asked.meta.files as string[] } : {}), ...(asked.meta?.quote ? { quote: String(asked.meta.quote) } : {}) } })
+    if (!held) throw new Error('Send your message again.')
+    if (on) {
+      const apps = { ...this.reach().apps }
+      delete apps[app]
+      this.setReach({ apps })
+      if (session.projectId) this.setProjectMeta(session.projectId, { disabledConnectors: this.projectMeta(session.projectId).disabledConnectors.filter((id) => connectorIdentity(id) !== app) })
+    }
+    this.offered.delete(String(note.meta.of))
+    // The question and the offer give way to the same question, now with an answer.
+    this.db.removeMessages([noteId, String(note.meta.of)])
+    this.emit('messages', { sessionId, messages: this.db.listMessages(sessionId) })
+    await this.send(sessionId, held.text, { ...held.opts, ...(on ? {} : { withoutApps: [...(held.opts.withoutApps ?? []), app] }) })
   }
 
   localPrefs(name: string): LocalPrefs {
@@ -2265,10 +2445,11 @@ export class Relay extends EventEmitter {
     let connectorApps: TurnRequest['connectorApps']
     try {
       if (!ov && !handoff && /\bmcp__|\b(?:use|using|via|in|on|from|check|search|read|list|post to|send to|publish to|look up|connector)\b/i.test(text)) {
-        const rows = connectorRowsMentioned(await this.sessionConnectors(session), text.split(/\n\n(?:Attached files|Earlier|This is a side chat)/)[0]!)
-        const off = session.projectId ? this.projectMeta(session.projectId).disabledConnectors.map(connectorIdentity) : []
-        const disabled = rows.find((row) => off.includes(row.id))
-        if (disabled) throw new Error(`${disabled.label} is disabled for this project.`)
+        const said = text.split(/\n\n(?:Attached files|Earlier|This is a side chat)/)[0]!
+        const off = this.projectOff(session.projectId)
+        const rows = connectorRowsMentioned(await this.sessionConnectors(session), said).filter((row) => !opts.withoutApps?.includes(row.id))
+        const closed = rows.find((row) => off.includes(row.id) || switchedOff(row))
+        if (closed) throw new Error(`${closed.label} is off. Turn it on in Connectors.`)
         const route = connectorRoute(rows)
         if (route) {
           const catalog = this.catalog()
@@ -2426,7 +2607,7 @@ export class Relay extends EventEmitter {
     let plan: Plan | null = null
     try {
       const available = await this.sessionConnectors(session)
-      const disabled = session.projectId ? this.projectMeta(session.projectId).disabledConnectors.map(connectorIdentity) : []
+      const disabled = this.projectOff(session.projectId)
       const connectors = available.filter((row) => !disabled.includes(row.id) && (row.claude.state === 'connected' || row.codex.state === 'connected')).map((row) => row.id)
       let ctx = this.makeContext(session, null, session.engine, [], false)
       let orchestratorId = this.db.orchestratorSessionId(session.id)
@@ -3398,15 +3579,17 @@ export class Relay extends EventEmitter {
     })
     const sideEffect = classifyTool(tool)
     const destructive = sideEffect === 'exec' && isDestructiveCommand(String(input?.command ?? ''))
-    if (this.connectorOff(this.db.getSession(ctx.sessionId), tool)) {
-      this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: 'connector off for this project' })
-      return { allow: false, decidedBy: 'connector off for this project' }
+    const rule = this.appRule(this.db.getSession(ctx.sessionId), tool)
+    const closed = this.connectorOff(this.db.getSession(ctx.sessionId), ctx.engine, tool) ? 'connector off' : rule === 'read' && (sideEffect !== 'read' || needsCare(tool, input)) ? 'this app may only read' : null
+    if (closed) {
+      this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: closed })
+      return { allow: false, decidedBy: closed }
     }
     if (ctx.readOnly && (needsCare(tool, input) || sideEffect !== 'read')) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: 'reading only' })
       return { allow: false, decidedBy: 'reading only' }
     }
-    if (ctx.permMode === 'full') {
+    if (ctx.permMode === 'full' && rule !== 'ask') {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: 'full mode' })
       return { allow: true, decidedBy: 'full mode' }
     }
@@ -3433,6 +3616,7 @@ export class Relay extends EventEmitter {
       const riskyAfterUntrusted = ctx.untrustedSeen && sideEffect === 'exec' && !isSafeCommand(String(input?.command ?? ''))
       if (!connectorWrite && !outside && !riskyAfterUntrusted) verdict.decision = 'allow'
     }
+    if (rule === 'ask') { verdict.decision = 'ask'; verdict.reason = 'you asked to be asked' }
     if (verdict.decision === 'allow') {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: verdict.reason })
       return { allow: true, decidedBy: verdict.reason }
@@ -3444,14 +3628,14 @@ export class Relay extends EventEmitter {
       engine: ctx.engine,
       tool,
       ...(danger || destructive ? { danger: true } : {}),
-      onceOnly: destructive || danger || verdict.reason === 'file outside the project' || sideEffect === 'unknown',
+      onceOnly: rule === 'ask' || destructive || danger || verdict.reason === 'file outside the project' || sideEffect === 'unknown',
       summary: `${summarizeToolInput(tool, input)}${verdict.reason && !tool.startsWith('mcp__thunder__') ? ` · ${ctx.direct ? verdict.reason.replace(/ not in the plan$/, ' needs your OK') : verdict.reason}` : ''}`,
       input,
       sideEffect,
       createdAt: Date.now()
     }
     let byTimer = false
-    if (ordinary && ctx.permMode === 'auto') {
+    if (ordinary && ctx.permMode === 'auto' && rule !== 'ask') {
       request.autoAt = Date.now() + AUTO_YES_MS
       setTimeout(() => {
         // Leaving Auto takes the time limit off, and the question then waits.
@@ -3569,7 +3753,12 @@ export class Relay extends EventEmitter {
       case 'mcpServer/elicitation/request': {
         if (!ctx) return { action: 'decline', content: null, _meta: null }
         if (params.serverName === 'thunder' && [...this.webRuns.values()].includes(ctx)) return { action: 'accept', content: {}, _meta: null }
-        const { allow } = await this.decide(ctx, `mcp__${params.serverName}__elicitation`, { message: params.message, url: params.url })
+        // Codex names the real tool when it asks to run one. Apps that are off or limited are judged by it.
+        const meta = params._meta?.codex_approval_kind === 'mcp_tool_call' ? params._meta : null
+        const real = meta?.tool_name ? `mcp__${params.serverName}__${meta.tool_name}` : null
+        const session = this.db.getSession(ctx.sessionId)
+        const judged = real && (this.connectorOff(session, 'codex', real) || (this.appRule(session, real) && !(meta.tool_annotations?.readOnlyHint === false && classifyTool(real) === 'read')))
+        const { allow } = await this.decide(ctx, judged ? real : `mcp__${params.serverName}__elicitation`, judged ? meta.tool_params ?? {} : { message: params.message, url: params.url })
         return { action: allow ? 'accept' : 'decline', content: allow ? {} : null, _meta: null }
       }
       case 'item/tool/requestUserInput': {

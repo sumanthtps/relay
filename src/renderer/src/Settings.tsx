@@ -6,7 +6,7 @@ import { DiaAssistantSettings } from './DiaHome'
 import { LocalDownloadMark, LocalModelsPage } from './LocalModels'
 import { localModelInfo, type ChatModelInfo } from '../../shared/localModels'
 import { ProviderCard } from './Providers'
-import { PluginsBody } from './Plugins'
+import { ConnectorsBody } from './Connectors'
 import { PERM_MODES } from './Composer'
 import { Markdown } from './md'
 import { Dropdown, type Option } from './Dropdown'
@@ -43,7 +43,7 @@ const NAV: { label: string; items: { id: Tab; label: string; icon: string; summa
     { id: 'notifications', label: 'Notifications', icon: 'bell', summary: 'Task updates and approval alerts', keys: 'finished done macos background' }
   ] },
   { label: 'Tools', items: [
-    { id: 'connectors', label: 'Plugins', icon: 'plug', summary: 'Connectors, skills, commands, and MCP servers', keys: 'github slack linear notion gmail drive calendar chrome installed library subagents' },
+    { id: 'connectors', label: 'Connectors', icon: 'plug', summary: 'Your apps and skills, and where they work', keys: 'plugins skills commands mcp servers checkup unused github slack linear notion gmail drive calendar chrome installed library subagents' },
     { id: 'dia', label: 'Dia', icon: 'brain', summary: 'Voice, Hey Dia and permissions', keys: 'assistant microphone wake speak accessibility screen recording' },
     { id: 'dia-ai', label: 'Dia Daily', icon: 'sun', summary: 'Briefs, meetings, plans and digest', keys: 'news papers youtube transcript schedule feeds' },
     { id: 'code', label: 'Code', icon: 'code', summary: 'Code themes, fonts, and CLI paths', keys: 'font size claude program codex program binary monospace' },
@@ -504,7 +504,7 @@ export function SettingsModal() {
       case 'permissions': return <Permissions s={s} save={save} />
       case 'orchestrator': return <Orchestrator s={s} save={save} />
       case 'notifications': return <Notifications s={s} save={save} />
-      case 'connectors': return <PluginsBody />
+      case 'connectors': return <ConnectorsBody />
       case 'code': return <Code s={s} save={save} />
       case 'shortcuts': return <Shortcuts />
     }

@@ -1,103 +1,249 @@
 /// <reference lib="dom" />
 import assert from 'node:assert/strict'
+import axe from 'axe-core'
 import { _electron as electron } from 'playwright'
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { RelayDb } from '../../src/core/db'
 
 const data = mkdtempSync(join(tmpdir(), 'thunder-connectors-'))
+const skill = (tool: string, name: string, about: string, body = 'Steps.') => {
+  mkdirSync(join(data, tool, 'skills', name), { recursive: true })
+  writeFileSync(join(data, tool, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${about}\n---\n\n${body}\n`)
+}
+for (const tool of ['.claude', '.agents']) skill(tool, 'tidy-notes', 'Turn rough notes into a clean page.')
+skill('.claude', 'house-voice', 'How the team writes.', 'Write short.\nUse plain words.')
+skill('.agents', 'house-voice', 'How the team writes.', 'Write short.\nUse British spelling.')
+skill('.claude', 'release-check', 'Go through the list before a release.')
+mkdirSync(join(data, '.claude/commands'), { recursive: true })
+writeFileSync(join(data, '.claude/commands/standup.md'), '---\ndescription: Write the standup.\n---\nWrite it.')
+const wiki = join(data, 'wiki.mjs')
+writeFileSync(wiki, `import readline from 'node:readline'
+for await (const line of readline.createInterface({ input: process.stdin })) {
+  const m = JSON.parse(line)
+  if (m.id === undefined) continue
+  console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: m.method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'wiki', version: '1' } } : { tools: [{ name: 'find' }, { name: 'read' }, { name: 'write' }] } }))
+}`)
+const folder = join(data, 'demo-site')
+mkdirSync(folder)
 const db = new RelayDb(join(data, 'relay.db'))
-db.saveSettings({
-  onboarded: true,
-  defaultModel: 'sonnet',
-  defaultEngine: 'claude',
-  claudePathOverride: resolve('test/fakes/fake-claude.mjs'),
-  codexPathOverride: resolve('test/fakes/fake-codex.mjs')
-})
+db.saveSettings({ onboarded: true, defaultModel: 'sonnet', defaultEngine: 'claude', theme: 'light', claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') } as Parameters<RelayDb['saveSettings']>[0])
+db.addProject(folder, 'Demo site')
+const old = db.createSession({ projectId: null, title: 'Older chat', mode: 'off', model: 'sonnet', engine: 'claude', effort: 'low' } as Parameters<RelayDb['createSession']>[0])
+const day = 86_400_000
+const put = (kind: string, at: number, payload: object) => db.addEvent({ id: crypto.randomUUID(), sessionId: old.id, subtaskId: null, kind, at, payload } as Parameters<RelayDb['addEvent']>[0])
+put('tool_call', Date.now() - 45 * day, { id: 'a', tool: 'Read', input: {} })
+put('tool_call', Date.now() - 2 * day, { id: 'b', tool: 'mcp__claude_ai_Notion__search', input: {} })
+put('tool_result', Date.now() - 2 * day, { id: 'b', content: 'x', chars: 40_000, isError: false })
+put('tool_call', Date.now() - day, { id: 'c', tool: 'Skill', input: { skill: 'tidy-notes' } })
 db.close()
+
+const read = (file: string) => existsSync(join(data, file)) ? readFileSync(join(data, file), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []
 const app = await electron.launch({
   args: ['-r', './test/e2e/helpers/quiet.cjs', '.'],
-  env: { ...process.env, HOME: data, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'profile'), FAKE_CONNECTORS: '1', FAKE_MCP_LOG: join(data, 'mcp.log') }
+  env: { ...process.env, HOME: data, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'profile'), FAKE_CONNECTORS: '1', FAKE_SKILLS: '1', FAKE_MCP_LOG: join(data, 'mcp.log'), FAKE_ARGS_LOG: join(data, 'args.log') }
 })
 try {
+  // The browser, Finder and the Bin stay out of this.
+  await app.evaluate(({ shell }) => {
+    const g = globalThis as unknown as { opened: string[]; binned: string[] }
+    g.opened = []; g.binned = []
+    shell.openExternal = async (url) => { g.opened.push(url) }
+    shell.showItemInFolder = () => {}
+    shell.trashItem = async (path) => { g.binned.push(path); process.getBuiltinModule('node:fs').rmSync(path, { recursive: true, force: true }) }
+  })
   const win = await app.firstWindow()
-  win.setDefaultTimeout(10000)
-  await win.setViewportSize({ width: 1440, height: 900 })
+  const errors: string[] = []
+  win.on('pageerror', (e) => errors.push(e.message))
+  win.setDefaultTimeout(8000)
+  await win.setViewportSize({ width: 1440, height: 1000 })
   const settings = win.getByRole('dialog', { name: 'Settings', exact: true })
-  const plugins = async () => {
+  const openPage = async () => {
     await win.getByRole('complementary', { name: 'Navigation and chats' }).waitFor()
     await win.keyboard.press('Meta+,')
-    await settings.getByRole('button', { name: 'Plugins', exact: true }).click()
+    await settings.getByRole('button', { name: 'Connectors', exact: true }).click()
   }
-  await plugins()
-  const slack = settings.getByRole('article', { name: 'Slack', exact: true })
-  await slack.getByRole('img', { name: 'Codex · Connected', exact: true }).waitFor()
-  await slack.getByRole('img', { name: 'Claude Code · Connected', exact: true }).waitFor()
-  assert.equal(await slack.getByText('Connected', { exact: true }).count(), 0)
-  assert.equal(await slack.locator('.plugin-provider-chip img').count(), 1)
-  assert.equal(await slack.locator('.plugin-provider-chip svg').count(), 1)
-  assert.equal(await settings.getByRole('article', { name: 'Directory app' }).count(), 0)
-  const log = () => existsSync(join(data, 'mcp.log')) ? readFileSync(join(data, 'mcp.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []
-  const logged = async (count: number) => {
-    for (let i = 0; i < 100 && log().length < count; i++) await win.waitForTimeout(50)
-    assert.equal(log().length, count)
-    await settings.getByText('Checking…', { exact: true }).waitFor({ state: 'hidden' })
+  const row = (name: string) => settings.getByRole('article', { name, exact: true })
+  const via = (name: string, tool: string) => row(name).getByRole('button', { name: new RegExp(`^${name} in ${tool} `) })
+  const state = async (name: string, tool: string, want: string) => {
+    for (let i = 0; i < 100 && await via(name, tool).getAttribute('data-s') !== want; i++) await win.waitForTimeout(50)
+    assert.equal(await via(name, tool).getAttribute('data-s'), want, `${name} in ${tool}`)
   }
-  assert.equal(await slack.getByRole('button', { name: /^(Connect|Remove)/ }).count(), 0)
-  assert.equal(await settings.getByRole('button', { name: 'Connect · Google Drive', exact: true }).count(), 1)
-  await settings.getByRole('button', { name: 'Connect · GitHub', exact: true }).click()
-  await logged(2)
-  assert.deepEqual(log().map((call) => call[0]).sort(), ['claude', 'codex'])
-  assert(log().every((call) => call.includes('github')))
-  const docs = settings.getByRole('article', { name: 'docs-server', exact: true })
-  await docs.getByRole('button', { name: 'Sign in to Claude Code · docs-server', exact: true }).click()
-  await logged(3)
-  assert.deepEqual(log().at(-1), ['claude', 'mcp', 'login', 'docs-server'])
-  win.once('dialog', (dialog) => void dialog.accept())
-  await docs.getByRole('button', { name: 'Remove docs-server', exact: true }).click()
-  await logged(4)
-  assert.deepEqual(log().at(-1), ['claude', 'mcp', 'remove', '--scope', 'user', 'docs-server'])
+  const says = (text: string | RegExp) => win.locator('.cn-said').getByText(text).waitFor()
+  const step = (n: string) => console.log('ok', n)
+  const shot = async (n: string) => { await win.waitForTimeout(900); await win.screenshot({ path: join(data, `${n}.png`) }) }
+  const audit = async (where: string) => {
+    await win.waitForTimeout(700)
+    const bad = await win.evaluate(async () => {
+      const report = await (window as unknown as { axe: typeof axe }).axe.run('.cn', { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] } })
+      return report.violations.map((v) => `${v.id}: ${v.nodes.slice(0, 3).map((n) => `${n.target} ${n.failureSummary}`).join(' | ')}`)
+    })
+    assert.deepEqual(bad, [], where)
+    assert.equal(await win.evaluate(() => { const c = document.querySelector('.cn')!.closest('.settings-body')!; return c.scrollWidth - c.clientWidth }), 0, `${where} is too wide`)
+  }
+  const tab = (name: string) => settings.getByRole('tab', { name: new RegExp(`^${name}`) }).click()
+
+  await openPage()
+  await state('Slack', 'Claude', 'on')
+  await state('Slack', 'Codex', 'on')
+  await state('docs-server', 'Claude', 'auth')
+  await win.evaluate(axe.source)
+  await audit('Apps, light')
+  await shot('apps-light')
+  step('apps')
+
+  await via('Slack', 'Claude').click()
+  await state('Slack', 'Claude', 'off')
+  await says('Slack is off in Claude')
+  await settings.getByRole('button', { name: 'Undo', exact: true }).click()
+  await state('Slack', 'Claude', 'on')
+  await via('Notion', 'Claude').click()
+  await state('Notion', 'Claude', 'off')
+  step('off and undo')
+
+  // Signing in, connecting one tool after the other, and coming back from the web.
+  await row('docs-server').getByRole('button', { name: 'Sign in', exact: true }).click()
+  await says(/docs-server/)
+  assert.deepEqual(read('mcp.log').at(-1), ['claude', 'mcp', 'login', 'docs-server'])
+  await row('GitHub').getByRole('button', { name: 'Connect GitHub', exact: true }).click()
+  await row('GitHub').getByText(/for Codex on the page that opened/).waitFor()
+  const urls = () => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened)
+  assert.deepEqual(await urls(), ['https://chatgpt.com/plugins'])
+  assert(read('mcp.log').some((c) => c.join(' ').includes('mcp add-json') && c.join(' ').includes('github')))
+  await shot('connecting')
+  await row('GitHub').getByRole('button', { name: 'Cancel', exact: true }).click()
+  await row('GitHub').getByRole('button', { name: 'Connect GitHub', exact: true }).waitFor()
+  await row('Stripe').getByText('Not confirmed for Codex yet.').waitFor()
+  step('connect')
+
+  await row('docs-server').getByRole('button', { name: /^docs-server(?! in)/ }).click()
+  await row('docs-server').getByRole('button', { name: 'Remove', exact: true }).click()
+  await row('docs-server').getByText(/Remove docs-server from Claude\?/).waitFor()
+  await row('docs-server').getByRole('button', { name: 'Remove', exact: true }).click()
+  await says('docs-server is removed')
+  assert.deepEqual(read('mcp.log').at(-1), ['claude', 'mcp', 'remove', '--scope', 'user', 'docs-server'])
+  step('remove')
+
   await settings.getByRole('button', { name: 'Add MCP server', exact: true }).click()
-  await settings.getByLabel('Server name', { exact: true }).fill('team-wiki')
-  await settings.getByLabel('MCP URL', { exact: true }).fill('https://wiki.example.org/mcp')
-  await settings.getByRole('button', { name: 'Add', exact: true }).click()
-  await settings.getByText('Claude Code · added · Codex · added', { exact: true }).waitFor()
-  assert(log().some((call) => call[0] === 'codex' && call.join(' ').endsWith('mcp add team-wiki --url https://wiki.example.org/mcp')))
-  await win.screenshot({ path: join(data, 'connectors.png'), animations: 'disabled' })
-  await settings.getByRole('button', { name: 'Add MCP server', exact: true }).click()
-  const linear = settings.getByRole('article', { name: 'Linear', exact: true })
-  await linear.waitFor()
-  await linear.getByRole('img', { name: 'Codex · Not connected', exact: true }).waitFor()
-  assert.equal(await linear.getByRole('button', { name: /connector settings/i }).count(), 0)
-  await slack.getByRole('button', { name: /Slack connector settings.*Automatic/ }).click()
-  const routing = win.getByRole('dialog', { name: 'Slack connector settings', exact: true })
-  await routing.getByRole('radio', { name: 'Automatic', exact: true }).focus()
-  await win.keyboard.press('ArrowRight')
-  assert(await routing.getByRole('radio', { name: 'Claude Code', exact: true }).isChecked())
-  await routing.getByRole('radio', { name: 'Codex', exact: true }).check()
-  await routing.getByLabel('Model', { exact: true }).selectOption('gpt-6.2-sol')
-  await win.screenshot({ path: join(data, 'connector-settings.png'), animations: 'disabled' })
-  await routing.getByRole('button', { name: 'Save settings', exact: true }).click()
-  await routing.waitFor({ state: 'hidden' })
-  await settings.getByRole('button', { name: 'Refresh connectors', exact: true }).click()
-  await slack.getByRole('button', { name: /Slack connector settings.*Sol/i }).waitFor()
+  const form = settings.getByRole('form', { name: 'Add MCP server' })
+  await form.getByLabel('Address or command').fill('http://plain.example.org')
+  await form.getByRole('button', { name: 'Check it first' }).click()
+  await form.getByRole('alert').getByText(/https:/).waitFor()
+  await form.getByLabel('Address or command').fill(`node ${wiki}`)
+  await form.getByLabel('Name', { exact: true }).fill('team-wiki')
+  const before = read('mcp.log').length
+  await form.getByRole('button', { name: 'Check it first' }).click()
+  await form.getByText('It answers. 3 tools.').waitFor()
+  assert.equal(read('mcp.log').length, before)
+  await audit('Add MCP server')
+  await shot('add-server')
+  await form.getByRole('button', { name: 'Add it', exact: true }).click()
+  await says('team-wiki is added')
+  assert.deepEqual(read('mcp.log').slice(before).map((c) => c[0]), ['claude', 'codex'])
+  step('add a server')
+
+  await row('Slack').getByRole('button', { name: /^Slack(?! in)/ }).click()
+  await row('Slack').getByRole('radio', { name: 'Always ask first' }).click()
+  await says('Slack always asks first')
+  await row('Slack').getByLabel('Model that uses it').selectOption('codex|gpt-6.2-sol')
+  await row('Slack').getByRole('checkbox', { name: 'Demo site' }).click()
+  await row('Slack').getByText('Off in Demo site').waitFor()
+  await audit('an open app')
+  await shot('app-open')
+  step('rules, model and projects')
+
+  // Drag Slack from Both to the Claude side.
+  const tile = settings.locator('.cn-tile', { hasText: 'Slack' })
+  await tile.scrollIntoViewIfNeeded()
+  await win.waitForTimeout(900)
+  const box = (await tile.boundingBox())!
+  const stage = (await settings.locator('.cn-stage').boundingBox())!
+  await win.mouse.move(box.x + box.width / 2, box.y + 15)
+  await win.mouse.down()
+  await win.mouse.move(stage.x + stage.width * 0.3, stage.y + 100, { steps: 6 })
+  await win.mouse.move(stage.x + stage.width * 0.1, stage.y + 100, { steps: 6 })
+  await win.mouse.up()
+  await state('Slack', 'Codex', 'off')
+  await says('Slack works only in Claude')
+  await settings.getByRole('button', { name: 'Undo', exact: true }).click()
+  await state('Slack', 'Codex', 'on')
+  step('drag')
+
+  await tab('Skills')
+  await row('tidy-notes').waitFor()
+  await row('house-voice').getByRole('button', { name: 'Choose' }).click()
+  await row('house-voice').getByText('Use British spelling.').waitFor()
+  await audit('Skills, light')
+  await shot('skills-light')
+  await row('house-voice').getByRole('button', { name: 'Use this one in both' }).last().click()
+  await says(/Both now use Codex’s copy/)
+  assert.match(readFileSync(join(data, '.claude/skills/house-voice/SKILL.md'), 'utf8'), /British/)
+  await via('release-check', 'Codex').click()
+  await says('release-check works in both')
+  assert(existsSync(join(data, '.agents/skills/release-check/SKILL.md')))
+  await row('tidy-notes').getByRole('button', { name: /^tidy-notes(?! in)/ }).click()
+  await row('tidy-notes').getByRole('radio', { name: 'Only when I ask' }).click()
+  await says('Claude waits until you type /tidy-notes')
+  await row('tidy-notes').getByRole('button', { name: 'Read it' }).click()
+  await row('tidy-notes').getByText(/Turn rough notes/).last().waitFor()
+  await settings.getByRole('button', { name: 'Make your own' }).click()
+  for (const n of ['Skill', 'Command', 'Record a chat']) assert(await settings.getByRole('button', { name: n, exact: true }).isVisible())
+  step('skills')
+
+  await tab('Checkup')
+  await settings.getByRole('heading', { name: /Not used in 30 days/ }).waitFor()
+  await audit('Checkup, light')
+  await shot('checkup-light')
+  const sw = settings.getByRole('switch', { name: 'release-check', exact: true })
+  assert.equal(await sw.getAttribute('aria-checked'), 'true')
+  await settings.getByRole('button', { name: /^Turn off (all \d+|it)$/ }).click()
+  await says(/turned off/)
+  await settings.locator('.cn-sw[aria-label="release-check"][aria-checked=false]').waitFor()
+  await settings.getByText('Nothing is wasted. Everything that is on gets used.').waitFor()
+  step('checkup')
+
+  await win.evaluate(() => { document.querySelector('.app')!.classList.replace('lt', 'dk') })
+  await audit('Checkup, dark')
+  await shot('checkup-dark')
+  await tab('Skills'); await audit('Skills, dark'); await shot('skills-dark')
+  await tab('Apps'); await audit('Apps, dark'); await shot('apps-dark')
+  await win.setViewportSize({ width: 620, height: 900 })
+  await audit('Apps, narrow'); await shot('apps-narrow')
+  await tab('Skills'); await audit('Skills, narrow'); await shot('skills-narrow')
+  await tab('Checkup'); await audit('Checkup, narrow'); await shot('checkup-narrow')
+  await win.setViewportSize({ width: 1440, height: 1000 })
+  step('dark and narrow')
+
+  // Off means the tool never hears of it. Asking for it brings the offer.
   await win.keyboard.press('Escape')
   await settings.waitFor({ state: 'hidden' })
   await win.getByRole('button', { name: /^New/ }).first().click()
   await win.getByRole('radio', { name: 'Off', exact: true }).click()
   const composer = win.locator('#composer')
-  await composer.fill('Search in Slack for the launch notes')
+  await composer.fill('Say hello')
   await composer.press('Enter')
-  await win.getByText(/codex\[gpt-6\.2-sol\/.*Slack app selected/).waitFor()
-  await plugins()
-  await slack.getByRole('button', { name: /Slack connector settings.*Sol/i }).click()
-  assert(await routing.getByRole('radio', { name: 'Codex', exact: true }).isChecked())
-  assert.equal(await routing.getByLabel('Model', { exact: true }).inputValue(), 'gpt-6.2-sol')
-  await routing.getByRole('radio', { name: 'Automatic', exact: true }).check()
-  await routing.getByRole('button', { name: 'Save settings', exact: true }).click()
-  await slack.getByRole('button', { name: /Slack connector settings.*Automatic/ }).waitFor()
-  console.log('Connector discovery, provider logos, saved routing, and native Codex app selection passed', data)
+  await win.getByText(/echo\[.*Say hello/).waitFor()
+  const sent = read('args.log').filter((c) => c[0] === 'claude').at(-1).join(' ')
+  assert.match(sent, /mcp__claude_ai_Notion/)
+  assert.match(sent, /"release-check":"off"/)
+  assert.match(sent, /"tidy-notes":"user-invocable-only"/)
+  await composer.fill('Find the launch page in Notion')
+  await composer.press('Enter')
+  const offer = win.getByRole('region', { name: 'Notion is off' })
+  await offer.waitFor()
+  await shot('offer')
+  await offer.getByRole('button', { name: 'Turn it on' }).click()
+  await win.locator('.assistant-reply').getByText(/Find the launch page in Notion/).waitFor()
+  await offer.waitFor({ state: 'hidden' })
+  assert.equal(await win.getByText('Find the launch page in Notion', { exact: true }).count(), 1)
+  assert.doesNotMatch(read('args.log').filter((c) => c[0] === 'claude').at(-1).join(' '), /disallowedTools \S*claude_ai_Notion/)
+  assert.deepEqual(errors, [])
+  console.log('Connectors page passed', data)
+} catch (e) {
+  await (await app.firstWindow()).screenshot({ path: join(data, 'failed.png') }).catch(() => {})
+  console.log('FAILED, see', data)
+  throw e
 } finally {
   await app.close()
 }

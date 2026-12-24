@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import readline from 'node:readline'
 import { randomUUID } from 'node:crypto'
 const args = process.argv.slice(2)
@@ -98,10 +100,14 @@ rl.on('line', (line) => {
   if (msg.id === undefined) return
   const reply = (result) => out({ id: msg.id, result })
   const p = msg.params ?? {}
+  if (process.env.FAKE_ARGS_LOG && /^thread\/(start|resume|fork)$/.test(msg.method)) appendFileSync(process.env.FAKE_ARGS_LOG, JSON.stringify(['codex', msg.method, p.config, p.approvalPolicy]) + '\n')
   switch (msg.method) {
     case 'initialize': return reply({ userAgent: 'fake' })
     case 'account/read': return reply({ account: { type: 'chatgpt', email: 'cx@example.com', planType: 'plus', workspaceName: null }, userId: 'u', requiresOpenaiAuth: true })
-    case 'skills/list': return reply({ data: [{ skills: ['inspect', 'sample'].map((name) => ({ name, enabled: true, description: 'Test skill' })) }] })
+    case 'plugin/installed': return reply({ marketplaces: [], marketplaceLoadErrors: [] })
+    case 'thread/unsubscribe': if (process.env.FAKE_ARGS_LOG) appendFileSync(process.env.FAKE_ARGS_LOG, JSON.stringify(['codex', msg.method]) + '\n'); return reply({ status: 'unsubscribed' })
+    case 'skills/list': if (process.env.FAKE_SKILLS) return reply({ data: [{ skills: readdirSync(join(homedir(), '.agents/skills')).map((name) => ({ name, enabled: true, scope: 'user', path: join(homedir(), '.agents/skills', name, 'SKILL.md'), description: /description: (.*)/.exec(readFileSync(join(homedir(), '.agents/skills', name, 'SKILL.md'), 'utf8'))?.[1] ?? '' })) }] })
+      return reply({ data: [{ skills: ['inspect', 'sample'].map((name) => ({ name, enabled: true, description: 'Test skill' })) }] })
     case 'model/list': return reply({ data: models, nextCursor: null })
     case 'mcpServerStatus/list': return reply({ data: [], nextCursor: null })
     case 'app/list': return reply({ data: process.env.FAKE_CONNECTORS ? [{ id: 'slack-fixture', name: 'Slack', isAccessible: true, isEnabled: true }, { id: 'example-missing', name: 'Directory app', isAccessible: false, isEnabled: true }] : [], nextCursor: null })

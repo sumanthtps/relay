@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 import { buildRows, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, parseClaudeList, parseCodexList, readCodexList } from '../src/core/connstatus'
-import { addCustomServer, connectorSetup } from '../src/core/connectors'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { connectApp, parseServer, probeServer, removeApp, splitCommand } from '../src/core/connectors'
+import { CATALOG } from '../src/core/connectorCatalog'
 
 const CLAUDE = `Checking MCP server health…
 
@@ -82,25 +87,60 @@ describe('connector status', () => {
     expect(fallback.servers.filter((server) => server.account).map((server) => server.name)).toEqual(['Slack'])
     expect(calls).toContain('app/list')
   })
-  it('offers the right next step for each connector without adding rows that routing would see', () => {
+  it('connects one tool at a time, and sends account apps to the web', async () => {
+    const log = join(mkdtempSync(join(tmpdir(), 'mcp-')), 'log')
+    process.env.FAKE_MCP_LOG = log
+    const bins = { claude: resolve('test/fakes/fake-claude.mjs'), codex: resolve('test/fakes/fake-codex.mjs') }
+    const calls = () => readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string[])
     const rows = buildRows(parseClaudeList(CLAUDE), parseCodexList(CODEX))
-    const { found, available } = connectorSetup(rows)
-    const action = (id: string) => found.find((x) => x.id === id)
-    expect(action('google-drive')).toMatchObject({ action: null, removable: false })
-    expect(action('linear')).toMatchObject({ action: 'claude_login', removable: true })
-    expect(action('gmail')).toMatchObject({ action: 'codex_login', removable: true })
-    expect(action('canva')).toMatchObject({ action: 'account', removable: false })
-    expect(available.find((x) => x.id === 'github')?.action).toBe('add')
-    expect(available.find((x) => x.id === 'notion')?.action).toBe('account')
-    expect(available.some((x) => x.id === 'linear')).toBe(false)
-    expect(rows.some((x) => x.id === 'github')).toBe(false)
+    const row = (id: string) => rows.find((r) => r.id === id)
+    try {
+      expect(await connectApp(bins, undefined, 'supabase', 'claude')).toBe('done')
+      expect(calls().map((c) => c.slice(0, 3).join(' '))).toEqual(['claude mcp add-json', 'claude mcp login'])
+      expect(await connectApp(bins, undefined, 'supabase', 'codex')).toBe('done')
+      expect(calls().at(-1)).toEqual(['codex', 'mcp', 'add', 'supabase', '--url', 'https://mcp.supabase.com/mcp'])
+      expect(await connectApp(bins, row('linear'), 'linear', 'codex')).toBe('done')
+      expect(calls().at(-1)).toEqual(['codex', 'mcp', 'login', 'linear'])
+      const before = calls().length
+      expect(await connectApp(bins, undefined, 'slack', 'claude')).toBe('account')
+      expect(await connectApp(bins, undefined, 'github', 'codex')).toBe('account')
+      expect(await connectApp(bins, row('canva'), 'canva', 'claude')).toBe('account')
+      await expect(connectApp(bins, undefined, 'google-docs', 'codex')).rejects.toThrow('Google Drive covers it')
+      await expect(connectApp(bins, row('custom-db'), 'custom-db', 'claude')).rejects.toThrow('doesn’t know how')
+      expect(calls().length).toBe(before)
+      await removeApp(bins, row('linear')!, 'codex')
+      expect(calls().at(-1)).toEqual(['codex', 'mcp', 'remove', 'linear'])
+      expect(calls().length).toBe(before + 1)
+    } finally { delete process.env.FAKE_MCP_LOG }
   })
-  it('refuses custom servers without HTTPS or with credentials in the address', () => {
-    const add = (name: string, url: string, on = true) => () => addCustomServer({ claude: null, codex: null }, name, url, { claude: on, codex: on })
-    expect(add('ok', 'http://example.org')).toThrow('HTTPS')
-    expect(add('ok', 'https://me:pw@example.org')).toThrow('credentials')
-    expect(add('two words', 'https://example.org')).toThrow('without spaces')
-    expect(add('ok', 'not a url')).toThrow('HTTPS')
-    expect(add('ok', 'https://example.org', false)).toThrow('Choose a provider')
+  it('lists each catalogue app once, with a server wherever it says server', () => {
+    expect(new Set(CATALOG.map((c) => c.id)).size).toBe(CATALOG.length)
+    for (const c of CATALOG) if (c.claude === 'server' || c.codex === 'server') expect(c.server, c.id).toBeTruthy()
+  })
+  it('refuses servers without HTTPS or with credentials, and keeps quoted parts of a command together', () => {
+    for (const bad of ['http://example.org', 'https://me:pw@example.org', 'not a url', 'rm -rf /']) expect(() => parseServer(bad)).toThrow('https://')
+    expect(splitCommand(`npx -y tool --dir "My Files" 'a b'`)).toEqual(['npx', '-y', 'tool', '--dir', 'My Files', 'a b'])
+  })
+  it('asks a server who it is before it is added', async () => {
+    let mode = 'open'
+    const server = createServer((q, r) => { let b = ''; q.on('data', (d) => b += d).on('end', () => {
+      if (mode === 'locked') return r.writeHead(401).end()
+      if (mode === 'page') return r.writeHead(200, { 'content-type': 'text/html' }).end('<p>hi')
+      const m = JSON.parse(b)
+      if (m.id === undefined) return r.writeHead(202).end()
+      r.writeHead(200, { 'content-type': 'text/event-stream' })
+      // Left open on purpose, as some servers do.
+      r.write(`data: ${JSON.stringify({ jsonrpc: '2.0', id: m.id, result: m.method === 'initialize' ? { protocolVersion: '2025-06-18' } : { tools: [{ name: 'a' }, { name: 'b' }] } })}\n\n`)
+    }) })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`
+    expect(await probeServer({ url })).toEqual({ signIn: false, tools: ['a', 'b'] })
+    mode = 'locked'
+    expect(await probeServer({ url })).toEqual({ signIn: true, tools: [] })
+    mode = 'page'
+    await expect(probeServer({ url })).rejects.toThrow('not as an MCP server')
+    server.closeAllConnections()
+    server.close()
+    await expect(probeServer({ command: [process.execPath, '-e', 'process.exit(1)'] })).rejects.toThrow('stopped before')
   })
 })

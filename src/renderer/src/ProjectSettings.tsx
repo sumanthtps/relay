@@ -106,7 +106,7 @@ export function ProjectSettings() {
             </>}
             {tab === 'connectors' && <>
               <H>Connectors</H>
-              <div className="srow-d" style={{ marginBottom: 4 }}>Turn a connector off to keep it out of this project. Connect new ones in Plugins.</div>
+              <div className="srow-d" style={{ marginBottom: 4 }}>Turn a connector off to keep it out of this project. Connect new ones in Settings, under Connectors.</div>
               {on.length === 0 && <div className="srow-d">No connectors are connected yet.</div>}
               {on.map((c) => <Row key={c.id} label={c.label}><ConnectorIcon name={c.id} size={18} /><Toggle label={`Use ${c.label} in this project`} on={!meta.disabledConnectors.includes(c.id)} onChange={(v) => void save({ disabledConnectors: v ? meta.disabledConnectors.filter((x) => x !== c.id) : [...meta.disabledConnectors, c.id] })} /></Row>)}
             </>}

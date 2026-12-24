@@ -76,7 +76,7 @@ await step('project', async () => {
 await step('settings', async () => {
   await win.keyboard.press('Meta+,')
   console.log('font before settings', await win.evaluate(() => getComputedStyle(document.querySelector('.app') as HTMLElement).fontFamily))
-  for (const t of ['Account', 'Appearance', 'Your Thunder', 'Permissions', 'Orchestrator', 'Plugins', 'Shortcuts']) { await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: t, exact: true }).click(); await shot(`settings-${t.split(' ')[0].toLowerCase()}`) }
+  for (const t of ['Account', 'Appearance', 'Your Thunder', 'Permissions', 'Orchestrator', 'Connectors', 'Shortcuts']) { await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: t, exact: true }).click(); await shot(`settings-${t.split(' ')[0].toLowerCase()}`) }
   await win.keyboard.press('Escape')
 })
 await step('pages', async () => {
