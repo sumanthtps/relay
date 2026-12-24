@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
-import { api, safe, set, toast } from './store'
+import { api, safe, set, toast, useAssistant } from './store'
 import { jobs, sources, type DiaSettings, type DiaSpend, type Job } from '../../shared/dia'
 import { count, dollars, spendTip } from '../../shared/prices'
 import { DiaHome } from './DiaHome'
@@ -24,12 +24,13 @@ function Run({ job }: { job: Job }) {
   )
 }
 export function DiaUsage() {
+  const assistant = useAssistant()
   const state = useDia()
   const show = (s: DiaSpend) => s.unknown ? (s.usd ? `${dollars({ ...s, unpriced: [] })}+` : 'No price') : dollars(s)
   const spend = state?.spend
   return spend ? (
     <div className="dia-line">
-      <b>Dia and Dia Daily</b>
+      <b>Dia and {assistant}</b>
       <span title={`This week, ${spendTip(spend.week)}${spend.week.unknown ? ` ${count(spend.week.unknown)} more tokens are from before Thunder recorded prices.` : ''}`}>
         {show(spend.week)} this week · {show(spend.today)} today
       </span>
@@ -111,7 +112,7 @@ function Connections({ s }: { s: DiaSettings }) {
     </section>
   )
 }
-// What goes into Dia Daily: the apps she reads, and the digest.
+// What goes into the assistant's day: the apps she reads, and the digest.
 export function DiaSources({ s }: { s: DiaSettings }) {
   const list = (key: 'categories' | 'feeds' | 'channels' | 'muted', name: string, hint: string) => (
     <label className="dia-line" key={key}>

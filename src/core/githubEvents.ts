@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { repoName } from '../shared/repoName'
 import type { Relay } from './relay'
 import type { EventRule, EventStart } from '../shared/types'
 import { githubJson } from './review'
@@ -69,8 +70,8 @@ export class GithubEvents {
 
   async save(o: Partial<EventRule> & Pick<EventRule, 'repo' | 'projectId' | 'prompt' | 'on'>): Promise<EventRule> {
     const old = this.list().find((r) => r.id === o.id)
-    const name = o.repo.trim().replace(/^https:\/\/github\.com\//i, '').replace(/(\.git)?\/*$/, '')
-    if (!/^[\w.-]+\/[\w.-]+$/.test(name) || name.split('/').some((p) => /^\.+$/.test(p))) throw new Error('Write the repository as owner/name.')
+    const name = repoName(o.repo)
+    if (!name) throw new Error('Write the repository as owner/name.')
     if (!o.prompt.trim()) throw new Error('Say what should happen.')
     if (o.on === 'labeled' && !o.label?.trim()) throw new Error('Say which label.')
     if (!this.relay.db.getProject(o.projectId)) throw new Error('Choose a project for the work.')

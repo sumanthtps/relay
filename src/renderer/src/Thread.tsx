@@ -12,7 +12,7 @@ import { openBrowser } from './Browser'
 import { ShowWorks } from './ShowWorks'
 import { ActivityLine, ApprovalCard, ReplyModel, StepsRow } from './Chat'
 import { EffortPicker, ModelPicker, PermPicker, engineColor } from './Composer'
-import { api, laneKey, modelInfo, orderedThreads, safe, set, toast, useStore } from './store'
+import { api, laneKey, modelInfo, orderedThreads, safe, set, toast, useStore, useKept } from './store'
 import { usePromptHistory } from './usePromptHistory'
 import { stepKey } from '../../shared/types'
 import { canRunLocalStep, localModelName } from '../../shared/localModels'
@@ -106,7 +106,7 @@ export function ThreadView({ session, plan, inWindow, river }: { session: Sessio
   const items = useMemo(() => buildItems(plan, messages), [plan, messages])
   const [renaming, setRenaming] = useState(false)
   const [title, setTitle] = useState(plan.title)
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useKept(`thread:${plan.id}`, '')
   const { text, recalling, finishRecall, setText, navigateHistory } = usePromptHistory(
     draft,
     setDraft,

@@ -7,8 +7,10 @@ import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Relay } from '../core/relay'
-import { planGoals, sources, taskPriorities, type DiaItem, type DiaSettings, type Job, type Level, type Source, type TaskCapture, type TaskEdit, type TaskStatusChange } from '../shared/dia'
+import { planGoals, sources, type DiaSettings, type Job, type Level, type Source, type TaskCapture, type TaskEdit, type TaskStatusChange } from '../shared/dia'
 import { wakeCommand } from '../shared/dia-control'
+import { addTask as capture, editTask, place, setStatuses } from '../core/dia/tasks'
+import { applyChanges, undoChanges } from '../core/dia/changes'
 import { findApplication } from '../core/dia/apps'
 import { DiaCall } from '../core/dia/realtime'
 import { cleanEnv } from '../core/env'
@@ -20,35 +22,6 @@ import { pickDia } from '../core/dia/model'
 const helper = () => (app.isPackaged ? join(process.resourcesPath, 'dia-listen') : join(import.meta.dirname, '../native/dia-listen'))
 const mediaAccess = (kind: 'screen' | 'microphone') =>
   process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus(kind) : 'granted'
-const taskFields = z.object({
-  title: z.string().trim().min(1).max(500).optional(),
-  detail: z.string().trim().max(10000).optional(),
-  due: z.number().int().positive().max(8640000000000000).nullable().optional(),
-  priority: z.enum(taskPriorities).optional(),
-  tags: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
-  estimate: z.number().int().min(1).max(1440).nullable().optional(),
-  pinned: z.boolean().optional()
-})
-const captureFields = taskFields.extend({
-  title: z.string().trim().min(1).max(500),
-  url: z.string().max(4096).regex(/^(https?:\/\/|relay:)/).optional(),
-  captureKey: z.string().max(1100).optional()
-})
-const statusFields = z.object({
-  id: z.string(),
-  status: z.enum(['open', 'done', 'snoozed', 'archived']),
-  until: z.number().optional(),
-  completedAt: z.number().int().positive().optional()
-})
-function editTask(item: DiaItem, patch: TaskEdit): DiaItem {
-  const { due, tags, estimate, ...fields } = patch
-  return {
-    ...item, ...fields,
-    ...(due !== undefined ? { due: due ?? undefined, dueOverride: true } : {}),
-    ...(estimate !== undefined ? { estimate: estimate ?? undefined } : {}),
-    ...(tags ? { tags: [...new Set(tags)] } : {})
-  }
-}
 function native(mode: string, input = '', signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
     const p = spawn(helper(), [mode], { signal, timeout: 8000, env: cleanEnv() })
@@ -85,40 +58,14 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
   let voiceInput: { token: string; owner: number; submit: boolean; text: string } | undefined
   let live: { id: string; owner: number; call: DiaCall } | undefined
   function addTask(input: TaskCapture) {
-    const { title, url = '', captureKey, ...fields } = captureFields.parse(input)
-    if (captureKey) {
-      const existing = store.all('items').find((item) => item.captureKey === captureKey)
-      if (existing) return { id: existing.id, added: false }
-    }
-    const id = randomUUID(), now = Date.now()
-    store.put('items', editTask({ id, title, url, captureKey, at: now, first: now, status: 'open', source: 'Manual', detail: '' }, fields))
-    dia.changed()
-    dia.wake()
-    return { id, added: true }
+    const made = capture(store, input)
+    if (made.added) { dia.changed(); dia.wake() }
+    return made
   }
   function updateTaskStatuses(changes: TaskStatusChange[]) {
-    const parsed = z.array(statusFields).parse(changes)
-    const now = Date.now()
-    const updated: DiaItem[] = []
-    for (const change of new Map(parsed.map((row) => [row.id, row])).values()) {
-      const { id, until, completedAt } = change
-      const item = store.get('items', id)
-      if (!item) continue
-      const status = change.status === 'snoozed' && until !== undefined && until <= now ? 'open' : change.status
-      const later = until !== undefined && until > now && until < now + 30 * 86400000 ? until : now + 3600000
-      const priorCompletion = completedAt ?? (item.status === 'done' ? item.completedAt ?? item.at : now)
-      updated.push({
-        ...item, at: now, status,
-        until: status === 'snoozed' ? later : undefined,
-        completedAt: status === 'done' ? Math.min(priorCompletion, now) : undefined
-      })
-    }
-    if (updated.length) {
-      store.putTaskStatuses(updated)
-      dia.changed()
-      dia.wake()
-    }
-    return updated.length
+    const n = setStatuses(store, changes)
+    if (n) { dia.changed(); dia.wake() }
+    return n
   }
   let wakeReady = false
   let wakeError = ''
@@ -254,7 +201,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     diaClear: () => dia.clear(),
     diaRun: (job: Job, id?: string) => dia.run(job, id),
     diaBegin: (chosen: Source[]) => dia.begin(z.array(z.enum(sources)).parse(chosen)),
-    diaStop: () => dia.halt(),
+    diaStop: (job?: Job) => dia.halt(job),
     // The person pressed send on this draft. Dia types it where it belongs and still asks once before it goes.
     diaSendDraft: async (id: string, draft: string) => {
       const item = store.get('items', id)
@@ -287,12 +234,28 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     diaEditTask: (id: string, patch: TaskEdit) => {
       const item = store.get('items', id)
       if (!item) throw Error('Task unavailable')
-      store.put('items', editTask(item, taskFields.parse(patch)))
+      store.put('items', editTask(item, patch))
       dia.changed()
       dia.wake()
       return true
     },
-    diaPlan: (level: Level, goals: string, accepted: boolean, id?: string) => dia.savePlan(level, goals, accepted, id),
+    // Several at once, so planning a day is one change and one undo.
+    diaPlace: (rows: { id: string; start: number | null; minutes?: number | null }[]) => {
+      for (const { id, start, minutes } of z.array(z.object({ id: z.string(), start: z.number().nullable(), minutes: z.number().nullable().optional() })).max(100).parse(rows)) {
+        const item = store.get('items', id)
+        if (item) store.put('items', place(item, start, minutes))
+      }
+      dia.changed()
+    },
+    diaAsk: (text: string) => dia.run('ask', undefined, false, false, z.string().trim().min(1).max(2000).parse(text)),
+    diaApply: (run: string, picks: number[]) => {
+      const undo = applyChanges(dia, run, z.array(z.number().int().min(0)).max(12).parse(picks))
+      dia.changed()
+      dia.wake()
+      return undo
+    },
+    diaUnapply: (run: string) => { undoChanges(dia, run); dia.changed(); dia.wake() },
+    diaPlan: (level: Level, goals: string, accepted: boolean, id?: string, when?: number) => dia.savePlan(level, goals, accepted, id, when),
     diaCompleteGoal: (id: string, goal: string, completed: boolean) => {
       const plan = store.get('plans', id)
       if (!plan || !planGoals(plan.goals).includes(goal)) throw Error('Goal unavailable')

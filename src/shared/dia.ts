@@ -13,7 +13,8 @@ export const jobs = {
   calendar: 'Refresh calendar',
   prep: 'Meeting prep',
   after: 'Meeting recap',
-  digest: 'Tech digest'
+  digest: 'Tech digest',
+  ask: 'Question'
 }
 export type Job = keyof typeof jobs
 export const sources = ['google-calendar', 'gmail', 'slack', 'notion', 'linear', 'github'] as const
@@ -32,7 +33,7 @@ export interface DiaSettings {
   quietStart: string
   quietEnd: string
   mode: 'Quiet' | 'Normal' | 'Eager'
-  // One model for Dia and Dia Daily, from either plan.
+  // One model for Dia and the assistant, from either plan.
   model: string
   // When that plan runs out: the other plan's light model, or wait for the reset.
   out: 'other' | 'wait'
@@ -106,6 +107,16 @@ export interface DiaItem extends Entry {
   priority?: TaskPriority
   tags?: string[]
   estimate?: number
+  // When it is planned for. Due says when it has to be finished.
+  start?: number
+  repeat?: Repeat
+  repeatDay?: number
+  // Shared by every turn of a repeating to-do, and the turn made when this one ended.
+  series?: string
+  nextId?: string
+  steps?: Step[]
+  // The time she already reminded you about.
+  reminded?: number
   captureKey?: string
   dueOverride?: boolean
   // Set when Dia picks this for a day. It floats, with a reason and sometimes a reply ready to send.
@@ -115,12 +126,18 @@ export interface DiaItem extends Entry {
   // Dia thinks this is finished. Only the person can agree.
   proof?: { text: string; url?: string; refused?: boolean }
 }
+export const repeats = ['day', 'weekday', 'week', 'month', 'year'] as const
+export type Repeat = (typeof repeats)[number]
+export interface Step { text: string; done: boolean }
 export const taskPriorities = ['low', 'normal', 'high', 'urgent'] as const
 export type TaskPriority = (typeof taskPriorities)[number]
 export interface TaskEdit {
   title?: string
   detail?: string
   due?: number | null
+  start?: number | null
+  repeat?: Repeat | null
+  steps?: Step[]
   priority?: TaskPriority
   tags?: string[]
   estimate?: number | null
@@ -151,6 +168,22 @@ export interface RunData {
   slipped?: string[]
   next?: string[]
   goals?: string[]
+  changes?: Change[]
+}
+// Something the assistant offers to do. Nothing happens until you agree.
+export interface Change {
+  kind: 'todo' | 'goal' | 'event' | 'move' | 'done' | 'drop' | 'steps'
+  title: string
+  item?: string
+  due?: number
+  start?: number
+  end?: number
+  minutes?: number
+  steps?: string[]
+  repeat?: Repeat
+  level?: Level
+  // A day inside the week, month or quarter the goal is for.
+  when?: number
 }
 export interface Meeting extends Entry {
   start: number
@@ -200,6 +233,8 @@ export interface DiaRun {
   links: Entry[]
   data?: RunData
   skipped?: string[]
+  asked?: string
+  applied?: boolean
   pinned?: boolean
 }
 // unknown: tokens from older runs, which cannot be priced.

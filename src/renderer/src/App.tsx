@@ -207,6 +207,8 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
       const jump = e.metaKey && !e.altKey && !e.shiftKey && !e.ctrlKey ? PAGES[Number(e.key) - 1] : undefined
       if (jump) {
         e.preventDefault()
+        // Fields that save when you leave them get the chance to.
+        if (jump.id !== getState().page) (document.activeElement as HTMLElement | null)?.blur()
         openPage(jump.id)
         return
       }

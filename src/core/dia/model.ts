@@ -12,7 +12,7 @@ export interface DiaPick {
 
 const PLAN: Record<EngineId, string> = { codex: 'ChatGPT', claude: 'Claude' }
 
-// One choice for Dia and Dia Daily. She never spends credits: a used-up plan means the other one, or a wait.
+// One choice for Dia and the assistant. She never spends credits: a used-up plan means the other one, or a wait.
 export function pickDia(s: Pick<DiaSettings, 'model' | 'out'>, catalog: ModelInfo[], status: (e: EngineId) => EngineStatus): DiaPick {
   const wanted = findModel(catalog, s.model) ?? findModel(catalog, DIA_LIGHT.codex) ?? catalog[0]
   const pick = (m: ModelInfo): DiaPick => ({ engine: m.engine, model: m.id, label: m.label, effort: supportedEffort(m, 'low') })

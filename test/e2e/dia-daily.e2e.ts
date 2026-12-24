@@ -18,7 +18,7 @@ const today = dateKey(new Date())
 function seed(dir: string, full: boolean) {
   mkdirSync(dir, { recursive: true })
   const db = new RelayDb(join(dir, 'relay.db'))
-  db.saveSettings({ onboarded: true, theme: 'dark', claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
+  db.saveSettings({ onboarded: true, theme: (process.env.THEME as 'light') || 'dark', claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
   if (!full) db.kvSet('dia:settings', { ...defaults, model: 'haiku' })
   if (full) {
     db.kvSet('dia:fire:digest:' + today, Date.now())
@@ -65,7 +65,7 @@ async function open(dir: string, hour?: number) {
     await w.reload()
   }
   await w.setViewportSize({ width: 1264, height: 860 })
-  await w.getByRole('button', { name: 'Dia Daily', exact: true }).first().click()
+  await w.getByRole('button', { name: 'My Assistant', exact: true }).first().click()
   await w.locator('.day-scene').waitFor()
   return { app, w }
 }
@@ -168,15 +168,15 @@ try {
   await button('Bring it').click()
   await read.getByRole('checkbox', { name: 'Publish the handbook' }).waitFor()
   await button('Change').click()
-  await read.getByRole('textbox', { name: 'Goals for the week' }).fill('Agree the launch date\nPublish the handbook')
+  await read.getByRole('textbox', { name: 'Goals for this week' }).fill('Agree the launch date\nPublish the handbook')
   await button('Save').click()
   await read.getByRole('checkbox', { name: 'Clear the lease' }).waitFor({ state: 'detached' })
   await button('Day').click()
 
-  const box = w.getByRole('textbox', { name: 'Add or find anything' })
+  const box = w.getByRole('textbox', { name: 'Add, find or ask' })
   await box.fill('Handbook')
   await w.getByRole('region', { name: 'Found' }).getByRole('button', { name: 'Handbook review' }).click()
-  await read.getByRole('button', { name: 'More' }).click()
+  await read.getByRole('button', { name: /^Handbook review/ }).click()
   await snap(w, 'other-day')
   await button('Back to today').click()
   await box.fill('launch build')
@@ -185,12 +185,12 @@ try {
   await w.getByRole('region', { name: 'Found' }).getByRole('button', { name: /^Meeting/ }).waitFor()
   await snap(w, 'find')
   await box.press('Enter')
-  await w.getByText('Added to your work').waitFor()
+  await w.getByText('Added to your to-dos').waitFor()
   assert.equal((await items(w))['Call Meera'].due, at(15, 0, 1))
-  await button(/^\d+ open$/).click()
+  await button(/^\d+ to-dos?$/).click()
   await snap(w, 'all')
-  await w.getByRole('region', { name: 'All work' }).locator('.day-li').filter({ hasText: 'Pick a date for the retro' }).getByRole('button', { name: 'Tomorrow' }).click()
-  await w.getByRole('region', { name: 'All work' }).getByRole('heading', { name: 'Later' }).waitFor()
+  await w.getByRole('region', { name: 'To-dos' }).locator('.day-li').filter({ hasText: 'Pick a date for the retro' }).getByRole('button', { name: 'Tomorrow' }).click()
+  await w.getByRole('region', { name: 'To-dos' }).getByRole('heading', { name: 'Put off' }).waitFor()
   await w.keyboard.press('Escape')
 
   await w.evaluate(axe.source)

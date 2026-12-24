@@ -402,6 +402,8 @@ export interface Settings {
   // When every plan is used up, hold the work and carry on after the reset.
   waitForReset: boolean
   globalInstructions: string
+  // Whose assistant it is. Empty means the name on the profile.
+  assistantName: string
   memorySearch: boolean
   memoryGenerate: boolean
   memorySensitive: boolean
@@ -452,6 +454,7 @@ export const DEFAULT_SETTINGS: Settings = {
   failover: true,
   waitForReset: true,
   globalInstructions: '',
+  assistantName: '',
   memorySearch: false,
   memoryGenerate: false,
   memorySensitive: false,

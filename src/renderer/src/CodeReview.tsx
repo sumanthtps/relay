@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { I } from './icons'
 import { SearchField } from './SearchField'
-import { api, safe, set, toast, useStore } from './store'
+import { api, safe, set, toast, useStore, useKept } from './store'
 import { planLeft, useEngines } from './river/views'
 import { read as speak, type Reading as Voice } from './day/voice'
 import { GITHUB_SIGNED_OUT } from '../../shared/github'
@@ -53,8 +53,7 @@ export function CodeReviewPage() {
   const [threads, setThreads] = useState<{ key: string; list: PrThread[] }>({ key: '', list: [] })
   const [since, setSince] = useState<{ id: string; value: Since | null }>({ id: '', value: null })
   const [shown, setShown] = useState<Set<string>>(new Set())
-  const [asks, setAsks] = useState<string[]>([])
-  const [text, setText] = useState('')
+  const [asks, setAsks] = useKept<string[]>('review:next', [])
   const [here, setHere] = useState('')
   const [width, setWidth] = useState(1200)
   const [tour, setTour] = useState<{ say: string; spot: Spot } | null>(null)
@@ -96,6 +95,10 @@ export function CodeReviewPage() {
 
   const { isles, me } = useMemo(() => islesOf(reviews ?? [], queues, reviewId ?? null), [reviews, queues, reviewId])
   const isle = isles.find((i) => i.key === key) ?? null, review = isle?.review ?? null
+  const [text, setText] = useKept(mode === 'home' ? 'review' : `review:${review?.id}`, '')
+  const sent = () => setText((now) => now === text ? '' : now)
+  const box = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (!reviewId) box.current?.focus() }, [])
   const matches = (i: { title: string; repo: string; author: string; reviewers: Isle['reviewers'] }) => !find.trim() || `${i.title} ${i.repo} ${i.author} ${i.reviewers.map((v) => v.name).join(' ')}`.toLowerCase().includes(find.trim().toLowerCase())
   const inside = isles.filter((i) => inTab(i, tab)), listed = inside.filter(matches)
   const listing = flat || !works || tab === 'reviewed' || tab === 'merged' || tab === 'history'
@@ -223,14 +226,14 @@ export function CodeReviewPage() {
     if (!words) return
     if (mode !== 'home' && review) {
       if (reviewLinks(words).urls.length) return toast('Go back to add pull requests')
-      if (await safe(api.call('crAsk', review.id, words))) setText('')
+      if (await safe(api.call('crAsk', review.id, words))) sent()
       return
     }
     const { urls, focus, error } = reviewLinks(words)
     if (!urls.length) { if (/https?:|github\.com/i.test(words)) return toast(error); setAsks((a) => [...a, words]); return setText('') }
     if (error) return toast(error)
     const r = await start(urls, [...asks, ...(focus ? [focus] : [])])
-    if (r) { setText(''); setAsks([]); setTab('all'); setFlat(false) }
+    if (r) { sent(); setAsks((now) => now === asks ? [] : now); setTab('all'); setFlat(false) }
   }
 
   const rowOf = (i: Isle): Row => ({ key: i.key, title: i.title, repo: `${i.repo} #${i.number}`, by: i.mine ? 'yours' : `from ${i.author || 'someone'}`, text: stateOf(i, me).text, tone: stateOf(i, me).tone, faces: i.reviewers, at: i.at, open: () => i.url ? void openUrl(i.url) : enter(i.key, i.review?.id) })
@@ -293,7 +296,7 @@ export function CodeReviewPage() {
 
       {mode !== 'read' && <form className="isle-say" onSubmit={(e) => { e.preventDefault(); void say() }}>
         {mode === 'home' && asks.length > 0 && <div className="isle-next">{asks.map((a, i) => <span key={i}><small>Next review</small>{a}<button type="button" className="ib sm" title="Remove" aria-label={`Remove: ${a}`} onClick={() => setAsks(asks.filter((_, n) => n !== i))}><I n="x" s={14} /></button></span>)}</div>}
-        <input aria-label={mode === 'home' ? 'Pull request links or instructions' : 'Tell the reviewers something'} placeholder={mode === 'home' ? 'Paste pull request links, and say what to look for' : 'Tell the reviewers something'} spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+        <input ref={box} aria-label={mode === 'home' ? 'Pull request links or instructions' : 'Tell the reviewers something'} placeholder={mode === 'home' ? 'Paste pull request links, and say what to look for' : 'Tell the reviewers something'} spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
         {mode === 'home' && <button type="button" className="isle-team" title={`${team.length} ${team.length === 1 ? 'reviewer' : 'reviewers'}`} aria-label="Choose reviewers" onClick={() => setPane('setup')}>{team.map((r) => <Dot key={r.model} local={!!localModelName(r.model)} />)}</button>}
         <button className="ib send" title={mode === 'home' ? 'Start review' : 'Tell them'} aria-label={mode === 'home' ? 'Start review' : 'Tell them'} disabled={!text.trim() || (mode !== 'home' && !review)}><I n="send" s={16} /></button></form>}
       {tour && <><div ref={orb} className="isle-orb" /><div className="isle-caption" role="status"><span>{tour.say}</span><button type="button" className="ib" title="Stop" aria-label="Stop the walk" onClick={stopTour}><I n="stop" s={14} /></button></div></>}

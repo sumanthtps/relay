@@ -9,6 +9,9 @@ export interface SceneData {
   stops: { id: string; at: number }[]
   work: SceneWork[]
   days: Record<string, number>
+  // Planned to-dos on the day's arc, and how much each coming day already holds.
+  planned: { start: number; end: number }[]
+  ahead: Record<string, number>
   done: number
 }
 export interface SceneEvents { moved: (t: number, still: boolean) => void; label: (text: string, spoken: string) => void }
@@ -91,10 +94,10 @@ export class Scene {
   private date(d: number) { const b = this.base; return new Date(b.getFullYear(), b.getMonth(), 1 + d) }
   get today() { return this.index(this.data.now) }
   private view(zoom: Zoom, day = this.today) {
-    const now = new Date(this.data.now)
-    if (zoom === 'week') { const monday = day - ((now.getDay() + 6) % 7); return { a: monday, b: monday + 7 } }
-    if (zoom === 'month') { const first = this.index(+new Date(now.getFullYear(), now.getMonth(), 1)); return { a: first, b: this.index(+new Date(now.getFullYear(), now.getMonth() + 1, 1)) } }
-    if (zoom === 'quarter') return { a: 0, b: this.index(+new Date(this.base.getFullYear(), this.base.getMonth() + 3, 1)) }
+    const d = this.date(day), y = d.getFullYear(), m = d.getMonth(), days = (from: Date, to: Date) => ({ a: this.index(+from), b: this.index(+to) })
+    if (zoom === 'week') { const monday = day - ((d.getDay() + 6) % 7); return { a: monday, b: monday + 7 } }
+    if (zoom === 'month') return days(new Date(y, m, 1), new Date(y, m + 1, 1))
+    if (zoom === 'quarter') { const q = Math.floor(m / 3) * 3; return days(new Date(y, q, 1), new Date(y, q + 3, 1)) }
     return { a: day - 0.035, b: day + 1.035 }
   }
   show(zoom: Zoom, day: number | null = null) {
@@ -251,19 +254,26 @@ export class Scene {
       ink.stroke()
       ink.setLineDash([])
       if (d === today && near > 0.1) {
-        for (const m of data.meetings) {
+        for (const m of [...data.meetings, ...data.planned.map((p) => ({ ...p, own: true }))]) {
           const a = this.part(m.start), b = this.part(m.end)
           ink.beginPath()
           for (let i = 0; i <= 10; i++) { const [x, y] = this.point(g, mix(a, b, i / 10)); if (i) ink.lineTo(x, y); else ink.moveTo(x, y) }
           ink.lineWidth = 9
           ink.lineCap = 'round'
-          ink.strokeStyle = `rgba(${dim ? '255,190,160' : '190,72,32'},${near * 0.85})`
+          ink.strokeStyle = `rgba(${'own' in m ? (dim ? '170,200,255' : '40,84,170') : dim ? '255,190,160' : '190,72,32'},${near * 0.85})`
           ink.stroke()
           ink.lineCap = 'butt'
         }
         // Where the clock really is, once the light has been moved away from it.
         const here = this.point(g, this.part(data.now))
         if (Math.abs(data.now - this.time) > 15 * 60000) { ink.beginPath(); ink.arc(here[0], here[1], 5, 0, 7); ink.fillStyle = `rgba(${stroke},${near * 0.9})`; ink.fill() }
+      }
+      const held = d >= today && near < 0.5 ? Math.min(data.ahead[dateKey(date)] ?? 0, span < 40 ? 3 : 1) : 0
+      for (let i = 0; i < held; i++) {
+        ink.beginPath()
+        ink.arc((g.x0 + g.x1) / 2 + (i - (held - 1) / 2) * 7, HZ - 8, 2.4, 0, 7)
+        ink.fillStyle = `rgba(${stroke},${0.85 * (1 - near * 2)})`
+        ink.fill()
       }
       if (near < 0.5) {
         const words = span < 9 ? date.toLocaleDateString(undefined, { weekday: 'short' }) : span < 40 ? ((d - Math.floor(this.cam.a)) % 3 === 1 ? String(date.getDate()) : '') : date.getDate() === 15 ? date.toLocaleDateString(undefined, { month: 'long' }) : ''
@@ -278,7 +288,7 @@ export class Scene {
       }
     }
 
-    const g = this.geom(today), [sx, sy] = this.point(g, this.part(this.time)), size = mix(span > 40 ? 6 : 11, W < 620 ? 19 : 25, near), away = this.other !== null || sx < -40 || sx > W + 40
+    const g = this.geom(today), [sx, sy] = this.point(g, this.part(this.time)), size = mix(span > 40 ? 6 : 11, W < 620 ? 19 : 25, near), away = (this.zoom === 'day' && this.other !== null) || sx < -40 || sx > W + 40
     this.place(this.el.sun, sx, sy)
     this.el.sun.classList.toggle('hide', away)
     if (!away) { ink.globalCompositeOperation = 'destination-out'; ink.beginPath(); ink.arc(sx, sy, size + 3, 0, 7); ink.fill(); ink.globalCompositeOperation = 'source-over' }
@@ -318,9 +328,12 @@ export class Scene {
       const f = this.part(s.at), [x, y] = this.point(g, f), mid = f > 0.27 && f < 0.68, bw = b.offsetWidth, bh = b.offsetHeight
       const inside: Point = [f < 0.5 ? x + 20 : x - bw - 20, y - bh / 2 + 10], outside: Point = [f < 0.5 ? x - bw - 20 : x + 20, y - bh / 2]
       const under: Point = [x - bw / 2, y + 24]
+      // The stop the light is on keeps its name, just clear of the light.
+      const beside: Point[] = [[sx - size - bw - 14, y - bh / 2], [sx + size + 14, y - bh / 2]]
+      b.classList.toggle('on', Math.abs(s.at - this.time) < 10 * 60000)
       const clash = ([l, top]: Point) => l < 6 || l + bw > W - 6 || top < (W < 760 ? 100 : 54) || top + bh > home - R - 10 && l + bw > W * 0.2 && l < W * 0.8 ||
         taken.some((k) => l < k.r + 4 && l + bw > k.l - 4 && top < k.b + 3 && top + bh > k.t - 3)
-      const spot = (mid ? [under, [under[0] + 36, under[1]] as Point, [under[0] - 36, under[1]] as Point, inside, outside] : [outside, inside, under]).find((p) => !clash(p)), hit = !spot, [l, top] = spot ?? outside
+      const spot = (mid ? [under, [under[0] + 36, under[1]] as Point, [under[0] - 36, under[1]] as Point, inside, outside, ...beside] : [outside, inside, under, ...beside]).find((p) => !clash(p)), hit = !spot, [l, top] = spot ?? outside
       this.place(b, l, top)
       b.classList.toggle('hide', !day || near < 0.9 || hit || night)
       if (!hit) taken.push({ l, r: l + bw, t: top, b: top + bh })
@@ -346,10 +359,10 @@ export class Scene {
   private name(day: boolean) {
     const now = new Date(this.data.now), shown = Math.abs(this.time - this.data.now) < 5 * 60000 ? this.data.now : Math.floor(this.time / 300000) * 300000
     const time = new Date(shown).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-    const range = this.view(this.zoom)
-    const words = this.other !== null ? this.date(this.other).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
+    const range = this.view(this.zoom, this.other ?? undefined)
+    const words = this.zoom === 'day' && this.other !== null ? this.date(this.other).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
       : day ? now.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) + ', ' + time
-        : this.zoom === 'month' ? now.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+        : this.zoom === 'month' ? this.date(this.other ?? this.today).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
           : new Intl.DateTimeFormat(undefined, this.zoom === 'week' ? { day: 'numeric', month: 'short' } : { month: 'long' }).formatRange(this.date(range.a), this.date(range.b - 1))
     if (words === this.words) return
     this.words = words

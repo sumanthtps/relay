@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS, type AccentColor, type EngineId, type Settings } from
 import { defaults as diaDefaults, type DiaSettings } from '../../../shared/dia'
 import { diaPrefs } from '../../../shared/dia-light'
 import { clock } from '../../../shared/dia-day'
+import { assistantName, assistantTitle } from '../../../shared/assistant'
 import { JOBS, type JobId, type JobModel } from '../../../shared/jobModels'
 import { localLabel, localModelInfo } from '../../../shared/localModels'
 import type { WindowPace } from '../../../shared/pace'
@@ -177,6 +178,7 @@ export function weekLine(d: Pick<SettingsData, 'engines' | 'pace'>, engine: Engi
 
 export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
   const { s, save, dia, saveDia, prefs, setup, profile, ask, setAsk } = d
+  const assistant = assistantTitle(s.assistantName, profile)
   const base = (k: keyof Settings) => (same(s[k], DEFAULT_SETTINGS[k]) ? undefined : () => void save({ [k]: DEFAULT_SETTINGS[k] }))
   const diaBase = (k: keyof DiaSettings) => (!dia || same(dia[k], diaDefaults[k]) ? undefined : () => void saveDia({ [k]: diaDefaults[k] }))
   const sure = (id: string, yes: string, act: () => void, start: ReactNode) => ask === id
@@ -218,7 +220,7 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
     const light = d.catalog.find((m) => m.engine === other && m.tier === 'light')?.label ?? engineName(other)
     const flip = (id: string, k: 'enabled' | 'ai' | 'weekends' | 'transcribe' | 'note' | 'plans', t: string, w: string, more: Partial<Entry> = {}): Entry => ({ p: 'dia', id, t, w, back: diaBase(k), c: <Toggle label={t} on={!!dia[k]} onChange={(v) => void saveDia({ [k]: v })} />, ...more })
     add(
-      { p: 'dia', id: 'dia-model', t: 'Her model', d: `Used for Dia and Dia Daily.${own && own.tier !== 'light' ? ' Uses more of your plan.' : ''}`, w: 'dia model luna haiku opus sonnet astra sol choose works through engine', full: true, back: diaBase('model'),
+      { p: 'dia', id: 'dia-model', t: 'Her model', d: `Used for Dia and ${assistant}.${own && own.tier !== 'light' ? ' Uses more of your plan.' : ''}`, w: 'dia model luna haiku opus sonnet astra sol choose works through engine', full: true, back: diaBase('model'),
         c: <div className="st-models" role="group" aria-label="Her model">{(['codex', 'claude'] as const).map((e) => [
           <h4 key={e}><ProviderLogo engine={e} size={15} />{e === 'codex' ? 'On your ChatGPT plan' : 'On your Claude plan'}{d.engines.find((x) => x.engine === e)?.signedIn ? '' : ', signed out'}</h4>,
           ...d.catalog.filter((m) => m.engine === e).map((m) => <button key={m.id} type="button" aria-pressed={m.id === dia.model} onClick={() => void saveDia({ model: m.id })}><b>{m.label}</b><small>{m.id === diaDefaults.model ? 'Default. ' : ''}{TIER[m.tier]}</small></button>)
@@ -242,7 +244,9 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
     const time = (k: DiaTime, t: string, w: string): Entry => ({ p: 'dia', id: `time-${k}`, off: true, t, w, back: diaBase(k), c: <input type="time" className="inp" style={{ width: 120 }} aria-label={t} key={dia[k]} defaultValue={dia[k]} onBlur={(e) => { if (e.target.value && e.target.value !== dia[k]) void saveDia({ [k]: e.target.value }) }} /> })
     const every = dia.every ?? 3
     add(
-      flip('daily', 'enabled', 'Dia Daily', 'brief briefing background run daily', { h: 'Her day', d: 'Your brief, meetings and summary, at the times above.' }),
+      { p: 'dia', id: 'assistant', h: assistant, t: 'Assistant name', d: `Whose assistant this is. The page is called “${assistant}”.`, w: 'dia daily rename call title', back: s.assistantName ? () => void save({ assistantName: '' }) : undefined,
+        c: <Text label="Assistant name" max={40} value={assistantName(s.assistantName, d.profile)} placeholder={assistantName('', d.profile) || 'Your name'} save={(v) => void save({ assistantName: assistantName(v) })} /> },
+      flip('daily', 'enabled', 'Plan and brief my day', 'dia daily assistant brief briefing background run', { d: 'Your brief, meetings and summary, at the times above.' }),
       time('morning', 'Morning brief', 'time briefing'), time('digest', 'Digest', 'time news'), time('summary', 'Evening summary', 'time'), time('quietStart', 'Quiet hours start', 'time silent night do disturb'), time('quietEnd', 'Quiet hours end', 'time silent morning do disturb'),
       { p: 'dia', id: 'eager', t: 'Tells you about new work', d: { Quiet: 'Only what you ask for.', Normal: 'Urgent work.', Eager: 'All new work, and the digest.' }[dia.mode], w: 'proactive notify interrupt quiet', back: diaBase('mode'), c: <Pick label="Tells you about new work" value={dia.mode} options={[['Quiet', 'Quiet'], ['Normal', 'Normal'], ['Eager', 'Eager']]} save={(v) => void saveDia({ mode: v })} /> },
       { p: 'dia', id: 'watch', t: 'Always tell me about', w: 'watch notify manager', full: true, back: diaBase('watch'), c: <Text area label="Always tell me about" max={2000} value={dia.watch ?? ''} placeholder="Anything from my manager, or a pull request waiting more than a day" save={(watch) => void saveDia({ watch })} /> },

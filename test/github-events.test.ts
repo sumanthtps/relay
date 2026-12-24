@@ -34,6 +34,12 @@ beforeEach(async () => {
 afterEach(async () => { await relay.shutdown(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }) })
 
 describe('work that starts from GitHub', () => {
+  it('takes only an owner and a repository', async () => {
+    for (const repo of ['///', '/', 'shop', 'team/', '/shop', 'team/..', 'team/shop/issues', 'https://example.com/team/shop', '-x/shop', 'team/shop?x=1', 'a b/c']) await expect(rules.save({ repo, on: 'opened', projectId, prompt: 'Fix it' }), repo).rejects.toThrow('owner/name')
+    expect(rules.list()).toEqual([])
+    for (const repo of ['team/shop', ' https://github.com/team/shop.git ', 'https://github.com/team/shop/']) expect((await rules.save({ repo, on: 'opened', projectId, prompt: 'Fix it' })).repo).toBe('team/shop')
+    expect((await rules.save({ repo: 'my-team/.github', on: 'opened', projectId, prompt: 'Fix it' })).repo).toBe('my-team/.github')
+  })
   it('is off when made, and an off rule never asks GitHub for issues', async () => {
     const r = await rules.save({ repo: 'https://github.com/team/shop', on: 'opened', projectId, prompt: 'Fix it' })
     expect(r).toMatchObject({ enabled: false, repo: 'team/shop', anyone: false, perDay: 3 })
