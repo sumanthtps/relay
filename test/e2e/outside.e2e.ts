@@ -196,7 +196,7 @@ try {
   }
 
   if (runs('settings')) {
-  await side.getByRole('button', { name: /^New chat/ }).waitFor()
+  await side.getByRole('button', { name: /^New chat/ }).first().waitFor()
   await win.waitForTimeout(500)
   await win.keyboard.press('Meta+,')
   const dialog = win.getByRole('dialog', { name: 'Settings' })

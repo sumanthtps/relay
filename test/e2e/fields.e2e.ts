@@ -65,6 +65,13 @@ const closes = async (name: string, l: Locator, at: { x: number; y: number }, ow
 
 try {
   await w.getByRole('textbox', { name: 'Message', exact: true }).waitFor()
+  // Run whole, the part before leaves its own page open.
+  const fresh = async () => {
+    if (part) return
+    while (await w.locator('dialog[open]').count()) { await w.keyboard.press('Escape'); await w.waitForTimeout(300) }
+    await w.locator('.sb-new').click(); await w.getByRole('textbox', { name: 'Message', exact: true }).waitFor()
+  }
+
   if (runs('todo')) {
     await w.getByRole('button', { name: 'Asha’s Assistant', exact: true }).first().click()
     const read = w.locator('.day-read')
@@ -179,6 +186,7 @@ try {
   }
 
   if (runs('web')) {
+    await fresh()
     await w.getByRole('textbox', { name: 'Message', exact: true }).fill('Say hello')
     await w.keyboard.press('Enter')
     await w.getByText(/echo\[/).first().waitFor()
@@ -223,6 +231,7 @@ try {
     check(await pane.getByRole('tab').count() === 2 || await app.evaluate(({ BrowserWindow }, base) => BrowserWindow.getAllWindows()[0]!.contentView.children.filter((v: any) => v.webContents?.getURL().startsWith(base)).length, base) === 2, 'Enter opens the link in a new tab')
   }
   if (runs('review')) {
+    await fresh()
     const repo = join(data, 'cartlib')
     mkdirSync(repo)
     writeFileSync(join(repo, 'money.js'), 'export const cents = 100\n')
