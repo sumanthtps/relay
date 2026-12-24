@@ -42,8 +42,9 @@ const statusFields = z.object({
 })
 function editTask(item: DiaItem, patch: TaskEdit): DiaItem {
   const { due, tags, estimate, ...fields } = patch
+  // A field that was not sent must not wipe what is there. That once left to-dos without notes, and the page crashed on them.
   return {
-    ...item, ...fields,
+    ...item, ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)),
     ...(due !== undefined ? { due: due ?? undefined, dueOverride: true } : {}),
     ...(estimate !== undefined ? { estimate: estimate ?? undefined } : {}),
     ...(tags ? { tags: [...new Set(tags)] } : {})
