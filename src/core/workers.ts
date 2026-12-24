@@ -9,6 +9,7 @@ import { unwrapShell } from '../shared/shell'
 import { addUsage, failed } from './turn-guard'
 import { classifyTool } from './policy'
 import type { Effort, EngineId, RelayEventKind, Usage } from '../shared/types'
+import type { TurnReach } from './reach'
 import type { WebSearchItem } from './codex/protocol/WebSearchItem'
 
 export interface RunContext {
@@ -52,6 +53,8 @@ export interface TurnRequest {
   mcpServers?: Record<string, unknown>
   sandbox?: 'read-only' | 'workspace-write'
   name?: string
+  // Apps and skills that are off or limited in this turn.
+  reach?: TurnReach | null
   ctx: RunContext
   emit: Emit
   signal?: AbortSignal
@@ -106,7 +109,9 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     model: req.model,
     effort: req.effort,
     resume: req.resumeId ?? null,
-    ...(req.resumeId && req.forkAt ? { forkSession: true, extraArgs: ['--resume-session-at', req.forkAt] } : {}),
+    ...(req.resumeId && req.forkAt ? { forkSession: true } : {}),
+    disallowedTools: req.reach?.claude.disallowed,
+    extraArgs: [...(req.resumeId && req.forkAt ? ['--resume-session-at', req.forkAt] : []), ...(req.reach?.claude.settings ? ['--settings', JSON.stringify(req.reach.claude.settings)] : [])],
     appendSystemPrompt: req.instructions,
     addDirs: req.addDirs,
     jsonSchema: req.jsonSchema ?? null,
@@ -208,6 +213,9 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   }
 }
 
+// Keeps the start of a long answer, and how long it was.
+const longText = (text: string) => ({ content: text.slice(0, 4000), ...(text.length > 4000 ? { chars: text.length } : {}) })
+
 export function forwardClaudeEvent(ev: ClaudeStreamEvent, req: Pick<TurnRequest, 'emit' | 'ctx'>): void {
   switch (ev.type) {
     case 'init':
@@ -224,7 +232,7 @@ export function forwardClaudeEvent(ev: ClaudeStreamEvent, req: Pick<TurnRequest,
       req.emit('tool_call', { id: ev.id, tool: ev.name, input: ev.input as Record<string, unknown>, nested: !!ev.parentToolUseId })
       break
     case 'tool_result':
-      req.emit('tool_result', { id: ev.toolUseId, content: ev.content.slice(0, 4000), isError: ev.isError })
+      req.emit('tool_result', { id: ev.toolUseId, ...longText(ev.content), isError: ev.isError })
       break
     case 'overage':
       req.emit('usage', { overage: { status: ev.status, reason: ev.reason, using: ev.using } })
@@ -258,6 +266,8 @@ function webSearchInput(item: WebSearchItem): Record<string, unknown> | undefine
   return query ? { query } : undefined
 }
 
+const openedWith = new WeakMap<CodexAppServer, Map<string, string>>()
+
 export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Promise<TurnResult> {
   const s = deps.server
   const stopped = { ...failed('Stopped.'), cancelled: true }
@@ -266,12 +276,15 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   const options = {
     model: req.model,
     cwd: req.cwd,
-    approvalPolicy: req.noTools || req.ctx.permMode === 'manual' || (req.ctx.asks && req.ctx.permMode === 'auto') ? 'untrusted' : req.ctx.permMode === 'full' ? 'never' : 'on-request',
+    approvalPolicy: req.noTools || req.ctx.permMode === 'manual' || (req.ctx.asks && req.ctx.permMode === 'auto') ? 'untrusted' : req.ctx.permMode === 'full' && !req.reach?.asks ? 'never' : 'on-request',
     sandbox: req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'),
     developerInstructions: req.noTools ? [req.instructions, NO_TOOLS_NOTE].filter(Boolean).join('\n\n') : (req.instructions ?? null),
     config: codexConfig(req)
   } as const
   try {
+    // Codex keeps an open thread's settings, so close it first when what it may reach has changed.
+    const reach = req.reach?.key ?? ''
+    if (req.resumeId && (openedWith.get(s)?.get(req.resumeId) ?? '') !== reach) await s.request('thread/unsubscribe', { threadId: req.resumeId }, 5000).catch(() => undefined)
     const opening = req.resumeId && req.forkAt
       ? s.forkThread({ ...options, threadId: req.resumeId, lastTurnId: req.forkAt, excludeTurns: true })
       : req.resumeId
@@ -280,6 +293,8 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
     const thread = await untilAborted(opening, req.signal)
     if (!thread || req.signal?.aborted) return stopped
     threadId = thread.thread.id
+    if (!openedWith.has(s)) openedWith.set(s, new Map())
+    openedWith.get(s)!.set(threadId, reach)
   } catch (e) {
     const message = (e as Error).message
     return { ...failed(message), limitReached: limitFromError(message) }
@@ -337,7 +352,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
           else if (it.type === 'fileChange') {
             req.emit('diff', { id: it.id, isError: it.status === 'failed' || it.status === 'declined', files: (it.changes ?? []).map((c: any) => ({ path: c.path, kind: c.kind?.type ?? c.kind, diff: String(c.diff ?? '').slice(0, 20000) })) })
           } else if (it.type === 'mcpToolCall')
-            req.emit('tool_result', { id: it.id, content: JSON.stringify(it.result ?? it.error ?? null).slice(0, 4000), isError: !!it.error })
+            req.emit('tool_result', { id: it.id, ...longText(JSON.stringify(it.result ?? it.error ?? null)), isError: !!it.error })
           else if (it.type === 'webSearch') {
             req.ctx.untrustedSeen = true
             const started = webSearches.delete(it.id)
@@ -501,6 +516,7 @@ function codexConfig(req: TurnRequest): Record<string, any> | null {
   // Codex leaves its step list off unless asked.
   if (req.steps) cfg['tools.update_plan.enabled'] = true
   if (req.mcpServers && Object.keys(req.mcpServers).length) cfg.mcp_servers = req.mcpServers
+  Object.assign(cfg, req.reach?.codex)
   if (req.addDirs?.length) cfg['sandbox_workspace_write.writable_roots'] = req.addDirs
   return Object.keys(cfg).length ? cfg : null
 }

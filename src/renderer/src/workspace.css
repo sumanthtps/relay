@@ -263,18 +263,7 @@
 .mcp-actions legend { margin-bottom: 4px; padding: 0; font-size: 12px; font-weight: 600; }
 .mcp-actions label { display: flex; align-items: center; gap: 5px; font-size: 13px; }
 .mcp-form p, .plugin-feedback { margin: 0; font-size: 13px; color: var(--tx2); overflow-wrap: anywhere; }
-.plugin-connector, .plugin-library-item { min-height: 56px; padding: 8px 12px; gap: 12px; }
-.plugin-connector-info, .plugin-item-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.plugin-connector-info strong { font-weight: 650; }
-.plugin-connector-info small { flex-basis: 100%; margin-top: -4px; font-size: 12.5px; color: var(--tx2); }
-.conn-through { display: inline-flex; align-items: center; gap: 7px; }
-.conn-through:empty { display: none; }
-.plugin-connector { min-height: 64px; padding: 12px 14px; flex-wrap: wrap; align-items: center; }
-.plugin-connector-info { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; flex-basis: min(200px, calc(100% - 48px)); }
-.plugin-connector-actions { display: flex; gap: 4px; align-items: center; margin-left: auto; }
-.connector-route-action + .plugin-connector-actions { margin-left: 0; }
-.plugin-connector-actions:empty { display: none; }
-.connector-route-action { margin-left: auto; flex: none; max-width: 100%; min-height: 34px; height: auto; white-space: normal; text-align: left; }
+.plugin-item-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .connector-settings { display: flex; flex-direction: column; width: min(510px, 100%); max-height: calc(100dvh - 48px); margin: auto; border-radius: 16px; box-shadow: var(--sh); overflow: hidden; }
 .connector-settings > header, .connector-settings > footer { display: flex; align-items: center; gap: 12px; padding: 16px 20px; }
 .connector-settings > header { border-bottom: 1px solid var(--ln); }
@@ -285,25 +274,10 @@
 .connector-settings fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .connector-settings legend, .connector-model { padding: 0; font-size: 12.5px; font-weight: 600; }
 .connector-settings legend { margin: 0 0 8px; }
-.connector-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(115px, 100%), 1fr)); gap: 8px; }
-.connector-choice { position: relative; display: grid; grid-template-rows: 24px auto; gap: 6px; padding: 12px; min-width: 0; border: 1px solid var(--ln2); border-radius: 10px; background: var(--bg); cursor: pointer; }
-.connector-choice strong { font-size: 13px; overflow-wrap: anywhere; }
-.connector-choice-state { position: absolute; inset: 14px 12px auto auto; pointer-events: none; }
-.connector-choice input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: inherit; }
-.connector-choice:has(input:checked) { border-color: var(--ac); background: var(--acb); }
-.connector-choice:has(input:focus-visible) { outline: 2px solid var(--ac); outline-offset: 1px; }
-.connector-choice:has(input:not(:disabled)):hover { border-color: var(--ac); }
-.connector-choice:has(input:disabled) { opacity: .55; cursor: default; }
 .connector-model { display: grid; gap: 6px; }
 .connector-model .inp { height: 37px; font-weight: 400; }
 .connector-settings > footer { justify-content: flex-end; border-top: 1px solid var(--ln); background: var(--sb); }
 .connector-settings .connector-settings-error { color: var(--bd); }
-.connector-choice .dot { background: var(--tx3); width: 6px; height: 6px; }
-.connector-choice .status-connected { background: var(--ok); }
-.plugin-provider-select { width: 132px; height: 36px; font-size: 13px; }
-.plugin-library-group h3 { margin: 0 0 5px; font-size: 13px; font-weight: 650; }
-.plugin-library-group h3 span, .plugin-provider-name { color: var(--tx3); font-size: 12px; font-weight: 400; }
-.plugin-library-group h3 span { margin-left: 4px; }
 .plugin-item-info p {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -313,5 +287,3 @@
   color: var(--tx3);
   font-size: 12px;
 }
-.plugin-provider-name { display: inline-flex; align-items: center; gap: 5px; flex: none; }
-.plugin-section .conn-list:empty { display: none; }

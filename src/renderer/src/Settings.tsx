@@ -5,7 +5,7 @@ import type { Settings } from '../../shared/types'
 import { I } from './icons'
 import { LocalDownloadMark, LocalModelsPage } from './LocalModels'
 import { Modal } from './Modal'
-import { PluginsBody } from './Plugins'
+import { ConnectorsBody } from './Connectors'
 import { ImportDialog, MemoryDialog } from './settings/dialogs'
 import { findRows, MODES, setJob, settingRows, tanks, useSettingsData, type Entry, type Page, type SettingsData } from './settings/rows'
 import { DiaBar, Gate, Mini, Night, Paper, Tanks, Wires } from './settings/stages'
@@ -43,7 +43,7 @@ function say(page: Page, d: SettingsData, job: JobId | null, letGo: () => void):
     case 'permissions': return {
       manual: { title: 'Asks before it changes anything', sub: 'Reading is free. Everything else waits for you.' },
       plan: { title: 'Only looks, never changes', sub: 'Good for questions about code you care about.' },
-      full: { title: 'Never asks', sub: 'Deletes, payments, messages and pushes go ahead too, with no check for secrets.' }
+      full: { title: 'Doesn’t ask', sub: 'Deletes, payments, messages and pushes go ahead too, with no check for secrets. Only apps you set to ask still do.' }
     }[s.defaultPermMode as string] ?? { title: 'Works by itself, and asks before anything dangerous', sub: 'In a chat, no answer in 30 seconds counts as a yes. In a project, it waits.' }
     case 'dia': {
       const now = d.setup?.now, picked = d.catalog.find((m) => m.id === dia?.model)?.label
@@ -198,13 +198,12 @@ function SettingsWindow({ saved }: { saved: Settings }) {
         </div>
         <button type="button" className="ib st-close" aria-label="Close settings" title="Close (Esc)" onClick={close}><I n="close" s={18} /></button>
         <div className="st-main settings-body scroll" ref={main} tabIndex={0} role="region" aria-label={region} key={list ? 'list' : page}>
-          {!list && page === 'local' ? <LocalModelsPage /> : <>
+          {!list && page === 'local' ? <LocalModelsPage /> : !list && page === 'conn' ? <ConnectorsBody onCount={onCount} /> : <>
             <header className="st-head">
               <div className="st-say"><div role="status"><h2>{said.title}</h2>{said.sub && <p>{said.sub}</p>}</div>{said.button}</div>
               {stage && <div className="st-stage">{stage()}</div>}
             </header>
-            {!list && page === 'conn' ? <PluginsBody onCount={onCount} />
-              : list ? list.map((r) => show(r, true))
+            {list ? list.map((r) => show(r, true))
                 : rows.filter((r) => r.p === page && !r.off).map((r) => <div key={r.id} style={{ display: 'contents' }}>{r.h && <h3 className="st-h">{r.h}</h3>}{show(r)}</div>)}
           </>}
         </div>

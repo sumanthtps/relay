@@ -4,7 +4,7 @@ import {
   Target, Pause, Hash, PanelLeft, Monitor, Bell, Code2, Laptop, StickyNote, Pencil, Trash2, Archive, Quote, Boxes, CalendarClock, GitPullRequest, Hand, FilePen, Map, Rocket, User, Brain, Keyboard, Palette, Cpu, ScrollText, Maximize2, Minimize2, Settings2, Upload, FolderPlus, ArrowUpDown, Smile, Reply, ArrowDown, ArrowUpToLine, Rows3, Waves, Flag, CornerDownRight, TriangleAlert, GitMerge, Undo2, History, Gauge, GitFork, Focus, MessageCircle, FlaskConical, Wrench, Eye, List, BookOpen, ListChecks, CircleHelp, type LucideIcon,
   EyeOff, CircleDot, ExternalLink, Mic, SquareDashedMousePointer, LockOpen, Smartphone,
 } from 'lucide-react'
-import { siAtlassian, siFigma, siVercel, siClaude, siGithub, siGmail, siGooglechrome, siGooglecalendar, siGoogledocs, siGooglesheets, siGoogleslides, siGoogledrive, siLinear, siNotion } from 'simple-icons'
+import { siAirtable, siAsana, siClickup, siCloudflare, siDropbox, siHubspot, siIntercom, siMiro, siNetlify, siPosthog, siSentry, siStripe, siSupabase, siTodoist, siZoom, siAtlassian, siFigma, siVercel, siClaude, siGithub, siGmail, siGooglechrome, siGooglecalendar, siGoogledocs, siGooglesheets, siGoogleslides, siGoogledrive, siLinear, siNotion } from 'simple-icons'
 import type { EngineId } from '../../shared/types'
 
 const MAP: Record<string, LucideIcon> = {
@@ -35,7 +35,8 @@ export function I({ n, s = 15, w = 2, style, color }: { n: string; s?: number; w
 }
 
 const BRANDS: Record<string, { path: string; hex: string; title: string }> = {
-  atlassian: siAtlassian, figma: siFigma, vercel: siVercel, github: siGithub, linear: siLinear, notion: siNotion, gmail: siGmail, 'google-drive': siGoogledrive, 'google-calendar': siGooglecalendar, 'google-docs': siGoogledocs, 'google-sheets': siGooglesheets, 'google-slides': siGoogleslides, 'claude-docs': siClaude, chrome: siGooglechrome
+  atlassian: siAtlassian, figma: siFigma, vercel: siVercel, github: siGithub, linear: siLinear, notion: siNotion, gmail: siGmail, 'google-drive': siGoogledrive, 'google-calendar': siGooglecalendar, 'google-docs': siGoogledocs, 'google-sheets': siGooglesheets, 'google-slides': siGoogleslides, 'claude-docs': siClaude, chrome: siGooglechrome,
+  airtable: siAirtable, asana: siAsana, clickup: siClickup, cloudflare: siCloudflare, dropbox: siDropbox, hubspot: siHubspot, intercom: siIntercom, miro: siMiro, netlify: siNetlify, posthog: siPosthog, sentry: siSentry, stripe: siStripe, supabase: siSupabase, todoist: siTodoist, zoom: siZoom
 }
 
 export function brandFor(name: string): { path: string; hex: string; title: string } | null {
@@ -55,7 +56,7 @@ export function ConnectorIcon({ name, size = 28 }: { name: string; size?: number
     )
   const box: React.CSSProperties = { width: size, height: size, borderRadius: 6, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, background: 'var(--hv2)' }
   if (b) {
-    const dark = ['000000', '181717', '5E6AD2'].includes(b.hex)
+    const dark = ['000000', '181717', '5E6AD2', '050038', '362D59'].includes(b.hex)
     return (
       <span style={{ ...box, background: dark ? 'var(--tx)' : '#ffffff' }} title={b.title}>
         <svg width={size * 0.62} height={size * 0.62} viewBox="0 0 24 24" aria-hidden="true"><path d={b.path} fill={dark ? 'var(--bg)' : `#${b.hex}`} /></svg>

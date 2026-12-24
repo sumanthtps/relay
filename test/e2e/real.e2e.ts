@@ -71,7 +71,7 @@ await step('settings modal', async () => {
   await shot('06-settings')
   await win.keyboard.press('Escape')
 })
-await step('plugins page', async () => { await win.keyboard.press('Meta+,'); await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Connectors', exact: true }).click(); await win.waitForTimeout(800); await shot('07-plugins'); await win.keyboard.press('Escape') })
+await step('connectors page', async () => { await win.keyboard.press('Meta+,'); await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Connectors', exact: true }).click(); await win.waitForTimeout(800); await shot('07-connectors'); await win.keyboard.press('Escape') })
 await step('artifacts page', async () => { await win.getByRole('button', { name: 'Taxila' }).click(); await win.getByRole('tab', { name: 'Artifacts' }).click(); await win.waitForTimeout(800); await shot('08-artifacts') })
 await step('light theme', async () => { await win.getByRole('button', { name: /Back/ }).click(); await win.getByRole('button', { name: /account and settings/ }).click(); await win.getByRole('menuitem', { name: /^(Light|Dark) mode$/ }).click(); await win.waitForTimeout(500); await shot('09-light'); await win.getByRole('button', { name: /account and settings/ }).click(); await win.getByRole('menuitem', { name: /^(Light|Dark) mode$/ }).click() })
 writeFileSync(join(shots, 'log.txt'), log.join('\n'))

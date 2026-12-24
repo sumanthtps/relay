@@ -45,7 +45,7 @@ try {
   await set.waitFor()
 
   await row('New chats start in').getByRole('button', { name: 'Full', exact: true }).click()
-  await set.getByRole('heading', { name: 'Never asks' }).waitFor()
+  await set.getByRole('heading', { name: 'Doesn’t ask' }).waitFor()
   const gate = set.locator('.st-gate li', { hasText: 'Push a secret' })
   await gate.getByText('Goes ahead').waitFor()
   await set.getByText('with no check for secrets').waitFor()
@@ -53,6 +53,9 @@ try {
   await gate.getByText('Asks, and waits').waitFor()
   await set.locator('.st-gate li', { hasText: 'Send a message' }).getByText('Asks, 30 s in a chat').waitFor()
   await w.waitForTimeout(400); await w.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), 'permissions.png') })
+  await row('An app can have its own rule').getByRole('button', { name: 'Open' }).click()
+  await set.getByRole('tab', { name: 'Checkup' }).waitFor()
+  await page('Permissions')
   await row('Work started by GitHub always asks').getByRole('button', { name: 'Rules' }).click()
   await w.getByRole('button', { name: 'New GitHub rule' }).waitFor()
   await w.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), 'rules.png') })

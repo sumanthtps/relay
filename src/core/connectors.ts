@@ -1,115 +1,155 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
+import readline from 'node:readline'
 import { cleanEnv } from './env'
-import type { ConnectorRow } from './connstatus'
+import { CATALOG, type Server } from './connectorCatalog'
+import type { ConnectorProvider, ConnectorRow } from './connstatus'
 import type { EngineId } from '../shared/types'
 
 const run = promisify(execFile)
+// Signing in happens in the browser, so it waits for the person.
 const LOGIN_TIMEOUT = 300_000
 
 type Bins = Record<EngineId, string | null>
-type Targets = Record<EngineId, boolean>
-type Server = { url: string } | { command: string[] }
+export const ACCOUNT_PAGE: Record<EngineId, string> = { claude: 'https://claude.ai/settings/connectors', codex: 'https://chatgpt.com/plugins' }
 
-// Services a person can connect from Thunder. Ones without a server connect on claude.ai.
-const CATALOG: { id: string; label: string; server?: Server }[] = [
-  { id: 'google-drive', label: 'Google Drive' },
-  { id: 'gmail', label: 'Gmail' },
-  { id: 'google-calendar', label: 'Google Calendar' },
-  { id: 'notion', label: 'Notion' },
-  { id: 'slack', label: 'Slack' },
-  { id: 'linear', label: 'Linear' },
-  { id: 'github', label: 'GitHub', server: { url: 'https://api.githubcopilot.com/mcp/' } },
-  { id: 'figma', label: 'Figma', server: { url: 'https://mcp.figma.com/mcp' } },
-  { id: 'atlassian', label: 'Atlassian', server: { url: 'https://mcp.atlassian.com/v2/mcp' } },
-  { id: 'vercel', label: 'Vercel', server: { url: 'https://mcp.vercel.com' } },
-  { id: 'chrome', label: 'Chrome', server: { command: ['npx', '-y', 'chrome-devtools-mcp@latest'] } }
-]
+const failure = (error: unknown) => {
+  const e = error as { stderr?: string; message: string; killed?: boolean; name?: string }
+  if (e.name === 'AbortError') return 'Stopped.'
+  if (e.killed) return 'It took too long.'
+  return String(e.stderr || e.message).trim().slice(0, 300)
+}
+const NAMES: Record<EngineId, string> = { claude: 'Claude', codex: 'Codex' }
 
-export type ConnectorAction = 'account' | 'add' | 'claude_login' | 'codex_login'
-export interface ConnectorSetup {
-  id: string
-  label: string
-  action: ConnectorAction | null
-  removable: boolean
-  tip: string
+/** Splits a typed command the way a shell would, without running one. */
+export function splitCommand(text: string): string[] {
+  return [...text.trim().matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!)
 }
 
-const accountTip = 'Connect it once in your Claude account. Claude Code picks it up.'
-
-function actionFor(row: ConnectorRow): ConnectorAction | null {
-  const known = CATALOG.find((c) => c.id === row.id)
-  const { claude, codex } = row
-  if (claude.state === 'needs_auth') return claude.account ? 'account' : 'claude_login'
-  if (codex.state === 'needs_auth' && !codex.account) return 'codex_login'
-  if (known && !known.server && (claude.state === 'missing' || claude.state === 'failed')) return 'account'
-  return null
-}
-
-/** What can be done with each connector found, then the known services that aren't set up anywhere. */
-export function connectorSetup(rows: ConnectorRow[]): { found: ConnectorSetup[]; available: ConnectorSetup[] } {
-  const found = rows.map((row) => {
-    const action = actionFor(row)
-    return { id: row.id, label: row.label, action, removable: !!(row.claude.server || row.codex.server),
-      tip: action === 'account' ? accountTip : action ? `Sign in to ${row.label} for ${action === 'claude_login' ? 'Claude Code' : 'Codex'}.` : '' }
-  })
-  const available = CATALOG.filter((c) => !rows.some((row) => row.id === c.id)).map((c) => ({
-    id: c.id, label: c.label, action: c.server ? 'add' as const : 'account' as const, removable: false,
-    tip: !c.server ? accountTip : `Adds ${'url' in c.server ? c.server.url : c.server.command.join(' ')} to Claude Code and Codex.`
-  }))
-  return { found, available }
-}
-
-const failure = (error: unknown) => String((error as { stderr?: string }).stderr || (error as Error).message).trim().slice(0, 300)
-
-export async function addServer(bins: Bins, name: string, server: Server, targets: Targets): Promise<Record<EngineId, string | null>> {
-  const add = async (engine: EngineId, args: string[]) => {
-    if (!targets[engine] || !bins[engine]) return null
-    return run(bins[engine], args, { env: cleanEnv(), timeout: 30000 }).then(() => 'added', (e) => 'failed: ' + failure(e))
-  }
-  const json = 'url' in server ? { type: 'http', url: server.url } : { type: 'stdio', command: server.command[0], args: server.command.slice(1) }
-  const [claude, codex] = await Promise.all([
-    add('claude', ['mcp', 'add-json', '--scope', 'user', name, JSON.stringify(json)]),
-    add('codex', ['mcp', 'add', name, ...('url' in server ? ['--url', server.url] : ['--', ...server.command])])
-  ])
-  return { claude, codex }
-}
-
-export function addCustomServer(bins: Bins, name: string, url: string, targets: Targets) {
+export function parseServer(text: string): Server {
+  const value = text.trim()
+  if (/^(npx|uvx|bunx|node|python3?|docker|deno)\s+\S/.test(value)) return { command: splitCommand(value) }
   let endpoint: URL | null = null
-  try { endpoint = new URL(url) } catch { /* Reported below. */ }
-  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(name) || endpoint?.protocol !== 'https:' || endpoint.username || endpoint.password) {
-    throw new Error('Enter a server name without spaces and an HTTPS URL without credentials.')
+  try { endpoint = new URL(value) } catch { /* Reported below. */ }
+  if (endpoint?.protocol !== 'https:' || endpoint.username || endpoint.password) {
+    throw new Error('Use an address that starts with https:// and has no password in it, or a command such as npx.')
   }
-  if (!targets.claude && !targets.codex) throw new Error('Choose a provider.')
-  return addServer(bins, name, { url }, targets)
+  return { url: value }
 }
 
-/** Runs the row's action. Returns 'account' when the person has to finish on claude.ai. */
-export async function connect(bins: Bins, rows: ConnectorRow[], id: string): Promise<'account' | 'done'> {
-  const { found, available } = connectorSetup(rows)
-  const item = [...found, ...available].find((x) => x.id === id)
-  if (!item?.action) throw new Error('This connector has nothing to connect. Refresh the list.')
-  if (item.action === 'account') return 'account'
-  if (item.action === 'add') {
-    const result = await addServer(bins, id, CATALOG.find((c) => c.id === id)!.server!, { claude: true, codex: true })
-    const outcomes = Object.values(result).filter((r) => r !== null)
-    if (!outcomes.includes('added')) throw new Error(outcomes[0] ?? 'Install Claude Code or Codex first.')
-    return 'done'
+export async function addServer(bin: string | null, engine: EngineId, name: string, server: Server, signal?: AbortSignal): Promise<void> {
+  if (!/^[a-z0-9][a-z0-9_-]*$/i.test(name)) throw new Error('Give it a name without spaces.')
+  if (!bin) throw new Error(`Install ${NAMES[engine]} first.`)
+  const json = 'url' in server ? { type: 'http', url: server.url } : { type: 'stdio', command: server.command[0], args: server.command.slice(1) }
+  const args = engine === 'claude' ? ['mcp', 'add-json', '--scope', 'user', name, JSON.stringify(json)]
+    : ['mcp', 'add', name, ...('url' in server ? ['--url', server.url] : ['--', ...server.command])]
+  // Codex signs in as part of adding an address.
+  const timeout = engine === 'codex' && 'url' in server ? LOGIN_TIMEOUT : 30_000
+  await run(bin, args, { env: cleanEnv(), timeout, signal }).catch((e) => { throw new Error(`${NAMES[engine]}: ${failure(e)}`) })
+}
+
+const login = (bin: string, engine: EngineId, server: string, signal?: AbortSignal) =>
+  run(bin, ['mcp', 'login', server], { env: cleanEnv(), timeout: LOGIN_TIMEOUT, signal }).catch((e) => { throw new Error(`Sign-in for ${NAMES[engine]} didn’t finish. ${failure(e)}`) })
+
+/** Adds or signs in one app for one tool. Returns 'account' when the person finishes on the web. */
+export async function connectApp(bins: Bins, row: ConnectorRow | undefined, id: string, engine: EngineId, signal?: AbortSignal): Promise<'account' | 'done'> {
+  const known = CATALOG.find((c) => c.id === id)
+  const mine: ConnectorProvider | undefined = row?.[engine]
+  const bin = bins[engine]
+  if (!bin) throw new Error(`Install ${NAMES[engine]} first.`)
+  if (mine && mine.state !== 'missing') {
+    if (mine.server) {
+      if (mine.target && !/^https?:/.test(mine.target)) return 'done'
+      await login(bin, engine, mine.server, signal)
+      return 'done'
+    }
+    return 'account'
   }
-  const engine: EngineId = item.action === 'claude_login' ? 'claude' : 'codex'
-  const server = rows.find((row) => row.id === id)![engine].server
-  if (!bins[engine] || !server) throw new Error('Refresh the list and try again.')
-  await run(bins[engine], ['mcp', 'login', server], { env: cleanEnv(), timeout: LOGIN_TIMEOUT }).catch((e) => { throw new Error(`Sign-in didn’t finish. ${failure(e)}`) })
+  if (known && known[engine] !== 'server') {
+    if (!known[engine]) throw new Error(known.note ?? `${known.label} isn’t available in ${NAMES[engine]}.`)
+    return 'account'
+  }
+  const other = row?.[engine === 'claude' ? 'codex' : 'claude'].target
+  const server = known?.server ?? (other && /^https:/.test(other) ? { url: other } : null)
+  if (!server) throw new Error(`Thunder doesn’t know how ${NAMES[engine]} reaches this one. Add it with its address or command.`)
+  await addServer(bin, engine, id, server, signal)
+  if (engine === 'claude' && 'url' in server) await login(bin, engine, id, signal)
   return 'done'
 }
 
-export async function removeServers(bins: Bins, row: ConnectorRow): Promise<void> {
-  const failures: string[] = []
-  for (const [engine, args] of [['claude', ['mcp', 'remove', '--scope', 'user']], ['codex', ['mcp', 'remove']]] as const) {
-    const server = row[engine].server
-    if (!server || !bins[engine]) continue
-    await run(bins[engine], [...args, server], { env: cleanEnv(), timeout: 30000 }).catch((e) => failures.push(failure(e)))
+export async function removeApp(bins: Bins, row: ConnectorRow, engine: EngineId): Promise<void> {
+  const server = row[engine].server
+  const bin = bins[engine]
+  if (!server || !bin) return
+  await run(bin, engine === 'claude' ? ['mcp', 'remove', '--scope', 'user', server] : ['mcp', 'remove', server], { env: cleanEnv(), timeout: 30_000 })
+    .catch((e) => { throw new Error(`${NAMES[engine]}: ${failure(e)}`) })
+}
+
+export interface Probe { signIn: boolean; tools: string[] }
+
+const HELLO = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'thunder', version: '1' } } }
+const toolNames = (message: any): string[] => Array.isArray(message?.result?.tools) ? message.result.tools.map((t: any) => String(t?.name ?? '')).filter(Boolean).slice(0, 500) : []
+
+/** Asks a server who it is before anything is saved. */
+export async function probeServer(server: Server): Promise<Probe> {
+  return 'url' in server ? probeUrl(server.url) : probeCommand(server.command)
+}
+
+async function probeUrl(address: string): Promise<Probe> {
+  let session: string | null = null
+  const post = async (body: object) => {
+    const res = await fetch(address, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(12_000),
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(session ? { 'mcp-session-id': session } : {}) }, body: JSON.stringify(body) })
+      .catch(() => { throw new Error('Nothing answers at that address.') })
+    session = res.headers.get('mcp-session-id') ?? session
+    if (res.status === 401 || res.status === 403) { void res.body?.cancel(); return 'sign-in' as const }
+    if (!res.ok) { void res.body?.cancel(); throw new Error(`It answered, but not as an MCP server (${res.status}).`) }
+    return 'id' in body ? readMessage(res) : null
   }
-  if (failures.length) throw new Error(failures.join(' '))
+  const hello = await post(HELLO)
+  if (hello === 'sign-in') return { signIn: true, tools: [] }
+  if (!hello?.result?.protocolVersion) throw new Error('It answered, but not as an MCP server.')
+  await post({ jsonrpc: '2.0', method: 'notifications/initialized' }).catch(() => null)
+  const list = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }).catch(() => null)
+  return { signIn: list === 'sign-in', tools: list === 'sign-in' ? [] : toolNames(list) }
+}
+
+// A server may keep the stream open after its answer, so stop at the first message with a result.
+async function readMessage(res: Response): Promise<any> {
+  const stream = /event-stream/.test(res.headers.get('content-type') ?? '')
+  const reader = res.body?.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  while (reader && text.length < 4e6) {
+    const { value, done } = await reader.read()
+    text += decoder.decode(value, { stream: !done })
+    if (stream) for (const line of text.split(/\r?\n/).slice(0, done ? undefined : -1)) {
+      if (!line.startsWith('data:')) continue
+      try {
+        const message = JSON.parse(line.slice(5))
+        if (message.result || message.error) { void reader.cancel(); return message }
+      } catch { /* Half a line. */ }
+    }
+    if (done) break
+  }
+  try { return JSON.parse(text) } catch { return null }
+}
+
+function probeCommand([command, ...args]: string[]): Promise<Probe> {
+  return new Promise((done, fail) => {
+    const p = spawn(command!, args, { env: cleanEnv(), stdio: ['pipe', 'pipe', 'ignore'] })
+    const end = (error: string | null, tools: string[] = []) => { clearTimeout(timer); p.kill(); error ? fail(new Error(error)) : done({ signIn: false, tools }) }
+    const timer = setTimeout(() => end('It started, but did not answer in 40 seconds.'), 40_000)
+    p.on('error', () => end(`${command} isn’t installed.`))
+    p.on('exit', () => end('It stopped before it answered.'))
+    p.stdin.on('error', () => undefined)
+    const send = (m: object) => p.stdin.write(JSON.stringify(m) + '\n')
+    readline.createInterface({ input: p.stdout }).on('line', (line) => {
+      let m: any
+      try { m = JSON.parse(line) } catch { return }
+      if (m.id === 1) { send({ jsonrpc: '2.0', method: 'notifications/initialized' }); send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) }
+      if (m.id === 2) end(null, toolNames(m))
+    })
+    send(HELLO)
+  })
 }

@@ -12,7 +12,7 @@ import { ThreadView } from './Thread'
 import { ChatView } from './Chat'
 import { Pane } from './Pane'
 import { TaxilaPage } from './Taxila'
-import { PluginsPage } from './Plugins'
+import { CheckupNote, ConnectorsPage } from './Connectors'
 import { Onboarding, Palette, UsagePage } from './Pages'
 import { RiverPage } from './river/RiverPage'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
@@ -256,6 +256,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
       <div className={`app ${cls}`} style={style}>
         <Onboarding />
         {toast}
+        <CheckupNote />
       </div>
     )
 
@@ -264,7 +265,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
       {!sidebarHidden && <Sidebar />}
       <main className={sidebarHidden ? 'without-sidebar' : ''} style={{ flexGrow: 1, minWidth: 0, display: 'flex', borderLeft: '1px solid var(--ln)' }}>
         <div style={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          {page === 'extensions' && <PluginsPage />}
+          {page === 'extensions' && <ConnectorsPage />}
           {page === 'usage' && <UsagePage />}
           {page === 'projects' && <RiverPage />}
           {(page === 'dia' || page === 'dia-ai') && <DiaPage key={page} daily={page === 'dia-ai'} />}

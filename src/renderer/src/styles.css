@@ -340,13 +340,7 @@ body.resizing webview,body.resizing iframe{pointer-events:none}
 .out-change{border:0;background:none;cursor:pointer;font:inherit}
 .out-acts .ib.sm{opacity:0;transition:opacity .12s}
 .out-row:hover .out-acts .ib.sm,.out-acts .ib.sm:focus-visible{opacity:1}
-.conn-list{flex-shrink:0;display:flex;flex-direction:column;border:1px solid var(--ln);border-radius:10px;overflow:hidden}
-.conn-row{display:flex;align-items:center;gap:9px;min-height:38px;padding:0 10px;border-bottom:1px solid var(--ln);font-size:13px}
-.conn-row:last-child{border-bottom:0}
-.conn-row:hover{background:var(--hv)}
 .btn.sm{height:26px;padding:0 10px;font-size:12px;border-radius:7px}
-.conn-empty{padding:12px;font-size:12.5px;color:var(--tx3)}
-.conn-row:not(:has(.conn-rm)) .conn-act{margin-right:22px}
 .tab-count{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 5px;border-radius:9px;background:var(--ac);color:var(--acs);font-size:10.5px;font-weight:600;margin-left:2px}
 .threads{display:flex;flex-direction:column;gap:2px;padding-top:2px}
 .thread-new{display:flex;align-items:center;gap:8px;height:34px;padding:0 10px;margin-bottom:6px;border-radius:10px;color:var(--tx3)}

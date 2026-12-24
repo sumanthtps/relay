@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import readline from 'node:readline'
 
@@ -20,6 +22,15 @@ if (args[0] === 'mcp') {
     }
   }
   if (args[1] === 'list' && process.cwd().endsWith('/has-slack')) console.log('slack: https://mcp.slack.com/mcp (HTTP) - ✔ Connected')
+  process.exit(0)
+}
+
+if (process.env.FAKE_ARGS_LOG && args[0] === '-p' && !args.includes('--max-turns')) appendFileSync(process.env.FAKE_ARGS_LOG, JSON.stringify(['claude', ...args]) + '\n')
+// What the real one prints first when Thunder asks which skills there are.
+if (process.env.FAKE_SKILLS && args.includes('--max-turns')) {
+  const names = (d, end = '') => { try { return readdirSync(join(homedir(), '.claude', d)).filter((n) => n.endsWith(end)).map((n) => n.slice(0, n.length - end.length)) } catch { return [] } }
+  const skills = [...names('skills'), 'kit:layout', 'kit:contrast', 'dataviz']
+  out({ type: 'system', subtype: 'init', session_id: 'x', tools: ['Read', 'mcp__claude_ai_Notion__search', 'mcp__claude_ai_Notion__create_page', 'mcp__claude_ai_Slack__send_message'], skills, slash_commands: [...skills, ...names('commands', '.md')], agents: [], plugins: [{ name: 'kit', source: 'kit@demo', path: join(homedir(), 'kit') }] })
   process.exit(0)
 }
 

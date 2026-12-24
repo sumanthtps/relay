@@ -406,6 +406,18 @@ export class RelayDb {
     return (this.db.prepare(`SELECT m.session_id, m.content, m.created_at FROM message m JOIN session s ON s.id = m.session_id WHERE m.role = 'user' AND s.project_id IS NULL AND m.created_at > ? AND length(m.content) <= 600 ORDER BY m.created_at DESC LIMIT ?`).all(since, limit) as any[]).map((r) => ({ sessionId: r.session_id, text: r.content, at: r.created_at }))
   }
 
+  /** Which apps, skills and skill files were used since a date, one row for each tool and name. */
+  toolUse(since: number): { first: number | null; calls: { tool: string; name: string | null; uses: number }[]; answers: { tool: string; chars: number; n: number }[]; typed: string[] } {
+    const first = (this.db.prepare('SELECT min(at) AS at FROM event').get() as any)?.at ?? null
+    const calls = this.db.prepare(`SELECT tool, name, count(*) AS uses FROM (SELECT json_extract(payload,'$.tool') AS tool, CASE json_extract(payload,'$.tool') WHEN 'Skill' THEN json_extract(payload,'$.input.skill') WHEN 'Bash' THEN json_extract(payload,'$.input.command') END AS name
+      FROM event WHERE kind = 'tool_call' AND at >= ? AND (payload LIKE '%mcp\\_\\_%' ESCAPE '\\' OR payload LIKE '%"tool":"Skill"%' OR payload LIKE '%SKILL.md%')) GROUP BY tool, name`).all(since) as any[]
+    const answers = this.db.prepare(`WITH c AS MATERIALIZED (SELECT session_id, json_extract(payload,'$.id') AS id, json_extract(payload,'$.tool') AS tool FROM event WHERE kind = 'tool_call' AND at >= ? AND payload LIKE '%"tool":"mcp\\_\\_%' ESCAPE '\\'),
+      r AS MATERIALIZED (SELECT session_id, json_extract(payload,'$.id') AS id, coalesce(json_extract(payload,'$.chars'), length(json_extract(payload,'$.content'))) AS chars FROM event WHERE kind = 'tool_result' AND at >= ? AND session_id IN (SELECT session_id FROM c) AND NOT coalesce(json_extract(payload,'$.isError'),0))
+      SELECT c.tool, sum(r.chars) AS chars, count(*) AS n FROM c JOIN r ON r.session_id = c.session_id AND r.id = c.id GROUP BY c.tool`).all(since, since) as any[]
+    const typed = (this.db.prepare(`SELECT substr(content, 1, 120) AS t FROM message WHERE role = 'user' AND created_at >= ? AND (content LIKE '/%' OR content LIKE '$%')`).all(since) as any[]).map((r) => r.t as string)
+    return { first, calls, answers, typed }
+  }
+
   searchMessages(words: string[], excludeSession: string, limit: number): ChatMessage[] {
     if (!words.length) return []
     const where = words.map(() => 'content LIKE ?').join(' OR ')

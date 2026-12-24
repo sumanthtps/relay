@@ -12,6 +12,7 @@ import { SecretRows } from './Secrets'
 import { openBrowser } from './Browser'
 import { SentQuotes } from './ChatBits'
 import { SkillCards } from './Skills'
+import { AppOffCard } from './Connectors'
 import type { SkillHit } from '../../shared/types'
 import { Markdown } from './md'
 import { Countdown, EditBox, Folded, SecondOpinion, SideNote, VersionNav } from './ChatBits'
@@ -403,6 +404,7 @@ function MessageView({ m, session, plans, until, links, before }: { m: ChatMessa
     )
   }
   if (meta.kind === 'skills') return <SkillCards hits={meta.skills as SkillHit[]} session={session} />
+  if (meta.kind === 'app-off') return <AppOffCard noteId={m.id} label={String(meta.label)} project={/project/.test(m.content)} session={session} />
   if (meta.kind === 'side') return <SideNote m={m} />
   if (m.role === 'system')
     return (

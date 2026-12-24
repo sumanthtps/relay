@@ -103,7 +103,7 @@ export function useSettingsData(saved: Settings) {
   const signedIn = engines.filter((e) => e.signedIn).map((e) => e.engine).join()
   useEffect(() => {
     void api.call('connectorInventory', null, false).then(({ rows }) => {
-      const list = rows.map((r) => ({ id: r.id, label: r.label, via: (['claude', 'codex'] as const).filter((e) => r[e].state === 'connected') }))
+      const list = rows.map((r) => ({ id: r.id, label: r.label, via: (['claude', 'codex'] as const).filter((e) => r[e].state === 'connected' && !r[e].off) }))
       setConnected({ on: list.filter((r) => r.via.length).length, rows: list })
     }).catch(() => undefined)
   }, [signedIn])
@@ -197,6 +197,7 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
     c: <Pick label="New chats start in" value={mode} options={Object.entries(MODES) as [typeof mode, string][]} save={(defaultPermMode) => void save({ defaultPermMode })} /> })
   if (dia) add({ p: 'permissions', id: 'risk2', t: dia.risk ? 'Dia waits for your yes' : 'Dia doesn’t ask', w: 'asking risky dangerous payment send', ...risk('In every mode, and with every model.'), back: undefined })
   add({ p: 'permissions', id: 'github', t: 'Work started by GitHub always asks', d: 'Before each risky step, whatever new chats start in. It waits for your answer.', w: 'issue rule event anyone full secret push', c: <button type="button" className="btn" onClick={() => set({ settingsOpen: false, page: 'scheduled' })}>Rules</button> })
+  add({ p: 'permissions', id: 'app-rules', t: 'An app can have its own rule', d: 'Ask every time, or only read. It counts in every mode, and has no time limit.', w: 'connector app slack linear ask read only rule', c: <button type="button" className="btn" onClick={() => go('conn')}>Open</button> })
   add(
     { p: 'permissions', id: 'start', h: 'Plans with several steps', t: 'Start by themselves', w: 'plan wait seconds countdown approve asking automatic', d: s.reviewWaves && s.autoApprove ? 'Plans with several parts still wait, because you check between steps.' : undefined,
       back: base('autoApprove') || (s.autoApprove ? base('autoApproveDelaySec') : undefined) ? () => void save({ autoApprove: DEFAULT_SETTINGS.autoApprove, autoApproveDelaySec: DEFAULT_SETTINGS.autoApproveDelaySec }) : undefined,

@@ -21,7 +21,8 @@ import { mergeArtifacts, type ClaudeImport, type scanArtifacts } from '../core/a
 import type { Relay } from '../core/relay'
 import { loadImages } from '../core/chat'
 import type { ConnectorPreference } from '../core/connstatus'
-import { addCustomServer, connect, connectorSetup, removeServers } from '../core/connectors'
+import { ACCOUNT_PAGE, addServer, connectApp, parseServer, probeServer, removeApp } from '../core/connectors'
+import type { Reach } from '../core/reach'
 import { gitCommit, gitStage, gitRevert, gitPush, gitState, gitSwitch, openPr } from '../core/gitreview'
 import type { FindingDisposition, ReviewConfig, ReviewMode } from '../core/codereview'
 import type { GuidanceChange, GuidanceKind } from '../shared/reviewGuidance'
@@ -86,6 +87,7 @@ const VIEW_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '
 export function buildApi(relay: Relay, host: Host) {
   const dia = diaApi(relay, host.emit, host.emitTo, host)
   const reviewer = relay.codeReviewer
+  let connecting: AbortController | undefined
   const connectorBins = () => ({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path })
   type Scan = Awaited<ReturnType<typeof scanArtifacts>>
   const claudeImports = () => relay.db.kvGet<ClaudeImport[]>('artifacts:claude') ?? []
@@ -400,19 +402,42 @@ export function buildApi(relay: Relay, host: Host) {
     menuState: (st: Record<string, boolean>) => host.setMenuState(st),
     getPlan: (planId: string) => relay.db.getPlan(planId),
     connectorStatus: (projectId: string | null, refresh = false) => relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null, refresh),
-    connectorInventory: async (projectId: string | null, refresh = false) => {
-      const inventory = await relay.connectorInventory(relay.db.getProject(projectId)?.path ?? null, refresh)
-      return { ...inventory, setup: connectorSetup(inventory.rows) }
-    },
-    connectConnector: async (projectId: string | null, id: string) => {
-      const result = await connect(connectorBins(), await relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null), id)
-      if (result === 'account') host.openExternal('https://claude.ai/settings/connectors')
-      return result
-    },
-    addConnectorServer: (name: string, url: string, targets: Record<EngineId, boolean>) => addCustomServer(connectorBins(), name, url, targets),
-    removeConnectorServers: async (projectId: string | null, id: string) => {
+    connectorInventory: (projectId: string | null, refresh = false) => relay.connectorInventory(relay.db.getProject(projectId)?.path ?? null, refresh),
+    connectApp: async (projectId: string | null, id: string, engine: EngineId) => {
       const row = (await relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null)).find((r) => r.id === id)
-      if (row) await removeServers(connectorBins(), row)
+      connecting?.abort()
+      const mine = connecting = new AbortController()
+      try {
+        const result = await connectApp(connectorBins(), row, id, engine, mine.signal)
+        if (result === 'account') host.openExternal(ACCOUNT_PAGE[engine])
+        return result
+      } finally { if (connecting === mine) connecting = undefined }
+    },
+    stopConnecting: () => { connecting?.abort() },
+    checkServer: (text: string) => probeServer(parseServer(text)),
+    addConnectorServer: async (name: string, text: string, engine: EngineId) => {
+      connecting?.abort()
+      const mine = connecting = new AbortController()
+      try { await addServer(connectorBins()[engine], engine, name, parseServer(text), mine.signal) } finally { if (connecting === mine) connecting = undefined }
+    },
+    removeConnectorServer: async (projectId: string | null, id: string, engine: EngineId) => {
+      const row = (await relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null)).find((r) => r.id === id)
+      if (row) await removeApp(connectorBins(), row, engine)
+    },
+    reach: () => relay.reach(),
+    setReach: (patch: Partial<Reach>) => relay.setReach(patch),
+    answerApp: (sessionId: string, noteId: string, on: boolean) => { relay.answerApp(sessionId, noteId, on).catch((e) => host.emit('error', { sessionId, message: (e as Error).message })) },
+    useReport: (projectId: string | null) => relay.useReport(relay.db.getProject(projectId)?.path ?? homedir()),
+    checkupDue: () => relay.checkupDue(),
+    checkupSeen: () => relay.checkupSeen(),
+    shareSkill: (name: string) => relay.shareSkill(name),
+    skillCopies: (name: string) => relay.skillCopies(name),
+    keepSkill: (name: string, engine: EngineId) => relay.keepSkill(name, engine),
+    skillFile: async (sessionId: string | null, name: string) => {
+      let cwd = homedir()
+      try { if (sessionId) cwd = relay.chatFolder(sessionId) } catch { }
+      const file = (await relay.extensions(cwd)).find((e) => e.name === name && e.path && extname(e.path) === '.md')?.path
+      return file ? readFileSync(file, 'utf8').slice(0, 60_000) : null
     },
     setConnectorPreference: (projectId: string | null, id: string, preference: ConnectorPreference | null) =>
       relay.setConnectorPreference(relay.db.getProject(projectId)?.path ?? null, id, preference),

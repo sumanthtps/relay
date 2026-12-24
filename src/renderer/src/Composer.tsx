@@ -127,7 +127,7 @@ export const PERM_MODES: { id: PermMode; label: string; icon: string; hint: stri
   { id: 'manual', label: 'Ask', icon: 'hand', hint: 'Asks before edits and commands. Reads and searches run freely.' },
   { id: 'auto', label: 'Auto-run', icon: 'accept', hint: 'Works by itself. Asks before it deletes, posts to connectors, touches files outside its folder or pushes a secret. In a chat it asks before any push too, and no answer in 30 seconds counts as a yes, except for secrets.' },
   { id: 'plan', label: 'Read-only', icon: 'map', hint: 'Read-only. Looks around and proposes a plan; changes nothing.' },
-  { id: 'full', label: 'Full access', icon: 'rocket', hint: 'Never asks. Commands, edits, pushes and connector writes all run without approval or a check for secrets, outside the sandbox.' }
+  { id: 'full', label: 'Full access', icon: 'rocket', hint: 'Doesn’t ask, except for apps you set to ask. Commands, edits, pushes and connector writes all run without approval or a check for secrets, outside the sandbox.' }
 ]
 
 export function PermPicker({ session }: { session: Session }) {

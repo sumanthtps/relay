@@ -23,7 +23,7 @@ await win.getByRole('button', { name: /^New/ }).first().click()
 await win.locator('#composer').fill('hello')
 await win.locator('#composer').press('Enter')
 await win.waitForTimeout(1500)
-const SKIP = /record skill|new skill|new command|delete|remove|sign out|sign in|^claude$|^chatgpt$|^photo$|^get, |connect|post to|^run$|deny|allow|always|this chat|enable|open terminal|export|choose|open folder|open project|import|from claude|paste|close pane|stop|send|archive|full access|open in|show in finder|open$|toggle sidebar|^back$|^forward$|toggle dark|toggle workspace/i
+const SKIP = /record skill|new skill|new command|delete|remove|sign out|sign in|^claude$|^chatgpt$|^photo$|^get, |connect|post to|^run$|deny|allow|always|this chat|enable|open terminal|export|choose|open folder|open project|import|from claude|paste|close pane|stop|send|archive|full access|open in|show in finder|open$|toggle sidebar|^back$|^forward$|toggle dark|toggle workspace|record a chat|use this one/i
 let clicked = 0
 const dead: string[] = []
 async function sweep(where: string, inside = 'body') {
