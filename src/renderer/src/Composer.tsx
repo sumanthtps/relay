@@ -12,7 +12,7 @@ import { LearnCard } from './LearnCard'
 import { navigateGroup } from './navigation'
 import { useEffect, useId, useRef, useState } from 'react'
 import { folderFailure, isFolderError } from '../../shared/folder'
-import { I } from './icons'
+import { I, ProviderLogo } from './icons'
 import { usePopover } from './popover'
 import { openFile } from './files'
 import { api, getState, modelInfo, refreshLocalModels, safe, set, takeWindow, toast, useStore } from './store'
@@ -43,7 +43,33 @@ function Ring({ used = 0, danger }: { danger: boolean; used?: number }) {
   )
 }
 
-export function ModelPicker({ session, onPick, label, includeLocal }: { session: Pick<Session, 'model' | 'engine'>; onPick: (m: ChatModelInfo) => void; label?: string; includeLocal?: boolean }) {
+const MODES: { id: OrchestratorMode; label: string; hint: string }[] = [
+  { id: 'off', label: 'Direct', hint: 'One model answers, no plan' },
+  { id: 'auto', label: 'Auto', hint: 'Plans only when splitting the work saves usage' },
+  { id: 'on', label: 'Plan', hint: 'Always splits into steps, each on the lightest model that can do it' }
+]
+
+function ModePicker({ session, onPick }: { session: Session; onPick: (m: OrchestratorMode) => void }) {
+  const [open, setOpen] = useState(false)
+  const ref = usePopover(open, setOpen)
+  const cur = MODES.find((m) => m.id === session.mode) ?? MODES[1]!
+  return <span ref={ref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
+    <button type="button" className="ib word" title={`${cur.label}: ${cur.hint}`} aria-label={`Steps: ${cur.label}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><I n="split" s={16} /><span>{cur.label}</span></button>
+    {open && <div className="pop rise mode-pop" role="menu" aria-label="Steps" style={{ bottom: 36, left: 0 }}>
+      {MODES.map((m) => <button key={m.id} type="button" role="menuitemradio" aria-checked={m.id === cur.id} aria-label={m.label} className={m.id === cur.id ? 'ck' : ''} onClick={() => { onPick(m.id); setOpen(false) }}>
+        <span><b>{m.label}</b><small>{m.hint}</small></span><span className="pop-check">{m.id === cur.id && <I n="check" s={13} />}</span>
+      </button>)}
+    </div>}
+  </span>
+}
+
+// How much of the plan is used, as the ring in the message box.
+function UsedRing({ used, danger }: { used: number; danger: boolean }) {
+  const color = danger || used >= 90 ? 'var(--bd)' : used >= 75 ? 'var(--wn)' : 'var(--cl-act)'
+  return <svg className="used-ring" width="22" height="22" viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="10" stroke="var(--ln2)" /><circle cx="13" cy="13" r="10" stroke={color} pathLength="100" strokeDasharray={`${Math.max(2, Math.min(100, used))} 100`} /></svg>
+}
+
+export function ModelPicker({ session, onPick, label, includeLocal, look, effort }: { look?: boolean; effort?: { value: Effort; efforts: Effort[]; onPick: (e: Effort) => void }; session: Pick<Session, 'model' | 'engine'>; onPick: (m: ChatModelInfo) => void; label?: string; includeLocal?: boolean }) {
   const catalog = useStore((s) => s.catalog)
   const engines = useStore((s) => s.engines)
   const localModels = useStore((s) => s.localModels)
@@ -62,9 +88,9 @@ export function ModelPicker({ session, onPick, label, includeLocal }: { session:
         if (!open && includeLocal) void refreshLocalModels()
         setOpen(!open)
       }}>
-        <span className="dot" style={{ background: engineColor(current?.engine ?? session.engine) }} />
-        {current?.label ?? session.model}
-        <I n="chev" s={11} w={2.4} />
+        {look ? (current?.engine ?? session.engine) === 'ollama' ? <I n="cpu" s={15} /> : <ProviderLogo engine={(current?.engine ?? session.engine) === 'codex' ? 'codex' : 'claude'} size={15} /> : <span className="dot" style={{ background: engineColor(current?.engine ?? session.engine) }} />}
+        {current?.label ?? session.model}{effort && ` · ${EFFORT_LABEL[effort.value]}`}
+        {!look && <I n="chev" s={11} w={2.4} />}
       </button>
       {open && (
         <div className="pop rise" role="menu" aria-label={label ?? 'Model'} style={{ bottom: 36, left: 0 }}>
@@ -94,18 +120,19 @@ export function ModelPicker({ session, onPick, label, includeLocal }: { session:
               </div>
             )
           })}
+          {effort && effort.efforts.length > 1 && <div className="effort-row"><div className="ph">Effort</div><div role="group" aria-label="Effort">{effort.efforts.map((e) => <button key={e} type="button" role="menuitemradio" aria-checked={e === effort.value} className={e === effort.value ? 'ck' : ''} onClick={() => effort.onPick(e)}>{EFFORT_LABEL[e]}</button>)}</div></div>}
         </div>
       )}
     </span>
   )
 }
 
-export function EffortPicker({ value, efforts, onPick, compact }: { value: Effort; efforts: Effort[]; onPick: (e: Effort) => void; compact?: boolean }) {
+export function EffortPicker({ value, efforts, onPick, compact, look }: { look?: boolean; value: Effort; efforts: Effort[]; onPick: (e: Effort) => void; compact?: boolean }) {
   const [open, setOpen] = useState(false)
   const pref = usePopover(open, setOpen)
   return (
     <span ref={pref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
-      <button type="button" className="ib" style={{ color: EFFORT_COLOR[value], height: compact ? 24 : 30, minWidth: compact ? 24 : 30 }} aria-haspopup="menu" aria-expanded={open} title={`${EFFORT_LABEL[value]} effort`} aria-label={`Effort: ${EFFORT_LABEL[value]}`} onClick={() => setOpen(!open)}>
+      <button type="button" className="ib" style={{ color: look ? undefined : EFFORT_COLOR[value], height: compact ? 24 : 30, minWidth: compact ? 24 : 30 }} aria-haspopup="menu" aria-expanded={open} title={`${EFFORT_LABEL[value]} effort`} aria-label={`Effort: ${EFFORT_LABEL[value]}`} onClick={() => setOpen(!open)}>
         {compact ? <I n="bolt" s={14} /> : <span style={{ fontSize: 13 }}>{EFFORT_LABEL[value]}</span>}
       </button>
       {open && (
@@ -130,15 +157,15 @@ export const PERM_MODES: { id: PermMode; label: string; icon: string; hint: stri
   { id: 'full', label: 'Full access', icon: 'rocket', hint: 'Doesn’t ask, except for apps you set to ask. Commands, edits, pushes and connector writes all run without approval or a check for secrets, outside the sandbox.' }
 ]
 
-export function PermPicker({ session }: { session: Session }) {
+export function PermPicker({ session, look }: { session: Session; look?: boolean }) {
   const [open, setOpen] = useState(false)
   const pref = usePopover(open, setOpen)
   const cur = PERM_MODES.find((m) => m.id === (session.permMode === 'acceptEdits' ? 'auto' : session.permMode)) ?? PERM_MODES[1]
   const danger = cur.id === 'full'
   return (
     <span ref={pref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
-      <button type="button" className="ib" style={{ fontSize: 13, color: danger ? 'var(--wn)' : 'var(--tx3)' }} aria-haspopup="menu" aria-expanded={open} title={`${cur.label}: ${cur.hint} (⌘⇧P to switch)`} aria-label={`Permissions: ${cur.label}`} onClick={() => setOpen(!open)}>
-        <I n={cur.icon} s={16} />
+      <button type="button" className={look ? 'ib word' : 'ib'} style={{ fontSize: 13, color: danger ? 'var(--wn)' : look ? undefined : 'var(--tx3)' }} aria-haspopup="menu" aria-expanded={open} title={`${cur.label}: ${cur.hint} (⌘⇧P to switch)`} aria-label={`Permissions: ${cur.label}`} onClick={() => setOpen(!open)}>
+        <I n={look && cur.id === 'auto' ? 'shield' : cur.icon} s={16} />{look && <span>{cur.label}</span>}
       </button>
       {open && (
         <div className="pop rise" role="menu" style={{ bottom: 36, left: 0 }}>
@@ -227,7 +254,7 @@ function FolderRecovery({ session, onReady }: { session: Session; onReady: () =>
 }
 
 export interface Delivery { text: string; images: string[]; files: string[]; goal: GoalDraft | null }
-export interface Destination { deliver?: (m: Delivery) => Promise<'here' | 'done' | 'kept'>; under?: React.ReactNode; chip: React.ReactNode; race: React.ReactNode; placeholder: string; mode: () => OrchestratorMode | undefined; extra: () => { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean }; text: (value: string) => string; onText: (value: string) => void; sent: () => void }
+export interface Destination { home?: boolean; deliver?: (m: Delivery) => Promise<'here' | 'done' | 'kept'>; under?: React.ReactNode; chip: React.ReactNode; race: React.ReactNode; placeholder: string; mode: () => OrchestratorMode | undefined; extra: () => { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean }; text: (value: string) => string; onText: (value: string) => void; sent: () => void }
 
 type LocalReady = 'ready' | 'waiting' | 'loading' | 'off'
 // Loads the chat's local model once you start to write, unless it is set to load only on a press.
@@ -439,6 +466,13 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     if (getState().quote[session.id] === quotes) set((s) => ({ quote: { ...s.quote, [session.id]: [] } }))
   }
 
+  // The message box of a chat, and of its side chat. Home, projects and the river keep theirs.
+  const look = !to && !isProject
+  // Home asks for the words and the model. The rest waits in the + menu, and still applies.
+  const home = !!to?.home
+  const [plusPerm, setPlusPerm] = useState(false)
+  const perm = PERM_MODES.find((m) => m.id === (session.permMode === 'acceptEdits' ? 'auto' : session.permMode)) ?? PERM_MODES[1]!
+  const [goalAsk, setGoalAsk] = useState(0)
   const setMode = (mode: OrchestratorMode) => void safe(api.call('updateSession', session.id, { mode }))
 
   return (
@@ -463,7 +497,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
           </div>
         )}
         <div
-          className={`card composer-card${asks.length ? ' asking' : ''}`}
+          className={`card composer-card${asks.length ? ' asking' : ''}${look ? ' look' : ''}`}
           style={{ position: 'relative', borderRadius: 18, padding: '10px 10px 8px 14px', boxShadow: 'var(--sh)', outline: dropping ? '2px dashed var(--ac)' : 'none' }}
           onDragOver={(e) => { e.preventDefault(); setDropping(true) }}
           onDragLeave={() => setDropping(false)}
@@ -498,7 +532,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             aria-autocomplete="list"
             aria-controls={activeSlashId ? slashId : undefined}
             aria-activedescendant={activeSlashId}
-            placeholder={to ? to.placeholder : asks.length ? 'Answer above, or add something…' : busy ? 'Add to this, or line up what’s next…' : compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Thunder a question or start a task…'}
+            placeholder={to ? to.placeholder : asks.length ? 'Answer above, or add something…' : look && !compact ? busy ? 'Correct it, or line up the next thing' : 'Ask, or start something' : look ? 'Ask about this' : busy ? 'Add to this, or line up what’s next…' : compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Thunder a question or start a task…'}
             onChange={(e) => { setText(e.target.value); setSlashIdx(0); setDismissedSlash(null) }}
             onPaste={(e) => void onPaste(e)}
             onKeyDown={(e) => {
@@ -534,14 +568,16 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
           </div>
           <div className="ctl-row">
             <span ref={plusRef as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
-              <button type="button" className="ib" title="Add" aria-label="Add images" aria-haspopup="menu" aria-expanded={plus} onClick={() => setPlus(!plus)}><I n="plus" s={16} /></button>
+              <button type="button" className="ib" title="Add" aria-label="Add images" aria-haspopup="menu" aria-expanded={plus} onClick={() => { setPlus(!plus); setPlusPerm(false) }}><I n="plus" s={16} /></button>
               {plus && (
                 <div className="pop rise" role="menu" style={{ bottom: 36, left: 0 }}>
-                  {local ? <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickLocalAttachments')); if (picked?.length) attach(picked) }}><I n="doc" />Attach {model?.images ? 'images or text files' : 'text files'}</button> : <>
+                  {plusPerm ? <><div className="ph">Permissions · ⌘⇧P</div>{PERM_MODES.map((m) => <button key={m.id} type="button" role="menuitemradio" aria-checked={m.id === perm.id} className={m.id === perm.id ? 'ck' : ''} title={m.hint} onClick={() => { setPlus(false); void safe(api.call('updateSession', session.id, { permMode: m.id })) }}><I n={m.icon} s={16} style={{ color: m.id === 'full' ? 'var(--wn)' : undefined }} /><span style={{ flexGrow: 1 }}>{m.label}</span>{m.id === perm.id && <I n="check" s={14} />}</button>)}</> : local ? <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickLocalAttachments')); if (picked?.length) attach(picked) }}><I n="doc" />Attach {model?.images ? 'images or text files' : 'text files'}</button> : <>
                     <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickImages')); if (picked?.length) attach(picked) }}><I n="image" />Images</button>
                     <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId ?? `chat:${session.parentId ?? session.id}`)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
                     <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ settingsOpen: true, settingsTab: 'connectors' }) }}><I n="plug" />Connectors</button>
                     <button type="button" role="menuitem" title="The window behind Thunder. ⌃⌥W does this from any app." onClick={async () => { setPlus(false); const shot = await safe(api.call('frontWindow')); if (shot && 'path' in shot) attach([shot.path]); else if (shot) void takeWindow(shot) }}><I n="pane" />The window behind this</button>
+                    {(look || home) && session.permMode !== 'plan' && !session.title.startsWith('Dia · ') && <button type="button" role="menuitem" onClick={() => { setPlus(false); setGoalAsk(goalAsk + 1) }}><I n="goal" />Work until it’s done</button>}
+                    {home && <button type="button" role="menuitem" title={perm.hint} onClick={() => setPlusPerm(true)}><I n={perm.icon} />Permissions: {perm.label}</button>}
                     {!isProject && <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ tabPicker: true }) }}><I n="browser" />A tab from Chrome or Safari</button>}
                   </>}
                 </div>
@@ -549,22 +585,24 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             </span>
             {to?.chip}
             {to?.race}
-            {!local && session.permMode !== 'plan' && !session.title.startsWith('Dia · ') && <GoalButton value={goal} onSet={setGoal} />}
-            {!compact && !local && (!to || to.deliver) && <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Orchestrator">
+            {!local && session.permMode !== 'plan' && !session.title.startsWith('Dia · ') && <GoalButton value={goal} onSet={setGoal} ask={look || home ? goalAsk : undefined} />}
+            {look && !compact && !local && <ModePicker session={session} onPick={setMode} />}
+            {!look && !home && !compact && !local && (!to || to.deliver) && <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Orchestrator">
               {(['off', 'auto', 'on'] as OrchestratorMode[]).map((m) => (
                 <button key={m} type="button" role="radio" aria-checked={session.mode === m} tabIndex={session.mode === m ? 0 : -1} className={session.mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'off' ? 'Direct: one model answers, no plan' : m === 'auto' ? 'Auto: plans only when splitting the work saves usage' : 'Plan: always split into steps and route each to the lightest model'}>
                   {m === 'off' ? 'Off' : m === 'auto' ? 'Auto' : 'On'}
                 </button>
               ))}
             </div>}
-            {!local && <PermPicker session={session} />}
+            {!local && (!home || perm.id === 'full') && <PermPicker session={session} look={look} />}
+            {look && <div style={{ flexGrow: 1 }} />}
             <span className="model-effort">
-            <ModelPicker session={session} includeLocal label={isProject ? 'Coordinator model' : local || session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
-            {!local && <EffortPicker value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />}
+            <ModelPicker look={look} effort={home && !local ? { value: session.effort, efforts: model?.efforts ?? [], onPick: (effort) => void safe(api.call('updateSession', session.id, { effort })) } : undefined} session={session} includeLocal label={isProject ? 'Coordinator model' : local || session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
+            {!local && !home && <EffortPicker look={look} value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />}
             </span>
-            <div style={{ flexGrow: 1 }} />
+            {!look && <div style={{ flexGrow: 1 }} />}
             {!local && <ChatFull session={session} busy={busy} />}
-            {windowLimit && <UsageMenu projectId={session.projectId} sessionId={session.id} label={ringTip}><Ring used={used} danger={est[1] > left || st?.state === 'exhausted'} /></UsageMenu>}
+            {!home && windowLimit && <UsageMenu projectId={session.projectId} sessionId={session.id} label={ringTip}>{look ? <UsedRing used={used ?? 0} danger={est[1] > left || st?.state === 'exhausted'} /> : <Ring used={used} danger={est[1] > left || st?.state === 'exhausted'} />}</UsageMenu>}
             {(canAside || to?.deliver && !local) && !message && !busy && <Speak onText={(t) => { setText(t); ta.current?.focus() }} />}
             {canAside && message && <button type="button" className="ib" title="Ask in the background ⌘↵" aria-label="Ask in the background" onClick={() => void aside()}><I n="threads" s={16} /></button>}
             {busy && message && !local && <button type="button" className="btn gh later" title="Send when this is done ⌥↵" onClick={() => void send('after')}>After</button>}

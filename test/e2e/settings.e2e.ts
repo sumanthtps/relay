@@ -1,5 +1,6 @@
 // The Settings window with fake providers: every page, its picture, search, putting things back, and what each control saves.
 import { _electron as electron } from 'playwright'
+import { homeMode } from './helpers/home'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -213,7 +214,7 @@ try {
   await set.waitFor({ state: 'detached' })
   learnt()
   await w.getByRole('button', { name: /^New chat/ }).first().click()
-  await w.getByRole('radio', { name: 'On', exact: true }).click()
+  await homeMode(w, 'on')
   await w.locator('#composer').fill('fix REL-1')
   await w.locator('#composer').press('Enter')
   const card = w.getByRole('region', { name: 'Model suggestion' })

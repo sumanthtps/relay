@@ -52,7 +52,7 @@ export function GoalCard({ id }: { id: string }) {
 }
 
 // Sets a finish line for the next message.
-export function GoalButton({ value, onSet, right }: { value: GoalDraft | null; onSet: (g: GoalDraft | null) => void; right?: boolean }) {
+export function GoalButton({ value, onSet, right, ask }: { value: GoalDraft | null; onSet: (g: GoalDraft | null) => void; right?: boolean; ask?: number }) {
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [check, setCheck] = useState('')
@@ -64,9 +64,12 @@ export function GoalButton({ value, onSet, right }: { value: GoalDraft | null; o
     setCap(value?.cap ?? 25)
     setOpen(!open)
   }
+  // Opened from the + menu, it needs no button of its own until a goal is set.
+  const quiet = ask !== undefined && !value
+  useEffect(() => { if (ask) show() }, [ask])
   const save = () => { if (!text.trim()) return; onSet({ text: text.trim(), check: check.trim() || undefined, cap }); setOpen(false) }
   return <span ref={ref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
-    <button type="button" className={`ib${value ? ' goal-on' : ''}`} title={value ? `Works until: ${value.text}` : 'Work until it’s done'} aria-label="Work until it’s done" aria-haspopup="dialog" aria-expanded={open} onClick={show}><I n="goal" s={16} /></button>
+    {!quiet && <button type="button" className={`ib${value ? ' goal-on' : ''}`} title={value ? `Works until: ${value.text}` : 'Work until it’s done'} aria-label="Work until it’s done" aria-haspopup="dialog" aria-expanded={open} onClick={show}><I n="goal" s={16} /></button>}
     {open && <form className="pop rise goal-pop" role="dialog" aria-label="Finish line" style={{ bottom: 36, [right ? 'right' : 'left']: 0 }} onSubmit={(e) => { e.preventDefault(); save() }}>
       <label>Done when<input className="inp" autoFocus value={text} maxLength={1000} placeholder="All tests pass" onChange={(e) => setText(e.target.value)} /></label>
       <label title="Runs on this Mac after each reply. It uses none of your plan.">Check with a command<input className="inp mono" value={check} maxLength={500} placeholder="npm test (optional)" spellCheck={false} onChange={(e) => setCheck(e.target.value)} /></label>

@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 // Local models, against a stand-in for Ollama. It never reaches the real one, or ollama.com.
 import { _electron as electron } from 'playwright'
+import { homeMode } from './helpers/home'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -233,7 +234,7 @@ try {
   })
   await step('a plan that runs out offers the local model, and only a press switches', async () => {
     await win.getByRole('button', { name: /^New chat/ }).first().click()
-    await win.getByRole('radio', { name: 'Off', exact: true }).click()
+    await homeMode(win, 'off')
     await message.fill('LIMIT please'); await message.press('Enter')
     const offer = win.getByRole('button', { name: 'Carry on with Qwen 3.5 9B on this Mac' })
     await offer.waitFor()

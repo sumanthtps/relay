@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
+import { homeMode } from './helpers/home'
 import { createServer } from 'node:http'
 import { mkdtempSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -23,7 +24,7 @@ const win = await app.firstWindow()
 await win.setViewportSize({ width: 1440, height: 900 })
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 await win.getByRole('button', { name: /^New/ }).first().click()
-await win.getByRole('radio', { name: 'Off' }).click()
+await homeMode(win, 'off')
 const box = win.getByRole('textbox', { name: 'Message', exact: true })
 const targets = [`http://127.0.0.1:${port}/page`, join(files, 'sample.md'), `file://${join(files, 'sample.pdf')}`, `~/files/sample.tsv`, `file://${encodeURI(join(files, 'sample.csv'))}#L3`]
 await box.fill('LINKS: ' + targets.join(' '))

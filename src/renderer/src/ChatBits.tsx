@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { I, ProviderLogo } from './icons'
 import { Markdown } from './md'
+import { lightUp, phraseRange } from './phrase'
 import { joinQuote, splitQuote, splitQuotes } from '../../shared/quotes'
 import { api, getState, modelInfo, safe, set, toast, useStore } from './store'
 import type { ApprovalRequest, ChatMessage, Session } from '../../shared/types'
@@ -177,12 +178,29 @@ export function VersionNav({ m, session }: { m: ChatMessage; session: Session })
 
 const VERDICT: Record<string, string> = { agree: 'agrees', partly: 'partly agrees', differ: 'disagrees' }
 
-export function SecondOpinion({ m }: { m: ChatMessage }) {
+// The words a point is about come first, in quote marks.
+const about = (point: string) => /^\s*[“"]([^”"]{3,200})[”"]/.exec(point)?.[1]
+
+export function SecondOpinion({ m, session }: { m: ChatMessage; session: Session }) {
   const s = m.meta?.second as { engine: 'claude' | 'codex'; model: string; state: string; verdict?: string; summary?: string; differences?: string[]; error?: string } | undefined
   const [open, setOpen] = useState(true)
+  const box = useRef<HTMLElement>(null)
+  const last = useStore((st) => st.messages[session.id]?.at(-1)?.id === m.id)
+  const differs = s?.state === 'done' && s.verdict !== 'agree'
+  const points = differs ? s.differences ?? [] : []
+  useEffect(() => {
+    const words = open ? points.flatMap((d) => about(d) ?? []) : []
+    const text = box.current?.closest('.assistant-reply')?.querySelector('.md')
+    lightUp('second-words', m.id, text ? words.flatMap((w) => phraseRange(text, w) ?? []) : [])
+    return () => lightUp('second-words', m.id, [])
+  }, [open, m.content, points.join('\n')])
   if (!s) return null
   const name = s.engine === 'claude' ? 'Claude' : 'Codex'
-  return <aside className={`second rise ${s.verdict ?? s.state}`} aria-label={`Second opinion from ${name}`}>
+  const correct = async () => {
+    const sent = await safe(api.call('send', session.id, `Correct your last answer. ${name} checked it and said: ${s.summary}${points.length ? `\n\n${points.map((d) => `- ${d}`).join('\n')}` : ''}\n\nCheck each point first, and keep what was right.`, []).then(() => true))
+    if (sent) setOpen(false)
+  }
+  return <aside ref={box} className={`second rise ${s.verdict ?? s.state}`} aria-label={`Second opinion from ${name}`}>
     <button type="button" className="second-head" disabled={s.state !== 'done'} aria-expanded={s.state === 'done' ? open : undefined} title={label(s.model)} onClick={() => setOpen(!open)}>
       <ProviderLogo engine={s.engine} size={16} />
       <strong>{s.state === 'working' ? `${name} is checking` : s.state === 'failed' ? `${name} could not check this` : `${name} ${VERDICT[s.verdict ?? 'partly']}`}</strong>
@@ -193,6 +211,7 @@ export function SecondOpinion({ m }: { m: ChatMessage }) {
     {s.state === 'done' && open && <>
       <p>{s.summary}</p>
       {!!s.differences?.length && <ul>{s.differences.map((d, i) => <li key={i}>{d}</li>)}</ul>}
+      {differs && last && session.status === 'idle' && <div className="second-acts"><button type="button" className="btn pr sm" onClick={() => void correct()}>Correct it</button><button type="button" className="btn sm" onClick={() => setOpen(false)}>Leave it</button></div>}
     </>}
   </aside>
 }

@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
+import { homeMode } from './helpers/home'
 import { createServer } from 'node:http'
 import { existsSync, mkdtempSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -66,7 +67,7 @@ const idle = () => win.waitForFunction(() => !document.querySelector('.assistant
 try {
   await win.getByText('Max + Plus').first().waitFor()
   await win.getByRole('button', { name: /^New/ }).first().click()
-  await win.getByRole('radio', { name: 'Off' }).click()
+  await homeMode(win, 'off')
   await say(`SHOW_PAGE ${W('open_page', { url: base })}`)
   await sees(win.locator('.web-pane'), 'the page opens beside the chat')
   await idle()

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import axe from 'axe-core'
 import { _electron as electron } from 'playwright'
+import { homeMode } from './helpers/home'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -255,7 +256,7 @@ try {
   await win.keyboard.press('Escape')
   await settings.waitFor({ state: 'hidden' })
   await win.getByRole('button', { name: /^New/ }).first().click()
-  await win.getByRole('radio', { name: 'Off', exact: true }).click()
+  await homeMode(win, 'off')
   const composer = win.locator('#composer')
   await composer.fill('Say hello')
   await composer.press('Enter')

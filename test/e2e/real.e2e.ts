@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { _electron as electron, type Page } from 'playwright'
+import { homeMode } from './helpers/home'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -34,7 +35,7 @@ await shot('00-start')
 await step('new chat', async () => { await win.getByRole('button', { name: /^New/ }).first().click(); await win.getByRole('textbox', { name: 'Message', exact: true }).waitFor({ timeout: 10000 }) })
 const box = () => win.locator('#composer')
 await step('claude direct reply', async () => {
-  await win.getByRole('radio', { name: 'Off' }).click()
+  await homeMode(win, 'off')
   await box().fill('Reply with exactly: pong')
   await box().press('Enter')
   await win.locator('.md').filter({ hasText: /pong/i }).first().waitFor({ timeout: 90000 })

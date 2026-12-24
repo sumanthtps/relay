@@ -1,4 +1,5 @@
 // electron -r quiet.cjs: windows are real but invisible, and never take focus from whoever is working on this Mac.
+require('./no-ollama.cjs')
 const { app, BrowserWindow, Notification, clipboard, dialog, globalShortcut, shell } = require('electron')
 if (process.platform === 'darwin') app.setActivationPolicy('accessory')
 BrowserWindow.prototype.show = function () { this.setOpacity(0); this.setIgnoreMouseEvents(true); this.showInactive() }

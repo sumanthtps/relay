@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
+import { homeMode } from './helpers/home'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -43,9 +44,10 @@ try {
   await sidebar.getByRole('button', { name: /^New chat/ }).click()
   const modelPicker = win.getByTitle(/Chat model|Planner and chat model/).first()
   await modelPicker.click(); await crop('model')
-  await win.getByLabel(/^Effort:/).click(); await crop('effort')
-  await win.getByLabel(/^Permissions:/).click(); await crop('permissions')
-  await win.getByRole('radio', { name: 'Auto', exact: true }).click()
+  await win.keyboard.press('Escape')
+  await win.getByRole('button', { name: 'Add images' }).click(); await win.getByRole('menuitem', { name: /^Permissions:/ }).click(); await crop('permissions')
+  await win.keyboard.press('Escape')
+  await homeMode(win, 'auto')
   await box.fill('What is a closure?')
   await box.press('Enter')
   await win.getByText(/echo\[.*What is a closure\?/).first().waitFor()

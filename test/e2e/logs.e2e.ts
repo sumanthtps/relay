@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
+import { homeMode } from './helpers/home'
 import { mkdtempSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -18,7 +19,7 @@ await win.setViewportSize({ width: 1440, height: 900 })
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 const check = (ok: boolean, m: string) => (ok ? console.log('ok', m) : fail(m))
 await win.getByRole('button', { name: /^New/ }).first().click()
-await win.getByRole('radio', { name: 'Off' }).click()
+await homeMode(win, 'off')
 const box = win.getByRole('textbox', { name: 'Message', exact: true })
 await box.fill('ACTIVITY_TEST check the dashboard')
 await box.press('Enter')
@@ -29,13 +30,13 @@ await box.fill('USE_BASH clean the build')
 await box.press('Enter')
 await win.getByRole('button', { name: /^Deny/ }).first().click({ timeout: 30000 })
 await win.getByText(/approval=deny/).waitFor({ timeout: 30000 })
-await win.getByRole('tab', { name: 'Logs' }).click()
+await win.locator('.pane').getByRole('button', { name: 'Logs', exact: true }).click()
 await win.locator('.log-group').nth(1).waitFor({ timeout: 10000 })
 for(const width of [300,380,546,720]){
   const pane=win.locator('.pane')
   await pane.evaluate((el,w)=>el.style.width=w+'px',width)
-  check(await pane.locator('.pane-tabs').evaluate(el=>el.scrollWidth<=el.clientWidth+1), 'Chat tabs fit at '+width)
-  if(width===546)await pane.screenshot({path:join(shots,'chat-tabs.png')})
+  check(await pane.locator('header').evaluate(el=>el.scrollWidth<=el.clientWidth+1), 'the side fits at '+width)
+  if(width===546)await pane.screenshot({path:join(shots,'chat-side.png')})
 }
 check(/\$\d|<\$0\.01/.test(await win.locator('.log-meta').nth(1).innerText()) && /tokens: /.test(await win.locator('.log-meta [title]').first().getAttribute('title') ?? ''), 'Logs show dollars, with tokens on hover')
 const titles = await win.locator('.log-gtitle').allTextContents()

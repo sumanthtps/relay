@@ -42,7 +42,7 @@ await win.locator('.home').waitFor({ state: 'detached' })
 await win.locator('.assistant-reply').first().waitFor()
 await app.evaluate(({ dialog }, p) => { (dialog as any).showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, repo)
 // The pane is already open when the folder changes, so it has to catch up by itself.
-await win.getByRole('tab', { name: 'Review' }).click()
+await win.getByRole('button', { name: 'Review', exact: true }).click()
 await win.getByText("This folder isn't a git repository.").waitFor()
 // Thunder refuses to move a chat while its reply is still finishing.
 const move = () => win.evaluate(async () => {

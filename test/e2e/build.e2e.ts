@@ -1,4 +1,5 @@
 import { _electron as electron } from 'playwright'
+import { homeMode } from './helpers/home'
 import { strict as assert } from 'node:assert'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -43,7 +44,7 @@ try {
   assert.equal(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true)
   await w.screenshot({ path: join(home, 'done.png') })
   await w.getByTitle('New chat ⌘N').click()
-  await w.getByRole('radio', { name: 'On' }).click()
+  await homeMode(w, 'on')
   const chat = w.getByRole('textbox', { name: 'Message', exact: true })
   await chat.fill('WAVE_TEST')
   await chat.press('Enter')
