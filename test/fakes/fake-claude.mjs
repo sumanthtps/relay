@@ -246,6 +246,7 @@ rl.on('line', async (line) => {
     task('u6', 'TaskUpdate', { taskId: '3', status: 'completed' }, 'Updated task #3 status')
   }
   if (text.includes('EMPTY_BRIEF')) reply += '\n\n<brief>\ndecided: none\nopen: none\n</brief>'
+  else if (text.includes('MAKE_EXAMPLE')) reply = 'The discount now leaves shipping out.\n\n<brief>\nexample: A 10% coupon on a 50.00 order with 10.00 shipping now gives 55.00. Before, it gave 54.00.\n</brief>'
   else if (text.includes('MAKE_BRIEF')) reply = 'Finished.\n\n<brief>\ndecided: Money is stored in cents.\nopen: The receipt page.\n</brief>'
   if (text.includes('ASK_INPUT')) {
     const a = await askApproval('AskUserQuestion', { questions: [{ question: 'Which color?', options: [{ label: 'Blue' }, { label: 'Green' }] }] })

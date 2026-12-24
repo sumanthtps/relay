@@ -177,6 +177,8 @@ export interface Plan {
   trees?: ThreadTree[]
   diff?: Omit<ThreadDiff, 'files'> & { files: Omit<ThreadDiff['files'][number], 'diff'>[] }
   checks?: ThreadChecks
+  // One case worked through by the thread itself, for its changes as they are now.
+  example?: string
   mergedAt?: number | null
   startedAt?: number
   finishedAt?: number

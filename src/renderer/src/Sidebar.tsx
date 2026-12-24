@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type R
 import { I } from './icons'
 import { AccountMenu, moveChat, ProjectMenu, RowMenu } from './SidebarMenus'
 import { later, NeedCard, Peek } from './SidebarCards'
-import { NewProjectModal } from './Pages'
+import { NewProjectModal } from './NewProject'
 import { ProjectIcon } from './ProjectSettings'
 import { Resizer, usePanelWidth } from './resize'
 import { useNeeds, useNow } from './needs'

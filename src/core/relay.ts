@@ -1713,7 +1713,7 @@ export class Relay extends EventEmitter {
     if (res.error) res = { ...res, error: takeBrief(res.error).text }
     if (!taken.note) return res
     const had = this.notes.get(planId)
-    this.notes.set(planId, { decided: [...(had?.decided ?? []), ...taken.note.decided].slice(-5), open: taken.note.open })
+    this.notes.set(planId, { decided: [...(had?.decided ?? []), ...taken.note.decided].slice(-5), open: taken.note.open, example: taken.note.example ?? had?.example })
     sink.text = taken.text
     return { ...res, text: taken.text }
   }
@@ -2970,6 +2970,16 @@ export class Relay extends EventEmitter {
     if (plan.autoApprove && plan.withinBudget) this.scheduleAutoApprove(plan)
   }
 
+  // The first tasks of a new project, picked while making it, so they need no second yes.
+  async startTasks(sessionId: string, tasks: string[]): Promise<void> {
+    for (const text of tasks) {
+      const had = new Set(this.db.listPlans(sessionId).map((p) => p.id))
+      await this.send(sessionId, text, { newThread: true })
+      const plan = this.db.listPlans(sessionId).find((p) => !had.has(p.id))
+      if (plan?.status === 'draft') void this.approvePlan(plan.id).catch((e) => this.emit('error-message', e))
+    }
+  }
+
   // Start new project work on whichever plan has clearly more left.
   private roomier(session: Session): EngineId {
     if (!session.projectId || this.settings.balancePlans === false) return session.engine
@@ -3068,6 +3078,7 @@ export class Relay extends EventEmitter {
       } else if (fresh.checks) await this.runChecks(fresh, session, [])
       fresh.queued = this.db.getPlan(planId)?.queued
       fresh.status = res.ok ? 'done' : 'failed'
+      fresh.example = this.notes.get(planId)?.example
       this.savePlan(fresh)
       if (res.ok) this.waitTries.delete(planId)
       if (res.ok) void this.showAfter(session.id, planId)
@@ -3748,6 +3759,7 @@ export class Relay extends EventEmitter {
     if (!anyFailed) await this.runChecks(plan, session, this.checksFor(plan, session))
     if (stopped()) return
     plan.status = anyFailed ? 'failed' : 'done'
+    plan.example = this.notes.get(plan.id)?.example
     this.saveProgress(plan)
     if (!anyFailed) void this.showAfter(session.id, plan.id)
     this.writeBrief(plan, session)

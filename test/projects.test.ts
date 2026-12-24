@@ -155,6 +155,26 @@ describe('the project brief', () => {
     expect(relay.editBrief(project, a, null).some((e) => e.planId === a)).toBe(false)
   })
 
+  it('keeps the thread’s worked example with its changes, and only for the changes it describes', async () => {
+    const id = await thread('MAKE_EXAMPLE and EDIT_FILE new.txt=hello')
+    await relay.approvePlan(id)
+    expect(get(id).example).toBe('A 10% coupon on a 50.00 order with 10.00 shipping now gives 55.00. Before, it gave 54.00.')
+    expect(relay.db.listMessages(chat).at(-1)!.content).toBe('The discount now leaves shipping out.')
+    await relay.steerThread(id, 'EDIT_FILE new.txt=other')
+    expect(get(id).example).toBeUndefined()
+  })
+
+  it('starts the first tasks as threads without asking again', async () => {
+    relay.saveSettings({ autoApprove: false })
+    const had = relay.db.listPlans(chat).length
+    await relay.startTasks(chat, ['Explain how it is built', 'EDIT_FILE new.txt=hello'])
+    for (let i = 0; i < 200 && relay.db.listPlans(chat).some((p) => p.status !== 'done'); i++) await new Promise((r) => setTimeout(r, 30))
+    const made = relay.db.listPlans(chat)
+    expect(made).toHaveLength(had + 2)
+    expect(made.every((p) => p.status === 'done')).toBe(true)
+    expect(existsSync(join(work, 'new.txt'))).toBe(false)
+  })
+
   it('hides an empty block, also when the thread could not finish', async () => {
     for (const [text, status, answer] of [['Check the page EMPTY_BRIEF', 'done', 'Check the page'], ['BLOCKED_STEP EMPTY_BRIEF', 'failed', 'Missing required file']]) {
       const id = await thread(text)

@@ -33,6 +33,7 @@ export function MergeBar({ plan, open, toggle }: { plan: Plan; open?: boolean; t
   return (<>
     <CheckStrip plan={plan} quiet={open} />
     <div className="merge-bar" role="group" aria-label="Changes in this thread">
+      {plan.example && !plan.mergedAt && !conflicts.length && <div className="merge-eg" title={`Worked out by ${plan.rows.at(-1)?.assignment.engine === 'codex' ? 'Codex' : 'Claude'}, which made these changes`}><b>Example</b>{plan.example}</div>}
       {conflicts.length > 0 && <p role="alert"><I n="warn" s={14} />The project changed too: {conflicts.join(', ')}</p>}
       {plan.mergedAt
         ? <button type="button" className="btn" disabled={busy} onClick={() => void run(() => safe(api.call('undoMergeThread', plan.id)).then((r) => { if (r) toast('Merge undone') }))}><I n="undo" />Undo merge</button>

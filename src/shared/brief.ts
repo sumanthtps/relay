@@ -1,6 +1,6 @@
 import type { Plan } from './types'
 
-export interface BriefNote { decided: string[]; open: string[] }
+export interface BriefNote { decided: string[]; open: string[]; example?: string }
 export interface BriefEntry extends BriefNote {
   planId: string
   sessionId: string
@@ -14,11 +14,12 @@ export const BRIEF_ASK = `After your answer, add one last block for the other th
 <brief>
 decided: one short decision or finding they need, if any
 open: one short thing still open, if any
+example: if your changes in this thread make something behave differently, one worked example with real values: what happens now, then what happened before
 </brief>
-Use at most three "decided:" lines and two "open:" lines, each under 25 words. Leave out lines with nothing to say. Never put secrets in it.`
+Use at most three "decided:" lines and two "open:" lines, each under 25 words, and one "example:" line under 45 words, in plain words for someone who does not read code. Take its values from a run where you can, and never guess them. Leave out lines with nothing to say. Never put secrets in it.`
 
-const lines = (body: string, key: string, max: number) => [...body.matchAll(new RegExp(`^\\s*[-*]?\\s*${key}:\\s*(.+)$`, 'gim'))]
-  .map((m) => m[1].trim().slice(0, 240)).filter((x) => !/^(none|nothing|n\/?a|-)\.?$/i.test(x)).slice(0, max)
+const lines = (body: string, key: string, max: number, room = 240) => [...body.matchAll(new RegExp(`^\\s*[-*]?\\s*${key}:\\s*(.+)$`, 'gim'))]
+  .map((m) => m[1].trim().slice(0, room)).filter((x) => !/^(none|nothing|n\/?a|-)\.?$/i.test(x)).slice(0, max)
 
 export function takeBrief(text: string): { text: string; note: BriefNote | null } {
   const at = text.lastIndexOf('<brief>')
@@ -26,7 +27,8 @@ export function takeBrief(text: string): { text: string; note: BriefNote | null 
   const end = text.indexOf('</brief>', at)
   const body = text.slice(at + 7, end < 0 ? undefined : end)
   const rest = (text.slice(0, at) + (end < 0 ? '' : text.slice(end + 8))).trimEnd()
-  return { text: rest, note: { decided: lines(body, 'decided', 3), open: lines(body, 'open', 2) } }
+  const example = lines(body, 'example', 1, 480)[0]
+  return { text: rest, note: { decided: lines(body, 'decided', 3), open: lines(body, 'open', 2), ...(example ? { example } : {}) } }
 }
 
 // Hide the block while it is still being written.
