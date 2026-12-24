@@ -4,11 +4,11 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Relay } from '../core/relay'
 import { drive, type DriverState } from '../core/dia/driver'
-import { openHand, type Hand } from '../core/dia/hand'
+import { HandError, openHand, type Hand } from '../core/dia/hand'
 import { claudePilot, codexPilot, warmUp, type Pilot } from '../core/dia/pilot'
 import { isStop, type DiaView } from '../shared/dia-guard'
 import { asksForDay, spoken } from '../shared/dia-day'
-import { diaPrefs, type DiaDrop, type DiaLightEvent, type DiaLightState, type DiaMark, type DiaPrefs, type DiaRun } from '../shared/dia-light'
+import { diaPrefs, isBlocked, type DiaDrop, type DiaLightEvent, type DiaLightState, type DiaMark, type DiaPrefs, type DiaRun } from '../shared/dia-light'
 
 const LOG = 'dia:runs'
 const PREFS = 'dia:prefs'
@@ -25,7 +25,8 @@ export interface DiaLightHost {
   relay: Relay
   trust: (id: number) => void
   untrust: (id: number) => void
-  openApp: (name: string, signal: AbortSignal) => Promise<boolean>
+  // allowed is asked with the app's own id before it opens.
+  openApp: (name: string, signal: AbortSignal, allowed: (id: string) => void) => Promise<boolean>
   changed: (open: boolean) => void
   failed: (sessionId: string, message: string) => void
 }
@@ -207,8 +208,10 @@ export class DiaLight {
     const task = text.replace(BACKGROUND, '').trim()
     if (!task) return false
     const { relay } = this.host
+    const { blocked } = this.prefs()
     const session = relay.createSession({ projectId: null, mode: 'auto', title: 'Dia · ' + task.slice(0, 60), model: relay.dia.model().model })
-    relay.setChatInstructions(session.id, HELPER + (this.asks ? HELPER_ASKS : HELPER_FREE) + HELPER_END)
+    relay.setChatInstructions(session.id, HELPER + (this.asks ? HELPER_ASKS : HELPER_FREE) + (blocked.length ? `Never open, read or control these apps on this Mac, by any means, and say so if the task needs one: ${blocked.map((a) => a.name).join(', ')}. ` : '') + HELPER_END)
+    if (blocked.length) relay.setOffLimits(session.id, blocked.flatMap((a) => [a.name, a.id]))
     if (this.asks) relay.setCareful(session.id)
     else relay.updateSession(session.id, { permMode: 'full' })
     relay.checkSend(session.id)
@@ -280,7 +283,10 @@ export class DiaLight {
       const hand = (this.hand ??= this.reach())
       const result = await drive(earlier ? `${task}\nThis follows an earlier task: ${JSON.stringify({ task: earlier.task, result: earlier.say, notes: earlier.notes })}` : task, {
         hand, pilot, glide: 240, trace: !app.isPackaged && process.env.RELAY_DIA_TRACE ? (kind, detail) => console.log(`[dia ${kind}] ${detail}`) : undefined,
-        openApp: onlyPid() ? async () => false : this.host.openApp,
+        openApp: onlyPid() ? async () => false : (name, signal) => this.host.openApp(name, signal, (id) => {
+          const app = this.prefs().blocked.find((a) => isBlocked([a], id))
+          if (app) throw new HandError('blocked', app.name)
+        }),
         capture: (view) => this.capture(view), asks: () => this.asks,
         approve: (_state, signal) => new Promise<boolean>((resolve) => {
           this.decide = resolve
@@ -309,7 +315,7 @@ export class DiaLight {
   }
 
   private reach(): Hand {
-    const hand = openHand(helper())
+    const hand = openHand(helper(), () => this.prefs().blocked.map((a) => a.id))
     const pid = onlyPid()
     return pid ? { ...hand, look: () => hand.look(pid) } : hand
   }

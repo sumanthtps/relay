@@ -1,6 +1,7 @@
 import { changes, describeView, holdReason, holdWords, parseSteps, warning, type DiaControl, type DiaHoldReason, type DiaStep, type DiaView } from '../../shared/dia-guard'
 import { HandError, type Hand } from './hand'
 import type { Pilot } from './pilot'
+import { offLimits } from '../../shared/dia-light'
 
 export type DriverState =
   | { phase: 'looking' | 'thinking' | 'taken'; app?: string }
@@ -121,7 +122,11 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
       signal.throwIfAborted()
       const added = listen()
       deps.onState({ phase: 'looking' })
-      let view = await look()
+      // The user may open an app she must not see while she works in another. Her own steps leading there end the task.
+      let view = await look().catch((e) => {
+        if (working === undefined || acted || !(e instanceof HandError) || e.code !== 'blocked') throw e
+        return hand.look(working)
+      })
       if (working !== undefined && view.pid !== working && !acted) {
         // The user went to another app while she was thinking. Her task stays where it was.
         const other = view.app
@@ -135,7 +140,7 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
       const idle = (v: DiaView) => signature(v) === before || !!seen && clicked && same(seen, v, typed) && seen.text.join() === v.text.join() && seen.controls.every((c, i) => c.selected === v.controls[i].selected)
       for (let i = 0; acted && !thin && i < 6 && idle(view); i++) {
         await sleep(150, signal)
-        view = await look()
+        view = await look(view.pid)
       }
       working = view.pid
       const now = signature(view)
@@ -391,7 +396,7 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
         } catch (e) {
           if (signal.aborted) throw e
           if (!(e instanceof HandError)) throw e
-          if (e.code === 'access' || e.code === 'error' && ++trouble > 2) throw e
+          if (e.code === 'access' || e.code === 'blocked' || e.code === 'error' && ++trouble > 2) throw e
           // Another window is over hers because the user is working in it.
           if (e.code === 'taken' || e.code === 'covered' && taken < 6) { await handsOff(); rest = { plan: plan.slice(at), view, touched }; break }
           if (e.code === 'password') {
@@ -415,7 +420,7 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
     return finish('error', 'This is taking too many steps, so I stopped. Tell me what to do next.')
   } catch (e) {
     if (signal.aborted) return finish('stopped', 'Stopped.')
-    return finish('error', (e as Error).message)
+    return finish('error', e instanceof HandError && e.code === 'blocked' ? offLimits(e.message) : (e as Error).message)
   } finally {
     signal.removeEventListener('abort', stop)
   }

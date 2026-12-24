@@ -38,7 +38,7 @@ import { GithubEvents } from './githubEvents'
 import { Tickets } from './tickets'
 import { PrCare } from './prCare'
 import { secretsInCommand, type SecretFinding } from './secrets'
-import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, needsCare, isDangerous } from './policy'
+import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, commandReaches, needsCare, isDangerous } from './policy'
 import { loadImages, saveWholeChat, shortBrief, shortenAsk, wholeChat, withContext, type Version, Versions } from './chat'
 import { runClaudeTurn, runCodexTurn, type Steer, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
 import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
@@ -1236,6 +1236,9 @@ export class Relay extends EventEmitter {
     if (this.db.getSession(sessionId)?.permMode === 'full') this.updateSession(sessionId, { permMode: 'auto' })
   }
 
+  // Apps on this Mac that a background task must not reach through a command.
+  setOffLimits(sessionId: string, names: string[]): void { this.db.kvSet(`off-limits:${sessionId}`, names) }
+
   chatFolder(sessionId: string): string {
     const s = this.db.getSession(sessionId)
     if (!s) throw new Error('Chat not found.')
@@ -2382,7 +2385,7 @@ export class Relay extends EventEmitter {
       set = new Set()
       this.sessionAllowed.set(session.id, set)
     }
-    return { runId: randomUUID(), sessionId: session.id, subtaskId, engine, cwd: plan ? this.planFolder(plan, session) : this.cwdFor(session), roots: (plan && this.copiesOf(plan).length ? (plan.trees ?? []).map((t) => join(t.path, t.sub)) : this.repos(session.projectId).map((r) => r.path)).filter((p) => existsSync(p)), allowedTools, sessionAllowed: set, untrustedSeen: false, direct, asks: this.isOrdinary(session), permMode: session.permMode === 'acceptEdits' ? 'auto' : session.permMode }
+    return { runId: randomUUID(), sessionId: session.id, watched: !!this.db.kvGet<string[]>(`off-limits:${session.id}`)?.length, subtaskId, engine, cwd: plan ? this.planFolder(plan, session) : this.cwdFor(session), roots: (plan && this.copiesOf(plan).length ? (plan.trees ?? []).map((t) => join(t.path, t.sub)) : this.repos(session.projectId).map((r) => r.path)).filter((p) => existsSync(p)), allowedTools, sessionAllowed: set, untrustedSeen: false, direct, asks: this.isOrdinary(session), permMode: session.permMode === 'acceptEdits' ? 'auto' : session.permMode }
   }
 
   private isOrdinary(session: Session): boolean {
@@ -4859,6 +4862,11 @@ export class Relay extends EventEmitter {
   private async decide(ctx: RunContext, tool: string, input: any): Promise<{ allow: boolean; decidedBy: string; why?: string }> {
     const live = this.db.getSession(ctx.sessionId)?.permMode
     if (live) ctx.permMode = live === 'acceptEdits' ? 'auto' : live
+    const reaches = classifyTool(tool) === 'exec' && commandReaches(String(input?.command ?? ''), this.db.kvGet<string[]>(`off-limits:${ctx.sessionId}`) ?? [])
+    if (reaches) {
+      this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect: 'exec', decision: 'deny', decidedBy: 'app Dia never touches' })
+      return { allow: false, decidedBy: 'app Dia never touches', why: `${reaches} is on the user’s list of apps you must never touch. Do not try another way.` }
+    }
     const careful = !!this.db.kvGet(`careful:${ctx.sessionId}`)
     const verdict = evaluatePolicy({
       tool,

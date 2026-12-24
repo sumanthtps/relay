@@ -30,6 +30,8 @@ export interface RunContext {
   only?: (tool: string, input: unknown) => boolean
   // Ask Thunder about every command, so it can stop the dangerous ones.
   asks?: boolean
+  // Some apps are off limits here, so every command is shown to Thunder first, even in Full.
+  watched?: boolean
 }
 
 export type Emit = (kind: RelayEventKind, payload: Record<string, unknown>) => void
@@ -133,7 +135,7 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     disableSlashCommands: !!(req.noTools || req.onlyWeb),
     settingSources: req.noTools || req.onlyWeb ? '' : undefined,
     permissionPromptTool: req.noTools ? undefined : APPROVAL_TOOL,
-    permissionMode: req.noTools ? undefined : req.ctx.permMode === 'plan' ? 'plan' : req.ctx.permMode === 'full' && !req.ctx.readOnly ? 'bypassPermissions' : 'manual',
+    permissionMode: req.noTools ? undefined : req.ctx.permMode === 'plan' ? 'plan' : req.ctx.permMode === 'full' && !req.ctx.readOnly && !req.ctx.watched ? 'bypassPermissions' : 'manual',
     persistSession: req.persist !== false,
     replayUserMessages: !!req.onLive,
     name: req.name
@@ -292,7 +294,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   const options = {
     model: req.model,
     cwd: req.cwd,
-    approvalPolicy: req.onlyWeb || req.noTools || req.ctx.permMode === 'manual' || (req.ctx.asks && req.ctx.permMode === 'auto') ? 'untrusted' : req.ctx.permMode === 'full' && !req.reach?.asks ? 'never' : 'on-request',
+    approvalPolicy: req.onlyWeb || req.noTools || req.ctx.permMode === 'manual' || req.ctx.watched || (req.ctx.asks && req.ctx.permMode === 'auto') ? 'untrusted' : req.ctx.permMode === 'full' && !req.reach?.asks ? 'never' : 'on-request',
     sandbox: req.onlyWeb || req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'),
     developerInstructions: req.noTools ? [req.instructions, NO_TOOLS_NOTE].filter(Boolean).join('\n\n') : (req.instructions ?? null),
     config: codexConfig(req)
