@@ -1,7 +1,7 @@
 .taxila{container-type:inline-size;display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;--gutter:clamp(16px,3cqw,38px)}
 .txl-head,.txl-scroll{padding-inline:var(--gutter)}
 .txl-head{position:relative;z-index:2}
-.txl-scroll{flex:1;min-height:0;padding-bottom:30px;scrollbar-gutter:stable}
+.txl-scroll{flex:1;min-height:0;padding-bottom:30px}
 .txl-title,.txl-nav,.taxila-tools{display:flex;align-items:center;gap:6px}
 .txl-title h1{font:600 28px/1.25 Georgia,serif;letter-spacing:-.6px;margin:0 auto 0 0}
 .txl-title .ib{font-size:12.5px}
@@ -21,7 +21,7 @@
 .txl-filters{margin:10px 0 4px;gap:8px}
 .txl-filters .dd{font-size:13px;max-width:130px;color:var(--tx);padding-left:0}
 .txl-filters .pop button{width:100%}
-.txl-types{overflow:auto;scrollbar-width:none;padding-block:3px}
+.txl-types{overflow:auto;padding-block:3px}
 .txl-types::before,.txl-types button:nth-child(3)::before{content:'';width:1px;flex-shrink:0;height:16px;background:var(--ln2);margin-right:4px}
 .txl-types button{position:relative;background:none;border:0;border-radius:20px;padding:6px clamp(8px,1.7cqw,17px);color:var(--tx3);cursor:pointer;font-size:13px;line-height:1.5}
 .txl-types button:nth-child(3){margin-left:14px}

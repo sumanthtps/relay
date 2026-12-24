@@ -18,7 +18,7 @@
 .st-nav small.warm { color: var(--warm); }
 .st-nav hr { width: 100%; height: 9px; margin: 0; border: 0; flex: none; }
 .st-changed { margin-top: auto; min-height: 36px; padding: 0 10px; border: 0; border-radius: 9px; background: none; color: var(--tx2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; flex: none; }
-.st-main { scrollbar-width: thin; scrollbar-color: var(--ln2) transparent; min-width: 0; overflow: hidden auto; padding: 0 28px 40px; }
+.st-main { min-width: 0; overflow: hidden auto; padding: 0 28px 40px; }
 .st-close { position: absolute; top: 12px; right: 12px; z-index: 5; }
 .st-head { position: sticky; top: 0; z-index: 4; padding: 18px 0 12px; background: var(--bg); box-shadow: 0 10px 10px -6px var(--bg); }
 .st-say { display: flex; align-items: flex-start; gap: 14px; min-height: 58px; padding-right: 40px; }

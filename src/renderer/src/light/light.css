@@ -1,3 +1,4 @@
+*{scrollbar-width:none}
 :root{color-scheme:light dark;--glass:light-dark(#fffffff7,#2b373df7);--ink:light-dark(#12201f,#edf4f5);--ink2:light-dark(#4b5f64,#a9babf);--soft:light-dark(#0f1c2012,#ffffff1a);--solid:light-dark(#12201f,#edf4f5);--onsolid:light-dark(#fff,#0b1518);--act:light-dark(#1f5fbf,#9cc3ff)}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;background:transparent;color:var(--ink);font:500 15px/1.3 system-ui,sans-serif;user-select:none;cursor:default}

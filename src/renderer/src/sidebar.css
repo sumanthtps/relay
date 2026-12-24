@@ -8,7 +8,6 @@
 .sb .sb-new,.sb .sb-new:hover{background:var(--tx);color:var(--bg);font-weight:600}
 .sb .sb-new:hover{opacity:.9}.sb .sb-new :is(svg,kbd){color:var(--bg)}
 .sb-scroll{position:relative;flex:1;min-height:0;overflow:hidden auto;overflow-anchor:none;padding:0 10px 16px}
-.sb .sb-scroll{scrollbar-width:none}.sb .sb-scroll::-webkit-scrollbar{display:none}
 .sb-mark{position:absolute;left:10px;top:0;height:32px;border-radius:8px;background:color-mix(in srgb,var(--ac) 15%,transparent);transition:transform .28s cubic-bezier(.2,.85,.25,1),height .28s,left .28s,width .28s;pointer-events:none}
 .reduce-motion .sb-mark{transition:none}
 .sb-scroll .si{padding:0}

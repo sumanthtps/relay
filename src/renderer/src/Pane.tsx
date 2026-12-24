@@ -387,7 +387,7 @@ function ConnectorsRow({ session, calm }: { session: Session; calm?: boolean }) 
     <div className={calm ? undefined : 'sec'}>
       <button type="button" className="erow" style={calm ? undefined : { fontWeight: 600, color: 'var(--tx)' }} title={on.map((r) => r.label).join(', ')} onClick={() => set({ settingsOpen: true, settingsTab: 'connectors' })}>
         {calm && <I n="plug" s={17} />}<span className="tx">Connectors {!calm && <I n="chevr" s={14} style={{ verticalAlign: -2 }} />}</span>
-        <span className="erow-r" style={{ fontWeight: 400, display: 'inline-flex', gap: 3, alignItems: 'center' }}>{rows ? (on.length ? <>{on.slice(0, 5).map((r) => <ConnectorIcon key={r.id} name={r.id} size={16} />)}{on.length > 5 ? ` +${on.length - 5}` : ''}</> : 'None') : '…'}</span>
+        <span className="erow-r" style={{ fontWeight: 400, display: 'inline-flex', gap: 3, alignItems: 'center' }}>{rows ? (on.length ? <>{on.slice(0, on.length > 4 ? 3 : 4).map((r) => <ConnectorIcon key={r.id} name={r.id} size={16} />)}{on.length > 4 ? ` +${on.length - 3}` : ''}</> : 'None') : '…'}</span>
       </button>
     </div>
   )
