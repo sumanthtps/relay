@@ -5,8 +5,10 @@ import { join } from 'node:path'
 import type { Relay } from '../core/relay'
 import { drive, type DriverState } from '../core/dia/driver'
 import { HandError, openHand, type Hand } from '../core/dia/hand'
+import { Readying } from '../core/dia/ready'
+import type { Hearing } from '../shared/dia-ready'
 import { claudePilot, codexPilot, warmUp, type Pilot } from '../core/dia/pilot'
-import { isStop, type DiaView } from '../shared/dia-guard'
+import { isStop, spokenAnswer, type DiaView } from '../shared/dia-guard'
 import { asksForDay, spoken } from '../shared/dia-day'
 import { diaPrefs, isBlocked, type DiaDrop, type DiaLightEvent, type DiaLightState, type DiaMark, type DiaPrefs, type DiaRun } from '../shared/dia-light'
 
@@ -42,6 +44,8 @@ export class DiaLight {
   private decide: ((yes: boolean) => void) | undefined
   private reply: ((text: string) => void) | undefined
   private heard: string[] = []
+  private readying = new Readying()
+  private hearing = 0
   private notes = 0
   private since = 0
   private talk = false
@@ -232,7 +236,17 @@ export class DiaLight {
     await this.ask(text, after)
   }
 
+  // Said to the microphone, and not finished yet. She gets ready, and does nothing.
+  hear(words: string, how: Hearing): void {
+    const at = ++this.hearing
+    if (how !== 'pause') { this.readying.hear(words, how); return }
+    if (!this.awake || this.busy || !this.hand || !this.pilot || isStop(words) || spokenAnswer(words) !== undefined || asksForDay(words) || BACKGROUND.test(words)) return
+    const hand = this.hand
+    void this.pilot.then((pilot) => { if (!this.busy && this.hand === hand && this.hearing === at) this.readying.prepare(words, hand, pilot) }, () => undefined)
+  }
+
   stop(): void {
+    this.readying.drop()
     this.run?.abort()
     this.hand?.stop()
     this.decide?.(false)
@@ -282,7 +296,7 @@ export class DiaLight {
       run.signal.throwIfAborted()
       const hand = (this.hand ??= this.reach())
       const result = await drive(earlier ? `${task}\nThis follows an earlier task: ${JSON.stringify({ task: earlier.task, result: earlier.say, notes: earlier.notes })}` : task, {
-        hand, pilot, glide: 240, trace: !app.isPackaged && process.env.RELAY_DIA_TRACE ? (kind, detail) => console.log(`[dia ${kind}] ${detail}`) : undefined,
+        hand, pilot, head: this.readying.take(task, pilot), glide: 240, trace: !app.isPackaged && process.env.RELAY_DIA_TRACE ? (kind, detail) => console.log(`[dia ${kind}] ${detail}`) : undefined,
         openApp: onlyPid() ? async () => false : (name, signal) => this.host.openApp(name, signal, (id) => {
           const app = this.prefs().blocked.find((a) => isBlocked([a], id))
           if (app) throw new HandError('blocked', app.name)
@@ -348,6 +362,7 @@ export class DiaLight {
     const { engine, model, effort } = relay.dia.model()
     if (this.pilot && this.pilotFor === model) return this.pilot
     void this.pilot?.then((p) => p.close(), () => undefined)
+    this.readying.reset()
     const start = async () => {
       const cwd = join(relay.dataDir, 'dia', 'light')
       mkdirSync(cwd, { recursive: true, mode: 0o700 })

@@ -175,6 +175,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     diaLightHit: (over: boolean) => light.hit(over === true),
     diaLightApprove: (yes: boolean) => light.approve(yes === true),
     diaLightAsk: (text: string) => { void light.ask(z.string().parse(text)) },
+    diaLightHear: (words: string, how: string) => light.hear(z.string().max(8000).parse(words), z.enum(['pause', 'changed', 'done']).parse(how)),
     diaLightFrom: (text: string, after?: string) => { void light.from(z.string().parse(text), after) },
     diaLightTask: (id: string) => relay.emit('dia-open-chat', id),
     diaOpenDaily: () => relay.emit('dia-open-daily'),

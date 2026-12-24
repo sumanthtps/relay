@@ -1,6 +1,7 @@
 import { changes, describeView, holdReason, holdWords, parseSteps, warning, type DiaControl, type DiaHoldReason, type DiaStep, type DiaView } from '../../shared/dia-guard'
 import { HandError, type Hand } from './hand'
 import type { Pilot } from './pilot'
+import { bare, FORGET, opening, signature, type Head } from './ready'
 import { offLimits } from '../../shared/dia-light'
 
 export type DriverState =
@@ -24,6 +25,8 @@ export interface DriverDeps {
   onNote?: (note: DiaNote) => void
   onDraw?: (ink: DiaInk) => void
   background?: (task: string) => boolean
+  // What she worked out while the user was still talking.
+  head?: Head
   // What the user said or typed since the last call, while Dia was working.
   heard?: () => string[]
   glide?: number
@@ -51,7 +54,6 @@ const joined = (s: string) => s.replace(/(?<=\p{L})[-‐‑'’](?=\p{L})/gu, ''
 const hits = (line: string, words: string[]) => { const has = new Set([...wordsOf(line), ...wordsOf(joined(line))]); return words.filter((w) => has.has(joined(w)) || wordsOf(w).every((x) => has.has(x))).length }
 const same = (a: DiaView, b: DiaView, touched: Set<number>) => a.pid === b.pid && a.title === b.title && a.controls.length === b.controls.length
   && a.controls.every((c, i) => { const d = b.controls[i]; return c.role === d.role && c.name === d.name && (touched.has(c.id) || c.value === d.value) })
-const signature = (v: DiaView) => JSON.stringify([v.app, v.title, v.controls.map((c) => [c.role, c.name, c.value, c.selected, c.focused]), v.text])
 
 export async function drive(task: string, deps: DriverDeps, signal: AbortSignal): Promise<DriverResult> {
   const { hand, pilot } = deps
@@ -134,7 +136,6 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
         if (mine) { view = mine; notes.push(`The user is now in ${other}. Your task is still in ${mine.app}, so go on there.`) }
       }
       // A picture costs more than the whole list, so it goes along only when the list says almost nothing, or when she asks.
-      const bare = (v: DiaView) => v.controls.filter((c) => !/^(Close|Minimise|Zoom) window$|^Full screen$/.test(c.name)).length + v.text.length < 4
       const thin = bare(view)
       // Her own typing always shows. After a click, wait for something the click did.
       const idle = (v: DiaView) => signature(v) === before || !!seen && clicked && same(seen, v, typed) && seen.text.join() === v.text.join() && seen.controls.every((c, i) => c.selected === v.controls[i].selected)
@@ -171,8 +172,10 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
       if (again) plan = again
       else {
         const said = notes.splice(0).filter(Boolean).join('\n')
-        const text = `${turns ? `${said || 'Done.'}\nThe window now:` : `Task: ${task}\nThe window now:`}\n${describeView(view, !!image, seen)}`
-        const raw = await think(text, image ? [image] : [])
+        const early = turns || image || added ? undefined : await deps.head?.reply(view, signal)
+        const text = early !== undefined ? '(ready before the sentence ended)' : turns ? `${said || 'Done.'}\nThe window now:\n${describeView(view, !!image, seen)}`
+          : (deps.head?.forget() ? FORGET : '') + opening(task, view, !!image)
+        const raw = early ?? await think(text, image ? [image] : [])
         seen = view
         turns++
         deps.trace?.('sent', text)
