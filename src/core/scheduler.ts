@@ -15,7 +15,7 @@ type Ticket = {
   waiting?: (reason: WaitReason) => void
   reason?: WaitReason
   engine: EngineId
-  writerRoot: string | null
+  roots: string[]
   signal: AbortSignal
   resolve: (release: (() => void) | null) => void
   cancel: () => void
@@ -29,10 +29,10 @@ export class WorkerQueue {
 
   constructor(private limit: () => number) {}
 
-  acquire(engine: EngineId, writerRoot: string | null, signal: AbortSignal, waiting?: Ticket['waiting']): Promise<(() => void) | null> {
+  acquire(engine: EngineId, writes: string | string[] | null, signal: AbortSignal, waiting?: Ticket['waiting']): Promise<(() => void) | null> {
     if (signal.aborted) return Promise.resolve(null)
     return new Promise((resolve) => {
-      const ticket: Ticket = { engine, writerRoot: writerRoot && root(writerRoot), waiting, signal, resolve, cancel: () => {
+      const ticket: Ticket = { engine, roots: (writes === null ? [] : [writes].flat()).map(root), waiting, signal, resolve, cancel: () => {
         this.pending = this.pending.filter((t) => t !== ticket)
         resolve(null)
       } }
@@ -47,8 +47,7 @@ export class WorkerQueue {
     for (const t of [...this.pending]) {
       const active = [...this.active]
       if (t.signal.aborted) continue
-      const writer = t.writerRoot
-      const reason = writer && active.some((a) => a.writerRoot && overlaps(a.writerRoot, writer)) ? 'workspace'
+      const reason = t.roots.some((r) => active.some((a) => a.roots.some((x) => overlaps(x, r)))) ? 'workspace'
         : active.filter((a) => a.engine === t.engine).length >= max ? 'provider' : null
       if (reason) {
         if (reason !== t.reason) {

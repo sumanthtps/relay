@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import { cleanEnv } from './env'
-import { splitDiffByFile } from '../shared/reviewDiff'
+import { prefixDiffPaths, splitDiffByFile } from '../shared/reviewDiff'
 import type { ThreadDiff, ThreadTree } from '../shared/types'
 
 // Each thread that edits a Git project works in its own copy of the folder. Its changes reach the
@@ -139,8 +139,20 @@ const DIFF = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '-M']
 
 export async function threadDiff(t: ThreadTree, dir: string): Promise<ThreadDiff> {
   const head = await threadTree(t, dir)
-  const files = splitDiffByFile(await git(t.root, [...DIFF, t.base, head])).map((f) => ({ path: f.path, added: f.added, removed: f.removed, status: f.status, diff: f.diff }))
+  const raw = await git(t.root, [...DIFF, t.base, head])
+  const files = splitDiffByFile(t.name ? prefixDiffPaths(raw, t.name) : raw).map((f) => ({ path: f.path, added: f.added, removed: f.removed, status: f.status, diff: f.diff }))
   return { files, added: files.reduce((n, f) => n + f.added, 0), removed: files.reduce((n, f) => n + f.removed, 0) }
+}
+
+export async function threadDiffs(trees: ThreadTree[], dir: string): Promise<ThreadDiff> {
+  const all: ThreadDiff = { files: [], added: 0, removed: 0 }
+  for (const t of trees) {
+    const d = await threadDiff(t, dir)
+    all.files.push(...d.files)
+    all.added += d.added
+    all.removed += d.removed
+  }
+  return all
 }
 
 export class MergeConflict extends Error {
@@ -153,32 +165,60 @@ export function patchFile(dir: string, id: string): string {
   return join(dir, `${id}.patch`)
 }
 
-export async function mergeTree(t: ThreadTree, dir: string, id: string): Promise<number> {
+// A thread's copies by the name their patch and folder go by.
+export const treeId = (planId: string, t: ThreadTree): string => t.name ? `${planId}-${t.name}` : planId
+const shown = (t: ThreadTree, path: string) => t.name ? `${t.name}/${path}` : path
+
+async function mergePatch(t: ThreadTree, dir: string): Promise<string> {
   const [ours, theirs] = [await snapshot(t.root, dir), await threadTree(t, dir)]
   let merged: string
   try {
     merged = (await git(t.root, ['merge-tree', '--write-tree', '--name-only', '--no-messages', `--merge-base=${t.base}`, ours, theirs])).trim().split('\n')[0]
   } catch (e) {
-    if ((e as any).code === 1) throw new MergeConflict([...new Set(String((e as any).stdout).trim().split('\n').slice(1).filter(Boolean))])
+    if ((e as any).code === 1) throw new MergeConflict([...new Set(String((e as any).stdout).trim().split('\n').slice(1).filter(Boolean))].map((f) => shown(t, f)))
     throw e
   }
-  const patch = await git(t.root, ['diff', '--no-ext-diff', '--no-textconv', '--binary', '--full-index', '--no-renames', ours, merged])
-  if (!patch) return 0
-  const file = patchFile(dir, id)
-  writeFileSync(file, patch, { mode: 0o600 })
-  await git(t.root, ['apply', '--check', '--whitespace=nowarn', file])
-  await git(t.root, ['apply', '--whitespace=nowarn', file])
-  return (patch.match(/^diff --git /gm) ?? []).length
+  return git(t.root, ['diff', '--no-ext-diff', '--no-textconv', '--binary', '--full-index', '--no-renames', ours, merged])
 }
 
-export async function undoMerge(t: ThreadTree, dir: string, id: string): Promise<void> {
-  const file = patchFile(dir, id)
-  if (!existsSync(file)) throw new Error('This merge can no longer be undone.')
-  if (!readFileSync(file).length) return
-  try { await git(t.root, ['apply', '-R', '--check', '--whitespace=nowarn', file]) }
+const apply = (t: ThreadTree, file: string, ...how: string[]) => git(t.root, ['apply', ...how, '--whitespace=nowarn', file])
+const isEmpty = (file: string) => !readFileSync(file).length
+
+// Every repository takes its part, or none does.
+export async function mergeTrees(trees: ThreadTree[], dir: string, planId: string): Promise<number> {
+  const conflicts: string[] = []
+  const parts: { t: ThreadTree; patch: string; file: string }[] = []
+  for (const t of trees) {
+    try { parts.push({ t, patch: await mergePatch(t, dir), file: patchFile(dir, treeId(planId, t)) }) } catch (e) {
+      if (!(e instanceof MergeConflict)) throw e
+      conflicts.push(...e.files)
+    }
+  }
+  if (conflicts.length || parts.length < trees.length) throw new MergeConflict(conflicts)
+  if (parts.every((p) => !p.patch)) return 0
+  const done: typeof parts = []
+  try {
+    for (const p of parts) writeFileSync(p.file, p.patch, { mode: 0o600 })
+    for (const p of parts) if (p.patch) await apply(p.t, p.file, '--check')
+    for (const p of parts) if (p.patch) { await apply(p.t, p.file); done.push(p) }
+  } catch (e) {
+    for (const p of done.reverse()) await apply(p.t, p.file, '-R')
+    for (const p of parts) rmSync(p.file, { force: true })
+    throw e
+  }
+  return parts.reduce((n, p) => n + (p.patch.match(/^diff --git /gm) ?? []).length, 0)
+}
+
+export async function undoMerge(trees: ThreadTree[], dir: string, planId: string): Promise<void> {
+  const parts = trees.map((t) => ({ t, file: patchFile(dir, treeId(planId, t)) }))
+  if (parts.some((p) => !existsSync(p.file))) throw new Error('This merge can no longer be undone.')
+  const full = parts.filter((p) => !isEmpty(p.file))
+  try { for (const p of full) await apply(p.t, p.file, '-R', '--check') }
   catch { throw new Error('These files changed after the merge, so undoing it would lose that work.') }
-  await git(t.root, ['apply', '-R', '--whitespace=nowarn', file])
-  rmSync(file, { force: true })
+  const done: typeof full = []
+  try { for (const p of full) { await apply(p.t, p.file, '-R'); done.push(p) } }
+  catch (e) { for (const p of done.reverse()) await apply(p.t, p.file); throw e }
+  for (const p of parts) rmSync(p.file, { force: true })
 }
 
 async function moveTree(t: ThreadTree, content: string, base: string): Promise<ThreadTree> {
@@ -203,7 +243,7 @@ export async function catchUp(t: ThreadTree, dir: string): Promise<{ tree: Threa
   try { out = await git(t.root, args) } catch (e) {
     if ((e as any).code !== 1) throw e
     out = String((e as any).stdout)
-    conflicts = [...new Set(out.trim().split('\n').slice(1).filter(Boolean))]
+    conflicts = [...new Set(out.trim().split('\n').slice(1).filter(Boolean))].map((f) => shown(t, f))
   }
   return { tree: await moveTree(t, out.trim().split('\n')[0], ours), conflicts }
 }

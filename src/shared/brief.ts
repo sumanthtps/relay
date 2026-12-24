@@ -52,7 +52,22 @@ export function briefText(entries: BriefEntry[], except?: string, room = 4000): 
 }
 
 export const threadFiles = (p: Plan): string[] => p.diff?.files.map((f) => f.path) ??
-  [...new Set(p.rows.flatMap((r) => r.evidence?.files ?? []))].map((f) => relativeTo(f, p.tree?.path) ?? relativeTo(f, p.workspace) ?? f)
+  [...new Set(p.rows.flatMap((r) => r.evidence?.files ?? []))].map((f) => projectFile(p, f) ?? f)
+
+// A file the way the project names it, wherever the thread's copies are.
+export function projectFile(p: Plan, file: string): string | null {
+  for (const t of p.trees ?? []) {
+    const at = file.startsWith('/') ? relativeTo(file, t.path) : null
+    if (at !== null) return `${t.name}/${at}`
+  }
+  return relativeTo(file, p.tree?.path) ?? relativeTo(file, p.workspace)
+}
+
+// Where a changed file is on disk once it is merged.
+export function mergedFile(p: Plan, path: string): string {
+  const t = p.trees?.find((x) => path.startsWith(`${x.name}/`))
+  return t ? `${t.root}/${path.slice(t.name!.length + 1)}` : `${p.workspace}/${path}`
+}
 
 export function relativeTo(file: string, root: string | undefined): string | null {
   if (!root) return null

@@ -196,7 +196,7 @@ export function buildApi(relay: Relay, host: Host) {
     },
     addProject: (path: string) => relay.db.addProject(path),
     pickProjectContext: () => host.pickContext(),
-    createProject: (o: { name: string; instructions?: string; paths?: string[] }) => {
+    createProject: async (o: { name: string; instructions?: string; paths?: string[] }) => {
       const name = String(o.name ?? '').trim().slice(0, 80)
       if (!name) throw new Error('Give the project a name')
       const paths = [...new Set((o.paths ?? []).filter((p) => typeof p === 'string' && p.startsWith('/') && existsSync(p)))]
@@ -213,6 +213,8 @@ export function buildApi(relay: Relay, host: Host) {
       const have = new Set(relay.db.listPinned(project.id).map((i) => i.path))
       for (const p of paths) {
         if (p === root || have.has(p)) continue
+        // Another Git folder is a repository the project's threads may change too.
+        if (statSync(p).isDirectory() && await relay.addRepo(project.id, p).then(() => true, () => false)) continue
         let kind = 'file'
         try { kind = statSync(p).isDirectory() ? 'folder' : 'file' } catch { continue }
         relay.db.pinItem(project.id, kind, p)
@@ -524,6 +526,11 @@ export function buildApi(relay: Relay, host: Host) {
       relay.steerThread(planId, text).catch((e) => host.emit('error', { message: (e as Error).message }))
       return true
     },
+    addRepo: async (projectId: string, path?: string) => {
+      const picked = path ?? await host.pickFolder()
+      return picked ? relay.addRepo(projectId, picked) : null
+    },
+    removeRepo: (projectId: string, name: string) => relay.removeRepo(projectId, name),
     findChecks: (projectId: string) => relay.findChecks(projectId),
     setChecks: (projectId: string, on: boolean, steps: CheckCommand[]) => relay.setChecks(projectId, on, steps),
     checkThread: (planId: string) => { void relay.checkThread(planId).catch((e) => host.emit('error', { message: (e as Error).message })); return true },

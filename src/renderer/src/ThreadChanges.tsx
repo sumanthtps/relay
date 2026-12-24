@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { CheckStrip } from './CheckStrip'
 import { NO_NOTES, saveNotes } from './notes'
 import { read as speak, type Reading } from './day/voice'
@@ -77,6 +77,9 @@ export function ThreadChanges({ plan, close }: { plan: Plan; close: () => void }
     return () => { current = false }
   }, [plan.id, plan.diff])
   const files = diff && diff !== 'gone' ? diff.files : []
+  // Only a thread that works in several repositories needs their names.
+  const own = plan.tree?.root.split('/').pop() ?? ''
+  const repoOf = (path: string) => plan.trees?.length ? plan.trees.find((t) => path.startsWith(`${t.name}/`))?.name ?? own : ''
   const hunks = useMemo(() => new Map(files.map((f) => [f.path, [...parseDiff(f.diff).values()][0] ?? []])), [diff])
   const places = useMemo(() => new Map(notes.map((n) => [n.id, placeNote(n, hunks.get(n.file) ?? [])])), [notes, hunks])
 
@@ -159,11 +162,12 @@ export function ThreadChanges({ plan, close }: { plan: Plan; close: () => void }
     }}>
       {files.length > 0 && at < 0 && <button type="button" className="btn walk-go" disabled={making} title="A light model puts the changes in order and explains them" onClick={() => void start()}><span className={`walk-orb${making ? ' busy' : ''}`} />{making ? 'Reading the changes' : 'Walk me through'}</button>}
       {lost.length > 0 && diff && <div className="notes">{lost.map((n) => one(n, true))}</div>}
-      {diff === 'gone' ? <div className="empty">These changes are no longer kept.</div> : files.map((f) =>
-        <FileDiffCard key={f.path} path={f.path} diff={f.diff} review={null} comments={[]} opts={{ ...opts, mode: 'unified', wrap: true }} open={!shut.has(f.path)} added={f.added} removed={f.removed} status={f.status}
+      {diff === 'gone' ? <div className="empty">These changes are no longer kept.</div> : files.map((f, i) => <Fragment key={f.path}>
+        {repoOf(f.path) !== (i ? repoOf(files[i - 1].path) : '') && <h3 className="changes-repo"><I n="folder" s={14} />{repoOf(f.path)}</h3>}
+        <FileDiffCard path={f.path} diff={f.diff} review={null} comments={[]} opts={{ ...opts, mode: 'unified', wrap: true }} open={!shut.has(f.path)} added={f.added} removed={f.removed} status={f.status}
           onAnchor={open ? (side, line, extend) => pick(f.path, side, line, extend) : undefined} below={below(f.path)}
           anchor={spot?.file === f.path ? spot : stop?.file === f.path && stop.line !== null ? { side: 'RIGHT', start: stop.line, end: stop.line } : undefined}
-          toggle={() => setShut((s) => { const n = new Set(s); if (!n.delete(f.path)) n.add(f.path); return n })} />)}
+          toggle={() => setShut((s) => { const n = new Set(s); if (!n.delete(f.path)) n.add(f.path); return n })} /></Fragment>)}
     </div>
       {(stop || notes.length > 0) && <div className="changes-foot">
         {stop && <div className="walk-say">

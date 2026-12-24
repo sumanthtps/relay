@@ -18,6 +18,8 @@ export interface RunContext {
   subtaskId: string | null
   engine: EngineId
   cwd: string
+  // The project's other repositories, which may be edited like its own folder.
+  roots?: string[]
   allowedTools: string[]
   sessionAllowed: Set<string>
   untrustedSeen: boolean
