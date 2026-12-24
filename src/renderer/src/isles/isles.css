@@ -84,3 +84,5 @@ button.isle-li,summary.isle-li{cursor:pointer;list-style:none}summary.isle-li::-
 @media(prefers-reduced-motion:reduce){.isles *{animation:none!important;transition-duration:.01s!important}.isle-count i{animation:isle-count 5s steps(5) both!important}}
 body:has(.isles) .toast{bottom:78px}
 .lt .isle-care .hljs-keyword,.lt .isle-lines .hljs-keyword,.lt .isle-lines .hljs-selector-tag{color:#a8213a}.lt .isle-care .hljs-comment,.lt .isle-lines .hljs-comment{color:#4f5963}
+
+.isle-stage:has(>.isle-trouble) .isle-list>div{padding-top:52px}.isle-say input:focus-visible{outline:0!important}.isle-lost{padding:14px 18px 0}.isle-new[role=alert]{background:var(--soft)}.isle-why{flex-basis:100%;margin:0 10px;color:var(--tx);font-size:13px}.isle-say .ib.send.off{background:var(--hv2);color:var(--tx3);cursor:default}

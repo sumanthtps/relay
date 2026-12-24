@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { FileDiffCard, useDiffOptions } from '../DiffView'
 import { I } from '../icons'
 import { SecretRows } from '../Secrets'
 import { api, safe, useStore } from '../store'
 import type { CareWork } from '../../../core/prCare'
+import { Lost, useAsked } from './Lost'
 import { ago } from './model'
 import { openLink } from './Notes'
 import { Item, Switch } from './Setup'
@@ -30,13 +31,13 @@ function Work({ w, decide }: { w: CareWork; decide: (id: string, send: boolean) 
 
 export function Care({ url }: { url: string }) {
   const tick = useStore((s) => s.crTick)
-  const [care, setCare] = useState<Awaited<ReturnType<typeof api.call<'crCare'>>> | null>(null)
+  const asked = useAsked(url, () => api.call('crCare', url), tick), care = asked.value, setCare = asked.put
   const [wait, setWait] = useState(false)
-  useEffect(() => { let live = true; void api.call('crCare', url).then((c) => { if (live) setCare(c) }).catch(() => {}); return () => { live = false } }, [url, tick])
-  if (!care) return null
+  const lost = <Lost {...asked} what="What Thunder is fixing here could not be loaded." />
+  if (!care) return lost
   const ask = async (work: Promise<typeof care>) => { setWait(true); const c = await safe(work); setWait(false); if (c) setCare(c) }
   const stuck = care.on && !care.busy && care.work.some((w) => w.status === 'left' || w.status === 'failed')
-  return <><h4>Look after it</h4>
+  return <><h4>Look after it</h4>{lost}
     <Item title="Fix what comes up" sub="Failed checks, conflicts and small comments. It pushes to your branch and never merges."><Switch on={care.on} disabled={wait} label="Look after this pull request" flip={() => void ask(api.call('crSetCare', url, !care.on))} /></Item>
     {care.note && <p role="status">{care.note}</p>}
     {care.on && !care.work.length && !care.note && <p role="status">{care.busy || !care.lookedAt ? 'Looking now' : 'Nothing to fix. Thunder looks every five minutes while it is open.'}</p>}

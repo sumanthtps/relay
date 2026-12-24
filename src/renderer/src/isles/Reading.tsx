@@ -4,6 +4,7 @@ import { api, safe, toast } from '../store'
 import type { PrThread, ReviewAsk, ReviewComment } from '../../../core/codereview'
 import { matchPath, parseDiff } from '../../../shared/reviewDiff'
 import { useRoom, type Spot } from './ctx'
+import { Lost } from './Lost'
 import { commentsOf, level, openComment, type Leaf } from './model'
 import { AskNote, FindingNote, LineBox, ThreadNote, Tool } from './Notes'
 import { ROW, rowAt, rowsOf, STEP, type More, type Row } from '../../../shared/reviewRows'
@@ -156,8 +157,9 @@ export function Reading({ diff, point, nid, pick, here, narrow, ref }: { diff: s
   }, [])
 
   return <div ref={pane} className={`isle-code scroll${narrow ? ' narrow' : ''}`} tabIndex={0} role="region" aria-label="Changes">
+    {[room.lost.diff, ...room.lost.rest].some((l) => l.why !== undefined) && <div className="isle-lost"><Lost {...room.lost.diff} />{room.lost.rest.map((l) => <Lost key={l.what} {...l} />)}</div>}
     {loose.length > 0 && <section className="isle-file loose" aria-label="Not on a line"><header><b>Not on a line</b></header><div className="isle-side">{loose.map((m) => m.c ? <FindingNote key={m.id} c={m.c} at={0} current={m.id === nid} pick={() => pick(m.id)} /> : m.t && <ThreadNote key={m.id} t={m.t} at={0} current={m.id === nid} pick={() => pick(m.id)} />)}</div></section>}
-    {room.leaves.map((leaf) => <FileCode key={leaf.path} more={more} leaf={leaf} point={point?.file === leaf.path ? point.line : null} rows={rows.get(leaf.path) ?? []} marks={marks.get(leaf.path) ?? NONE} nid={nid} pick={pick} narrow={narrow}
+    {(diff || room.lost.diff.why === undefined) && room.leaves.map((leaf) => <FileCode key={leaf.path} more={more} leaf={leaf} point={point?.file === leaf.path ? point.line : null} rows={rows.get(leaf.path) ?? []} marks={marks.get(leaf.path) ?? NONE} nid={nid} pick={pick} narrow={narrow}
       box={box?.file === leaf.path ? box : null} setBox={(b) => { setBox(b); if (b) pick(null) }} hide={(id) => setHidden((x) => [...x, id])} />)}
     {!room.leaves.length && <p className="isle-none">No changed lines to show.</p>}
   </div>
