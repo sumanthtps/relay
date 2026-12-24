@@ -33,6 +33,7 @@ import { EMPTY_REACH, turnReach, withReach, type AppRule, type Reach, type TurnR
 import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, readClaudeList, readCodexList, type ConnectorInventory, type ConnectorPreference, type ConnectorRow } from './connstatus'
 import { pathInside } from './policy'
 import { GithubEvents } from './githubEvents'
+import { Tickets } from './tickets'
 import { PrCare } from './prCare'
 import { secretsInCommand, type SecretFinding } from './secrets'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, needsCare, isDangerous } from './policy'
@@ -199,6 +200,7 @@ export class Relay extends EventEmitter {
   readonly codeReviewer = new CodeReviewer(this)
   readonly prCare = new PrCare(this)
   readonly githubEvents = new GithubEvents(this)
+  readonly tickets = new Tickets(this)
   readonly engines: EngineManager
   readonly approvals: ApprovalServer
   private webHost: WebHost | null = null
@@ -1105,10 +1107,11 @@ export class Relay extends EventEmitter {
     return this.db.getSession(s.id)!
   }
 
-  async oneShot(o: { images?: TurnRequest['images']; engine: EngineId; model: string; effort: Effort; prompt: string; jsonSchema?: object | null; tools?: boolean; readOnly?: boolean; signal?: AbortSignal; cwd?: string }): Promise<TurnResult> {
+  async oneShot(o: { images?: TurnRequest['images']; engine: EngineId; model: string; effort: Effort; prompt: string; jsonSchema?: object | null; tools?: boolean; readOnly?: boolean; only?: RunContext['only']; signal?: AbortSignal; cwd?: string }): Promise<TurnResult> {
     const session = this.serviceSession()
     const ctx = this.makeContext({ ...session, permMode: 'full' }, null, o.engine, [], true)
-    if (o.readOnly) ctx.readOnly = true
+    if (o.readOnly || o.only) ctx.readOnly = true
+    if (o.only) ctx.only = o.only
     const res = await this.runTurn({ engine: o.engine, model: o.model, effort: o.effort, cwd: o.cwd ?? ctx.cwd, prompt: o.prompt, images: o.images, jsonSchema: o.jsonSchema ?? null, noTools: !o.tools, persist: false, ctx, emit: () => undefined, signal: o.signal })
     this.recordUsage(session, { id: 'service', kind: 'review' }, o.engine, o.model, res.usage, 'worker')
     return res
@@ -1694,6 +1697,7 @@ export class Relay extends EventEmitter {
     if (['done', 'failed', 'cancelled'].includes(plan.status)) this.reserved.delete(plan.id)
     this.db.savePlan(plan)
     this.emit('plan', plan)
+    this.tickets.seen(plan)
   }
 
   engineAvailable(e: EngineId): boolean {
@@ -4348,6 +4352,10 @@ export class Relay extends EventEmitter {
     if (closed) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: closed })
       return { allow: false, decidedBy: closed }
+    }
+    if (ctx.only?.(tool, input)) {
+      this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: 'you approved it' })
+      return { allow: true, decidedBy: 'you approved it' }
     }
     if (ctx.readOnly && (needsCare(tool, input) || sideEffect !== 'read')) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: 'reading only' })

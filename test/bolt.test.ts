@@ -39,6 +39,19 @@ describe('where a message goes', () => {
     expect(go('Find the budget slides')).toEqual(['find:taxila'])
     expect(go('Find a cheap flight')).toEqual(['chat:chat'])
   })
+  it('starts Linear tickets in the likeliest project', () => {
+    const link = 'https://linear.app/acme/issue/eng-42/'
+    const at = (text: string, picks = {}, teams = {}) => route(text, projects, known, picks, teams).map((j) => `${j.kind}:${j.place}:${j.word}`)
+    expect(at(`${link}totals-in-payments-api`)).toEqual([`ticket:p:${link}totals-in-payments-api`])
+    expect(at(`${link}slow-checkout`)).toEqual([`ticket:s:${link}slow-checkout`])
+    expect(at(`${link}slow-checkout`, {}, { 'acme/ENG': 'n' })[0]).toMatch(/^ticket:n:/)
+    expect(at(`Do ${link}x.`)[0]).toBe(`ticket:s:${link}x`)
+    expect(at(link, { 0: 'p' })[0]).toMatch(/^ticket:p:/)
+    expect(at(link, { 0: 'chat' })).toEqual(['chat:chat:'])
+    expect(route(link, [], new Map())[0]).toMatchObject({ kind: 'ticket', place: 'open' })
+    expect(at('https://linear.app/acme/project/checkout-1')[0]).not.toMatch(/^ticket/)
+    expect(at(`${link} and also remind me to call the bank`)).toHaveLength(2)
+  })
   it('forks only when each part names its own place', () => {
     expect(go('Fix the checkout page and also remind me to call the bank')).toEqual(['project:s', 'task:dia'])
     expect(go('Fix the checkout page and also the footer')).toEqual(['project:s'])

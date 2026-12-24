@@ -1,0 +1,107 @@
+/// <reference lib="dom" />
+import { _electron as electron } from 'playwright'
+import axe from 'axe-core'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import assert from 'node:assert/strict'
+import { RelayDb } from '../../src/core/db'
+
+const shots = process.env.SHOTS ?? join(tmpdir(), 'ticket')
+mkdirSync(shots, { recursive: true })
+const data = realpathSync(mkdtempSync(join(tmpdir(), 'relay-ticket-')))
+const shop = join(data, 'shop-site'), log = join(data, 'linear.log')
+mkdirSync(shop); writeFileSync(join(shop, 'a.ts'), 'export const a = 1\n')
+for (const a of [['init', '-q'], ['add', '.'], ['commit', '-qm', 'first']]) execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: shop })
+const db = new RelayDb(join(data, 'relay.db'))
+db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true, theme: 'dark' } as any)
+const site = db.addProject(shop, 'shop-site')
+db.close()
+const app = await electron.launch({ args: ['-r', resolve('test/e2e/helpers/quiet.cjs'), '.'], env: { ...process.env, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud'), HOME: data, OLLAMA_HOST: '127.0.0.1:9', FAKE_LINEAR_LOG: log, FAKE_LINEAR_MS: '1200' } as Record<string, string> })
+const w = await app.firstWindow()
+w.setDefaultTimeout(8000)
+await w.setViewportSize({ width: 1360, height: 900 })
+const errors: string[] = []
+w.on('pageerror', (e) => errors.push(e.message))
+const home = w.locator('.home'), box = w.locator('#composer')
+const call = (name: string, ...args: any[]): Promise<any> => w.evaluate(([n, a]) => (window as any).relay.call(n, ...a), [name, args] as const)
+const shot = (n: string) => w.screenshot({ path: join(shots, `${n}.png`) })
+const posted = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []
+const until = async (what: string, ok: () => Promise<boolean>) => { for (let i = 0; i < 60; i++) { if (await ok()) return; await w.waitForTimeout(200) } throw new Error('Timed out: ' + what) }
+const link = 'https://linear.app/acme/issue/ENG-42/coupons-can-be-used-twice'
+try {
+  await home.waitFor()
+  await box.fill('https://linear.app/acme/issue/NONE-1/gone')
+  await box.press('Enter')
+  await w.getByText(/NONE-1 could not be opened/).waitFor()
+  assert.equal(await box.inputValue(), 'https://linear.app/acme/issue/NONE-1/gone', 'the words stay')
+  assert.equal((await call('tickets')).length, 0)
+  console.log('ok a ticket that cannot be opened starts nothing')
+
+  await box.fill(link)
+  await home.getByText('Start on ENG-42').waitFor()
+  await w.waitForTimeout(900); await shot('link')
+  await box.press('Enter')
+  await home.getByText('Reading ENG-42').first().waitFor()
+  await w.locator('.river-page').waitFor()
+  await w.getByText('Started ENG-42 Coupons can be used twice').waitFor()
+  await w.getByRole('button', { name: 'Undo' }).click()
+  await home.waitFor()
+  await w.waitForFunction((t) => (document.getElementById('composer') as HTMLTextAreaElement)?.value === t, link)
+  assert.equal((await call('tickets')).length, 0)
+  console.log('ok Undo takes the thread back')
+
+  await box.press('Enter')
+  await w.locator('.river-page').waitFor()
+  const [ticket] = await call('tickets')
+  const plans = () => call('projectPlans', site.id)
+  await until('the thread', async () => (await plans()).length === 1)
+  if ((await plans())[0].status === 'draft') await call('approvePlan', (await plans())[0].id)
+  await until('a draft', async () => (await call('tickets'))[0]?.draft?.state === 'ready')
+  assert.deepEqual(posted(), [], 'nothing is posted before a yes')
+  await w.keyboard.press('Escape'); await w.getByTitle('New chat ⌘N').click(); await home.waitFor()
+  await home.getByRole('button', { name: /1 thing needs you/ }).click()
+  await home.getByRole('heading', { name: 'Post an update on ENG-42?' }).waitFor()
+  await w.waitForTimeout(700); await shot('draft')
+  await w.evaluate((source) => { (0, eval)(source) }, axe.source)
+  assert.deepEqual(await w.evaluate(async () => (await (window as any).axe.run({ include: [['.home']] }, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] } })).violations.map((v: any) => [v.id, v.nodes.map((n: any) => n.html.slice(0, 120))])), [])
+  const words = home.getByLabel('Update for ENG-42')
+  assert.equal(await words.inputValue(), 'A coupon now works once. The checkout tests pass.')
+  console.log('ok a draft waits, and nothing is posted')
+
+  await words.fill('REFUSED words')
+  await home.getByRole('button', { name: 'Post to Linear' }).click()
+  await w.getByText(/Nothing was posted/).waitFor()
+  assert.deepEqual(posted(), [], 'other words are stopped')
+  assert.equal(await words.inputValue(), 'REFUSED words')
+  await words.fill('Coupons work once now.\nTested on phones.')
+  await call('saveSettings', { theme: 'light' }); await w.locator('.app.lt').waitFor(); await w.waitForTimeout(700); await shot('light')
+  await w.setViewportSize({ width: 760, height: 620 }); await w.waitForTimeout(600); await shot('narrow')
+  assert.ok(await w.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits a small window')
+  await w.setViewportSize({ width: 1360, height: 900 })
+  await home.getByRole('button', { name: 'Post to Linear' }).click()
+  await w.getByText('Posted on ENG-42').waitFor()
+  assert.deepEqual(posted(), [['ENG-42', 'Coupons work once now.\nTested on phones.']])
+  await home.getByText('Nothing is waiting for you.').waitFor()
+  assert.equal((await call('tickets')).find((t: any) => t.sessionId === ticket.sessionId).draft.state, 'posted')
+  console.log('ok only the approved words are posted, once')
+
+  await box.fill(link); await box.press('Enter')
+  await until('a second thread', async () => (await plans()).length === 2)
+  const second = (await plans()).find((p: any) => p.sessionId !== ticket.sessionId)
+  if (second.status === 'draft') await call('approvePlan', second.id)
+  await until('a second draft', async () => (await call('tickets')).some((t: any) => t.draft?.state === 'ready'))
+  await w.keyboard.press('Escape'); await w.getByTitle('New chat ⌘N').click(); await home.waitFor()
+  await home.getByRole('button', { name: /1 thing needs you/ }).click()
+  await home.getByLabel('Update for ENG-42').fill('NO_ANSWER')
+  await home.getByRole('button', { name: 'Post to Linear' }).click()
+  await home.getByRole('heading', { name: 'Did the update reach ENG-42?' }).waitFor()
+  await w.waitForTimeout(600); await shot('unsure')
+  await home.getByRole('button', { name: 'It is there' }).click()
+  await home.getByText('Nothing is waiting for you.').waitFor()
+  assert.equal(posted().length, 2)
+  console.log('ok a post that was not confirmed is asked about, not repeated')
+  assert.deepEqual(errors, [])
+  console.log('ticket e2e passed', shots)
+} catch (e) { await shot('fail'); throw e } finally { await app.close() }

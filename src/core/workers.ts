@@ -24,6 +24,8 @@ export interface RunContext {
   direct: boolean
   permMode: 'manual' | 'acceptEdits' | 'plan' | 'auto' | 'full'
   readOnly?: boolean
+  // With readOnly: the one change that is let through.
+  only?: (tool: string, input: unknown) => boolean
   // Ask Thunder about every command, so it can stop the dangerous ones.
   asks?: boolean
 }
@@ -103,6 +105,9 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   if (!req.noTools) deps.registerRun(token, req.ctx)
   const dir = deps.configDir ?? join(tmpdir(), 'relay-mcp')
   const mcpPath = deps.approvals.writeMcpConfig(dir, token, { ...req.mcpServers, ...(req.web ? { thunder: { type: 'http', url: deps.approvals.webUrl(token) } } : {}) })
+  // An "always allow" rule in Claude's own settings would skip Thunder's check, and an ask rule beats it.
+  const reach = req.reach?.claude.settings as { permissions?: { ask?: string[] } } | null | undefined
+  const settings = req.ctx.only ? { ...reach, permissions: { ask: [...reach?.permissions?.ask ?? [], 'mcp__*'] } } : reach
   const proc = new ClaudeProcess({
     bin: deps.bin,
     cwd: req.cwd,
@@ -111,7 +116,7 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     resume: req.resumeId ?? null,
     ...(req.resumeId && req.forkAt ? { forkSession: true } : {}),
     disallowedTools: req.reach?.claude.disallowed,
-    extraArgs: [...(req.resumeId && req.forkAt ? ['--resume-session-at', req.forkAt] : []), ...(req.reach?.claude.settings ? ['--settings', JSON.stringify(req.reach.claude.settings)] : [])],
+    extraArgs: [...(req.resumeId && req.forkAt ? ['--resume-session-at', req.forkAt] : []), ...(settings ? ['--settings', JSON.stringify(settings)] : [])],
     appendSystemPrompt: req.instructions,
     addDirs: req.addDirs,
     jsonSchema: req.jsonSchema ?? null,
