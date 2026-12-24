@@ -62,6 +62,7 @@ try {
 
   await label('Receipt total').locator('.river-name').hover()
   await card.waitFor()
+  await card.getByText('Fix the rounding').waitFor()
   assert.deepEqual(await lines(), ['done Read the receipt page and the code that adds up the total', 'running Fix the rounding', 'pending Run the checks'])
   await shot('1-claude')
   ok('Claude’s steps on the river')
