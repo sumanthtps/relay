@@ -24,6 +24,7 @@
     "src/preload/api.d.ts",
     "src/main/api.ts",
     "src/main/copied.ts",
+    "src/main/front-window.ts",
     "src/main/localModels.ts",
     "src/main/dia.ts",
     "src/main/dia-light.ts",

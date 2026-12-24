@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, webContents, nativeTheme, Menu, Notification, screen } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell, webContents, nativeTheme, Menu, Notification, screen } from 'electron'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
@@ -9,6 +9,7 @@ import { Relay } from '../core/relay'
 import { isExtensionChange } from '../core/extensions'
 import { buildApi, type RelayApi } from './api'
 import { Terms } from '../core/terms'
+import { frontWindow, WINDOW_KEY } from './front-window'
 import { registerScheme, handleScheme, setPreviewCache } from './preview'
 
 let browser: Browser | undefined
@@ -328,10 +329,28 @@ else app.whenReady().then(async () => {
   }
   relay.setWebHost(browser?.host ?? null)
   relay.trash = (path) => shell.trashItem(path)
+  const sendWindow = async () => {
+    const shot = await frontWindow()
+    if (!win || win.isDestroyed()) createWindow()
+    if (win!.isMinimized()) win!.restore()
+    win!.show()
+    win!.focus()
+    const tell = () => win?.webContents.send('relay:event', { type: 'front-window', data: shot })
+    if (win!.webContents.isLoading()) win!.webContents.once('did-finish-load', () => setTimeout(tell, 800))
+    else tell()
+  }
+  const windowKey = (on: boolean) => {
+    if (process.platform !== 'darwin') return
+    if (globalShortcut.isRegistered(WINDOW_KEY)) globalShortcut.unregister(WINDOW_KEY)
+    if (on) globalShortcut.register(WINDOW_KEY, () => void sendWindow())
+  }
+  windowKey(relay.getSettings().windowKey)
   const terms = new Terms(app.isPackaged ? join(process.resourcesPath, 'term') : join(import.meta.dirname, '../native/term'), send)
   app.on('will-quit', () => terms.closeAll())
   const api: RelayApi = buildApi(relay, {
     terms,
+    frontWindow,
+    windowKey,
     browser: async (action) => browser?.act(action),
     pickFolder: async () => {
       const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'] })

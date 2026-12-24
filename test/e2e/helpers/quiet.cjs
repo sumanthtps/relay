@@ -1,5 +1,5 @@
 // electron -r quiet.cjs: windows are real but invisible, and never take focus from whoever is working on this Mac.
-const { app, BrowserWindow, Notification, clipboard, dialog, shell } = require('electron')
+const { app, BrowserWindow, Notification, clipboard, dialog, globalShortcut, shell } = require('electron')
 if (process.platform === 'darwin') app.setActivationPolicy('accessory')
 BrowserWindow.prototype.show = function () { this.setOpacity(0); this.setIgnoreMouseEvents(true); this.showInactive() }
 BrowserWindow.prototype.focus = function () {}
@@ -7,6 +7,11 @@ app.focus = () => {}
 // macOS draws these outside the window, so they would show. Playwright answers confirm() itself; the rest are cancelled unless a test replaces them.
 app.on('web-contents-created', (_e, contents) => { contents.removeAllListeners('-run-dialog'); contents.on('-run-dialog', () => {}) })
 Notification.prototype.show = function () {}
+// Shortcuts that work in every app would be taken from whoever is working. Tests press these with global.shortcuts[key]().
+const shortcuts = global.shortcuts = {}
+globalShortcut.register = (key, run) => { shortcuts[key] = run; return true }
+globalShortcut.isRegistered = (key) => key in shortcuts
+globalShortcut.unregister = (key) => { delete shortcuts[key] }
 // Finder and the browser would come up in front of whoever is working.
 shell.openPath = async () => ''
 shell.showItemInFolder = () => {}

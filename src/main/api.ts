@@ -66,6 +66,8 @@ export interface Host {
   browser: (action: import('../shared/types').BrowserAction) => Promise<unknown>
   openTerminal: (dir: string) => void
   terms: import('../core/terms').Terms
+  frontWindow: () => Promise<import('./front-window').FrontWindow>
+  windowKey: (on: boolean) => void
   openThreadWindow: (planId: string) => void
   openChatWindow: (sessionId: string) => void
   openProviderSettings: () => void
@@ -183,7 +185,12 @@ export function buildApi(relay: Relay, host: Host) {
       await relay.refreshEngines()
       return { engines: relay.engines.getStatus(), catalog: relay.catalog() }
     },
-    saveSettings: (patch: Partial<Settings>) => relay.saveSettings(patch),
+    saveSettings: (patch: Partial<Settings>) => {
+      const saved = relay.saveSettings(patch)
+      if ('windowKey' in patch) host.windowKey(saved.windowKey)
+      return saved
+    },
+    frontWindow: () => host.frontWindow(),
     limitPace: () => relay.limitPace(),
     jobModels: () => relay.jobModels(),
     learned: () => relay.learned(),

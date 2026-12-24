@@ -386,6 +386,7 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
     { p: 'mac', id: 'done', h: 'Tell me when', t: 'Work is finished', w: 'notification alert done task', back: base('notifyDone'), c: <Toggle label="Work is finished" on={s.notifyDone} onChange={(notifyDone) => void save({ notifyDone })} /> },
     { p: 'mac', id: 'needs', t: 'Something needs my answer', w: 'notification alert approval', back: base('notifyApproval'), c: <Toggle label="Something needs my answer" on={s.notifyApproval} onChange={(notifyApproval) => void save({ notifyApproval })} /> },
     { p: 'mac', id: 'typing', h: 'Keyboard', t: 'Start typing anywhere to write', w: 'shortcut key single', back: base('singleKey'), c: <Toggle label="Start typing anywhere to write" on={s.singleKey} onChange={(singleKey) => void save({ singleKey })} /> },
+    { p: 'mac', id: 'window', t: 'Send the window in front to a chat', d: 'Press ⌃⌥W in any app. A picture goes into your message, and you send it.', w: 'shortcut screenshot capture global', back: base('windowKey'), c: <Toggle label="Send the window in front to a chat" on={s.windowKey} onChange={(windowKey) => void save({ windowKey })} /> },
     { p: 'mac', id: 'shortcuts', t: 'Shortcuts', w: 'keyboard hotkeys keybindings', full: true, c: <div className="st-keys">{SHORTCUTS.map(([k, name]) => <span key={k}><kbd>{k}</kbd>{name}</span>)}</div> }
   )
   for (const [e, k] of [['claude', 'claudePathOverride'], ['codex', 'codexPathOverride']] as const) {

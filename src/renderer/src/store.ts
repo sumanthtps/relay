@@ -493,6 +493,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'repeat':
       set((s) => ({ repeats: { ...s.repeats, [d.sessionId]: d } }))
       break
+    case 'front-window':
+      void takeWindow(d)
+      break
     case 'ask-files':
       void newChat().then(() => { const id = getState().currentSessionId; if (id) set({ page: 'chat', attach: { sessionId: id, paths: d } }) })
       break
@@ -599,6 +602,20 @@ export function handleEvent(msg: { type: string; data: any }): void {
       if (d === 'close-all') set({ viewer: null, fileTabs: [], pane: null, browsing: false, projectSettings: null, settingsOpen: false })
       break
   }
+}
+
+// Puts a picture of another app's window in the message being written. Without an open chat, it starts one.
+export async function takeWindow(shot: Awaited<ReturnType<typeof api.call<'frontWindow'>>>): Promise<void> {
+  if ('error' in shot) {
+    toast(shot.error)
+    if (shot.screen) void api.call('diaOpenScreenSettings')
+    return
+  }
+  const id = state.page === 'chat' ? state.currentSessionId : null
+  set({ settingsOpen: false, palette: false, viewer: null, projectSettings: null })
+  if (id) set({ attach: { sessionId: id, paths: [shot.path] } })
+  else { await newChat(null, [shot.path]); set({ page: 'chat' }) }
+  requestAnimationFrame(() => document.getElementById('composer')?.focus())
 }
 
 export async function newChat(projectId: string | null = null, paths: string[] = []): Promise<void> {

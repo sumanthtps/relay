@@ -384,6 +384,8 @@ export interface Settings {
   memorySensitive: boolean
   notifyDone: boolean
   notifyApproval: boolean
+  // Control-Option-W adds the window in front to a message, from any app.
+  windowKey: boolean
   scanCodexOutputs: boolean
   keepAwake: 'never' | 'power' | 'always'
   // Auto compares models on this Mac's own results, and asks before it changes one.
@@ -431,6 +433,7 @@ export const DEFAULT_SETTINGS: Settings = {
   memorySensitive: false,
   notifyDone: true,
   notifyApproval: true,
+  windowKey: true,
   scanCodexOutputs: false,
   balancePlans: true,
   learnModels: true,
