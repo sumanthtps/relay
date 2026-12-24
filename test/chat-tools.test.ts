@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { existsSync, writeFileSync } from 'node:fs'
+import { Terms } from '../src/core/terms'
 import type { Relay as RelayType } from '../src/core/relay'
 import type { Session } from '../src/shared/types'
 
@@ -107,5 +110,69 @@ describe('how full a chat is', () => {
     await expect(relay.shorten(s.id)).rejects.toThrow('Wait for the reply')
     await sent
     await idle(s.id)
+  })
+})
+
+describe.runIf(process.platform === 'darwin')('the terminal beside a chat', () => {
+  const bin = resolve('out/native/term')
+  let events: { type: string; data: any }[]
+  let terms: Terms
+  let home: string | undefined
+  beforeEach(() => {
+    if (!existsSync(bin)) { execFileSync('mkdir', ['-p', 'out/native']); execFileSync('clang', ['-O2', 'native/term.c', '-o', bin]) }
+    home = process.env.HOME
+    process.env.HOME = work
+    writeFileSync(join(work, '.zshrc'), "PS1='> '\nunsetopt zle prompt_sp\n")
+    events = []
+    terms = new Terms(bin, (type, data) => events.push({ type, data }))
+  })
+  afterEach(() => { terms.closeAll(); process.env.HOME = home })
+  const busy = (n: number) => () => terms.list('a')[0]?.busy === !!n
+
+  it('is a real shell in the chat’s folder, at the size of the panel', async () => {
+    const id = terms.open('a', work, 91, 17)
+    terms.type(id, 'echo "at:$PWD"; stty size; echo "é✓"\n')
+    await until(() => /at:.*relay-work[^]*17 91[^]*é✓/.test(terms.show(id)))
+    terms.resize(id, 120, 40)
+    terms.type(id, 'sleep 0.2; stty size\n')
+    await until(() => terms.show(id).includes('40 120'))
+  })
+
+  it('says when a program runs, passes on Control-C, and goes away on exit', async () => {
+    const id = terms.open('a', work, 80, 24)
+    await until(() => terms.show(id).includes('> '))
+    terms.type(id, 'sleep 30\n')
+    await until(busy(1))
+    terms.type(id, '\x03')
+    await until(busy(0))
+    terms.type(id, 'exit\n')
+    await until(() => !terms.list('a').length)
+    expect(events.at(-1)).toEqual({ type: 'terms', data: { sessionId: 'a', terms: [] } })
+    expect(() => terms.type(id, 'x')).toThrow('closed')
+  })
+
+  it('stops what runs in it when it is closed', async () => {
+    const id = terms.open('a', work, 80, 24)
+    terms.type(id, 'sh -c \'echo $$ > pid; sleep 60\'\n')
+    await until(() => existsSync(join(work, 'pid')) && busy(1)())
+    const pid = Number(execFileSync('cat', [join(work, 'pid')]))
+    terms.close(id)
+    await until(() => { try { process.kill(pid, 0); return false } catch { return true } })
+  })
+
+  it('holds a runaway program back until the panel catches up', async () => {
+    const id = terms.open('a', work, 80, 24)
+    terms.show(id)
+    terms.type(id, 'yes\n')
+    const sent = () => events.filter((e) => e.type === 'term').reduce((n, e) => n + e.data.text.length, 0)
+    await until(() => sent() > 1_000_000)
+    await new Promise((r) => setTimeout(r, 150))
+    const stopped = sent()
+    await new Promise((r) => setTimeout(r, 200))
+    expect(sent()).toBe(stopped)
+    terms.seen(id, stopped)
+    await until(() => sent() > stopped)
+    terms.hide(id)
+    expect(terms.show(id).length).toBeLessThan(700_000)
   })
 })

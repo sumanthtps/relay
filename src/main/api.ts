@@ -65,6 +65,7 @@ export interface Host {
   untrust: (id: number) => void
   browser: (action: import('../shared/types').BrowserAction) => Promise<unknown>
   openTerminal: (dir: string) => void
+  terms: import('../core/terms').Terms
   openThreadWindow: (planId: string) => void
   openChatWindow: (sessionId: string) => void
   openProviderSettings: () => void
@@ -238,6 +239,7 @@ export function buildApi(relay: Relay, host: Host) {
     deleteSession: (id: string) => {
       relay.stop(id)
       void relay.forgetChat(id)
+      host.terms.forget(id)
       relay.db.deleteSession(id)
     },
     sessionDetail: (id: string) => relay.sessionDetail(id),
@@ -252,7 +254,15 @@ export function buildApi(relay: Relay, host: Host) {
     remoteState: (id: string) => relay.remoteState(id),
     setRemote: (id: string, on: boolean) => relay.setRemote(id, on),
     answerRemote: (id: string, yes: boolean) => relay.remote.answer(id, yes),
-    openTerminalHere: (id: string) => host.openTerminal(relay.folderForRemote(id)),
+    terms: (id: string) => host.terms.list(id),
+    openTerm: (id: string, cols: number, rows: number) => host.terms.open(id, relay.folderForRemote(id), cols, rows),
+    showTerm: (term: string) => host.terms.show(term),
+    hideTerm: (term: string) => host.terms.hide(term),
+    typeTerm: (term: string, text: string) => host.terms.type(term, String(text)),
+    sizeTerm: (term: string, cols: number, rows: number) => host.terms.resize(term, cols, rows),
+    seenTerm: (term: string, n: number) => host.terms.seen(term, n),
+    clearTerm: (term: string) => host.terms.clear(term),
+    closeTerm: (term: string) => host.terms.close(term),
     openTerminalAt: (dir: string) => { if (relay.db.listProjects().some((p) => p.path === dir)) host.openTerminal(dir) },
     chatInstructions: (id: string) => relay.chatInstructions(id),
     setChatInstructions: (id: string, text: string) => relay.setChatInstructions(id, text),

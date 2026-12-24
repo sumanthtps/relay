@@ -27,6 +27,8 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "axe-core": "^4.14.1",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
@@ -101,6 +103,10 @@
         {
           "from": "out/native/paste-files",
           "to": "paste-files"
+        },
+        {
+          "from": "out/native/term",
+          "to": "term"
         }
       ]
     },

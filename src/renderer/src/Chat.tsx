@@ -571,6 +571,8 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
   const scroller = useRef<HTMLDivElement>(null)
   const browsing = useStore((s) => s.browsing)
   const filing = useStore((s) => s.filing) && !session.projectId
+  const terming = useStore((s) => s.terming)
+  const beside = browsing || filing || terming
   const isDiaChat = session.title.startsWith('Dia · ')
   const [showAll, setShowAll] = useState(false)
   const [away, setAway] = useState(false)
@@ -651,8 +653,9 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
           <button className="ib nodrag" title="Shared memory" aria-label="Shared memory" onClick={() => openMemory(session.id)}><I n="brain" s={17} /></button>
           {project && <button type="button" className="ib nodrag" title="Project settings" aria-label="Project settings" onClick={() => set({ projectSettings: project.id })}><I n="gear" s={16} /></button>}
           {!project && !isDiaChat && <button type="button" className={`ib nodrag ${filing ? 'on' : ''}`} title="Files" aria-label="Files" aria-pressed={filing} onClick={() => set({ filing: !filing })}><I n="folder" s={16} /></button>}
-          <button className={`ib nodrag ${browsing && !filing ? 'on' : ''}`} title="Browser" aria-pressed={browsing && !filing} aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
-          <button type="button" className={`ib nodrag ${pane && !browsing && !filing ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-expanded={!!pane && !browsing && !filing} aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, filing: false, pane: getState().browsing || filing ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
+          {!isDiaChat && <button type="button" className={`ib nodrag ${terming ? 'on' : ''}`} title="Terminal ⌃`" aria-label="Terminal" aria-pressed={terming} onClick={() => set({ terming: !terming })}><I n="terminal" s={16} /></button>}
+          <button className={`ib nodrag ${browsing && !filing && !terming ? 'on' : ''}`} title="Browser" aria-pressed={browsing && !filing && !terming} aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
+          <button type="button" className={`ib nodrag ${pane && !beside ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-expanded={!!pane && !beside} aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, filing: false, terming: false, pane: beside ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
         </header>
       )}
       <div className={`chat-body ${showStart ? 'chat-start scroll' : ''}`}>

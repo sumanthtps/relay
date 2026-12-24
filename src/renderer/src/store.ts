@@ -78,6 +78,8 @@ export interface State {
   landed?: boolean
   fill?: { sessionId: string; text: string }
   filing: boolean
+  terming: boolean
+  terms: Record<string, import('../../shared/types').TermInfo[]>
   filesVersion: number
   tidies: Record<string, TidyPlan | null>
   waits: Record<string, import('../../shared/types').Wait>
@@ -107,6 +109,8 @@ const stored = <T>(key: string, empty: T): T => {
 let state: State = {
   browsing: false,
   filing: false,
+  terming: false,
+  terms: {},
   filesVersion: 0,
   tidies: {},
   waits: {},
@@ -194,6 +198,9 @@ export function set(patch: Partial<State> | ((s: State) => Partial<State>)): voi
   if (p.currentSessionId && !('browsing' in p) && !state.web[p.currentSessionId]?.tabs.length) state = { ...state, browsing: false }
   if (p.openPlanId || p.sideChat) state = { ...state, browsing: false }
   // One thing beside the chat at a time.
+  if (!('terming' in p) && (p.browsing || p.filing || p.pane || p.openPlanId || p.sideChat)) state = { ...state, terming: false }
+  if (p.currentSessionId && !('terming' in p) && !state.terms[p.currentSessionId]?.length) state = { ...state, terming: false }
+  if (p.terming) state = { ...state, browsing: false, filing: false }
   if (!('filing' in p) && (p.browsing || p.pane || p.openPlanId || p.sideChat || p.currentSessionId)) state = { ...state, filing: false }
   const after = viewOf(state)
   if (!navigating && state.ready && !same(before, after) && (before.sessionId || before.page !== 'chat')) {
@@ -458,6 +465,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'web':
       set((s) => ({ web: { ...s.web, [d.sid]: d.state } }))
       break
+    case 'terms':
+      set((s) => ({ terms: { ...s.terms, [d.sessionId]: d.terms } }))
+      break
     case 'tidy':
       set((s) => ({ tidies: { ...s.tidies, [d.sessionId]: d.plan }, filesVersion: s.filesVersion + 1, ...(d.plan?.state === 'planned' && s.currentSessionId === d.sessionId && s.page === 'chat' ? { filing: true, viewer: null } : {}) }))
       break
@@ -580,7 +590,8 @@ export function handleEvent(msg: { type: string; data: any }): void {
       if (d === 'settings') set({ settingsOpen: true })
       if (d === 'provider-settings') set({ settingsOpen: true, settingsTab: 'accounts' })
       if (d === 'search') set({ palette: true })
-      if (d === 'toggle-pane') set((s) => ({ browsing: false, pane: s.browsing ? 'panel' : s.pane ? null : 'panel' }))
+      if (d === 'toggle-pane') set((s) => ({ browsing: false, filing: false, terming: false, pane: s.browsing || s.filing || s.terming ? 'panel' : s.pane ? null : 'panel' }))
+      if (d === 'toggle-terminal') set((s) => s.currentSessionId && s.page === 'chat' ? { terming: !s.terming } : {})
       if (d === 'toggle-sidebar') set((s) => ({ sidebarHidden: !s.sidebarHidden }))
       if (d === 'back') goBack()
       if (d === 'forward') goForward()

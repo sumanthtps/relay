@@ -63,7 +63,7 @@ const TIER = { light: 'Light and quick', mid: 'All-round', heavy: 'Strongest, sl
 const COLOURS: AccentColor[] = ['indigo', 'violet', 'rose', 'amber', 'green', 'teal', 'graphite']
 const WORK = ['Engineering', 'Data science', 'Design', 'Product management', 'Research', 'Education', 'Writing', 'Operations', 'Other']
 const SHORTCUTS: [string, string][] = [
-  ['⌘N', 'New chat'], ['⌘K', 'Search chats'], ['⌘,', 'Settings'], ['⌘\\', 'Side panel'], ['⌘B', 'Sidebar'], ['⌘[ ⌘]', 'Back and forward'], ['⌘O', 'Open a project folder'],
+  ['⌘N', 'New chat'], ['⌘K', 'Search chats'], ['⌘,', 'Settings'], ['⌘\\', 'Side panel'], ['⌘B', 'Sidebar'], ['⌃`', 'Terminal'], ['⌘[ ⌘]', 'Back and forward'], ['⌘O', 'Open a project folder'],
   ['↵', 'Send'], ['⇧↵', 'New line'], ['⌘⇧P', 'Change permissions'], ['⌘↵', 'Run the waiting plan'], ['/', 'Search, while not writing'], ['Esc', 'Close']
 ]
 const engineName = (e: EngineId) => (e === 'claude' ? 'Claude Code' : 'Codex')

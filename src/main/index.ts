@@ -8,6 +8,7 @@ import { createBrowser, type Browser } from './browser'
 import { Relay } from '../core/relay'
 import { isExtensionChange } from '../core/extensions'
 import { buildApi, type RelayApi } from './api'
+import { Terms } from '../core/terms'
 import { registerScheme, handleScheme, setPreviewCache } from './preview'
 
 let browser: Browser | undefined
@@ -183,6 +184,7 @@ function buildMenu(): void {
       submenu: [
         { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+B', click: m('toggle-sidebar') },
         { label: 'Toggle Right Panel', accelerator: 'CmdOrCtrl+\\', click: m('toggle-pane') },
+        { label: 'Toggle Terminal', accelerator: 'Ctrl+`', click: m('toggle-terminal') },
         { label: 'Search', accelerator: 'CmdOrCtrl+K', click: m('search') },
         { type: 'separator' },
         { role: 'resetZoom' },
@@ -326,7 +328,10 @@ else app.whenReady().then(async () => {
   }
   relay.setWebHost(browser?.host ?? null)
   relay.trash = (path) => shell.trashItem(path)
+  const terms = new Terms(app.isPackaged ? join(process.resourcesPath, 'term') : join(import.meta.dirname, '../native/term'), send)
+  app.on('will-quit', () => terms.closeAll())
   const api: RelayApi = buildApi(relay, {
+    terms,
     browser: async (action) => browser?.act(action),
     pickFolder: async () => {
       const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'] })

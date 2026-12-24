@@ -268,6 +268,9 @@ export interface QueuedMessage {
   at: number
 }
 
+// A shell beside a chat. Busy while a program runs in it.
+export interface TermInfo { id: string; sessionId: string; n: number; busy: boolean }
+
 // How much of what a model can hold a chat takes up. The model reads all of it for every message.
 export interface ChatFill { tokens: number; window: number | null }
 
