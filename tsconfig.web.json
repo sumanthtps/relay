@@ -25,7 +25,7 @@
     "src/main/api.ts",
     "src/main/copied.ts",
     "src/main/localModels.ts",
-    "src/main/dia.ts",
+    "src/main/dia.ts", "src/main/menubar.ts",
     "src/main/dia-light.ts",
     "src/main/preview.ts",
     "src/main/sheets.ts",

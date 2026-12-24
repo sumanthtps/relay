@@ -4,6 +4,8 @@ import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { wireDia } from './dia'
 import { keepAwake } from './awake'
+import { ownsBar, startMenuBar } from './menubar'
+import type { BarPlace } from '../shared/menuBar'
 import { createBrowser, type Browser } from './browser'
 import { Relay } from '../core/relay'
 import { isExtensionChange } from '../core/extensions'
@@ -95,6 +97,25 @@ function askAboutFiles(): void {
     if (win?.webContents.isLoading()) win.webContents.once('did-finish-load', () => setTimeout(go, 600))
     else go()
   }, 150)
+}
+
+// From the menu bar, where the main window may be hidden, closed or not there yet.
+function openPlace(place: BarPlace): void {
+  if (!win || win.isDestroyed()) createWindow()
+  const w = win!
+  if (w.isMinimized()) w.restore()
+  w.show()
+  app.focus({ steal: true })
+  w.focus()
+  const tell = (type: string, data: unknown) => w.webContents.send('relay:event', { type, data })
+  const go = () => {
+    if (w.isDestroyed()) return
+    if (place.to === 'chat') place.planId ? tell('open-thread', { sessionId: place.sessionId, planId: place.planId }) : tell('open-session', place.sessionId)
+    else if (place.to === 'review') tell('open-review', place.id)
+    else if (place.to !== 'app') tell('menu', place.to)
+  }
+  if (w.webContents.isLoading()) w.webContents.once('did-finish-load', () => setTimeout(go, 600))
+  else go()
 }
 
 function createWindow(): void {
@@ -361,6 +382,7 @@ else app.whenReady().then(async () => {
       if (!relay!.db.getSession(sessionId)) throw new Error('Chat not found')
       newMainWindow(sessionId)
     },
+    openPlace,
     openProviderSettings: () => {
       if (!win || win.isDestroyed()) createWindow()
       const open = () => win?.webContents.send('relay:event', { type: 'menu', data: 'provider-settings' })
@@ -384,6 +406,7 @@ else app.whenReady().then(async () => {
         if (name === 'diaStopVoice') args = [args[0], args[1], _e.sender.id]
         if (name === 'diaLiveStart') args = [args[0], args[1], _e.sender.id]
         if (name === 'diaLiveSay') args = [args[0], args[1], _e.sender.id]
+        if (name === 'menuBarSize') args = [args[0], args[1], _e.sender.id]
         if (name === 'diaLiveEnd') args = [args[0], _e.sender.id]
         const localArgumentCount: Record<string, number> = { localModelPull: 2, localModelStop: 1 }
         if (Object.hasOwn(localArgumentCount, name)) {
@@ -420,9 +443,10 @@ else app.whenReady().then(async () => {
     if (win?.webContents.isLoading()) win.webContents.once('did-finish-load', open)
     else open()
   })
+  startMenuBar(relay, { trust: (id) => trusted.add(id), untrust: (id) => trusted.delete(id), open: openPlace })
   send('ready', true)
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().every(ownsBar)) createWindow()
   })
 })
 

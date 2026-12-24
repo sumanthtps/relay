@@ -7,6 +7,17 @@ app.focus = () => {}
 // macOS draws these outside the window, so they would show. Playwright answers confirm() itself; the rest are cancelled unless a test replaces them.
 app.on('web-contents-created', (_e, contents) => { contents.removeAllListeners('-run-dialog'); contents.on('-run-dialog', () => {}) })
 Notification.prototype.show = function () {}
+// A stand-in for the menu bar icon, so tests can press it and nothing appears in this Mac's menu bar.
+const trays = globalThis.testTrays = []
+globalThis.TestTray = class extends require('node:events') {
+  constructor(image) { super(); this.image = image; trays.push(this) }
+  setImage(image) { this.image = image }
+  setTitle(title) { this.title = title }
+  setToolTip(tip) { this.tip = tip }
+  popUpContextMenu(menu) { this.menu = menu }
+  getBounds() { return { x: 900, y: 0, width: 30, height: 24 } }
+  destroy() { trays.splice(trays.indexOf(this), 1) }
+}
 // Finder and the browser would come up in front of whoever is working.
 shell.openPath = async () => ''
 shell.showItemInFolder = () => {}
