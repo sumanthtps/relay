@@ -1,4 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Dropdown } from './Dropdown'
+import { Suggest } from './Suggest'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CodeReview, ReviewConfig } from '../../core/codereview'
 import {
   guidanceKey, guidanceTitle, instructionsFor, reviewLessons, scopeMatches, validGuidanceScope,
@@ -42,7 +44,6 @@ function GuidanceEditor({ kind, draft, scopes, known, busy, onCancel, onSave }: 
   onCancel: () => void; onSave: (entries: ReviewGuidanceEntry[]) => void
 }) {
   const [value, setValue] = useState(draft.entry)
-  const scopeId = useId()
   const name = kind === 'instruction' ? 'instruction' : 'memory'
   const limit = kind === 'instruction' ? 6000 : 1500
   const parts = draft.multiple ? value.text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : [value.text.trim()].filter(Boolean)
@@ -69,13 +70,10 @@ function GuidanceEditor({ kind, draft, scopes, known, busy, onCancel, onSave }: 
         value={value.text} onChange={(e) => setValue({ ...value, text: e.target.value })} />
     </label>
     <div className="crg-fields">
-      <label>Repository or folder<input className="inp" list={scopeId} aria-label={kind === 'instruction' ? 'Instruction scope' : 'Memory scope'}
-        placeholder="All repositories" value={value.scope} onChange={(e) => setValue({ ...value, scope: e.target.value })} /></label>
-      <datalist id={scopeId}>{[...new Set(scopes)].map((scope) => <option key={scope} value={scope} />)}</datalist>
-      <label>Code area<select className="inp" aria-label={kind === 'instruction' ? 'Instruction area' : 'Memory area'}
-        value={value.area ?? ''} onChange={(e) => setValue({ ...value, area: (e.target.value || undefined) as ReviewGuidanceEntry['area'] })}>
-        <option value="">All code</option><option value="frontend">Frontend</option><option value="backend">Backend</option>
-      </select></label>
+      <label>Repository or folder<Suggest className="inp" aria-label={kind === 'instruction' ? 'Instruction scope' : 'Memory scope'}
+        placeholder="All repositories" value={value.scope} onChange={(scope) => setValue({ ...value, scope })} options={[...new Set(scopes)]} /></label>
+      <label>Code area<Dropdown className="fill" label={kind === 'instruction' ? 'Instruction area' : 'Memory area'} value={value.area ?? ''} onChange={(v) => setValue({ ...value, area: (v || undefined) as ReviewGuidanceEntry['area'] })}
+        options={[{ value: '', label: 'All code' }, { value: 'frontend', label: 'Frontend' }, { value: 'backend', label: 'Backend' }]} /></label>
     </div>
     {invalidScope && <p className="cr-error" role="alert">Use owner/repo or an absolute folder path.</p>}
     {duplicate && <p className="cr-error" role="alert">An entry with the same text and scope already exists. Check archived entries too.</p>}
@@ -180,17 +178,9 @@ export function ReviewGuidance({ kind, cfg, scopes, reviews, initial, onEdit, on
     </div>}
     <div className="crg-tools">
       <input className="inp" type="search" aria-label={memory ? 'Search memory' : 'Search instructions'} placeholder={memory ? 'Search memory' : 'Search instructions'} value={query} onChange={(e) => setQuery(e.target.value)} />
-      <select className="inp" aria-label="Filter by repository" value={scopeFilter} onChange={(e) => setScopeFilter(e.target.value)}>
-        <option value="">All scopes</option>{scopes.length > 0 && <option value="current">Current scope</option>}<option value="global">Global only</option>
-        {scopeOptions.map((scope) => <option key={scope} value={scope}>{scope}</option>)}
-      </select>
-      <select className="inp" aria-label="Filter by code area" value={area} onChange={(e) => setArea(e.target.value)}>
-        <option value="">Any code area</option><option value="all">All code entries</option><option value="frontend">Frontend</option><option value="backend">Backend</option>
-      </select>
-      <select className="inp" aria-label="Filter by status" value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
-        <option value="active">All current</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option>
-        {memory && tab === 'relay' && <option value="suggested">Suggested</option>}<option value="archived">Archived</option>
-      </select>
+      <Dropdown label="Filter by repository" value={scopeFilter} onChange={setScopeFilter} options={[{ value: '', label: 'All scopes' }, ...(scopes.length ? [{ value: 'current', label: 'Current scope' }] : []), { value: 'global', label: 'Global only' }, ...scopeOptions.map((scope) => ({ value: scope, label: scope }))]} />
+      <Dropdown label="Filter by code area" value={area} onChange={setArea} options={[{ value: '', label: 'Any code area' }, { value: 'all', label: 'All code entries' }, { value: 'frontend', label: 'Frontend' }, { value: 'backend', label: 'Backend' }]} />
+      <Dropdown label="Filter by status" align="right" value={filter} onChange={setFilter} options={[{ value: 'active', label: 'All current' }, { value: 'enabled', label: 'Enabled' }, { value: 'disabled', label: 'Disabled' }, ...(memory && tab === 'relay' ? [{ value: 'suggested' as Filter, label: 'Suggested' }] : []), { value: 'archived', label: 'Archived' }]} />
     </div>
     <div className="crg-body">
       <div className="crg-list-pane">

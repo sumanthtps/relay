@@ -22,7 +22,9 @@ export function Dropdown<T extends string | number>({
   disabled,
   align = 'left',
   up,
-  compact
+  compact,
+  id: own,
+  className = ''
 }: {
   value: T
   options: Option<T>[]
@@ -33,6 +35,10 @@ export function Dropdown<T extends string | number>({
   align?: 'left' | 'right'
   up?: boolean
   compact?: boolean
+  // For a label elsewhere on the page.
+  id?: string
+  // `fill` takes the full width of its place.
+  className?: string
 }) {
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
@@ -76,12 +82,7 @@ export function Dropdown<T extends string | number>({
       }
       return
     }
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      e.stopPropagation()
-      setOpen(false)
-      btn.current?.focus()
-    } else if (e.key === 'Enter' || (!filterable && e.key === ' ')) {
+    if (e.key === 'Enter' || (!filterable && e.key === ' ')) {
       e.preventDefault()
       if (shown[activeIndex]) pick(shown[activeIndex])
     } else if (e.key === 'Tab') {
@@ -90,13 +91,18 @@ export function Dropdown<T extends string | number>({
     } else if (['ArrowDown','ArrowUp','Home','End'].includes(e.key)) {
       const next = navigationIndex(e.key, enabled.indexOf(activeIndex), enabled.length)
       if (next !== null) { e.preventDefault(); setActive(enabled[next]) }
+    } else if (!filterable && e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      // A letter goes to the next option that starts with it.
+      const from = enabled.indexOf(activeIndex) + 1
+      const hit = [...enabled.slice(from), ...enabled.slice(0, from)].find((i) => shown[i]!.label.toLowerCase().startsWith(e.key.toLowerCase()))
+      if (hit !== undefined) { e.preventDefault(); setActive(hit) }
     }
   }
 
   let lastGroup: string | undefined
   return (
-    <span ref={(el) => { root.current = el; pref.current = el }} style={{ position: 'relative', display: 'inline-flex' }} onKeyDown={onKey}>
-      <button ref={btn} type="button" className={`dd ${compact ? 'dd-sm' : ''}`} aria-haspopup="listbox" aria-controls={open ? id : undefined} aria-expanded={open} aria-label={`${label}: ${current?.label ?? value}`} disabled={disabled} onClick={() => setOpen(!open)}>
+    <span className={`dd-root ${className}`} ref={(el) => { root.current = el; pref.current = el }} onKeyDown={onKey}>
+      <button ref={btn} id={own} type="button" className={`dd ${compact ? 'dd-sm' : ''}`} aria-haspopup="listbox" aria-controls={open ? id : undefined} aria-expanded={open} aria-label={`${label}: ${current?.label ?? value}`} disabled={disabled} onClick={() => setOpen(!open)}>
         {trigger ?? (
           <>
             {current?.icon}

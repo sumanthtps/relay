@@ -196,7 +196,6 @@
 .dv-file.viewed .dv-viewed{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,var(--ln2))}
 .rv-factions{display:inline-flex;gap:2px}
 .rv-factions .ib.on{color:var(--ok)}
-.rv-scope{height:26px;border-radius:7px;border:1px solid var(--ln2);background:var(--pn);color:var(--tx);font-size:12px;padding:0 6px}
 .rv-top .ib.on{color:var(--ac);background:var(--acb)}
 
 /* Review preparation and private context */
@@ -214,7 +213,6 @@
 .dv-line-action{background:none;border:0;color:inherit;font:inherit;padding:0 3px;cursor:pointer;border-radius:3px}
 .dv-line-action:hover,.dv-line-action:focus-visible{background:var(--acb);color:var(--ac)}
 .dv-table .dv-selected-line{box-shadow:inset 0 -2px var(--ac)}
-.cr-disposition.inp{width:auto;min-height:24px;height:26px;font-size:11px;padding:2px 5px}
 .cr-reply{flex-wrap:wrap}
 .cr-reply input{min-width:100px}
 .cr-rule-text{white-space:pre-wrap}
@@ -238,7 +236,7 @@
 .crg-tabs button span{color:var(--tx3);font-size:11px}
 .crg-tools{flex-wrap:wrap;padding:9px 12px;border-bottom:1px solid var(--ln)}
 .crg-tools .inp{width:auto;min-width:0;height:28px;padding:2px 7px;font-size:12px}
-.crg-tools select{max-width:156px}
+.crg-tools .dd{height:28px;max-width:156px;font-size:12px}
 .crg-tools input{flex:1 1 180px}
 .crg-body{display:grid;grid-template-columns:minmax(208px,32%) minmax(0,1fr);flex:1;min-height:0}
 .crg-list-pane{min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--ln);background:var(--bg)}
@@ -279,7 +277,6 @@
   .cr-guidance-dialog{width:calc(100vw - 16px);height:calc(100dvh - 20px)}
   .crg-body{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}
   .crg-list-pane{max-height:138px;border-right:0;border-bottom:1px solid var(--ln)}
-  .crg-tools select{max-width:32%;flex:1}
   .crg-detail{padding:10px 12px}
 }
 

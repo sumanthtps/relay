@@ -5,6 +5,9 @@ import { Count, clock, count, dayWord, dueLabel, endOfDay, parseEntry, ranked } 
 import { daysOf, fit, hours, moved, repeatWords, slots, things, timed, usual, waiting, type Slot } from '../../../shared/dia-plan'
 import { api, openRun, safe } from './run'
 import { openLink, sourceName } from './text'
+import { Dropdown } from '../Dropdown'
+import { Suggest } from '../Suggest'
+import { DateField, TimeField } from '../When'
 import { useKept } from '../store'
 import { Icon, Row, setTask, Two, Words, type PageProps } from './bits'
 import { Unreads } from './apps'
@@ -162,7 +165,7 @@ export function Period({ state, now, level, at, turn, report, ripple, add, visit
         {!on && !has && <Icon label="Make a to-do from it" onClick={() => void add({ title: g, key: goalKey(plan!.id, g) })}><Plus size={15} /></Icon>}</Row> })}
         <div className="day-bar" role="img" aria-label={`${finished} of ${goals.length} done`}><i style={{ width: (finished / goals.length) * 100 + '%' }} /></div></div>}
       <form className="day-put" onSubmit={submit}><input value={adding} maxLength={500} aria-label={'Add to ' + name} placeholder="A goal, or a to-do with a date" onChange={(e) => setAdding(e.target.value)} />
-        <input type="date" aria-label="On which day" title="Leave empty for a goal" value={day} onChange={(e) => setDay(e.target.value)} />{adding.trim() && <button className="btn pr">Add</button>}</form>
+        <DateField label="On which day" title="Leave empty for a goal" from={current || !days.length ? undefined : dateKey(new Date(days[0]))} value={day} onChange={setDay} />{adding.trim() && <button className="btn pr">Add</button>}</form>
       <div className="day-row">
         {goals.length > 0 && !plan!.accepted && <button className="btn pr" onClick={() => write(plan!.goals)}>Keep {goals.length > 1 ? 'them' : 'it'}</button>}
         {goals.length > 0 && <button className="btn" onClick={() => change(plan?.goals ?? '')}>Change</button>}
@@ -203,9 +206,16 @@ export function Todo({ item, tags, close, acts, drop, ask }: { item: DiaItem; ta
   const [step, setStep] = useKept(`step:${item.id}`, '')
   const box = useRef<HTMLElement>(null)
   const put = (patch: TaskEdit) => setTask(item.id, patch)
+  const kept = (item.tags ?? []).join(', ')
+  const [lists, setLists] = useState(kept)
+  // What is saved shows, unless more was typed since.
+  const sent = useRef(kept)
+  useEffect(() => { const was = sent.current; sent.current = kept; setLists((now) => (now === was ? kept : now)) }, [kept])
+  const keepLists = (said: string) => { sent.current = said; const next = said.split(',').map((t) => t.trim().replace(/^#/, '').slice(0, 40)).filter(Boolean).slice(0, 12); if (next.join() !== (item.tags ?? []).join()) put({ tags: next }) }
   useEffect(() => { box.current?.focus() }, [])
   const steps = item.steps ?? [], day = item.due ? dateKey(new Date(item.due)) : '', time = timed(item.due) ? forInput(item.due!).slice(11) : ''
   const due = (d: string, t: string) => put({ due: d ? (t ? +new Date(`${d}T${t}`) : endOfDay(+new Date(d + 'T12:00'))) : null })
+  const begins = item.start ? forInput(item.start).slice(11) : ''
   const line = (label: string, control: ReactNode) => <label className="day-field"><span>{label}</span>{control}</label>
   return <aside className="day-todo" ref={box} tabIndex={-1} aria-label="To-do" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); (document.activeElement as HTMLElement | null)?.blur(); close() } }}>
     <header><button className="btn pr" onClick={() => { acts.done(item); close() }}>Done</button><button className="btn" onClick={() => { acts.later(item); close() }}>Tomorrow</button><button className="btn" onClick={() => { drop(); close() }}>{item.repeat ? 'Skip this one' : 'Drop'}</button><span /><Icon label="Close" onClick={close}><X size={17} /></Icon></header>
@@ -218,12 +228,12 @@ export function Todo({ item, tags, close, acts, drop, ask }: { item: DiaItem; ta
       <Icon label={'Remove step ' + s.text} onClick={() => put({ steps: steps.filter((_, k) => k !== n) })}><X size={14} /></Icon></div>)}
       <form onSubmit={(e) => { e.preventDefault(); if (step.trim()) put({ steps: [...steps, { text: step.trim(), done: false }] }); setStep('') }}><input aria-label="Add a step" placeholder="Add a step" value={step} maxLength={300} onChange={(e) => setStep(e.target.value)} />
         <Icon label="Suggest steps" onClick={() => { ask(`Break this to-do into small steps: ${item.title}`); close() }}><ListChecks size={16} /></Icon></form></div>
-    {line('Due', <span><input type="date" aria-label="Due day" value={day} onChange={(e) => due(e.target.value, time)} /><input type="time" aria-label="Due time" title="With a time, you are reminded" disabled={!day} value={time} onChange={(e) => due(day, e.target.value)} /></span>)}
-    {line('Planned', <span><input type="datetime-local" aria-label="Planned for" step={900} value={item.start ? forInput(item.start) : ''} onChange={(e) => put({ start: e.target.value ? +new Date(e.target.value) : null })} /></span>)}
-    {line('Takes', <select aria-label="Takes" value={item.estimate ?? ''} onChange={(e) => put({ estimate: e.target.value ? Number(e.target.value) : null })}><option value="">Not sure</option>{[...new Set([...lengths, ...(item.estimate ? [item.estimate] : [])])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{lasts(n)}</option>)}</select>)}
-    {line('Repeats', <select aria-label="Repeats" value={item.repeat ?? ''} onChange={(e) => put({ repeat: (e.target.value || null) as Repeat | null, ...(e.target.value && !item.due ? { due: endOfDay(Date.now()) } : {}) })}><option value="">Never</option>{repeats.map((r) => <option key={r} value={r}>{repeatWords[r]}</option>)}</select>)}
-    {line('Priority', <select aria-label="Priority" value={taskPriority(item)} onChange={(e) => put({ priority: e.target.value as DiaItem['priority'] })}>{taskPriorities.map((p) => <option key={p} value={p}>{p[0].toUpperCase() + p.slice(1)}</option>)}</select>)}
-    {line('Lists', <><input aria-label="Lists" list="day-tags" placeholder="home, launch" defaultValue={(item.tags ?? []).join(', ')} key={(item.tags ?? []).join()} onBlur={(e) => { const next = e.target.value.split(',').map((t) => t.trim().replace(/^#/, '').slice(0, 40)).filter(Boolean).slice(0, 12); if (next.join() !== (item.tags ?? []).join()) put({ tags: next }) }} /><datalist id="day-tags">{tags.map((t) => <option key={t} value={t} />)}</datalist></>)}
+    {line('Due', <span><DateField label="Due day" empty="No date" value={day} onChange={(d) => due(d, time)} /><TimeField className="" optional label="Due time" title="With a time, you are reminded" disabled={!day} value={time} onChange={(t) => due(day, t)} /></span>)}
+    {line('Planned', <span><DateField label="Planned day" empty="Not planned" value={item.start ? dateKey(new Date(item.start)) : ''} onChange={(d) => put({ start: d ? +new Date(`${d}T${begins || '09:00'}`) : null })} /><TimeField className="" label="Planned time" disabled={!item.start} value={begins} onChange={(t) => put({ start: +new Date(`${dateKey(new Date(item.start!))}T${t}`) })} /></span>)}
+    {line('Takes', <Dropdown className="fill" label="Takes" value={item.estimate ?? 0} onChange={(n) => put({ estimate: n || null })} options={[{ value: 0, label: 'Not sure' }, ...[...new Set([...lengths, ...(item.estimate ? [item.estimate] : [])])].sort((a, b) => a - b).map((n) => ({ value: n, label: lasts(n) }))]} />)}
+    {line('Repeats', <Dropdown className="fill" label="Repeats" value={item.repeat ?? ''} onChange={(v) => put({ repeat: (v || null) as Repeat | null, ...(v && !item.due ? { due: endOfDay(Date.now()) } : {}) })} options={[{ value: '', label: 'Never' }, ...repeats.map((r) => ({ value: r as string, label: repeatWords[r] }))]} />)}
+    {line('Priority', <Dropdown className="fill" label="Priority" value={taskPriority(item)} onChange={(p) => put({ priority: p as DiaItem['priority'] })} options={taskPriorities.map((p) => ({ value: p, label: p[0].toUpperCase() + p.slice(1) }))} />)}
+    {line('Lists', <Suggest many aria-label="Lists" placeholder="home, launch" value={lists} onChange={setLists} options={tags} onPick={keepLists} onBlur={() => keepLists(lists)} />)}
     {item.due && timed(item.due) && item.due > Date.now() && <p className="day-note">You will be reminded {dayWord(item.due, Date.now())} at {clock(item.due)}, while Thunder is open.</p>}
   </aside>
 }

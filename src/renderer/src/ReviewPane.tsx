@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { I } from './icons'
 import { Modal } from './Modal'
 import { SecretRows } from './Secrets'
+import { Dropdown } from './Dropdown'
 import { usePopover } from './popover'
 import './review.css'
 import { DiffToolbar, FileDiffCard, useDiffOptions } from './DiffView'
@@ -155,13 +156,7 @@ export function ReviewPane({ session }: { session: Session }) {
         <span className="rv-add">+{git.added.toLocaleString()}</span><span className="rv-del">-{git.removed.toLocaleString()}</span>
         <span style={{ flex: 1 }} />
         <button type="button" className="ib sm" title="Refresh" aria-label="Refresh changes" onClick={load}><I n="refresh" s={13} /></button>
-        <select className="rv-scope" aria-label="What to review" value={scope} disabled={running} onChange={(e) => setScope(e.target.value as typeof scope)}>
-          <option value="all">All changes</option>
-          <option value="unstaged">Unstaged</option>
-          <option value="staged">Staged</option>
-          <option value="branch">Branch vs base</option>
-          <option value="commit">Last commit</option>
-        </select>
+        <Dropdown compact align="right" label="What to review" value={scope} disabled={running} onChange={setScope} options={[{ value: 'all', label: 'All changes' }, { value: 'unstaged', label: 'Unstaged' }, { value: 'staged', label: 'Staged' }, { value: 'branch', label: 'Branch vs base' }, { value: 'commit', label: 'Last commit' }]} />
         <button type="button" className={'ib sm' + (security ? ' on' : '')} aria-pressed={security} title={security ? 'Security review on' : 'Security review off'} aria-label="Security review" onClick={() => setSecurity(!security)}><I n="shield" s={14} /></button>
         <button type="button" className={`btn sm ${running ? '' : 'gh'}`} disabled={running || (!git.files.length && scope === 'all')} title="Review with your reviewers" onClick={() => void startReview()}>{running ? <><span className="pc-ic spin" />Reviewing</> : <><I n="pr" s={12} />Review</>}</button>
         <button className="ib sm" title="Review settings" aria-label="Review settings" onClick={() => setSetup(true)}><I n="sliders" /></button>

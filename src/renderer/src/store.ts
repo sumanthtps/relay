@@ -23,6 +23,7 @@ export interface State {
   creator?: 'skill' | 'command' | 'record'
   browsing: boolean
   web: Record<string, WebState>
+  webMenu?: boolean
   webSites: Record<string, WebSite>
   chores: Chore[]
   tabPicker?: boolean
@@ -536,6 +537,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'web':
       set((s) => ({ web: { ...s.web, [d.sid]: d.state } }))
+      break
+    case 'web-menu':
+      set({ webMenu: d })
       break
     case 'shown':
       set((s) => ({ shown: { ...s.shown, [d.sessionId]: { ...s.shown[d.sessionId], [d.key]: d.show } } }))

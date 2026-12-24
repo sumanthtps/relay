@@ -1,3 +1,4 @@
+import { Dropdown } from './Dropdown'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FileRow, Session, TidyMove, TidyPlan } from '../../shared/types'
 import { api, safe, set, toast, useStore } from './store'
@@ -111,7 +112,7 @@ function Tidy({ plan, session }: { plan: TidyPlan; session: Session }) {
         {moves.filter((m) => folderOf(m.to) === g).map((m) => <div key={m.from} data-file={m.from} className="tidy-file" draggable onDragStart={(e) => { e.dataTransfer.setData('text/plain', m.from); e.dataTransfer.effectAllowed = 'move' }}>
           {fileIcon(m.from)}<span title={m.from}>{nameOf(m.to)}{nameOf(m.to) !== nameOf(m.from) && <small>{nameOf(m.from)}</small>}</span>
           {nameOf(m.to) !== nameOf(m.from) && <button type="button" className="ib sm" title="Keep the old name" aria-label={`Keep the name ${nameOf(m.from)}`} onClick={() => setMoves((l) => l.map((x) => x === m ? { ...x, to: [g, nameOf(m.from)].filter(Boolean).join('/') } : x))}><I n="undo" s={13} /></button>}
-          <select aria-label={`Folder for ${nameOf(m.to)}`} title="Folder" value={g} onChange={(e) => put(m.from, e.target.value)}>{groups.map((x) => <option key={x} value={x}>{x || 'This folder'}</option>)}</select>
+          <Dropdown compact align="right" label={`Folder for ${nameOf(m.to)}`} value={g} onChange={(v) => put(m.from, v)} options={groups.map((x) => ({ value: x, label: x || 'This folder' }))} />
           <button type="button" className="ib sm" title="Leave it where it is" aria-label={`Leave ${nameOf(m.from)} where it is`} onClick={() => setMoves((l) => l.filter((x) => x !== m))}><I n="x" s={13} /></button>
         </div>)}
       </section>)}

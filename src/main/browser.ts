@@ -1,4 +1,5 @@
-import { Menu, nativeImage, WebContentsView, session, type BrowserWindow, type Session } from 'electron'
+import { nativeImage, WebContentsView, session, type BrowserWindow, type Session } from 'electron'
+import { pageMenu, type PageMenuItem } from './page-menu'
 import { existsSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import type { BrowserAction, WebState, WebStep, WebTab } from '../shared/types'
@@ -52,6 +53,8 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
   const chats = new Map<string, Chat>()
   let shown: { sid: string; bounds: Bounds } | null = null
   let last = 0
+  let closeMenu: (() => void) | undefined
+  let opened = false
 
   const chat = (sid: string): Chat => {
     let c = chats.get(sid)
@@ -169,6 +172,10 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
     })
     // Touching the page while it is being used takes it over.
     wc.on('input-event', (_e, input) => {
+      // A press here is outside every menu that is open around the page.
+      // The press that opened the page's own menu is not one outside it.
+      if (input.type === 'mouseDown') opened = false
+      if (input.type === 'mouseUp' && t.mine <= Date.now() && !opened) deps.send('web-press', null)
       const cc = chat(sid)
       if (t.mine > Date.now() || !t.working || !cc.busy || cc.held || !['mouseDown', 'rawKeyDown', 'keyDown'].includes(input.type)) return
       cc.held = true
@@ -187,19 +194,28 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
       }
     })
     wc.on('context-menu', (_e, params) => {
-      const items: Electron.MenuItemConstructorOptions[] = []
-      if (params.linkURL && /^https?:/i.test(params.linkURL)) items.push({ label: 'Open Link in New Tab', click: () => void go(sid, add(sid, t.guest), params.linkURL).catch(() => {}) }, { type: 'separator' })
-      if (params.selectionText) items.push({ label: 'Copy', role: 'copy' })
-      if (params.isEditable) items.push({ label: 'Cut', role: 'cut' }, { label: 'Paste', role: 'paste' })
-      if (items.length && items[items.length - 1]!.type !== 'separator') items.push({ type: 'separator' })
+      const items: PageMenuItem[] = []
+      const { editFlags: can } = params
+      if (params.linkURL && /^https?:/i.test(params.linkURL)) items.push({ label: 'Open Link in New Tab', run: () => void go(sid, add(sid, t.guest), params.linkURL).catch(() => {}) }, '-')
+      if (params.selectionText) items.push({ label: 'Copy', run: () => wc.copy() })
+      if (params.isEditable) items.push({ label: 'Cut', off: !can.canCut, run: () => wc.cut() }, { label: 'Paste', off: !can.canPaste, run: () => wc.paste() })
+      if (items.length && items.at(-1) !== '-') items.push('-')
       items.push(
-        { label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
-        { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
-        { label: 'Reload', click: () => wc.reload() },
-        { type: 'separator' },
-        { label: 'Inspect Element', accelerator: 'Alt+Cmd+I', click: () => { wc.inspectElement(params.x, params.y); if (wc.isDevToolsOpened()) wc.devToolsWebContents?.focus() } }
+        { label: 'Back', off: !wc.navigationHistory.canGoBack(), run: () => wc.navigationHistory.goBack() },
+        { label: 'Forward', off: !wc.navigationHistory.canGoForward(), run: () => wc.navigationHistory.goForward() },
+        { label: 'Reload', run: () => wc.reload() },
+        '-',
+        { label: 'Inspect Element', run: () => { wc.inspectElement(params.x, params.y); if (wc.isDevToolsOpened()) wc.devToolsWebContents?.focus() } }
       )
-      Menu.buildFromTemplate(items).popup({ window: win })
+      closeMenu?.()
+      const at = view.getBounds()
+      opened = true
+      closeMenu = pageMenu(win, items, { x: at.x + params.x, y: at.y + params.y }, () => {
+        closeMenu = undefined
+        deps.send('web-menu', false)
+        if (live(t) && view.getVisible()) wc.focus()
+      })
+      deps.send('web-menu', true)
     })
     wc.on('render-process-gone', () => {
       if (!tabOf(sid, t.id)) return
@@ -217,6 +233,7 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
     const c = chat(sid)
     const i = c.tabs.findIndex((t) => t.id === id)
     if (i < 0) return
+    closeMenu?.()
     const [t] = c.tabs.splice(i, 1)
     if (!win.isDestroyed()) win.contentView.removeChildView(t!.view)
     if (live(t!)) t!.view.webContents.close()
@@ -527,7 +544,8 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
         place()
         return notify(sid)
       }
-      case 'hide': if (shown?.sid === sid) shown = null; return place()
+      case 'menu-close': return closeMenu?.()
+      case 'hide': closeMenu?.(); if (shown?.sid === sid) shown = null; return place()
       case 'close': for (const x of [...c.tabs]) shut(sid, x.id); c.shots = []; c.taught = null; return
       case 'tab': if (tabOf(sid, action.tab)) c.active = action.tab; place(); return notify(sid)
       case 'close-tab': return shut(sid, action.tab)

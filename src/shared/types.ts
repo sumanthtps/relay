@@ -551,7 +551,7 @@ export interface Profile {
 export type BrowserAction = { sid: string } & ({ kind: 'navigate'; url: string; fresh?: boolean } |
   { kind: 'bounds'; x: number; y: number; width: number; height: number } |
   { kind: 'tab' | 'close-tab'; tab: number } | { kind: 'shot'; n: number } | { kind: 'teach'; on: boolean } |
-  { kind: 'hide' | 'close' | 'back' | 'forward' | 'reload' | 'stop' | 'quote' | 'devtools' | 'phone' | 'point' | 'give' | 'forget' })
+  { kind: 'hide' | 'menu-close' | 'close' | 'back' | 'forward' | 'reload' | 'stop' | 'quote' | 'devtools' | 'phone' | 'point' | 'give' | 'forget' })
 
 export type WebAccess = 'use' | 'read' | 'no'
 export interface WebSite { access: WebAccess; signIn: boolean }

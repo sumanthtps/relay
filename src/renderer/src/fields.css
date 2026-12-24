@@ -1,0 +1,13 @@
+.dd-root{position:relative;display:inline-flex}
+.suggest,.when{position:relative;display:inline-flex;min-width:0}.suggest>input{width:100%;min-width:0}.suggest>.pop{scrollbar-width:none}
+.dd.none .dd-label{color:var(--tx2)}
+/* A dropdown that fills its place, like the text fields around it. */
+.dd-root.fill{display:flex;min-width:0;width:100%}.dd-root.fill>.dd{width:100%;max-width:100%;justify-content:space-between}
+.pop.cal{width:248px;padding:8px;gap:4px}
+.cal-top{display:flex;align-items:center;justify-content:space-between}.cal-top strong{font-size:13px;font-weight:600}
+.pop .cal-top button{width:30px;height:28px;justify-content:center;padding:0;color:var(--tx2)}
+.cal-days{display:grid;grid-template-columns:repeat(7,1fr);justify-items:center}.cal-days>span{font-size:11px;line-height:22px;color:var(--tx3)}
+.pop .cal-days button{width:32px;height:30px;justify-content:center;padding:0;border-radius:8px}.pop .cal-days .out{color:var(--tx3)}
+.pop .cal-days [aria-current=date]{font-weight:700;color:var(--ac)}.pop .cal-days [aria-pressed=true]{background:var(--sendb);color:var(--sendf)}
+.cal-end{display:flex;justify-content:space-between}.pop .cal-end button{color:var(--tx2)}
+.app :is(.pop,.dd-menu [role=listbox]):focus-visible{outline:none!important}

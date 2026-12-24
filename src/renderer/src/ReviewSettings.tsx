@@ -94,13 +94,10 @@ function Presets({ cfg, setCfg }: Props) {
     <div className="crs-hint">{duplicate ? 'Choose another name.' : 'Saves reviewers, checklists, severity, focus and ignored paths.'}</div>
   </div>
   return <div className="crs-row crs-preset">
-    <select className="inp" aria-label="Review preset" value={current?.name ?? ''} onChange={(e) => {
-      const preset = cfg.presets.find((p) => p.name === e.target.value)
+    <Dropdown className="fill" label="Review preset" value={current?.name ?? ''} onChange={(name) => {
+      const preset = cfg.presets.find((p) => p.name === name)
       if (preset) setCfg(preset.setup)
-    }}>
-      <option value="" disabled>Custom setup</option>
-      {cfg.presets.map((p) => <option key={p.name}>{p.name}</option>)}
-    </select>
+    }} options={[{ value: '', label: 'Custom setup', disabled: true }, ...cfg.presets.map((p) => ({ value: p.name, label: p.name }))]} />
     <button className="btn sm" onClick={() => setSaving(true)}>Save preset</button>
     {current && <button className="ib sm" title="Delete preset" aria-label="Delete preset" onClick={() => {
       if (confirm(`Delete the preset “${current.name}”? Your active setup stays the same.`)) setCfg({ presets: cfg.presets.filter((p) => p !== current) })
@@ -286,12 +283,8 @@ function ThisRun({ cfg, mode, onChange, preflight }: { cfg: ReviewConfig } & Run
   const preset = mode.setup && cfg.presets.find((p) => JSON.stringify(p.setup) === JSON.stringify(mode.setup))
   return <>
     <section className="crs cr-run-fields">
-      <label>Preset<select className="inp" aria-label="Preset for this run" value={preset ? 'preset:' + preset.name : mode.setup ? 'custom' : ''} onChange={(e) =>
-        onChange({ ...mode, setup: cfg.presets.find((p) => 'preset:' + p.name === e.target.value)?.setup })}>
-        <option value="">Use defaults</option>
-        {mode.setup && !preset && <option value="custom" disabled>Custom overrides</option>}
-        {cfg.presets.map((item) => <option key={item.name} value={'preset:' + item.name}>{item.name}</option>)}
-      </select></label>
+      <label>Preset<Dropdown className="fill" label="Preset for this run" value={preset ? 'preset:' + preset.name : mode.setup ? 'custom' : ''} onChange={(v) => onChange({ ...mode, setup: cfg.presets.find((p) => 'preset:' + p.name === v)?.setup })}
+        options={[{ value: '', label: 'Use defaults' }, ...(mode.setup && !preset ? [{ value: 'custom', label: 'Custom overrides', disabled: true }] : []), ...cfg.presets.map((p) => ({ value: 'preset:' + p.name, label: p.name }))]} /></label>
       <label>Focus for this run<input className="inp" value={mode.focus ?? ''} maxLength={300} onChange={(e) => onChange({ ...mode, focus: e.target.value })} /></label>
     </section>
     <Reviewers cfg={options} setCfg={(patch) => onChange({ ...mode, setup: reviewSetup({ ...options, ...patch }) })} />

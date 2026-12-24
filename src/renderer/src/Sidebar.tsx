@@ -9,6 +9,7 @@ import { useNeeds, useNow } from './needs'
 import { isOlder, rows as listRows, STATE_WORDS, strongest, type Need, type Row, type RowState } from '../../shared/sidebar'
 import { api, getState, isTaxilaTab, newChat, openProject, openProjectChat, openSession, openRiverThread, safe, set, useAssistant, useStore, type Page } from './store'
 import type { Project } from '../../shared/types'
+import { useAway } from './popover'
 import './sidebar.css'
 
 // The day page has no fixed label: it is named after whoever it works for.
@@ -144,20 +145,12 @@ export function Sidebar() {
   }
   const leave = () => { clearTimeout(timer.current); timer.current = setTimeout(() => setPeek(null), 420) }
   useEffect(() => () => clearTimeout(timer.current), [])
-  useEffect(() => {
-    if (!need && !peek) return
-    const away = (e: PointerEvent) => { if (!(e.target as Element).closest('.sb-card, .sb-need')) shut() }
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
-      e.preventDefault()
-      const row = box.current?.querySelector<HTMLElement>(`[data-k="${CSS.escape(need ? `n:${need.key}` : peek!.key)}"] .row-main`)
-      shut()
-      row?.focus({ preventScroll: true })
-    }
-    document.addEventListener('pointerdown', away, true)
-    window.addEventListener('keydown', esc, true)
-    return () => { document.removeEventListener('pointerdown', away, true); window.removeEventListener('keydown', esc, true) }
-  }, [need, peek])
+  useAway(!!(need || peek), {
+    el: () => aside.current,
+    holds: (n) => !!n.closest('.sb-card, .sb-need'),
+    close: shut,
+    back: () => box.current?.querySelector<HTMLElement>(`[data-k="${CSS.escape(need ? `n:${need.key}` : peek?.key ?? '')}"] .row-main`)
+  })
   const openedNeed = all.find((n) => n.key === need?.key)
   useEffect(() => {
     if (!need || openedNeed) return

@@ -1,3 +1,4 @@
+import { Dropdown } from './Dropdown'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { appThings, idle, isOff, isOn, live, room, skillThings, weight, type Spot, type Thing, type UseReport } from '../../core/checkup'
 import type { ConnectorInventory } from '../../core/connstatus'
@@ -436,11 +437,11 @@ function AppMore({ t, ctx }: { t: Thing; ctx: Ctx }) {
       else rules[t.id] = v
       void ctx.saveReach({ rules }, v === 'same' ? `${t.label} follows your Permissions` : v === 'ask' ? `${t.label} always asks first` : `${t.label} may only read`)
     }} /></div>
-    <label className="cn-ln"><span>Model that uses it</span><select className="inp" value={pref ? `${pref.engine}|${pref.model}` : ''} onChange={(e) => {
-      const [engine, model] = e.target.value.split('|') as [EngineId, string]
+    <div className="cn-ln"><span>Model that uses it</span><Dropdown label="Model that uses it" align="right" value={pref ? `${pref.engine}|${pref.model}` : ''} onChange={(v) => {
+      const [engine, model] = v.split('|') as [EngineId, string]
       void safe(api.call('setConnectorPreference', ctx.projectId, t.id, engine ? { engine, model } : null)).then(() => ctx.reload())
-    }}><option value="">Automatic</option>{ENGINES.map((e) => models.some((m) => m.engine === e) && <optgroup key={e} label={NAME[e]}>{models.filter((m) => m.engine === e).map((m) => <option key={m.id} value={`${e}|${m.id}`}>{m.label}{m.tier === 'light' ? ', light' : ''}</option>)}</optgroup>)}
-      {pref && !models.some((m) => m.id === pref.model) && <option value={`${pref.engine}|${pref.model}`}>{pref.model} (not available)</option>}</select></label>
+    }} options={[{ value: '', label: 'Automatic' }, ...ENGINES.flatMap((e) => models.filter((m) => m.engine === e).map((m) => ({ value: `${e}|${m.id}`, label: `${m.label}${m.tier === 'light' ? ', light' : ''}`, group: NAME[e] }))),
+      ...(pref && !models.some((m) => m.id === pref.model) ? [{ value: `${pref.engine}|${pref.model}`, label: `${pref.model} (not available)`, group: 'Saved' }] : [])]} /></div>
     {projects.length > 0 && <div className="cn-ln"><span>Projects<small>{outOf.length ? `Off in ${outOf.map((p) => p.name).join(', ')}` : 'On in all of them'}</small></span><div className="cn-checks">{projects.map((p) => { const on = !metas[p.id]?.includes(t.id); return <button key={p.id} type="button" role="checkbox" aria-checked={on} disabled={!metas[p.id]} onClick={() => {
       const next = on ? [...metas[p.id]!, t.id] : metas[p.id]!.filter((x) => x !== t.id)
       void safe(api.call('setProjectMeta', p.id, { disabledConnectors: next })).then((m) => m && setMetas((s) => ({ ...s, [p.id]: next })))

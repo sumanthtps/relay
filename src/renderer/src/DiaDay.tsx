@@ -14,6 +14,8 @@ import { openRun as runJob } from './day/run'
 import { Apps, troubles } from './day/apps'
 import { slots, things } from '../../shared/dia-plan'
 import { api, safe, set, toast, useAssistant, useStore, useKept } from './store'
+import { Dropdown } from './Dropdown'
+import { useAway } from './popover'
 import './dia-day.css'
 
 const settings = () => set({ settingsOpen: true, settingsTab: 'dia-ai' })
@@ -65,6 +67,7 @@ function Day({ state }: { state: State }) {
   const target = useStore((s) => s.diaTarget)
   const refs = { box: useRef<HTMLElement>(null), gl: useRef<HTMLCanvasElement>(null), arc: useRef<HTMLCanvasElement>(null), sun: useRef<HTMLDivElement>(null), stops: useRef<HTMLDivElement>(null), work: useRef<HTMLDivElement>(null), page: useRef<HTMLDivElement>(null), when: useRef<HTMLButtonElement>(null), box2: useRef<HTMLInputElement>(null) }
   const scene = useRef<Scene>(null)
+  useAway(focused && !query && !sheet && !asked, { el: () => refs.box2.current, holds: (n) => !!n.closest('.day-ask'), close: () => focus(false) })
   const reading = useRef<Reading>(null)
   const { settings: s } = state
 
@@ -476,7 +479,7 @@ function Live({ state, now, meeting: m, ripple }: PageProps & { meeting: Meeting
       : <Words text={early ? `${m.title} starts at ${clock(m.start)}.` : ended ? `${m.title} ended at ${clock(m.end)}.` : `${m.title}, until ${clock(m.end)}.`} />}
     <div className="day-row">
       {listening ? <button className="btn pr" onClick={() => { void safe(api.call('diaStopAudio')); setApps(undefined) }}>Stop taking notes</button>
-        : !m.alone && !ended && !early && <>{apps && <select aria-label="Listen to" className="btn" value={pid} onChange={(e) => choose(e.target.value)}><option value="0">Microphone only</option>{apps.map((a) => <option key={a.pid} value={a.pid}>{a.name} and microphone</option>)}</select>}
+        : !m.alone && !ended && !early && <>{apps && <Dropdown label="Listen to" value={String(pid)} onChange={(v) => choose(v)} options={[{ value: '0', label: 'Microphone only' }, ...apps.map((a) => ({ value: String(a.pid), label: `${a.name} and microphone` }))]} />}
           <button className="btn pr" disabled={!!state.recording && state.recording !== 'wake'} onClick={() => void begin()}>{apps ? 'Start' : 'Take notes'}</button></>}
       {m.url && !ended && <button className="btn" onClick={() => openLink(m.url)}>{m.alone ? 'Open in Calendar' : 'Open the invite'}</button>}
     </div>

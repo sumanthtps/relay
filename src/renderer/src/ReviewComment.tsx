@@ -1,3 +1,4 @@
+import { Dropdown } from './Dropdown'
 import { createContext, useContext, useEffect, useState } from 'react'
 import { I } from './icons'
 import { Markdown } from './md'
@@ -155,9 +156,8 @@ export function Comment({ r, c, selected, onSelect, files, inline, onResolved, m
         {(c.replies ?? []).map((x, i) => <div key={i} className="cr-reply-item"><span className="cr-me">You</span>{x.text}{x.url && <button type="button" className="linkish" onClick={() => void api.call('openExternal', x.url!)}><I n="link" s={11} /></button>}</div>)}
       </div>
       <div className="cr-reply">
-        {!manual && <select className="inp cr-disposition" aria-label="Finding disposition" value={c.disposition ?? ''} onChange={(e) => void safe(api.call('crDisposition', r.id, c.id, (e.target.value || null) as Finding['disposition'] ?? null))}>
-          <option value="">Disposition</option><option value="confirmed">Confirmed</option><option value="false-positive">False positive</option><option value="needs-verification">Needs verification</option>
-        </select>}
+        {!manual && <Dropdown compact label="Finding disposition" value={c.disposition ?? ''} onChange={(v) => void safe(api.call('crDisposition', r.id, c.id, (v || null) as Finding['disposition'] ?? null))}
+          options={[{ value: '', label: 'Disposition' }, { value: 'confirmed', label: 'Confirmed' }, { value: 'false-positive', label: 'False positive' }, { value: 'needs-verification', label: 'Needs verification' }]} />}
         <input className="inp" disabled={sending} placeholder={remoteReply ? 'Reply on GitHub…' : 'Reply in Thunder…'} aria-label="Reply" value={reply} onChange={(e) => setReply(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && void sendReply()} />
         {reply.trim() && <button type="button" disabled={sending} aria-label="Send reply" className="ib" onClick={() => void sendReply()}><I n="send" /></button>}
         <button type="button" className="btn gh sm" aria-label="Resolve conversation" title="Resolve in Thunder" disabled={busy || edit || sending} onClick={async () => {

@@ -1,3 +1,4 @@
+import { Dropdown } from '../Dropdown'
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { EffortPicker } from '../Composer'
 import { I } from '../icons'
@@ -44,7 +45,7 @@ function MyChecks({ repo }: { repo: string | null }) {
   return <><h4>Your checks</h4>
     {rows.map((c) => { const said = answers.find((a) => a.custom === c.id); return <Item key={c.id} lead={<I n="checks" s={16} />} title={c.text} sub={said ? said.note : c.scope || 'Every app'}><Tool icon="x" label={`Remove: ${c.text}`} onClick={() => { const all = cfg.checks; setCfg({ checks: all.filter((x) => x.id !== c.id) }); toast('Removed', () => setCfg({ checks: all })) }} /></Item> })}
     <form className="isle-add" onSubmit={(e) => { e.preventDefault(); add() }}><textarea rows={2} aria-label="New check" placeholder="Write what to check, in your words" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={enter} />
-      <div><select aria-label="Where it applies" value={scope} onChange={(e) => setScope(e.target.value)}><option value="">Every app</option>{repos.map((r) => <option key={r}>{r}</option>)}</select><button className="btn sm pr" disabled={!text.trim()}>Add</button></div></form></>
+      <div><Dropdown compact label="Where it applies" value={scope} onChange={setScope} options={[{ value: '', label: 'Every app' }, ...repos.map((r) => ({ value: r, label: r }))]} /><button className="btn sm pr" disabled={!text.trim()}>Add</button></div></form></>
 }
 
 function ThisMac() {
@@ -97,7 +98,7 @@ export function SetupPane() {
       <EffortPicker value={r.effort} efforts={info?.efforts ?? ['low', 'medium', 'high']} onPick={(effort) => setCfg({ reviewers: cfg.reviewers.map((x) => x === r ? { ...x, effort } : x), ...(r === lead && { consolidator: { model: r.model, effort } }) })} compact />
       <Switch on label={label} flip={() => remove(r.model)} /></Item> })}
     <div className="isle-more" role="group" aria-label="Add a reviewer">{catalog.filter((m) => !plans.some((r) => r.model === m.id)).map((m) => <button key={m.id} type="button" className="btn sm" title={`On your ${m.engine === 'claude' ? 'Claude' : 'ChatGPT'} plan`} onClick={() => add(m.id, m.efforts.includes('medium') ? 'medium' : m.defaultEffort)}><I n="plus" s={13} />{m.label}</button>)}</div>
-    {plans.length > 1 && lead && <><Item title={<label htmlFor="isle-lead">Who merges</label>}><select id="isle-lead" value={lead.model} onChange={(e) => setCfg({ consolidator: { model: e.target.value, effort: plans.find((r) => r.model === e.target.value)!.effort } })}>{plans.map((r) => <option key={r.model} value={r.model}>{modelName(r.model, catalog)}</option>)}</select></Item>
+    {plans.length > 1 && lead && <><Item title={<label htmlFor="isle-lead">Who merges</label>}><Dropdown id="isle-lead" align="right" label="Who merges" value={lead.model} onChange={(model) => setCfg({ consolidator: { model, effort: plans.find((r) => r.model === model)!.effort } })} options={plans.map((r) => ({ value: r.model, label: modelName(r.model, catalog) }))} /></Item>
       <Item title={`Only ${modelName(lead.model, catalog)} reads every file`} sub="The others read the risky ones"><Switch on={cfg.oneReadsAll} label={`Only ${modelName(lead.model, catalog)} reads every file`} flip={() => setCfg({ oneReadsAll: !cfg.oneReadsAll })} /></Item></>}
     <ThisMac />
     <h4>Checklists</h4>
@@ -105,7 +106,7 @@ export function SetupPane() {
     <h4>Every review</h4>
     <Item title="Read new requests by itself" sub="Uses your plan when someone asks you"><Switch on={!!cfg.autoReview} label="Read new requests by itself" flip={() => setCfg({ autoReview: !cfg.autoReview })} /></Item>
     <Item title="Learn from past reviews" sub="Looks at what was found in these files before"><Switch on={cfg.useHistory} label="Learn from past reviews" flip={() => setCfg({ useHistory: !cfg.useHistory })} /></Item>
-    <Item title={<label htmlFor="isle-least">What to report</label>}><select id="isle-least" value={cfg.minSeverity} onChange={(e) => setCfg({ minSeverity: e.target.value as typeof cfg.minSeverity })}>{Object.entries(LEAST).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Item>
+    <Item title={<label htmlFor="isle-least">What to report</label>}><Dropdown id="isle-least" align="right" label="What to report" value={cfg.minSeverity} onChange={(v) => setCfg({ minSeverity: v as typeof cfg.minSeverity })} options={Object.entries(LEAST).map(([value, label]) => ({ value, label: String(label) }))} /></Item>
     <label className="isle-field">Files to leave out<textarea rows={3} spellCheck={false} value={ignore} onChange={(e) => setIgnore(e.target.value)} onBlur={() => setCfg({ ignore: ignore.split('\n').map((x) => x.trim()).filter(Boolean) })} /></label>
   </>
 }

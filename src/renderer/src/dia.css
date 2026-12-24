@@ -7,7 +7,7 @@
 .dia-line{justify-content:space-between}
 .dia-line+.dia-line{border-top:1px solid var(--ln)}
 .dia section{padding:17px 20px;border-radius:15px;background:var(--pn);border:1px solid var(--ln);margin:12px 0}
-.dia :is(input:not([type=checkbox]),textarea,select){appearance:auto;min-width:0;max-width:100%;background:var(--bg);border:1px solid var(--ln2);border-radius:8px;padding:7px 10px;font-size:13px}
+.dia :is(input:not([type=checkbox]),textarea){appearance:auto;min-width:0;max-width:100%;background:var(--bg);border:1px solid var(--ln2);border-radius:8px;padding:7px 10px;font-size:13px}
 .dia textarea{display:block;width:100%;resize:vertical;margin:8px 0}
 .dia input[type=checkbox]{accent-color:var(--ac)}
 .dia-chip{display:inline-flex;align-items:center;gap:5px;font-size:13px;padding:6px 12px;border-radius:99px;border:1px solid var(--ln2);background:none;color:var(--tx2);cursor:pointer}
