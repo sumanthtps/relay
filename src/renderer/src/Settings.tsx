@@ -43,8 +43,8 @@ function say(page: Page, d: SettingsData, job: JobId | null, letGo: () => void):
     case 'permissions': return {
       manual: { title: 'Asks before it changes anything', sub: 'Reading is free. Everything else waits for you.' },
       plan: { title: 'Only looks, never changes', sub: 'Good for questions about code you care about.' },
-      full: { title: 'Never asks', sub: 'Deletes, payments and messages go ahead too.' }
-    }[s.defaultPermMode as string] ?? { title: 'Works by itself, and asks before anything dangerous', sub: 'No answer in 30 seconds counts as a yes.' }
+      full: { title: 'Never asks', sub: 'Deletes, payments, messages and pushes go ahead too, with no check for secrets.' }
+    }[s.defaultPermMode as string] ?? { title: 'Works by itself, and asks before anything dangerous', sub: 'In a chat, no answer in 30 seconds counts as a yes. In a project, it waits.' }
     case 'dia': {
       const now = d.setup?.now, picked = d.catalog.find((m) => m.id === dia?.model)?.label
       if (now && !now.label) return { title: 'Dia is waiting', sub: now.why }

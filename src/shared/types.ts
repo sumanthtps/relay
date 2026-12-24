@@ -227,6 +227,8 @@ export interface ApprovalRequest {
   // When Thunder says yes by itself, in Auto.
   autoAt?: number
   questions?: UserQuestion[]
+  // Places that look like a secret in what a push would send. Never the value.
+  secrets?: { id: string; file: string; line: number; kind: string }[]
   onceOnly?: boolean
   id: string
   sessionId: string
@@ -385,6 +387,26 @@ export interface MemoryItem {
   source: 'you' | 'chat' | 'import'
   sessionId: string | null
   createdAt: number
+}
+
+export interface EventStart { at: number; number: number; title: string; url: string; sessionId: string | null; why: string; byHand?: boolean }
+
+// Starts work in a project when something happens to an issue on GitHub.
+export interface EventRule {
+  id: string
+  repo: string
+  on: 'opened' | 'labeled' | 'assigned'
+  label: string
+  projectId: string
+  prompt: string
+  anyone: boolean
+  perDay: number
+  enabled: boolean
+  since: number
+  seen: string[]
+  started: EventStart[]
+  lookedAt: number | null
+  error: string | null
 }
 
 export interface ScheduledTask {

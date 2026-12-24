@@ -4,6 +4,7 @@ import { realpath, stat, readFile } from 'node:fs/promises'
 import { join, relative, isAbsolute } from 'node:path'
 import { cleanEnv } from './env'
 import { ghPath } from './review'
+import { secretsToPush, type SecretFinding } from './secrets'
 import { parseDiff, splitDiffByFile } from '../shared/reviewDiff'
 
 const run = promisify(execFile)
@@ -72,9 +73,18 @@ export async function gitCommit(cwd: string, message: string, paths?: string[]):
   return (await git(cwd, ['rev-parse', '--short', 'HEAD'])).trim()
 }
 
-export async function gitPush(cwd: string): Promise<string> {
-  const out = await run('git', ['push', '-u', 'origin', 'HEAD'], { cwd, env: cleanEnv(), timeout: 120000 }).then((r) => `${r.stdout}${r.stderr}`).catch((e) => { throw new Error(String(e.stderr || e.message).trim().slice(0, 400)) })
-  return out.trim().split('\n').slice(-2).join(' ')
+export type PushResult = { pushed: string; held?: undefined } | { held: SecretFinding[]; pushed?: undefined }
+
+// Pushes exactly the commit that was checked. Anything that looks like a secret holds the push until the person has seen it.
+export async function gitPush(cwd: string, seen: string[] = []): Promise<PushResult> {
+  const branch = (await git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD'], true)).trim()
+  if (!branch) throw new Error('Choose a branch first, then push.')
+  const sha = (await git(cwd, ['rev-parse', '--verify', 'HEAD'])).trim()
+  const held = await secretsToPush(cwd, [sha])
+  if (held.some((f) => !seen.includes(f.id))) return { held }
+  const out = await run('git', ['push', 'origin', `${sha}:refs/heads/${branch}`], { cwd, env: cleanEnv(), timeout: 120000 }).then((r) => `${r.stdout}${r.stderr}`).catch((e) => { throw new Error(String(e.stderr || e.message).trim().slice(0, 400)) })
+  await git(cwd, ['branch', '--quiet', `--set-upstream-to=origin/${branch}`, branch], true)
+  return { pushed: out.trim().split('\n').slice(-2).join(' ') }
 }
 
 export async function gitSwitch(cwd: string, branch: string, create = false): Promise<void> {

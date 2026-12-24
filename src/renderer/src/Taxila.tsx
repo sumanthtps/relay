@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { artifactFilters, artifactProject, artifactType, suggested, type ArtifactFilter } from '../../shared/artifacts'
 import type { ArtifactItem, EngineId } from '../../shared/types'
 import { Dropdown } from './Dropdown'
+import { EventRules } from './EventRules'
 import { ScheduledTasks } from './Pages'
 import { fileIcon, openFile, shortDir } from './files'
 import { I } from './icons'
@@ -254,7 +255,7 @@ export function TaxilaPage({ tab }: { tab: TaxilaTab }) {
       {library ? <>
         <Timeline entries={entries} refresh={refresh} groupByDay={sort !== 'name'} />
         {!progress && !scanError && !entries.length && <div className="empty">No matching {tab === 'artifacts' ? 'files' : 'items'}.{tab === 'artifacts' && !hasFilters && <button className="btn gh" onClick={() => setFilter('All')}>Show all types</button>}</div>}
-      </> : <ScheduledTasks />}
+      </> : <><ScheduledTasks /><EventRules /></>}
     </div>
   </div>
 }

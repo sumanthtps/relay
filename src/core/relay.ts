@@ -27,6 +27,9 @@ import { buildLogs, type LogGroup } from './logs'
 import { discoverClaude, discoverCodex, expandPrompt, type Extension } from './extensions'
 import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, readClaudeList, readCodexList, type ConnectorInventory, type ConnectorPreference, type ConnectorRow } from './connstatus'
 import { pathInside } from './policy'
+import { GithubEvents } from './githubEvents'
+import { PrCare } from './prCare'
+import { secretsInCommand, type SecretFinding } from './secrets'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, needsCare, isDangerous } from './policy'
 import { loadImages, saveWholeChat, shortBrief, wholeChat, withContext, type Versions } from './chat'
 import { runClaudeTurn, runCodexTurn, type Steer, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
@@ -134,6 +137,8 @@ export interface SendOptions {
   engineOverride?: { engine: EngineId; model: string; label: string; connector?: string } | null
   threadId?: string | null
   newThread?: boolean
+  // The name of the GitHub issue this came from. A link in its text never starts a review.
+  fromEvent?: string
   after?: string | null
   race?: boolean
   version?: { of: string; n: number; count: number }
@@ -163,6 +168,8 @@ export class Relay extends EventEmitter {
   readonly dia: Dia
   readonly db: RelayDb
   readonly codeReviewer = new CodeReviewer(this)
+  readonly prCare = new PrCare(this)
+  readonly githubEvents = new GithubEvents(this)
   readonly engines: EngineManager
   readonly approvals: ApprovalServer
   private webHost: WebHost | null = null
@@ -203,6 +210,8 @@ export class Relay extends EventEmitter {
       nearLimitPercent: this.settings.nearLimitPercent,
       initialTokensPerPercent: tpp,
       onLimitSnapshot: (engine, w) => {
+        // One can still arrive while Thunder quits.
+        if (!this.db.open) return
         // The same number again within ten minutes says nothing new.
         const key = `${engine} ${w.label}`, last = this.lastSnapshot.get(key), now = Date.now()
         if (last && last.used === w.usedPercent && last.resetsAt === w.resetsAt && now - last.at < 10 * 60_000) return
@@ -370,7 +379,7 @@ export class Relay extends EventEmitter {
       delete p.request.autoAt
       this.emit('approval', p.request)
     }
-    if (s && patch.permMode === 'full') for (const [pid, p] of [...this.pending]) if (p.request.sessionId === id) this.resolveApproval(pid, 'allow_once')
+    if (s && patch.permMode === 'full') for (const [pid, p] of [...this.pending]) if (p.request.sessionId === id && !p.request.secrets) this.resolveApproval(pid, 'allow_once')
     return s
   }
 
@@ -2156,7 +2165,7 @@ export class Relay extends EventEmitter {
       await this.direct(session, extra ? `${prompt}\n\n${extra}` : prompt, `${engineName(ext.engine)} ${ext.kind}`, { ...opts, engineOverride: override }, requestMessageId)
       return
     }
-    const pr = parsePrUrl(request)
+    const pr = opts.fromEvent ? null : parsePrUrl(request)
     if (pr && !session.parentId) {
       this.acknowledgeMessage(sessionId, requestMessageId, '🔍')
       await this.reviewPr(session, pr)
@@ -2280,7 +2289,7 @@ export class Relay extends EventEmitter {
   }
 
   private async startThread(session: Session, text: string, reason: string, opts: SendOptions, requestMessageId?: string, local?: string, race?: { id: string; engine: EngineId }): Promise<void> {
-    const sub: PlanSubtask = { id: 't1', title: titleFrom(text), kind: local ? 'answer' : guessKind(text), goal: text, inputs: [], dependsOn: [], toolsNeeded: local ? [] : ['Read', 'Edit', 'Write', 'Bash'], difficulty: local ? 1 : 3, acceptance: '', suggestedTier: local ? 'light' : 'mid' }
+    const sub: PlanSubtask = { id: 't1', title: opts.fromEvent ?? titleFrom(text), kind: local ? 'answer' : guessKind(text), goal: text, inputs: [], dependsOn: [], toolsNeeded: local ? [] : ['Read', 'Edit', 'Write', 'Bash'], difficulty: local ? 1 : 3, acceptance: '', suggestedTier: local ? 'light' : 'mid' }
     const a = local ? { subtaskId: sub.id, engine: session.engine, model: session.model, effort: 'low' as const, tier: 'light' as const, reason: 'Selected Ollama model', pinned: false }
       : routePlan([sub], { ...this.routeContext(), preferEngine: this.roomier(session) })[0]
     if (race && a.engine !== race.engine) {
@@ -3543,7 +3552,7 @@ export class Relay extends EventEmitter {
     return decision
   }
 
-  private async decide(ctx: RunContext, tool: string, input: any): Promise<{ allow: boolean; decidedBy: string }> {
+  private async decide(ctx: RunContext, tool: string, input: any): Promise<{ allow: boolean; decidedBy: string; why?: string }> {
     const live = this.db.getSession(ctx.sessionId)?.permMode
     if (live) ctx.permMode = live === 'acceptEdits' ? 'auto' : live
     const careful = !!this.db.kvGet(`careful:${ctx.sessionId}`)
@@ -3567,7 +3576,11 @@ export class Relay extends EventEmitter {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: 'reading only' })
       return { allow: false, decidedBy: 'reading only' }
     }
-    if (ctx.permMode === 'full') {
+    let secrets: SecretFinding[] = []
+    let unchecked = false
+    if (sideEffect === 'exec') try { secrets = await secretsInCommand(String(input?.command ?? ''), String(input?.cwd ?? ctx.cwd)) ?? [] } catch { unchecked = true }
+    const holdPush = secrets.length > 0 || (unchecked && ctx.permMode !== 'full')
+    if (ctx.permMode === 'full' && !holdPush) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: 'full mode' })
       return { allow: true, decidedBy: 'full mode' }
     }
@@ -3588,7 +3601,8 @@ export class Relay extends EventEmitter {
     if (danger && verdict.decision === 'allow') { verdict.decision = 'ask'; verdict.reason = 'needs your OK' }
     const care = careful && needsCare(tool, input) && !ctx.sessionAllowed.has(ruleKey(tool, input))
     if (care && verdict.decision === 'allow') { verdict.decision = 'ask'; verdict.reason = 'needs your OK' }
-    if (verdict.decision === 'ask' && !destructive && !care && !danger && ctx.permMode === 'auto') {
+    if (holdPush && verdict.decision !== 'deny') { verdict.decision = 'ask'; verdict.reason = unchecked ? 'could not be checked for secrets' : 'this push may contain a secret' }
+    if (verdict.decision === 'ask' && !destructive && !care && !danger && !holdPush && ctx.permMode === 'auto') {
       const connectorWrite = tool.startsWith('mcp__') && sideEffect === 'write'
       const outside = verdict.reason === 'file outside the project'
       const riskyAfterUntrusted = ctx.untrustedSeen && sideEffect === 'exec' && !isSafeCommand(String(input?.command ?? ''))
@@ -3604,15 +3618,16 @@ export class Relay extends EventEmitter {
       subtaskId: ctx.subtaskId,
       engine: ctx.engine,
       tool,
-      ...(danger || destructive ? { danger: true } : {}),
-      onceOnly: destructive || danger || verdict.reason === 'file outside the project' || sideEffect === 'unknown',
+      ...(danger || destructive || holdPush ? { danger: true } : {}),
+      ...(holdPush ? { secrets: secrets.slice(0, 50) } : {}),
+      onceOnly: destructive || danger || holdPush || verdict.reason === 'file outside the project' || sideEffect === 'unknown',
       summary: `${summarizeToolInput(tool, input)}${verdict.reason && !tool.startsWith('mcp__thunder__') ? ` · ${ctx.direct ? verdict.reason.replace(/ not in the plan$/, ' needs your OK') : verdict.reason}` : ''}`,
       input,
       sideEffect,
       createdAt: Date.now()
     }
     let byTimer = false
-    if (ordinary && ctx.permMode === 'auto') {
+    if (ordinary && ctx.permMode === 'auto' && !holdPush) {
       request.autoAt = Date.now() + AUTO_YES_MS
       setTimeout(() => {
         // Leaving Auto takes the time limit off, and the question then waits.
@@ -3629,7 +3644,8 @@ export class Relay extends EventEmitter {
     if (decision === 'always' && !(classifyTool(tool) === 'exec' && isDestructiveCommand(String(input?.command ?? '')))) this.db.addAllowRule(`${this.db.getSession(ctx.sessionId)?.projectId ?? '*'}|${key}`)
     const allow = decision !== 'deny'
     this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: allow ? 'allow' : 'deny', decidedBy: byTimer ? 'no answer in time' : 'you' })
-    return { allow, decidedBy: byTimer ? 'no answer in time' : 'you' }
+    const why = !allow && secrets.length ? `The user stopped this push because it looks like it contains secrets: ${secrets.slice(0, 10).map((f) => `${f.kind} in ${f.file} line ${f.line} (commit ${f.commit || 'not made yet'})`).join('; ')}. Do not push until they are out of the commits.` : undefined
+    return { allow, decidedBy: byTimer ? 'no answer in time' : 'you', why }
   }
 
   private allowedFor(ctx: RunContext): Set<string> {
@@ -3694,8 +3710,8 @@ export class Relay extends EventEmitter {
       return { behavior: 'allow', updatedInput: { ...ask.input, answers } }
     }
     // Thunder's own browser asks for itself, step by step.
-    const { allow } = ask.toolName.startsWith('mcp__thunder__') && this.webHost && ctx.asks ? { allow: true } : await this.decide(ctx, ask.toolName, ask.input)
-    return allow ? { behavior: 'allow', updatedInput: ask.input } : { behavior: 'deny', message: 'The user declined this in Thunder.' }
+    const { allow, why } = ask.toolName.startsWith('mcp__thunder__') && this.webHost && ctx.asks ? { allow: true, why: undefined } : await this.decide(ctx, ask.toolName, ask.input)
+    return allow ? { behavior: 'allow', updatedInput: ask.input } : { behavior: 'deny', message: why ?? 'The user declined this in Thunder.' }
   }
 
   private async onCodexServerRequest(method: string, params: any): Promise<unknown> {

@@ -65,3 +65,7 @@
   .txl-nav [role=tablist]{gap:10px}
   .txl-actions .pop{right:-45px!important}
 }
+.event-rules{display:flex;flex-direction:column;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid var(--ln)}
+.event-form{display:flex;flex-direction:column;gap:10px;padding:14px}.event-form>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}.event-form textarea{height:auto;padding:8px}.event-form .wide{flex:1;min-width:180px}.event-form label{display:flex;align-items:center;gap:6px;font-size:13px}.event-form input[type=number]{width:58px}.event-form .grow{flex:1}.event-form p{margin:0;font-size:12.5px;color:var(--tx2)}
+.event-what{flex:1;min-width:0;font-size:13.5px;overflow-wrap:anywhere}.event-what>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.event-rules small{display:block;font-size:12px;color:var(--tx2)}.event-rules small[role=alert]{color:var(--wn)}
+.event-rule ul{list-style:none;margin:4px 0 0;padding:0 0 0 40px}.event-rule li{display:flex;align-items:center;gap:12px;padding:6px 0;font-size:13px}.event-rule li>span{flex:1;min-width:0;overflow-wrap:anywhere}

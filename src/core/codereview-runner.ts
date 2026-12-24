@@ -121,6 +121,13 @@ export class CodeReviewer {
     return findModel(this.relay.catalog(), model) ?? (/^(gpt|o\d|codex)/i.test(model) ? { engine: 'codex' as const, id: model } : /^(haiku|sonnet|opus)/i.test(model) ? { engine: 'claude' as const, id: model } : null)
   }
 
+  // The plan model that merges reviews also makes the fixes. A local one never does.
+  fixer() {
+    const cfg = this.config(), rv = this.engineOf(cfg.consolidator.model) ? cfg.consolidator : cfg.reviewers[this.leadOf(cfg)], model = rv && this.engineOf(rv.model)
+    if (!model) throw new Error('Add a reviewer on your plans first. Local models do not make fixes.')
+    return { engine: model.engine, id: model.id, effort: rv.effort }
+  }
+
   private leadOf(cfg: ReviewConfig) {
     const merger = cfg.reviewers.findIndex((r) => r.model === cfg.consolidator.model && !localModelName(r.model))
     return merger >= 0 ? merger : cfg.reviewers.findIndex((r) => !localModelName(r.model))

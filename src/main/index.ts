@@ -307,7 +307,7 @@ else app.whenReady().then(async () => {
   // macOS registers both current and legacy thread links from the app bundle.
   if (pendingFiles.length) setTimeout(askAboutFiles, 1500)
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['dia', 'code-review', 'extensions', 'project-meta', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'behind', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  for (const ev of ['dia', 'code-review', 'extensions', 'project-meta', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'behind', 'status', 'settings', 'auto-approve', 'schedules', 'event-rules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   relay.setWebHost(browser?.host ?? null)
@@ -384,13 +384,17 @@ else app.whenReady().then(async () => {
   }
   relay.on('error-message', (e: Error) => send('error', { message: e.message }))
   relay.on('dia-open-chat', (id: string) => openThreadLink('thunder://chat/' + id))
-  relay.on('notify', (n: { title: string; body: string }) => {
+  relay.on('notify', (n: { title: string; body: string; sessionId?: string }) => {
     if (!Notification.isSupported()) return
     const note = new Notification({ title: n.title, body: n.body })
-    note.on('click', () => { win?.show(); win?.focus(); send('open-review', null) })
+    note.on('click', () => { win?.show(); win?.focus(); if (n.sessionId) openThreadLink('thunder://chat/' + n.sessionId); else send('open-review', null) })
     note.show()
   })
-  if (!process.env.RELAY_DATA_DIR) setInterval(() => void relay?.codeReviewer.autoTick(), 20 * 60 * 1000).unref()
+  if (!process.env.RELAY_DATA_DIR) {
+    setInterval(() => void relay?.codeReviewer.autoTick(), 20 * 60 * 1000).unref()
+    setInterval(() => void relay?.prCare.tick(), 5 * 60 * 1000).unref()
+    setInterval(() => void relay?.githubEvents.tick(), 5 * 60 * 1000).unref()
+  }
   createWindow()
   await relay.init().catch((e) => send('fatal', String(e)))
   wireDia(relay, (job, id) => {

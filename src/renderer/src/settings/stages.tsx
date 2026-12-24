@@ -10,16 +10,16 @@ import { CODE_THEMES, FONTS } from './kit'
 // The app sets this class from the Motion setting and the Mac's own.
 const still = () => !!document.querySelector('.reduce-motion')
 
-/* Permissions: five actions reach a gate. */
+/* Permissions: six actions reach a gate. */
 type Way = 'go' | 'ask' | 'no'
-const ACTS = ['Read a file', 'Edit a file', 'Run the tests', 'Delete a folder', 'Send a message']
+const ACTS = ['Read a file', 'Edit a file', 'Run the tests', 'Delete a folder', 'Send a message', 'Push a secret']
 const OUT: Record<Way, string> = { go: 'Goes ahead', ask: 'Asks, and waits', no: 'Won’t do it' }
-const HOW: Record<string, Way[]> = { manual: ['go', 'ask', 'ask', 'ask', 'ask'], auto: ['go', 'go', 'go', 'ask', 'ask'], plan: ['go', 'no', 'no', 'no', 'no'], full: ['go', 'go', 'go', 'go', 'go'] }
+const HOW: Record<string, Way[]> = { manual: ['go', 'ask', 'ask', 'ask', 'ask', 'ask'], auto: ['go', 'go', 'go', 'ask', 'ask', 'ask'], plan: ['go', 'no', 'no', 'no', 'no', 'no'], full: ['go', 'go', 'go', 'go', 'go', 'go'] }
 
 export function Gate({ mode }: { mode: PermMode }) {
   const m = mode === 'acceptEdits' ? 'auto' : mode
   return <ul className="st-gate" key={m}>
-    {ACTS.map((act, i) => <li key={act} className={HOW[m][i]} style={{ '--n': i } as CSSProperties}><span>{act}</span><i /><em>{m === 'auto' && HOW[m][i] === 'ask' ? 'Asks, yes after 30 s' : OUT[HOW[m][i]]}</em></li>)}
+    {ACTS.map((act, i) => <li key={act} className={HOW[m][i]} style={{ '--n': i } as CSSProperties}><span>{act}</span><i /><em>{m === 'auto' && HOW[m][i] === 'ask' && i < 5 ? 'Asks, 30 s in a chat' : OUT[HOW[m][i]]}</em></li>)}
   </ul>
 }
 

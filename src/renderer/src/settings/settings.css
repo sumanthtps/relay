@@ -72,7 +72,7 @@
 .st-more section { margin-top: 14px; }
 
 /* Permissions */
-.st-gate { position: absolute; inset: 10px 20px; display: grid; grid-template-rows: repeat(5, 1fr); margin: 0; padding: 0; list-style: none; --g: 46%; }
+.st-gate { position: absolute; inset: 10px 20px; display: grid; grid-template-rows: repeat(6, 1fr); margin: 0; padding: 0; list-style: none; --g: 46%; }
 .st-gate::before { content: ""; position: absolute; left: var(--g); top: 4px; bottom: 4px; width: 3px; border-radius: 2px; background: var(--tx3); opacity: .5; }
 .st-gate li { position: relative; display: flex; align-items: center; }
 .st-gate span { white-space: nowrap; }

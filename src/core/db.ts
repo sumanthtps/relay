@@ -69,6 +69,10 @@ export class RelayDb {
       UPDATE session SET status = 'awaiting_approval' WHERE id IN (SELECT session_id FROM plan WHERE status = 'paused')`)
   }
 
+  get open(): boolean {
+    return this.db.isOpen
+  }
+
   close(): void {
     this.db.close()
   }

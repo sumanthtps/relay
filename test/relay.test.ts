@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -363,6 +364,22 @@ describe('permission modes', () => {
     expect(asked).toHaveLength(4)
     const other = relay.createSession({ projectId: null, mode: 'auto', model: 'sonnet' })
     expect((await run(other.id, 'Bash', { command: 'mv a b' })).allow).toBe(true)
+  })
+  it('a push that would send a secret waits for a person, with no time limit, whatever was allowed', async () => {
+    const repo = join(dir, 'push'), git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@localhost', '-c', 'commit.gpgsign=false', ...a], { cwd: repo })
+    mkdirSync(repo)
+    git('init', '-q')
+    writeFileSync(join(repo, 'a.ts'), `const k = '${['gh', 'p_', 'aB3'.repeat(12)].join('')}'\n`)
+    git('add', '-A'); git('commit', '-qm', 'x')
+    const asked: ApprovalRequest[] = []
+    relay.on('approval', (r: ApprovalRequest) => { asked.push(r); relay.updateSession(r.sessionId, { permMode: 'full' }); setTimeout(() => relay.resolveApproval(r.id, 'deny'), 20) })
+    const s = relay.createSession({ projectId: null, mode: 'auto', model: 'sonnet' })
+    relay.db.addAllowRule('*|Bash(git push)')
+    const answer = await (relay as any).decide({ runId: 'r', sessionId: s.id, subtaskId: null, engine: 'claude', cwd: repo, allowedTools: ['Bash'], sessionAllowed: new Set(['Bash(git push)']), untrustedSeen: false, direct: false, asks: true, permMode: 'auto' }, 'Bash', { command: 'git push origin HEAD' })
+    expect(asked).toMatchObject([{ onceOnly: true, danger: true, secrets: [{ file: 'a.ts', line: 1, kind: 'GitHub token' }] }])
+    expect(asked[0]!.autoAt).toBeUndefined()
+    expect(answer).toMatchObject({ allow: false, why: expect.stringContaining('a.ts line 1') })
+    expect(JSON.stringify([asked, answer, relay.sessionDetail(s.id)])).not.toContain('aB3aB3')
   })
   it('side chats start in plan mode and quotes reach the model', async () => {
     const parent = relay.createSession({ projectId: null, mode: 'off', model: 'haiku' })
