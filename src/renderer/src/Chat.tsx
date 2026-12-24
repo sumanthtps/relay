@@ -6,6 +6,7 @@ import { unwrapShell } from '../../shared/shell'
 import { describeWebSearch } from '../../shared/webSearch'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { I, ProviderLogo } from './icons'
+import { SecretRows } from './Secrets'
 import { openBrowser } from './Browser'
 import { SentQuotes } from './ChatBits'
 import { SkillCards } from './Skills'
@@ -85,7 +86,7 @@ export function ApprovalCard({ a }: { a: ApprovalRequest }) {
   const input = a.input as { host?: string; label?: string; filled?: string[]; signIn?: boolean; paths?: string[]; files?: string[]; script?: string } | undefined
   const binned = input?.paths ?? []
   const name = a.engine === 'claude' ? 'Claude' : 'Codex'
-  const title = own === 'press' ? `Press “${input?.label || 'an unnamed button'}” on ${input?.host}?` : own === 'use_sign_in' ? `Let ${name} use your sign-in on ${input?.host}?` : own === 'your_turn' ? a.summary : own === 'attach_file' ? `Give ${input?.files?.length === 1 ? 'this file' : 'these files'} to ${input?.host}?` : own === 'run_script' ? `Run this script on ${input?.host}?` : own === 'bin_files' ? `Move ${binned.length === 1 ? 'this' : `these ${binned.length}`} to the Bin?` : ''
+  const title = a.secrets?.length ? `This push looks like it contains ${a.secrets.length === 1 ? 'a secret' : `${a.secrets.length} secrets`}` : own === 'press' ? `Press “${input?.label || 'an unnamed button'}” on ${input?.host}?` : own === 'use_sign_in' ? `Let ${name} use your sign-in on ${input?.host}?` : own === 'your_turn' ? a.summary : own === 'attach_file' ? `Give ${input?.files?.length === 1 ? 'this file' : 'these files'} to ${input?.host}?` : own === 'run_script' ? `Run this script on ${input?.host}?` : own === 'bin_files' ? `Move ${binned.length === 1 ? 'this' : `these ${binned.length}`} to the Bin?` : ''
   const detail = own === 'attach_file' ? input?.files?.join('\n') : own === 'run_script' ? input?.script : own === 'bin_files' ? binned.join('\n') : own === 'press' ? input?.filled?.join('\n') : own === 'use_sign_in' ? 'It sees that site as you do, from now on. You can turn this off beside the address.' : own === 'your_turn' ? `The page is yours. ${name} waits.${input?.signIn ? ' After you sign in, it can use that sign-in on this site.' : ''}` : ''
   const danger = own === 'attach_file' || own === 'run_script' || own === 'press' || own === 'bin_files' || a.sideEffect === 'exec' || a.sideEffect === 'write'
   const decide = (d: 'allow_once' | 'allow_session' | 'always' | 'deny') => void safe(api.call('resolveApproval', a.id, d))
@@ -96,14 +97,15 @@ export function ApprovalCard({ a }: { a: ApprovalRequest }) {
         <div style={{ flexGrow: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 600, fontSize: 13.5 }}>{title || (`${a.engine === 'claude' ? 'Claude Code' : 'Codex'} wants to ${a.sideEffect === 'exec' ? 'run a command' : a.sideEffect === 'write' ? 'make a change' : 'use a tool'}`)}</div>
           {own ? detail && <div style={{ color: 'var(--tx2)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginTop: 2, maxHeight: '24vh', overflowY: 'auto' }}>{detail}</div> : <div className="mono" style={{ color: 'var(--tx2)', wordBreak: 'break-word', marginTop: 2 }}>{a.summary}</div>}
+          {!!a.secrets?.length && <SecretRows list={a.secrets} />}
           <Countdown a={a} />
         </div>
       </div>
       <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-        <button type="button" className="btn dn" onClick={() => decide('deny')}>{own === 'your_turn' ? 'Not now' : own ? 'No' : 'Deny'}</button>
+        <button type="button" className="btn dn" onClick={() => decide('deny')}>{a.secrets?.length ? 'Stop the push' : own === 'your_turn' ? 'Not now' : own ? 'No' : 'Deny'}</button>
         {!a.onceOnly && <><button type="button" className="btn gh" onClick={() => decide('always')} title="Always allow this in this project">Always</button>
         <button type="button" className="btn gh" onClick={() => decide('allow_session')}>This chat</button></>}
-        <button type="button" className="btn pr" onClick={() => decide('allow_once')}>{own === 'press' ? 'Press it' : own === 'your_turn' ? 'Done' : own === 'bin_files' ? 'Move to the Bin' : 'Allow'}</button>
+        <button type="button" className="btn pr" onClick={() => decide('allow_once')}>{own === 'press' ? 'Press it' : own === 'your_turn' ? 'Done' : own === 'bin_files' ? 'Move to the Bin' : a.secrets?.length ? 'Push anyway' : 'Allow'}</button>
       </div>
     </div>
   )

@@ -24,6 +24,7 @@ import { buildLogs, type LogGroup } from './logs'
 import { discoverClaude, discoverCodex, expandPrompt, type Extension } from './extensions'
 import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, readClaudeList, readCodexList, type ConnectorInventory, type ConnectorPreference, type ConnectorRow } from './connstatus'
 import { pathInside } from './policy'
+import { secretsInCommand, type SecretFinding } from './secrets'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, needsCare, isDangerous } from './policy'
 import { loadImages, saveWholeChat, shortBrief, wholeChat, withContext, type Versions } from './chat'
 import { runClaudeTurn, runCodexTurn, type Steer, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
@@ -353,7 +354,7 @@ export class Relay extends EventEmitter {
       delete p.request.autoAt
       this.emit('approval', p.request)
     }
-    if (s && patch.permMode === 'full') for (const [pid, p] of [...this.pending]) if (p.request.sessionId === id) this.resolveApproval(pid, 'allow_once')
+    if (s && patch.permMode === 'full') for (const [pid, p] of [...this.pending]) if (p.request.sessionId === id && !p.request.secrets) this.resolveApproval(pid, 'allow_once')
     return s
   }
 
@@ -3382,7 +3383,7 @@ export class Relay extends EventEmitter {
     return decision
   }
 
-  private async decide(ctx: RunContext, tool: string, input: any): Promise<{ allow: boolean; decidedBy: string }> {
+  private async decide(ctx: RunContext, tool: string, input: any): Promise<{ allow: boolean; decidedBy: string; why?: string }> {
     const live = this.db.getSession(ctx.sessionId)?.permMode
     if (live) ctx.permMode = live === 'acceptEdits' ? 'auto' : live
     const careful = !!this.db.kvGet(`careful:${ctx.sessionId}`)
@@ -3406,7 +3407,11 @@ export class Relay extends EventEmitter {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: 'reading only' })
       return { allow: false, decidedBy: 'reading only' }
     }
-    if (ctx.permMode === 'full') {
+    let secrets: SecretFinding[] = []
+    let unchecked = false
+    if (sideEffect === 'exec') try { secrets = await secretsInCommand(String(input?.command ?? ''), String(input?.cwd ?? ctx.cwd)) ?? [] } catch { unchecked = true }
+    const holdPush = secrets.length > 0 || unchecked
+    if (ctx.permMode === 'full' && !holdPush) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: 'full mode' })
       return { allow: true, decidedBy: 'full mode' }
     }
@@ -3427,7 +3432,8 @@ export class Relay extends EventEmitter {
     if (danger && verdict.decision === 'allow') { verdict.decision = 'ask'; verdict.reason = 'needs your OK' }
     const care = careful && needsCare(tool, input) && !ctx.sessionAllowed.has(ruleKey(tool, input))
     if (care && verdict.decision === 'allow') { verdict.decision = 'ask'; verdict.reason = 'needs your OK' }
-    if (verdict.decision === 'ask' && !destructive && !care && !danger && ctx.permMode === 'auto') {
+    if (holdPush && verdict.decision !== 'deny') { verdict.decision = 'ask'; verdict.reason = unchecked ? 'could not be checked for secrets' : 'this push may contain a secret' }
+    if (verdict.decision === 'ask' && !destructive && !care && !danger && !holdPush && ctx.permMode === 'auto') {
       const connectorWrite = tool.startsWith('mcp__') && sideEffect === 'write'
       const outside = verdict.reason === 'file outside the project'
       const riskyAfterUntrusted = ctx.untrustedSeen && sideEffect === 'exec' && !isSafeCommand(String(input?.command ?? ''))
@@ -3443,15 +3449,16 @@ export class Relay extends EventEmitter {
       subtaskId: ctx.subtaskId,
       engine: ctx.engine,
       tool,
-      ...(danger || destructive ? { danger: true } : {}),
-      onceOnly: destructive || danger || verdict.reason === 'file outside the project' || sideEffect === 'unknown',
+      ...(danger || destructive || holdPush ? { danger: true } : {}),
+      ...(holdPush ? { secrets: secrets.slice(0, 50) } : {}),
+      onceOnly: destructive || danger || holdPush || verdict.reason === 'file outside the project' || sideEffect === 'unknown',
       summary: `${summarizeToolInput(tool, input)}${verdict.reason && !tool.startsWith('mcp__thunder__') ? ` · ${ctx.direct ? verdict.reason.replace(/ not in the plan$/, ' needs your OK') : verdict.reason}` : ''}`,
       input,
       sideEffect,
       createdAt: Date.now()
     }
     let byTimer = false
-    if (ordinary && ctx.permMode === 'auto') {
+    if (ordinary && ctx.permMode === 'auto' && !holdPush) {
       request.autoAt = Date.now() + AUTO_YES_MS
       setTimeout(() => {
         // Leaving Auto takes the time limit off, and the question then waits.
@@ -3468,7 +3475,8 @@ export class Relay extends EventEmitter {
     if (decision === 'always' && !(classifyTool(tool) === 'exec' && isDestructiveCommand(String(input?.command ?? '')))) this.db.addAllowRule(`${this.db.getSession(ctx.sessionId)?.projectId ?? '*'}|${key}`)
     const allow = decision !== 'deny'
     this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: allow ? 'allow' : 'deny', decidedBy: byTimer ? 'no answer in time' : 'you' })
-    return { allow, decidedBy: byTimer ? 'no answer in time' : 'you' }
+    const why = !allow && secrets.length ? `The user stopped this push because it looks like it contains secrets: ${secrets.slice(0, 10).map((f) => `${f.kind} in ${f.file} line ${f.line} (commit ${f.commit || 'not made yet'})`).join('; ')}. Do not push until they are out of the commits.` : undefined
+    return { allow, decidedBy: byTimer ? 'no answer in time' : 'you', why }
   }
 
   private allowedFor(ctx: RunContext): Set<string> {
@@ -3533,8 +3541,8 @@ export class Relay extends EventEmitter {
       return { behavior: 'allow', updatedInput: { ...ask.input, answers } }
     }
     // Thunder's own browser asks for itself, step by step.
-    const { allow } = ask.toolName.startsWith('mcp__thunder__') && this.webHost && ctx.asks ? { allow: true } : await this.decide(ctx, ask.toolName, ask.input)
-    return allow ? { behavior: 'allow', updatedInput: ask.input } : { behavior: 'deny', message: 'The user declined this in Thunder.' }
+    const { allow, why } = ask.toolName.startsWith('mcp__thunder__') && this.webHost && ctx.asks ? { allow: true, why: undefined } : await this.decide(ctx, ask.toolName, ask.input)
+    return allow ? { behavior: 'allow', updatedInput: ask.input } : { behavior: 'deny', message: why ?? 'The user declined this in Thunder.' }
   }
 
   private async onCodexServerRequest(method: string, params: any): Promise<unknown> {

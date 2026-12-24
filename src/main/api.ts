@@ -322,7 +322,7 @@ export function buildApi(relay: Relay, host: Host) {
     gitCommit: (sessionId: string, message: string) => gitCommit(relay.chatFolder(sessionId), message),
     gitStage: (sessionId: string, path: string, on: boolean) => gitStage(relay.chatFolder(sessionId), path, on),
     gitRevert: (sessionId: string, path: string) => gitRevert(relay.chatFolder(sessionId), path),
-    gitPush: (sessionId: string) => gitPush(relay.chatFolder(sessionId)),
+    gitPush: (sessionId: string, seen?: string[]) => gitPush(relay.chatFolder(sessionId), seen),
     gitSwitch: (sessionId: string, branch: string, create = false) => gitSwitch(relay.chatFolder(sessionId), branch, create),
     gitOpenPr: async (sessionId: string) => { const url = await openPr(relay.chatFolder(sessionId)); if (/^https:\/\//.test(url)) host.openExternal(url); return url },
     crReply: (id: string, commentId: string, text: string) => reviewer.reply(id, commentId, text),

@@ -226,6 +226,8 @@ export interface ApprovalRequest {
   // When Thunder says yes by itself, in Auto.
   autoAt?: number
   questions?: UserQuestion[]
+  // Places that look like a secret in what a push would send. Never the value.
+  secrets?: { id: string; file: string; line: number; kind: string }[]
   onceOnly?: boolean
   id: string
   sessionId: string
