@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react'
 import { api, safe, set, toast, useAssistant } from './store'
 import { jobs, sources, type DiaSettings, type DiaSpend, type Job } from '../../shared/dia'
 import { count, dollars, spendTip } from '../../shared/prices'
+import { I } from './icons'
 import { DiaHome } from './DiaHome'
 import { DiaDay, useDia } from './DiaDay'
 import './dia.css'
@@ -10,16 +11,27 @@ import './dia.css'
 function save(patch: Partial<DiaSettings>) {
   return safe(api.call('diaConfigure', patch))
 }
+// Making one can take minutes, so the button says it is at work, and then opens what it made.
 function Run({ job }: { job: Job }) {
+  const [at, setAt] = useState<'' | 'work' | 'ready'>('')
+  const [id, setId] = useState('')
+  if (at === 'ready') return <button type="button" className="btn pr" title={`Open ${jobs[job]}`} onClick={() => set({ settingsOpen: false, page: 'dia-ai', diaTarget: { job, id } })}><I n="check" s={14} />{jobs[job]}</button>
   return (
     <button
+      type="button"
       className="btn"
+      disabled={at === 'work'}
+      aria-busy={at === 'work'}
+      title={at === 'work' ? 'Dia is making it' : undefined}
       onClick={async () => {
+        setAt('work')
         const r = await safe(api.call('diaRun', job))
+        setId(r?.id ?? '')
+        setAt(r && r.status !== 'failed' ? 'ready' : '')
         if (r) toast(r.status === 'failed' ? r.text : jobs[job] + ' ready')
       }}
     >
-      {jobs[job]}
+      {at === 'work' && <span className="pc-ic spin" />}{jobs[job]}
     </button>
   )
 }
