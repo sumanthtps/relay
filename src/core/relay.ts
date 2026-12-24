@@ -1382,13 +1382,15 @@ export class Relay extends EventEmitter {
     const t = plan.tree
     const had = plan.checks
     const fixed = this.fixing.delete(plan.id)
-    if (!steps.length || !t || !existsSync(t.path)) return
+    if (!steps.length && !had || !t || !existsSync(t.path)) return
     const start = await markTree(t, this.trees)
     if (had && had.tree === start.tree && had.state !== 'skipped') {
       // It answered without changing anything, so asking again would not help.
       if (fixed) had.rounds = FIX_ROUNDS
       return
     }
+    // Nothing checks these files by itself, so what was said about the old ones goes.
+    if (!steps.length) { plan.checks = undefined; return }
     const run = this.trackRun(session.id, plan.id)
     const { signal } = run.controller
     const list: CheckStep[] = steps.map((s) => ({ ...s, state: 'wait' }))
@@ -1640,7 +1642,7 @@ export class Relay extends EventEmitter {
       void this.steerThread(planId, text, {}, true).catch((e) => this.emit('error-message', e))
       return
     }
-    if (plan.status === 'done' && plan.checks?.state === 'failed' && plan.checks.rounds < FIX_ROUNDS && canSteer(plan)) {
+    if (plan.status === 'done' && plan.checks?.state === 'failed' && plan.checks.rounds < FIX_ROUNDS && canSteer(plan) && !this.db.kvGet(`careful:${plan.sessionId}`)) {
       plan.checks.rounds++
       this.savePlan(plan)
       this.fixing.add(planId)
@@ -2905,7 +2907,7 @@ export class Relay extends EventEmitter {
         say()
         await this.runChecks(fresh, session, checks)
         if (this.db.getPlan(planId)?.status !== 'running') return
-      }
+      } else if (fresh.checks) await this.runChecks(fresh, session, [])
       fresh.queued = this.db.getPlan(planId)?.queued
       fresh.status = res.ok ? 'done' : 'failed'
       this.savePlan(fresh)

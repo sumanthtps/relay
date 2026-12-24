@@ -137,4 +137,41 @@ describe('checking a thread’s edits', () => {
     await relay.checkThread(id)
     expect(get(id)).toMatchObject({ status: 'done', checks: { state: 'passed' } })
   })
+
+  it('waits for a press at each step in work started from someone else’s words', async () => {
+    writeFileSync(join(work, 'fixed.txt'), 'x\n'); git('add', '-A'); git('commit', '-qm', 'passes before')
+    const id = await failing(true)
+    await relay.checkThread(id)
+    await new Promise((r) => setTimeout(r, 400))
+    expect(get(id)).toMatchObject({ status: 'done', checks: { state: 'failed' } })
+    expect(sentBack()).toHaveLength(0)
+    await relay.sendChecks(id)
+    await until(() => get(id).status === 'done' && existsSync(join(get(id).tree!.path, 'fixed.txt')))
+    await new Promise((r) => setTimeout(r, 400))
+    expect(sentBack()).toHaveLength(1)
+    // The files changed, so the old failure no longer counts, and nothing has checked the new ones.
+    expect(get(id).checks).toBeUndefined()
+    await relay.checkThread(id)
+    expect(get(id).checks!.state).toBe('passed')
+  })
+
+  it('sends one failure back once when the checks were pressed and are off for the project', async () => {
+    writeFileSync(join(work, 'fixed.txt'), 'x\n'); git('add', '-A'); git('commit', '-qm', 'passes before')
+    const id = await failing(false)
+    await relay.checkThread(id)
+    await until(() => sentBack().length > 0 && get(id).status === 'done')
+    await new Promise((r) => setTimeout(r, 600))
+    expect(sentBack()).toHaveLength(1)
+    expect(get(id).checks).toBeUndefined()
+  })
 })
+
+const sentBack = () => asked().filter((t) => t.includes('own checks'))
+async function failing(careful: boolean): Promise<string> {
+  relay.setChecks(project, careful, [{ kind: 'test', command: 'test -f fixed.txt || { echo "need EDIT_FILE fixed.txt=yes"; exit 1; }' }])
+  if (careful) relay.setCareful(chat)
+  const id = await thread('EDIT_FILE new.txt=hello')
+  await relay.approvePlan(id)
+  rmSync(join(get(id).tree!.path, 'fixed.txt'))
+  return id
+}
