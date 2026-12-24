@@ -60,7 +60,7 @@ await step('selection', async () => {
   await win.mouse.move(bb.x + 2, bb.y + bb.height / 2); await win.mouse.down(); await win.mouse.move(bb.x + 150, bb.y + bb.height / 2, { steps: 6 }); await win.mouse.up()
   await shot('selection-popover')
   await win.getByRole('toolbar', { name: 'Selection actions' }).getByRole('button', { name: 'Ask in side chat' }).click()
-  await win.getByPlaceholder('Ask in this side chat…').fill('explain'); await win.getByPlaceholder('Ask in this side chat…').press('Enter')
+  await win.getByPlaceholder('Ask about this').fill('explain'); await win.getByPlaceholder('Ask about this').press('Enter')
   await win.locator('aside').last().locator('.md').first().waitFor(); await shot('side-chat')
   await win.getByRole('button', { name: 'Back to the panel' }).click(); await shot('chat-overview-panel')
 })

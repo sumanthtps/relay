@@ -67,8 +67,8 @@ try {
   await w.locator('#composer').press('Enter')
   await w.locator('.assistant-reply').first().waitFor()
   await app.evaluate(({ dialog }, p) => { (dialog as any).showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, repo)
-  await w.getByTitle('Change the folder this chat works in').click()
-  await w.getByRole('tab', { name: 'Review' }).click()
+  await w.getByTitle(/Press to change it/).click()
+  await w.getByRole('button', { name: 'Review', exact: true }).click()
   const push = async () => { await w.getByRole('button', { name: 'Commit', exact: true }).click(); await w.getByRole('menuitem', { name: /^Push/ }).click() }
   await push()
   const ask = w.getByRole('dialog', { name: 'Possible secrets' })
