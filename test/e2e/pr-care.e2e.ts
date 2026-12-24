@@ -63,6 +63,9 @@ try {
   }
 
   await w.getByRole('button', { name: /^New/ }).first().click()
+  await w.locator('#composer').fill('hello')
+  await w.locator('#composer').press('Enter')
+  await w.locator('.assistant-reply').first().waitFor()
   await app.evaluate(({ dialog }, p) => { (dialog as any).showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, repo)
   await w.getByTitle('Change the folder this chat works in').click()
   await w.getByRole('tab', { name: 'Review' }).click()

@@ -42,7 +42,7 @@ try {
     assert.deepEqual(found, [], name)
   }
   const rules = () => w.evaluate(() => (window as any).relay.call('eventRules')).then((r: any) => r.value ?? r)
-  await w.getByRole('button', { name: 'Taxila' }).click()
+  await w.getByRole('complementary', { name: 'Navigation and chats' }).getByRole('button', { name: 'Taxila' }).click()
   await w.getByRole('tab', { name: 'Scheduled' }).click()
   const part = w.getByRole('region', { name: 'From GitHub' })
   await part.getByText('Find the cause and fix it').waitFor()
