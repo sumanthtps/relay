@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { I } from './icons'
+import { Modal } from './Modal'
+import { SecretRows } from './Secrets'
 import { usePopover } from './popover'
+import './review.css'
 import { DiffToolbar, FileDiffCard, useDiffOptions } from './DiffView'
 import { ReviewSettings, useReviewConfig } from './ReviewSettings'
 import { Preflight } from './ReviewPanels'
@@ -45,12 +48,16 @@ function CommitMenu({ session, git, reload }: { session: Session; git: Git; relo
     setBusy(null)
     if (sha) { toast(`Committed ${sha}`); setMsg(''); setOpen(false); reload() }
   }
-  const push = async () => {
-    if (!confirm(`Push ${git.branch} to origin?`)) return
+  const [held, setHeld] = useState<NonNullable<Awaited<ReturnType<typeof api.call<'gitPush'>>>['held']> | null>(null)
+  const push = async (seen?: string[]) => {
+    if (!seen && !confirm(`Push ${git.branch} to origin?`)) return
     setBusy('push')
-    const r = await safe(api.call('gitPush', session.id))
+    const r = await safe(api.call('gitPush', session.id, seen))
     setBusy(null)
-    if (r !== undefined) { toast('Pushed'); setOpen(false); reload() }
+    if (!r) return
+    setOpen(false)
+    setHeld(r.held ?? null)
+    if (!r.held) { toast('Pushed'); reload() }
   }
   return (
     <span ref={ref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
@@ -60,6 +67,12 @@ function CommitMenu({ session, git, reload }: { session: Session; git: Git; relo
         <button type="button" role="menuitem" disabled={!msg.trim() || !git.files.length || !!busy} onClick={() => void commit()}><I n="check" s={13} />Commit {git.files.length} file{git.files.length === 1 ? '' : 's'}<kbd>⌘↩</kbd></button>
         <button type="button" role="menuitem" disabled={!!busy} onClick={() => void push()}><I n="send" s={13} />Push{git.ahead ? ` (${git.ahead} ahead)` : ''}</button>
       </div>}
+      {held && <Modal label="Possible secrets" close={() => setHeld(null)}><div className="secret-modal">
+        <h2>{held.length === 1 ? 'This looks like a secret' : `These ${held.length} look like secrets`}</h2>
+        <SecretRows list={held} />
+        <p>Nothing was pushed. Deleting the line is not enough, because the commit still holds it.</p>
+        <div><button type="button" className="btn" disabled={!!busy} onClick={() => void push(held.map((f) => f.id))}>{busy ? 'Pushing…' : 'Push anyway'}</button><button type="button" className="btn pr" autoFocus onClick={() => setHeld(null)}>Don’t push</button></div>
+      </div></Modal>}
     </span>
   )
 }

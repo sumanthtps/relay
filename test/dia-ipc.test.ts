@@ -2,19 +2,29 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { randomUUID } from 'node:crypto'
+import { mkdtempSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import type { Relay } from '../src/core/relay'
 import { diaApi } from '../src/main/dia'
+import { DiaLight } from '../src/main/dia-light'
 
 const fake = vi.hoisted(() => ({
   open: vi.fn(async () => ''),
   resolve: vi.fn(async () => '/synthetic/Calculator.app'),
-  spawn: vi.fn()
+  spawn: vi.fn(),
+  calls: [] as { stopped: boolean; ended: (reason: string) => void }[]
 }))
+vi.mock('../src/core/dia/realtime', () => ({ DiaCall: class {
+  stopped = false
+  constructor(_bin: string, readonly ended: (reason: string) => void) { fake.calls.push(this) }
+  async answer() { return 'answer' }
+  stop() { this.stopped = true }
+} }))
 vi.mock('node:child_process', async (actual) => ({ ...await actual<typeof import('node:child_process')>(), spawn: fake.spawn }))
 vi.mock('electron', () => ({
   app: { on: vi.fn(), getPath: () => '/synthetic/home' },
-  desktopCapturer: { getSources: async () => [{ id:'screen:1:0', display_id:'1',name:'Synthetic display' }] },
-  screen: { getAllDisplays: () => [{id:1}] },
+  desktopCapturer: {}, screen: {},
   shell: { openPath: fake.open },
   powerMonitor: { on: vi.fn() },
   globalShortcut: { register: vi.fn(), isRegistered: () => false, unregister: vi.fn() },
@@ -24,58 +34,27 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../src/core/dia/apps', () => ({ findApplication: fake.resolve }))
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => { vi.clearAllMocks(); fake.calls.length = 0 })
 
 function controller() {
   const relay = {
     on: vi.fn(),
-    engines: { statusOf: vi.fn((_engine: string) => ({ signedIn: true })) },
+    dataDir: mkdtempSync(join(tmpdir(), 'dia-ipc-')),
+    engines: { codexCli: { path: '/synthetic/codex' }, statusOf: vi.fn((_engine: string) => ({ signedIn: true })) },
     dia: { store: { settings: {}, all: () => [] }, recording: '', changed: vi.fn() },
-    oneShot: vi.fn(async (_request: { signal?: AbortSignal; tools?: boolean; prompt: string }) => ({ ok:true, text:JSON.stringify({
-      kind:'open_app', value:'Calculator', explanation:'Open the test app'
-    }) }))
+    db: { kvGet: () => undefined, kvSet: vi.fn() }
   }
   const emit = vi.fn()
   const emitTo = vi.fn()
-  const api = diaApi(relay as unknown as Relay, emit, emitTo)
+  const api = diaApi(relay as unknown as Relay, emit, emitTo, { trust: vi.fn(), untrust: vi.fn() })
   return { api, emit, emitTo, relay }
 }
 
-async function suggest(api: ReturnType<typeof diaApi>, sender: number) {
-  const proposal = await api.diaSuggest('Open the test app', '/9j/synthetic', false, 'haiku', sender)
-  if (!('review' in proposal) || !proposal.review) throw Error('Expected a review token')
-  return proposal.review.id
-}
-
-describe('Dia main-process review and capture ownership', () => {
-  it('binds availability and approval to the sharing renderer, consuming the token once', async () => {
-    const {api,relay} = controller()
-    await api.diaShare('screen:1:0', 100)
-    await expect(suggest(api,101)).rejects.toThrow('this Dia panel')
-    expect(relay.oneShot).not.toHaveBeenCalled()
-    const id = await suggest(api,100)
-    api.diaInterrupt(101)
-    await expect(api.diaApply(id,101)).rejects.toThrow('another Dia panel')
-    expect(fake.open).not.toHaveBeenCalled()
-    await expect(api.diaApply(id,100)).resolves.toBe(true)
-    await expect(api.diaApply(id,100)).rejects.toThrow('stale')
-    expect(fake.open).toHaveBeenCalledTimes(1)
-  })
-
-  it('invalidates an old proposal on capture takeover and notifies only the former owner', async () => {
-    const {api,emit,emitTo} = controller()
-    await api.diaShare('screen:1:0',100)
-    const id = await suggest(api,100)
-    await api.diaShare('screen:1:0',101)
-    expect(emitTo).toHaveBeenCalledExactlyOnceWith(100,'dia-paused',null)
-    expect(emit).not.toHaveBeenCalled()
-    await expect(api.diaApply(id,100)).rejects.toThrow('stale')
-    api.diaPauseIfOwner(100)
-    const next = await suggest(api,101)
-    api.diaPauseIfOwner(101)
-    expect(emitTo).toHaveBeenLastCalledWith(101,'dia-paused',null)
-    await expect(api.diaApply(next,101)).rejects.toThrow('stale')
-    expect(fake.open).not.toHaveBeenCalled()
+describe('Dia voice in the main process', () => {
+  it('starts a call only for the light', async () => {
+    const { api } = controller()
+    await expect(api.diaLiveStart('call', 'm=audio ', 100)).rejects.toThrow('Open Dia to talk')
+    expect(fake.calls).toHaveLength(0)
   })
 
   it('finalizes local speech on stop and delivers the command only to its requesting window', async () => {
@@ -115,32 +94,29 @@ describe('Dia main-process review and capture ownership', () => {
   })
 })
 
-describe('Dia text answers', () => {
-  it('passes bounded conversation to the available provider without images or tools', async () => {
+describe('sending a draft from Dia daily', () => {
+  const setup = (held: boolean, busy = false) => {
     const { api, relay } = controller()
-    relay.engines.statusOf.mockImplementation((engine) => ({ signedIn: engine === 'claude' }))
-    relay.oneShot.mockResolvedValueOnce({ ok: true, text: '**A useful answer**' })
-    const result = await api.diaAnswer('Make it shorter', [{ prompt: 'Write a draft', reply: 'The first draft' }], 'gpt-6-luna', 100)
-    expect(result).toEqual({ engine: 'claude', model: 'haiku', reply: '**A useful answer**' })
-    expect(relay.oneShot).toHaveBeenCalledWith(expect.objectContaining({
-      tools: false, prompt: expect.stringContaining('The first draft')
-    }))
-    expect(relay.oneShot.mock.calls[0][0]).not.toHaveProperty('images')
-    await expect(api.diaAnswer('x'.repeat(8001), [], 'haiku', 100)).rejects.toThrow()
-    expect(relay.oneShot).toHaveBeenCalledTimes(1)
+    let item: any = { id: 'a', title: 'Answer Leah', source: 'gmail', url: '', status: 'open' }
+    Object.assign(relay.dia.store, { get: () => item, put: (_: string, x: any) => { item = x } })
+    const runs: any[] = []
+    vi.spyOn(DiaLight.prototype, 'busy', 'get').mockReturnValue(busy)
+    vi.spyOn(DiaLight.prototype, 'runs').mockImplementation(() => runs)
+    const from = vi.spyOn(DiaLight.prototype, 'from').mockImplementation(async () => { runs.unshift({ id: 'r', ok: true, say: 'Sent.', steps: [{ app: 'Mail', say: 'Send', ...(held ? { held } : {}) }] }) })
+    return { api, from, item: () => item }
+  }
+  it('shows proof only after the user agreed to the send', async () => {
+    const agreed = setup(true)
+    await agreed.api.diaSendDraft('a', 'Tuesday works.')
+    expect(agreed.item()).toMatchObject({ status: 'open', proof: { text: 'Sent.' } })
+    const never = setup(false)
+    await never.api.diaSendDraft('a', 'Tuesday works.')
+    expect(never.item().proof).toBeUndefined()
   })
-
-  it('ignores cancellation from another renderer and drops late output after its owner stops', async () => {
-    const { api, relay } = controller()
-    let finish!: (result: { ok: boolean; text: string }) => void
-    relay.oneShot.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
-    const answer = api.diaAnswer('What is next?', [], 'haiku', 100)
-    const request = relay.oneShot.mock.calls[0][0]
-    api.diaCancelAnswer(101)
-    expect(request.signal?.aborted).toBe(false)
-    api.diaCancelAnswer(100)
-    expect(request.signal?.aborted).toBe(true)
-    finish({ ok: true, text: 'Late answer' })
-    await expect(answer).resolves.toBeNull()
+  it('never slips a draft into a task that is already running', async () => {
+    const { api, from, item } = setup(true, true)
+    await expect(api.diaSendDraft('a', 'Tuesday works.')).rejects.toThrow('Dia is busy')
+    expect(from).not.toHaveBeenCalled()
+    expect(item().draft).toBe('Tuesday works.')
   })
 })

@@ -1,6 +1,13 @@
+import { copiedFiles } from './copied'
+import type { GoalDraft } from '../shared/types'
+import { addSpend, noSpend, type Spend } from '../shared/prices'
 import { diaApi } from './dia'
 import { localModelsApi } from './localModels'
+import { z } from 'zod'
+import type { LearnGroup } from '../shared/learn'
+import type { JobId } from '../shared/jobModels'
 import { installedModels } from '../core/localModels'
+import { localModelInfo } from '../shared/localModels'
 import { createExtension, type ExtensionDraft } from '../core/authoring'
 import { app, shell, nativeImage, clipboard as clip } from 'electron'
 import { lstat } from 'node:fs/promises'
@@ -12,15 +19,19 @@ import { promisify } from 'node:util'
 import { Worker } from 'node:worker_threads'
 import { mergeArtifacts, type ClaudeImport, type scanArtifacts } from '../core/artifacts'
 import type { Relay } from '../core/relay'
+import { loadImages } from '../core/chat'
 import type { ConnectorPreference } from '../core/connstatus'
+import { ACCOUNT_PAGE, addServer, connectApp, parseServer, probeServer, removeApp } from '../core/connectors'
+import type { Reach } from '../core/reach'
 import { gitCommit, gitStage, gitRevert, gitPush, gitState, gitSwitch, openPr } from '../core/gitreview'
 import type { FindingDisposition, ReviewConfig, ReviewMode } from '../core/codereview'
 import type { GuidanceChange, GuidanceKind } from '../shared/reviewGuidance'
 import type { DiffAnchor } from '../shared/reviewDiff'
+import type { AppNote } from '../shared/reviewApps'
 import { listPullQueue, mergesByViewer, type MergeCursor, type PullQueueKind } from '../core/pullQueues'
 import { INSTALL_COMMANDS } from '../core/env'
 import { ghLogin, ghStatus } from '../core/review'
-import type { ApprovalDecision, Effort, StepEdit, BuildAction, EngineId, OrchestratorMode, Profile, Settings } from '../shared/types'
+import { DEFAULT_SETTINGS, type ApprovalDecision, type Effort, type StepEdit, type BuildAction, type EngineId, type OrchestratorMode, type Profile, type Settings } from '../shared/types'
 import { hostname, platform, release, arch, homedir } from 'node:os'
 import type { RoutingRule } from '../core/router'
 import { fileUrl, isQuickLook, previewUrl, quickLook, VIDEO, AUDIO } from './preview'
@@ -28,8 +39,31 @@ import { sheetNames, readSheet } from './sheets'
 
 const run = promisify(execFile)
 
+// The tabs open in Chrome and Safari. Only their names and addresses come over, and only when asked.
+async function outsideTabs(): Promise<{ app: string; title: string; url: string }[]> {
+  const script = `
+    const out = []
+    for (const app of ['Google Chrome', 'Safari']) {
+      const a = Application(app)
+      if (!a.running()) continue
+      for (const w of a.windows()) {
+        try { for (const t of w.tabs()) out.push({ app, title: app === 'Safari' ? t.name() : t.title(), url: t.url() }) } catch (e) {}
+      }
+    }
+    JSON.stringify(out)`
+  let text = ''
+  try { text = (await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 90_000 })).stdout }
+  catch (e) {
+    if (/-1743|not auth/i.test((e as Error).message)) throw new Error('macOS did not allow this. Turn it on in System Settings, under Privacy & Security, Automation.')
+    throw new Error('Could not read the open tabs.')
+  }
+  return (JSON.parse(text) as { app: string; title: string; url: string }[]).filter((t) => /^https?:/i.test(t.url)).slice(0, 60)
+}
+
 export interface Host {
-  browser: (action: import('../shared/types').BrowserAction) => Promise<string | void>
+  trust: (id: number) => void
+  untrust: (id: number) => void
+  browser: (action: import('../shared/types').BrowserAction) => Promise<unknown>
   openTerminal: (dir: string) => void
   openThreadWindow: (planId: string) => void
   openChatWindow: (sessionId: string) => void
@@ -51,8 +85,10 @@ const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg'
 const VIEW_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp', '.ico'])
 
 export function buildApi(relay: Relay, host: Host) {
-  const dia = diaApi(relay, host.emit, host.emitTo)
+  const dia = diaApi(relay, host.emit, host.emitTo, host)
   const reviewer = relay.codeReviewer
+  let connecting: AbortController | undefined
+  const connectorBins = () => ({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path })
   type Scan = Awaited<ReturnType<typeof scanArtifacts>>
   const claudeImports = () => relay.db.kvGet<ClaudeImport[]>('artifacts:claude') ?? []
   let scanner: Worker | undefined
@@ -83,23 +119,76 @@ export function buildApi(relay: Relay, host: Host) {
   return {
     ...dia,
     diaOpenProviderSettings: host.openProviderSettings,
-    ...localModelsApi(host.emitTo),
+    ...localModelsApi({
+      emit: host.emit,
+      prefs: (name) => relay.localPrefs(name),
+      read: (key) => relay.db.kvGet(key),
+      write: (key, value) => relay.db.kvSet(key, value),
+      removed: (name) => {
+        const id = localModelInfo(name).id
+        const cfg = reviewer.config()
+        if (cfg.reviewers.some((r) => r.model === id)) reviewer.setConfig({ reviewers: cfg.reviewers.filter((r) => r.model !== id) })
+        if (relay.getSettings().defaultModel === id) relay.saveSettings({ defaultModel: DEFAULT_SETTINGS.defaultModel, defaultEngine: DEFAULT_SETTINGS.defaultEngine })
+      }
+    }),
     installedLocalModels: () => installedModels().catch(() => []),
     pickLocalAttachments: host.pickAnyFiles,
     browser: host.browser,
+    files: (id: string, dir?: string) => relay.files(id, dir),
+    findFiles: (id: string, words: string, dir?: string) => relay.findFiles(id, words, dir),
+    filePlaces: () => {
+      const cloud = join(homedir(), 'Library', 'CloudStorage')
+      const drives = existsSync(cloud) ? readdirSync(cloud).filter((n) => n.startsWith('GoogleDrive-')).map((n, i, all) => ({ name: all.length > 1 ? `Google Drive (${n.slice(12)})` : 'Google Drive', path: join(cloud, n) })) : []
+      const icloud = join(homedir(), 'Library', 'Mobile Documents', 'com~apple~CloudDocs')
+      return [...(existsSync(icloud) ? [{ name: 'iCloud Drive', path: icloud }] : []), ...drives]
+    },
+    tidy: (id: string) => relay.tidy(id),
+    changeTidy: (id: string, what: 'move' | 'cancel' | 'undo', moves?: import('../shared/types').TidyMove[]) => relay.changeTidy(id, what, moves),
+    findSkills: (words: string) => relay.findSkills(words),
+    skillText: (source: string, id: string) => relay.skillText(source, id),
+    addSkill: (source: string, id: string, sha: string) => relay.addSkill(source, id, sha),
+    skillOnce: (source: string, id: string, sha: string) => relay.skillOnce(source, id, sha),
+    addedSkills: () => relay.addedSkills(),
+    skillUpdates: () => relay.skillUpdates(),
+    removeSkill: (id: string) => relay.removeSkill(id),
+    refuseRepeat: (words: string[]) => relay.refuseRepeat(words),
+    draftSkill: (texts: string[]) => relay.draftSkill(texts),
+    makeSkill: (d: { name: string; description: string; body: string }) => relay.makeSkill(d),
+    chores: () => relay.chores(),
+    saveChore: (c: Parameters<Relay['saveChore']>[0]) => relay.saveChore(c),
+    deleteChore: (id: string) => relay.deleteChore(id),
+    runChore: (id: string) => relay.runChore(id, undefined),
+    outsideTabs: () => outsideTabs(),
+    webSites: () => relay.webSites(),
+    setWebSite: (site: string, patch: Partial<import('../shared/types').WebSite>) => relay.setWebSite(site, patch),
     state: () => ({
       settings: relay.getSettings(),
       projects: relay.db.listProjects(),
       sessions: relay.db.listSessions({}),
       engines: relay.engines.getStatus(),
       catalog: relay.catalog(),
-      approvals: relay.pendingApprovals()
+      approvals: relay.pendingApprovals(),
+      waits: relay.waits(),
+      goals: relay.goals()
     }),
+    cancelWait: (key: string) => relay.cancelWait(key),
+    goNow: (key: string) => void relay.goNow(key).catch((e) => host.emit('error', { message: (e as Error).message })),
+    setGoal: (key: string, goal: GoalDraft) => relay.setGoal(key, goal),
+    changeGoal: (key: string, change: 'pause' | 'resume' | 'clear', more?: number) => relay.changeGoal(key, change, more),
+    rewindPreview: (id: string, messageId: string) => relay.rewindPreview(id, messageId),
+    rewind: (id: string, messageId: string, o: { files: string[] | null; chat: boolean; now: string | null }) => relay.rewind(id, messageId, o),
+    undoRewind: (id: string) => relay.undoRewind(id),
     refreshEngines: async () => {
       await relay.refreshEngines()
       return { engines: relay.engines.getStatus(), catalog: relay.catalog() }
     },
     saveSettings: (patch: Partial<Settings>) => relay.saveSettings(patch),
+    limitPace: () => relay.limitPace(),
+    jobModels: () => relay.jobModels(),
+    learned: () => relay.learned(),
+    answerLearned: (group: LearnGroup, model: string, yes: boolean) => relay.answerLearned(group, z.string().max(100).parse(model), z.boolean().parse(yes)),
+    forgetLearned: () => relay.forgetLearned(),
+    setJobModel: (id: JobId, model: string | null) => relay.setJobModel(z.enum(['quick', 'edits', 'bugs', 'review']).parse(id), model),
     openProject: async () => {
       const path = await host.pickFolder()
       return path ? relay.db.addProject(path) : null
@@ -144,9 +233,11 @@ export function buildApi(relay: Relay, host: Host) {
     },
     sessions: (opts: { projectId?: string | null; archived?: boolean; search?: string }) => relay.db.listSessions(opts),
     createSession: (o: { projectId: string | null; mode?: OrchestratorMode; model?: string; effort?: Effort }) => relay.createSession(o),
+    homeChat: () => relay.homeChat(),
     updateSession: (id: string, patch: Record<string, unknown>) => relay.updateSession(id, patch as any),
     deleteSession: (id: string) => {
       relay.stop(id)
+      void relay.forgetChat(id)
       relay.db.deleteSession(id)
     },
     sessionDetail: (id: string) => relay.sessionDetail(id),
@@ -212,26 +303,45 @@ export function buildApi(relay: Relay, host: Host) {
     crEditGuidance: (kind: GuidanceKind, change: GuidanceChange) => reviewer.editGuidance(kind, change),
     crList: () => reviewer.list(),
     crGet: (id: string) => reviewer.get(id),
-    crPrs: () => reviewer.prs(),
     crPullQueue: (kind: Exclude<PullQueueKind, 'merged'>) => listPullQueue(kind),
     crMergePage: (cursor: MergeCursor | null) => mergesByViewer(cursor),
     crStart: (url: string, mode?: ReviewMode) => reviewer.start(url, undefined, mode),
     crStartMany: (urls: string[], mode?: ReviewMode) => reviewer.startMany(urls, mode),
     crPreflight: (urls: string[], mode?: ReviewMode, sessionId?: string) => reviewer.preflight(urls, mode, sessionId ? relay.chatFolder(sessionId) : undefined),
     crRerun: (id: string, files?: string[]) => reviewer.rerun(id, files),
-    crFreshness: (id: string) => reviewer.freshness(id),
     crChecks: (id: string) => reviewer.checks(id),
-    crCheckAnnotations: (id: string, target: string, checkId: number) => reviewer.annotations(id, target, checkId),
     crAddInline: (id: string, path: string, anchor: DiffAnchor, body: string) => reviewer.addInline(id, path, anchor, body),
     crDeleteInline: (id: string, commentId: string) => reviewer.deleteInline(id, commentId),
     crDisposition: (id: string, commentId: string, value: FindingDisposition | null) => reviewer.disposition(id, commentId, value),
     crStop: (id: string) => reviewer.stop(id),
     crDelete: (id: string) => reviewer.delete(id),
-    crPublishOne: (id: string, commentId: string) => reviewer.publishOne(id, commentId),
-    crPublishAll: (id: string, event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES', ids: string[], summary?: string) => reviewer.publishAll(id, event, ids, summary),
-    crUpdateComment: (id: string, commentId: string, patch: { title?: string; detail?: string; suggestion?: string | null; severity?: 'high' | 'medium' | 'low' }) => reviewer.updateComment(id, commentId, patch),
-    crShareSlack: (id: string, channel: string) => reviewer.shareSlack(id, channel),
-    crEstimate: (diffChars: number) => reviewer.estimate(diffChars),
+    crSend: (id: string, commentId: string) => reviewer.send(id, commentId),
+    crSendReview: (id: string, event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES', ids: string[], summary?: string, channel?: string) => reviewer.sendReview(id, event, ids, summary, channel),
+    crUndo: (key: string) => reviewer.undo(key),
+    crAsk: (id: string, text: string, at?: { file: string; line: number }) => reviewer.ask(id, text, at),
+    crProve: (id: string, commentId: string, sure?: boolean) => reviewer.prove(id, commentId, sure === true),
+    crStopProof: (id: string, commentId: string) => reviewer.stopProof(id, commentId),
+    crSince: (id: string) => reviewer.since(id),
+    crThreads: (url: string) => reviewer.threads(url),
+    crAnswerThread: (url: string, commentId: number, text: string) => reviewer.answerThread(url, commentId, text),
+    crResolveThread: (threadId: string, resolved: boolean) => reviewer.resolveThread(threadId, resolved),
+    crCare: (url: string) => relay.prCare.get(url),
+    crSetCare: (url: string, on: boolean) => relay.prCare.set(url, on),
+    crCareAgain: (url: string) => { void relay.prCare.again(url) },
+    crCareDecide: (url: string, id: string, send: boolean) => relay.prCare.decide(url, id, send),
+    crPeople: (url: string) => reviewer.people(url),
+    crAskPerson: (url: string, login: string) => reviewer.askPerson(url, login),
+    crTryLocal: (model: string) => reviewer.tryLocal(model),
+    crAddSource: (repo: string, link: string) => reviewer.addSource(repo, link),
+    crEditSource: (repo: string, sourceId: string, on: boolean | null) => reviewer.editSource(repo, sourceId, on),
+    crSyncApp: (repo: string) => reviewer.syncApp(repo),
+    crAddNote: (repo: string, text: string) => reviewer.addNote(repo, text),
+    crForgetNote: (repo: string, noteId: string) => reviewer.forgetNote(repo, noteId),
+    crRestoreNote: (repo: string, note: AppNote) => reviewer.restoreNote(repo, note),
+    crFix: (id: string, commentId: string, said?: { file: string; line: number | null; text: string }) => reviewer.fixInThread(id, commentId, said),
+    crRead: (url: string) => reviewer.read(url),
+    crDraftReply: (id: string, file: string, line: number | null, thread: string) => reviewer.draftReply(id, file, line, thread),
+    crUpdateComment: (id: string, commentId: string, patch: { title?: string; detail?: string; suggestion?: string | null; severity?: 'high' | 'medium' | 'low'; aside?: boolean }) => reviewer.updateComment(id, commentId, patch),
     crDiff: (id: string) => reviewer.diff(id),
     crFile: (id: string, path: string) => reviewer.fileAt(id, path),
     crStartLocal: (sessionId: string, mode?: ReviewMode) => reviewer.startLocal(relay.chatFolder(sessionId), sessionId, mode),
@@ -240,7 +350,7 @@ export function buildApi(relay: Relay, host: Host) {
     gitCommit: (sessionId: string, message: string) => gitCommit(relay.chatFolder(sessionId), message),
     gitStage: (sessionId: string, path: string, on: boolean) => gitStage(relay.chatFolder(sessionId), path, on),
     gitRevert: (sessionId: string, path: string) => gitRevert(relay.chatFolder(sessionId), path),
-    gitPush: (sessionId: string) => gitPush(relay.chatFolder(sessionId)),
+    gitPush: (sessionId: string, seen?: string[]) => gitPush(relay.chatFolder(sessionId), seen),
     gitSwitch: (sessionId: string, branch: string, create = false) => gitSwitch(relay.chatFolder(sessionId), branch, create),
     gitOpenPr: async (sessionId: string) => { const url = await openPr(relay.chatFolder(sessionId)); if (/^https:\/\//.test(url)) host.openExternal(url); return url },
     crReply: (id: string, commentId: string, text: string) => reviewer.reply(id, commentId, text),
@@ -294,6 +404,42 @@ export function buildApi(relay: Relay, host: Host) {
     getPlan: (planId: string) => relay.db.getPlan(planId),
     connectorStatus: (projectId: string | null, refresh = false) => relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null, refresh),
     connectorInventory: (projectId: string | null, refresh = false) => relay.connectorInventory(relay.db.getProject(projectId)?.path ?? null, refresh),
+    connectApp: async (projectId: string | null, id: string, engine: EngineId) => {
+      const row = (await relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null)).find((r) => r.id === id)
+      connecting?.abort()
+      const mine = connecting = new AbortController()
+      try {
+        const result = await connectApp(connectorBins(), row, id, engine, mine.signal)
+        if (result === 'account') host.openExternal(ACCOUNT_PAGE[engine])
+        return result
+      } finally { if (connecting === mine) connecting = undefined }
+    },
+    stopConnecting: () => { connecting?.abort() },
+    checkServer: (text: string) => probeServer(parseServer(text)),
+    addConnectorServer: async (name: string, text: string, engine: EngineId) => {
+      connecting?.abort()
+      const mine = connecting = new AbortController()
+      try { await addServer(connectorBins()[engine], engine, name, parseServer(text), mine.signal) } finally { if (connecting === mine) connecting = undefined }
+    },
+    removeConnectorServer: async (projectId: string | null, id: string, engine: EngineId) => {
+      const row = (await relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null)).find((r) => r.id === id)
+      if (row) await removeApp(connectorBins(), row, engine)
+    },
+    reach: () => relay.reach(),
+    setReach: (patch: Partial<Reach>) => relay.setReach(patch),
+    answerApp: (sessionId: string, noteId: string, on: boolean) => { relay.answerApp(sessionId, noteId, on).catch((e) => host.emit('error', { sessionId, message: (e as Error).message })) },
+    useReport: (projectId: string | null) => relay.useReport(relay.db.getProject(projectId)?.path ?? homedir()),
+    checkupDue: () => relay.checkupDue(),
+    checkupSeen: () => relay.checkupSeen(),
+    shareSkill: (name: string) => relay.shareSkill(name),
+    skillCopies: (name: string) => relay.skillCopies(name),
+    keepSkill: (name: string, engine: EngineId) => relay.keepSkill(name, engine),
+    skillFile: async (sessionId: string | null, name: string) => {
+      let cwd = homedir()
+      try { if (sessionId) cwd = relay.chatFolder(sessionId) } catch { }
+      const file = (await relay.extensions(cwd)).find((e) => e.name === name && e.path && extname(e.path) === '.md')?.path
+      return file ? readFileSync(file, 'utf8').slice(0, 60_000) : null
+    },
     setConnectorPreference: (projectId: string | null, id: string, preference: ConnectorPreference | null) =>
       relay.setConnectorPreference(relay.db.getProject(projectId)?.path ?? null, id, preference),
     outputFolder: (sessionId: string) => { const o = relay.outputFolder(sessionId); try { mkdirSync(o.path, { recursive: true }) } catch { } return o },
@@ -320,7 +466,8 @@ export function buildApi(relay: Relay, host: Host) {
       return file
     },
     clipboardFiles: async () => {
-      const out: string[] = []
+      // Electron can miss some of several copied files, so macOS is asked directly as well.
+      const out: string[] = await copiedFiles()
       const items: any[] = await (clipboard as any).read().catch(() => [])
       for (const it of items) {
         if (!it.types?.includes('text/uri-list')) continue
@@ -343,17 +490,23 @@ export function buildApi(relay: Relay, host: Host) {
     },
     externalSessions: (projectId: string | null) => relay.externalSessions(projectId),
     importSession: (e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null) => relay.importSession(e, projectId),
-    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = [], extra: { newThread?: boolean } = {}) => {
+    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = [], extra: { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean; when?: 'now' | 'after'; goal?: GoalDraft | null } = {}) => {
+      const kept = files.filter((f) => existsSync(f))
+      if (extra.goal && extra.when && relay.isBusy(id)) relay.setGoal(id, extra.goal)
+      if (extra.when && relay.isBusy(id)) return relay.post(id, text, { images: imagePaths, files: kept, quote, when: extra.when })
       relay.checkSend(id)
-      const images = imagePaths.map((path) => {
-        const mediaType = MIME[extname(path).toLowerCase()]
-        if (!mediaType || !statSync(path).isFile()) throw new Error(`Cannot attach ${path}`)
-        if (statSync(path).size > 20_000_000) throw new Error('Images must be 20 MB or smaller.')
-        return { path, mediaType, base64: readFileSync(path).toString('base64') }
-      })
-      relay.send(id, text, { images, forceMode, quote, files: files.filter((f) => existsSync(f)), newThread: !!extra.newThread }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
-      return true
+      const images = loadImages(imagePaths)
+      relay.send(id, text, { images, forceMode, quote, files: kept, newThread: !!extra.newThread, threadId: extra.threadId, after: extra.after, race: extra.race, goal: extra.goal }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
+      return 'sent' as const
     },
+    changeQueue: (id: string, item: string, change: 'remove' | 'first' | 'now') => relay.changeQueue(id, item, change),
+    editMessage: (id: string, messageId: string, text: string) => {
+      relay.editMessage(id, messageId, text).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
+    },
+    showVersion: (id: string, messageId: string, n: number) => relay.showVersion(id, messageId, n),
+    secondOpinion: (id: string, messageId: string) => relay.secondOpinion(id, messageId),
+    bringBack: (sideId: string, messageId: string) => relay.bringBack(sideId, messageId),
+    setHandover: (id: string, patch: { brief?: string; whole?: boolean }) => relay.setHandover(id, patch),
     stop: (id: string, planId?: string) => relay.stop(id, planId),
     configureBuild: (id: string, action: BuildAction, target?: string) => relay.configureBuild(id, action, target),
     prepareRetry: (id: string, revise?: string) => relay.prepareRetry(id, revise),
@@ -365,10 +518,22 @@ export function buildApi(relay: Relay, host: Host) {
     cancelAutoApprove: (planId: string) => relay.cancelAutoApprove(planId),
     setThreadModel: (planId: string, patch: { model?: string; effort?: Effort }) => relay.setThreadModel(planId, patch),
     editPlanRow: (planId: string, rowId: string, patch: StepEdit) => relay.editPlanRow(planId, rowId, patch),
-    steerThread: (planId: string, text: string) => {
+    steerThread: (planId: string, text: string, goal?: GoalDraft | null) => {
+      if (goal) relay.setGoal(planId, goal)
       relay.steerThread(planId, text).catch((e) => host.emit('error', { message: (e as Error).message }))
       return true
     },
+    threadChanges: (planId: string) => relay.threadChanges(planId),
+    mergeThread: (planId: string) => relay.mergeThread(planId),
+    undoMergeThread: (planId: string) => relay.undoMergeThread(planId),
+    catchUpThread: (planId: string) => relay.catchUpThread(planId),
+    mergeOrder: (planId: string, firstId: string | null) => relay.mergeOrder(planId, firstId),
+    startLined: (planId: string) => { void relay.startLined(planId).catch((e) => host.emit('error', { message: (e as Error).message })); return true },
+    guessThread: (projectId: string, text: string) => relay.guessThread(projectId, text),
+    projectPlans: (projectId: string) => relay.projectPlans(projectId),
+    raceBlocked: (projectId: string) => relay.raceBlocked(projectId),
+    brief: (projectId: string) => relay.brief(projectId),
+    editBrief: (projectId: string, planId: string, patch: { decided?: string[]; open?: string[] } | null) => relay.editBrief(projectId, planId, patch),
     rememberPlan: (planId: string) => relay.rememberPlanChoices(planId),
     planOnOneModel: (planId: string, model: string) => relay.runPlanOnOneModel(planId, model),
     planTotals: (planId: string) => {
@@ -383,6 +548,7 @@ export function buildApi(relay: Relay, host: Host) {
     allowRules: () => [...relay.db.allowRules()],
     removeAllowRule: (k: string) => relay.db.removeAllowRule(k),
     usage: () => relay.usageReport(),
+    spend: (where: { projectId?: string | null; sessionId: string }) => relay.spendReport(where),
     sessionUsage: (id: string) => {
       const tpp = relay.engines.tokensPerPercent()
       return relay.db.sessionUsage(id).map((u) => ({ ...u, percent: u.heavyEq / (tpp[u.engine as 'claude' | 'codex'] || 1) }))
@@ -525,8 +691,14 @@ export function buildApi(relay: Relay, host: Host) {
     },
     instructions: (projectId: string | null) => relay.projectInstructions(projectId),
     setInstructions: (projectId: string | null, text: string) => relay.setProjectInstructions(projectId, text),
+    askBehind: (id: string, text: string, m: { images?: string[]; files?: string[]; quote?: string | null }) => relay.askBehind(id, text, m),
     createSideChat: (parentId: string) => relay.createSideChat(parentId),
     sideChats: (parentId: string) => relay.listSideChats(parentId),
+    eventRules: () => relay.githubEvents.list(),
+    saveEventRule: (r: Parameters<Relay['githubEvents']['save']>[0]) => relay.githubEvents.save(r),
+    deleteEventRule: (id: string) => relay.githubEvents.delete(id),
+    startEventNow: (id: string, issue: number) => relay.githubEvents.startNow(id, issue),
+    projectRepo: async (id: string) => { const p = relay.db.getProject(id); const at = p ? (await gitState(p.path).catch(() => null))?.remote : null; return at && /^[\w.-]+\/[\w.-]+$/.test(at) ? at : '' },
     schedules: () => relay.schedules(),
     saveSchedule: (t: Parameters<Relay['saveSchedule']>[0]) => relay.saveSchedule(t),
     deleteSchedule: (id: string) => relay.deleteSchedule(id),
@@ -605,10 +777,12 @@ export function buildApi(relay: Relay, host: Host) {
     sessionStats: (id: string) => {
       const tpp = relay.engines.tokensPerPercent()
       const usage = relay.db.sessionUsage(id).map((u) => ({ ...u, percent: u.heavyEq / (tpp[u.engine as 'claude' | 'codex'] || 1) }))
+      const spend: Record<string, Spend> = {}
+      for (const r of relay.db.usageRows(0, { sessionId: id })) addSpend(spend[r.engine] ??= noSpend(), r.engine, r.model, r.tokens)
       const msgs = relay.db.listMessages(id).filter((m) => m.role === 'assistant' && (m.meta as any)?.usage)
       const last = msgs[msgs.length - 1]
       const lu = (last?.meta as any)?.usage
-      return { usage, lastContextTokens: lu ? lu.inputTokens + lu.cacheReadTokens + lu.cacheWriteTokens : null, lastModel: (last?.meta as any)?.model ?? null }
+      return { usage, spend, lastContextTokens: lu ? lu.inputTokens + lu.cacheReadTokens + lu.cacheWriteTokens : null, lastModel: (last?.meta as any)?.model ?? null }
     },
     openExternal: (url: string) => host.openExternal(url),
     reveal: (path: string) => host.reveal(path)

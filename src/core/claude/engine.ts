@@ -72,6 +72,7 @@ export interface ClaudeRunOptions {
   permissionMode?: 'manual' | 'acceptEdits' | 'plan' | 'dontAsk' | 'auto' | 'bypassPermissions'
   jsonSchema?: object | null
   partialMessages?: boolean
+  replayUserMessages?: boolean
   persistSession?: boolean
   settingSources?: string | null
   addDirs?: string[]
@@ -97,6 +98,7 @@ export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
   if (o.permissionMode) args.push('--permission-mode', o.permissionMode)
   if (o.jsonSchema) args.push('--json-schema', JSON.stringify(o.jsonSchema))
   if (o.partialMessages !== false) args.push('--include-partial-messages')
+  if (o.replayUserMessages) args.push('--replay-user-messages')
   if (o.persistSession === false) args.push('--no-session-persistence')
   if (o.settingSources !== undefined && o.settingSources !== null) args.push('--setting-sources', o.settingSources)
   for (const d of o.addDirs ?? []) args.push('--add-dir', d)
@@ -127,6 +129,7 @@ export type ClaudeStreamEvent =
       numTurns: number
       durationMs: number
     }
+  | { type: 'spend'; id: string; usage: Usage }
   | { type: 'other'; raw: any }
 
 export function detectLimitMessage(text: string, now = Date.now()): { resetsAt: number | null } | null {
@@ -178,6 +181,8 @@ export function parseClaudeLine(raw: any): ClaudeStreamEvent[] {
         if (block.type === 'text') out.push({ type: 'assistant_text', text: block.text, parentToolUseId: parent })
         else if (block.type === 'tool_use') out.push({ type: 'tool_use', id: block.id, name: block.name, input: block.input, parentToolUseId: parent })
       }
+      const u = raw.message?.usage
+      if (u && raw.message.id) out.push({ type: 'spend', id: raw.message.id, usage: { inputTokens: u.input_tokens ?? 0, outputTokens: u.output_tokens ?? 0, cacheReadTokens: u.cache_read_input_tokens ?? 0, cacheWriteTokens: u.cache_creation_input_tokens ?? 0 } })
       return out
     }
     case 'user': {
@@ -209,6 +214,7 @@ export function parseClaudeLine(raw: any): ClaudeStreamEvent[] {
         }))]
       }
       return [
+        ...overage,
         {
           type: 'rate_limit',
           status: String(info.status ?? 'unknown'),
@@ -233,7 +239,8 @@ export function parseClaudeLine(raw: any): ClaudeStreamEvent[] {
             inputTokens: u.input_tokens ?? 0,
             outputTokens: u.output_tokens ?? 0,
             cacheReadTokens: u.cache_read_input_tokens ?? 0,
-            cacheWriteTokens: u.cache_creation_input_tokens ?? 0
+            cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
+            ...(u.cache_creation?.ephemeral_1h_input_tokens ? { cacheWriteLongTokens: u.cache_creation.ephemeral_1h_input_tokens } : {})
           },
           costUsd: typeof raw.total_cost_usd === 'number' ? raw.total_cost_usd : null,
           structured: raw.structured_output ?? null,
@@ -302,12 +309,12 @@ export class ClaudeProcess extends EventEmitter {
     return this.stderr
   }
 
-  send(text: string, images: { mediaType: string; base64: string }[] = []): void {
+  send(text: string, images: { mediaType: string; base64: string }[] = [], uuid?: string): void {
     if (this.exited) throw new Error('claude process has exited')
     this.busy = true
     const content: any[] = [{ type: 'text', text }]
     for (const img of images) content.push({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.base64 } })
-    this.proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n')
+    this.proc.stdin.write(JSON.stringify({ type: 'user', ...(uuid ? { uuid } : {}), message: { role: 'user', content } }) + '\n')
   }
 
   interrupt(): void {

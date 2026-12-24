@@ -1,7 +1,6 @@
 import type { Assignment, EngineId, EngineState, ModelInfo, PlanSubtask, SubtaskKind, Tier } from '../shared/types'
 import { compareTier, effortForTier, preferredModel, supportedEffort, tierUp } from './catalog'
 import { connectorIdForTool } from './connstatus'
-import { canRunLocalStep, localModelInfo } from '../shared/localModels'
 
 export interface RoutingRule {
   id: string
@@ -27,7 +26,8 @@ export interface RouteContext {
   pinnedEngine?: (s: PlanSubtask) => EngineId | null
   connectorRoute?: (s: PlanSubtask) => { engine: EngineId; model?: string; label: string } | null
   writerEngine?: EngineId | null
-  localModel?: string
+  // The model you agreed to for this kind of step, after Auto compared them.
+  learned?: (s: PlanSubtask) => string | null
 }
 
 export const KIND_DEFAULT_TIER: Record<SubtaskKind, Tier> = {
@@ -93,6 +93,16 @@ function ruleMatches(rule: RoutingRule, s: PlanSubtask): boolean {
   return true
 }
 
+// Your rules, connectors, a second tool for reviews, and a plan that runs low all come first.
+function learnedModel(s: PlanSubtask, ctx: RouteContext): ModelInfo | null {
+  const id = connectorsOf(s).length ? null : ctx.learned?.(s)
+  const m = id ? ctx.catalog.find((x) => x.id === id) : undefined
+  if (!m || ctx.engines.find((e) => e.engine === m.engine)?.state !== 'available') return null
+  const pinned = ctx.pinnedEngine?.(s)
+  if ((pinned && pinned !== m.engine) || (s.kind === 'review' && ctx.writerEngine === m.engine)) return null
+  return m
+}
+
 export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
   const rule = [...ctx.rules].sort((a, b) => b.priority - a.priority).find((r) => ruleMatches(r, s))
   let tier = baseTier(s)
@@ -103,13 +113,15 @@ export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
   } else reasons.push(reasonForKind(s, tier))
 
   const route = ctx.connectorRoute?.(s)
-  const pinned = route?.engine ?? ctx.pinnedEngine?.(s) ?? null
-  if (ctx.localModel && !rule && !pinned && !ctx.needsImages?.(s) && canRunLocalStep(s)) {
-    return { subtaskId: s.id, engine: ctx.preferEngine, model: localModelInfo(ctx.localModel).id,
-      tier: 'light', effort: 'low', reason: 'Ollama for a simple text step', pinned: false }
+  const learned = rule || route ? null : learnedModel(s, ctx)
+  if (learned) {
+    tier = learned.tier
+    reasons.splice(0, reasons.length, 'learned on this Mac')
   }
+  const pinned = route?.engine ?? ctx.pinnedEngine?.(s) ?? null
   let engine: EngineId | null = null
   if (rule?.engine && usable(ctx.engines.find((e) => e.engine === rule.engine))) engine = rule.engine
+  if (learned) engine = learned.engine
   if (pinned) {
     engine = pinned
     reasons.push(route ? `${route.label} on ${pinned === 'claude' ? 'Claude Code' : 'Codex'}` : `needs ${pinned === 'claude' ? 'Claude Code' : 'Codex'}`)
@@ -125,7 +137,7 @@ export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
   if (route?.model && !connectorModel) throw new Error(`The selected model for ${route.label} is unavailable. Update it in Connectors.`)
   if (connectorModel && ctx.needsImages?.(s) && !connectorModel.images) throw new Error(`The selected model for ${route!.label} cannot read images. Choose another model in Connectors.`)
   let model = connectorModel ??
-    (rule?.modelId && rule.engine === engine ? ctx.catalog.find((m) => m.id === rule.modelId && m.engine === engine) : null) ?? preferredModel(ctx.catalog, engine, tier)
+    (rule?.modelId && rule.engine === engine ? ctx.catalog.find((m) => m.id === rule.modelId && m.engine === engine) : null) ?? learned ?? preferredModel(ctx.catalog, engine, tier)
   if (!model) {
     let t: Tier | null = tier
     while (t && !model) {

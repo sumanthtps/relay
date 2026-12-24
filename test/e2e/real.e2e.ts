@@ -18,7 +18,7 @@ db.close()
 
 const log: string[] = []
 const note = (m: string) => { log.push(m); console.log(m) }
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } } : { args: ['.'], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } } : { args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env: { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
 const win: Page = await app.firstWindow()
 win.on('pageerror', (e) => note(`PAGEERROR ${e}`))
 win.on('console', (m) => { if (m.type() === 'error') note(`CONSOLE ${m.text()}`) })
@@ -31,10 +31,10 @@ const step = async (name: string, fn: () => Promise<void>) => {
 
 await win.waitForTimeout(4000)
 await shot('00-start')
-await step('new chat', async () => { await win.getByRole('button', { name: /^New/ }).first().click(); await win.getByPlaceholder('Ask Thunder a question or start a task…').waitFor({ timeout: 10000 }) })
+await step('new chat', async () => { await win.getByRole('button', { name: /^New/ }).first().click(); await win.getByRole('textbox', { name: 'Message', exact: true }).waitFor({ timeout: 10000 }) })
 const box = () => win.locator('#composer')
 await step('claude direct reply', async () => {
-  await win.getByRole('radio', { name: 'Direct' }).click()
+  await win.getByRole('radio', { name: 'Off' }).click()
   await box().fill('Reply with exactly: pong')
   await box().press('Enter')
   await win.locator('.md').filter({ hasText: /pong/i }).first().waitFor({ timeout: 90000 })
@@ -66,13 +66,13 @@ await step('project question inline', async () => {
   await shot('05-project-question')
 })
 await step('settings modal', async () => {
-  await win.getByRole('button', { name: 'Settings', exact: true }).click()
+  await win.keyboard.press('Meta+,')
   await win.getByRole('dialog', { name: 'Settings' }).waitFor()
   await shot('06-settings')
   await win.keyboard.press('Escape')
 })
-await step('plugins page', async () => { await win.getByRole('button', { name: 'Settings', exact: true }).first().click(); await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Plugins', exact: true }).click(); await win.waitForTimeout(800); await shot('07-plugins'); await win.keyboard.press('Escape') })
+await step('connectors page', async () => { await win.keyboard.press('Meta+,'); await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Connectors', exact: true }).click(); await win.waitForTimeout(800); await shot('07-connectors'); await win.keyboard.press('Escape') })
 await step('artifacts page', async () => { await win.getByRole('button', { name: 'Taxila' }).click(); await win.getByRole('tab', { name: 'Artifacts' }).click(); await win.waitForTimeout(800); await shot('08-artifacts') })
-await step('light theme', async () => { await win.getByRole('button', { name: /Back/ }).click(); await win.getByRole('button', { name: 'Toggle dark and light mode' }).click(); await win.waitForTimeout(500); await shot('09-light'); await win.getByRole('button', { name: 'Toggle dark and light mode' }).click() })
+await step('light theme', async () => { await win.getByRole('button', { name: /Back/ }).click(); await win.getByRole('button', { name: /account and settings/ }).click(); await win.getByRole('menuitem', { name: /^(Light|Dark) mode$/ }).click(); await win.waitForTimeout(500); await shot('09-light'); await win.getByRole('button', { name: /account and settings/ }).click(); await win.getByRole('menuitem', { name: /^(Light|Dark) mode$/ }).click() })
 writeFileSync(join(shots, 'log.txt'), log.join('\n'))
 await app.close()

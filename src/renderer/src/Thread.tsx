@@ -1,9 +1,13 @@
+import { GoalButton, GoalCard, WaitCards } from './Keep'
+import type { GoalDraft } from '../../shared/types'
 import { PlanCard } from './PlanCard'
 import { canSteer } from '../../shared/waves'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { I } from './icons'
 import { Markdown } from './md'
 import { usePopover } from './popover'
+import { MergeBar, ThreadChanges } from './ThreadChanges'
+import { hideBrief } from '../../shared/brief'
 import { openBrowser } from './Browser'
 import { ActivityLine, ApprovalCard, ReplyModel, StepsRow } from './Chat'
 import { EffortPicker, ModelPicker, PermPicker, engineColor } from './Composer'
@@ -90,7 +94,8 @@ export function ThreadMenu({ plan, plans, onRename, inWindow }: { plan: Plan; pl
   )
 }
 
-export function ThreadView({ session, plan, inWindow }: { session: Session; plan: Plan; inWindow?: boolean }) {
+export function ThreadView({ session, plan, inWindow, river }: { session: Session; plan: Plan; inWindow?: boolean; river?: boolean }) {
+  const [changes, setChanges] = useState(false)
   const messages = useStore((s) => s.messages[session.id]) ?? []
   const plans = useStore((s) => s.plans[session.id]) ?? []
   const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id && a.subtaskId?.startsWith(`${plan.id}/`))
@@ -107,14 +112,17 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
   )
   const end = useRef<HTMLDivElement>(null)
   const running = plan.status === 'running'
-  const canReply = canSteer(plan)
+  const busyReply = running && plan.rows.length === 1
+  const canReply = canSteer(plan) || busyReply
   const showPlan = plan.rows.length > 1 || ['draft', 'failed', 'paused'].includes(plan.status)
   useEffect(() => { setTitle(plan.title) }, [plan.title])
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [items.length, lane?.events.length, plan.id])
+  const [goal, setGoal] = useState<GoalDraft | null>(null)
   const send = () => {
     const t = text.trim()
-    if (!t || !canReply) return
-    void safe(api.call('steerThread', plan.id, t))
+    if (!t && !goal || !canReply) return
+    void safe(api.call('steerThread', plan.id, t || `Work on this until it is true: ${goal!.text}`, goal))
+    setGoal(null)
     if (recalling) finishRecall()
     else setText('')
   }
@@ -122,7 +130,7 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
   return (
     <div className="thread">
       <div className={`thread-head${inWindow ? ' drag' : ''}`}>
-        {!inWindow && <button type="button" className="ib" title="All threads" aria-label="Back to threads" onClick={() => set({ openPlanId: null })}><I n="back" s={16} /></button>}
+        {!inWindow && <button type="button" className="ib" title={river ? 'Back' : 'All threads'} aria-label={river ? 'Back to overview' : 'Back to threads'} onClick={() => set({ openPlanId: null })}><I n="back" s={16} /></button>}
         <span className={`dot${running ? ' pulse' : ''}`} style={{ background: threadColor(plan) }} title={plan.resolvedAt ? 'Resolved' : plan.status} />
         {renaming ? (
           <input className="thread-title-in nodrag" autoFocus value={title} aria-label="Thread name" onChange={(e) => setTitle(e.target.value)} onBlur={() => { setRenaming(false); if (title.trim() && title !== plan.title) void safe(api.call('updateThread', plan.id, { title })) }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setTitle(plan.title); setRenaming(false) } }} />
@@ -131,7 +139,7 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
         )}
         <span className="nodrag"><ThreadMenu plan={plan} plans={plans} inWindow={inWindow} onRename={() => setRenaming(true)} /></span>
       </div>
-      <div className="thread-body scroll">
+      {changes ? <ThreadChanges plan={plan} close={() => setChanges(false)} /> : <div className="thread-body scroll">
         {items.map((it) => {
           if (it.kind === 'user') return (
             <div key={it.id} className="thread-user">
@@ -148,7 +156,7 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
                 {typeof meta?.model === 'string' && <ReplyModel model={meta.model} usage={meta.streaming ? undefined : meta.usage as Usage | undefined} />}
                 <span>{new Date(it.m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
               </div>
-              {meta?.streaming ? <><StepsRow live title="Working" events={(lane?.events ?? []).filter((e) => e.at >= it.m.createdAt)} /><ActivityLine events={lane?.events ?? []} engine={engine} /></> : <Markdown text={it.m.content} reply />}
+              {meta?.streaming ? <><StepsRow live answered={!!lane?.text} title="Working" events={(lane?.events ?? []).filter((e) => e.at >= it.m.createdAt)} /><ActivityLine events={lane?.events ?? []} engine={engine} /></> : <Markdown text={it.m.content} reply />}
             </div>
           )
         })}
@@ -156,30 +164,35 @@ export function ThreadView({ session, plan, inWindow }: { session: Session; plan
         {!showPlan && running && !items.some((x) => x.kind === 'reply' && (x.m.meta as any)?.streaming) && (
           <div className="thread-reply">
             <div className="thread-meta"><span className="dot pulse" style={{ background: 'var(--ac)', width: 6, height: 6 }} />{model?.label ?? row?.assignment.model}<span>working</span></div>
-            {lane && <StepsRow live title="Working" events={lane.events} />}
-            {lane?.text && <Markdown text={lane.text} reply />}
+            {lane && <StepsRow live answered={!!lane.text} title="Working" events={lane.events} />}
+            {lane?.text && <Markdown text={hideBrief(lane.text)} reply />}
             <ActivityLine events={lane?.events ?? []} engine={row?.assignment.engine} />
           </div>
         )}
         {!showPlan && approvals.map((a) => <ApprovalCard key={a.id} a={a} />)}
+        {!!plan.queued?.length && <div className="thread-fw"><I n="clock" s={12} />Sends when it finishes</div>}
         <div ref={end} />
-      </div>
+      </div>}
+      <WaitCards session={session} planId={plan.id} />
+      <GoalCard id={plan.id} />
+      <MergeBar plan={plan} open={changes} toggle={() => setChanges(!changes)} />
       {(!showPlan || canReply) && <div className="thread-compose">
         <div className="card thread-box">
-          <textarea rows={1} aria-label="Reply in thread" placeholder={canReply ? 'Reply in thread' : running ? 'Working… reply when it finishes' : 'Approve the plan to start this thread'} disabled={!canReply} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => {
+          {!river && <textarea rows={1} aria-label="Reply in thread" placeholder={busyReply ? 'Reply, sent when it finishes' : canReply ? 'Reply in thread' : running ? 'Working… reply when it finishes' : 'Approve the plan to start this thread'} disabled={!canReply} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => {
             if (navigateHistory(e)) return
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
-          }} />
+          }} />}
           <div className="thread-ctl">
             {row && <span className="thread-model">
               <ModelPicker session={{ model: row.assignment.model, engine: row.assignment.engine }} includeLocal={!row.assignment.pinned && !row.assignment.modelPinned && !plan.imagePaths?.length && canRunLocalStep(row)} label="Thread model" onPick={(m) => void safe(api.call('setThreadModel', plan.id, { model: m.id }))} />
               {!localModelName(row.assignment.model) && <EffortPicker compact value={row.assignment.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('setThreadModel', plan.id, { effort }))} />}
               <PermPicker session={session} />
             </span>}
-            {running ? (
+            {!river && row && plan.rows.length === 1 && !localModelName(row.assignment.model) && session.permMode !== 'plan' && <GoalButton value={goal} onSet={setGoal} right />}
+            {river && !running ? null : running && !text.trim() && !goal ? (
               <button type="button" className="ib send" title="Stop" aria-label="Stop thread" onClick={() => void safe(api.call('stop', session.id, plan.id))}><I n="stop" s={13} /></button>
             ) : (
-              <button type="button" className="ib send" aria-label="Send reply" disabled={!text.trim() || !canReply} onClick={send}><I n="send" s={15} /></button>
+              <button type="button" className="ib send" aria-label="Send reply" disabled={!text.trim() && !goal || !canReply} onClick={send}><I n="send" s={15} /></button>
             )}
           </div>
         </div>

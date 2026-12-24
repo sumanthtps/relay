@@ -18,13 +18,7 @@ Thunder drives the official, unmodified `claude` CLI (headless stream-JSON, with
 
 ## Local Models
 
-Open **Settings → Local Models** to use [Ollama](https://ollama.com/download/mac) without signing in to Claude or Codex. Start Ollama, then download a recommended model or choose one already installed. Installed Ollama models appear in chat and project model pickers. Selecting one gives you text chat with conversation history, project instructions, and attached or pinned text files. Auto routing prefers the smallest installed model for simple, tool-free requests and plan steps. For images, connectors, or workspace tools, choose Claude Code or Codex.
-
-The coding workbench in Settings can attach a UTF-8 source file up to 12 KB. **Draft file edit** shows a proposed replacement and diff. Review or edit it, then use **Approve and write file** to update the selected file. If the file changed meanwhile, reattach it. For JavaScript, **Run only node --check** parses the selected text or proposed replacement without executing it.
-
-For read-only context, choose a project folder in Local Models, select up to four source files, and preview them. Hidden and credential-like files, symlinks, binary content and oversized files are excluded, but review the text yourself. Nothing is included until you tick the checkbox and choose **Ask locally** or **Draft file edit**. For a question, those excerpts become part of the temporary local conversation. For an edit, attach the target file separately; the other files remain read-only. **Undo last Relay edit** restores the most recent approved write for the active attachment if it has not changed on disk.
-
-To group approved edits, choose a project context folder, draft and stage changes to two to four individually attached files, then review every diff before approving the batch. Relay checks all snapshots before writing; a late filesystem change can stop a batch after some files are saved. You can undo each confirmed write separately while this Local Models view is open, provided the file has not changed since Relay wrote it.
+Open **Settings → Local Models** to use [Ollama](https://ollama.com/download/mac) without signing in to Claude or Codex. Start Ollama, then download a recommended model or choose one already installed. Installed Ollama models appear in chat and project model pickers. Selecting one gives you text chat with conversation history, project instructions, and attached or pinned text files. Auto mode never switches to a local model on its own; it runs only when you pick it. For images, connectors, or workspace tools, choose Claude Code or Codex.
 
 ## Working in chat
 
@@ -37,20 +31,21 @@ To group approved edits, choose a project context folder, draft and stage change
 
 ## Dia and Dia Daily
 
-Use **Dia** for live assistance. In **Dia Daily**, open Settings on the right to choose sources, local times, quiet hours, notifications and the daily model allowance. Background runs and external connectors start off. Manual runs work with the schedule off and bypass the daily allowance. The allowance counts reported input, output and cache writes. It can be exceeded by a call in flight. Leave Thunder running for scheduled work. It does not wake the Mac.
+In **Dia Daily**, open Settings at the top right to choose sources, local times, quiet hours, notifications and the daily model allowance. Background runs and external connectors start off. Manual runs work with the schedule off and bypass the daily allowance. The allowance counts reported input, output and cache writes. It can be exceeded by a call in flight. Leave Thunder running for scheduled work. It does not wake the Mac.
 
-- **Today** shows deadlines, open work, meeting prep, saved stories, and model usage. Open a count to see its matching items. Capture a brief priority as a task or start a 15-, 25-, or 50-minute focus session. Friday’s weekly report replaces the evening summary by default.
-- **Work** supports notes, due dates, priorities, tags, time estimates, and pins. Search, filter, sort, or group tasks. Select multiple tasks to complete, reopen, snooze, or archive them. Undo restores the last status change.
-- **Plans** supports checklists and progress for quarter, month, week, and day goals. Carry forward unfinished goals, add a goal to Work, or search past plans.
-- **Meetings** includes local meetings and Google Calendar through Claude Code. Find overlaps, pending prep, or meetings with transcripts. Pin meetings, use a notes template, or export notes and reports as Markdown. On macOS 26 or later, enable transcription and select the meeting app or microphone. Get consent before starting. App audio includes other sounds from that app. Speech runs on device. Text goes to the writing provider for recaps. Stop from the red menu bar indicator. No meeting audio is saved.
-- **Digest** ranks public news, research papers, YouTube channels and selected workplace updates. Filter by source, topic, or reading status. Save, hide, restore, or turn a story into a task. Copy or export your reading list. Optional YouTube searches use Claude web search. Digest notifications require Eager mode.
-- **Dia** opens in a floating bar with ⌘⇧J. **Ask** answers questions and follow-ups in Dia. **Task** starts work you can open from the Tasks panel. **Auto** shows which route it will use as you type. Press the microphone button (⌘D) to dictate an editable draft. In **Screen**, choose a window or display and select **Guide** for visual hints or **Review actions** to approve each proposed action. Dia checks the result after approval and ends sharing when it reports completion. Use **Stop sharing** or press Escape twice to stop.
+- **The day** is one arc from morning to evening. The light sits at the current time. Drag it, use the arrow keys, or click a label to see the brief, your stories, a meeting, free time or the end of the day. The first visit each day opens on the brief.
+- **Three things** float over the water. Each has a reason, a link to where it came from and, when a reply is needed, a draft. **Send with Dia** types the draft where it belongs and asks before it goes. When your connected apps show that something is finished, Dia shows the proof and you confirm it. She never ticks work off herself.
+- **Listen** reads the current view aloud with a voice from your Mac and moves the light through the day. During a meeting the words appear without sound. Press Escape to stop.
+- **Add or find anything** (⌘⇧F) takes a line such as `Call Meera tomorrow at 3pm`. Press Enter to add it, or choose the meeting. Typing also finds tasks, meetings, stories and reports. **Open** beside it lists all work.
+- **Meetings** come from Google Calendar through Claude Code, or from a line you add. Dia prepares questions beforehand. On macOS 26 or later, **Take notes** writes down the meeting app and your microphone. Get consent before starting. App audio includes other sounds from that app. Speech runs on device. Text goes to the writing provider for the decisions caught during the meeting and the recap. Stop from the page or the red menu bar indicator. No meeting audio is saved. You choose which actions to add to your work.
+- **Read** shows five stories a day, one at a time, from public news, research papers, YouTube channels and selected workplace updates. **Keep** saves a story and brings more like it. Optional YouTube searches use Claude web search. Digest notifications require Eager mode.
+- **Close** sends what is left to tomorrow or drops it.
+- **Week**, **Month** and **Quarter** pull back from the same day. Each filled arc is a day's finished work; click one to see its summary, meetings and work. Set goals for the period, tick them off, or let Dia draft them.
+- **Dia** works in any Mac app. Press ⌘⇧J, then type or talk to her light. She reads the front window, clicks and types with her own pointer, and stops to ask before she sends, pays, deletes, posts or changes an account. Say or type more while she works and she adds it. Move the mouse to take over, or press Escape to stop. She can pin notes beside a window, draw on the screen to show you where something is, and run longer jobs **in the background** as small drops beside the light. She never types passwords. Turn on **Hey Dia** in Settings → Dia to wake her by voice; listening for it stays on this Mac. Live voice uses your Codex sign-in. The Dia page lists what she did, with **Follow up** and **Do again**.
 
-Use **Search Dia Daily** (⌘⇧F) to find tasks, meetings, plans, stories, and reports. **History** supports report search, filters, sorting, pins, retry, and Markdown export.
+**Clear Dia data** removes local Dia settings, reports, tasks, digest, plans and transcripts. It cannot delete data already shared with providers. Meetings and reports expire after 90 days. Unsaved digest entries and completed tasks expire after 30 days.
 
-**Clear Dia data** removes local Dia settings, reports, tasks, digest, plans and transcripts. It cannot delete data already shared with providers. Meetings and unpinned reports expire after 90 days. Unsaved digest entries and completed tasks expire after 30 days.
-
-Mac builds use Swift and the macOS 26 SDK or newer. After building, run `node --import tsx test/e2e/dia.e2e.ts` for fake-account smoke coverage and `node --import tsx test/e2e/dia-daily.e2e.ts` for task, plan, meeting, reading, report, and persistence workflows. To test speech without microphone access, run `out/native/dia-listen clip sample.aiff` with an installed speech language.
+Mac builds use Swift and the macOS 26 SDK or newer. After building, run `node --import tsx test/e2e/dia.e2e.ts` for fake-account smoke coverage and `node --import tsx test/e2e/dia-daily.e2e.ts` for the whole page. Both keep their windows invisible. `dia-daily.e2e.ts first` and `dia-daily.e2e.ts day` run its two halves. To test speech without microphone access, run `out/native/dia-listen clip sample.aiff` with an installed speech language.
 
 ## Taxila
 
@@ -85,8 +80,6 @@ npm run test:workflows
 ### Harness checks
 
 See [the Thunder 0.3 harness guide](HARNESS.md) for the 50 changes, test-first builds, wave approvals, evaluation and retries. Run `npm run test:build-flow` to exercise those paths in Electron with local fake providers.
-
-Run `npm run test:dia-browser` to exercise the built Dia renderer in Chromium with simulated capture and an in-memory Electron bridge. Use Playwright’s Chromium install or set `DIA_CHROMIUM` to an existing binary. It checks the review, stop, expiry and capture workflows without provider calls. It does not verify native macOS video capture or Accessibility actions.
 
 The fake-provider tests cover retry backoff, stalls, cancellation, token accounting, and failed prerequisites. Thunder retries transient failures up to twice and stalls once, with at most three attempts per turn. It avoids automatic replay of connector writes and turns where it observed a potentially mutating tool call.
 

@@ -27,6 +27,8 @@ export class EngineManager extends EventEmitter {
   private status: Record<EngineId, EngineStatus>
   private claudeLimits: ClaudeLimitState = { windows: new Map(), exhaustedUntil: null }
   private codexExhaustedUntil: number | null = null
+  private overageMark = false
+  private guessed: Record<EngineId, boolean> = { claude: false, codex: false }
   readonly calibrators: Record<EngineId, TokensPerPercentCalibrator>
   private claudeLoginProc: ChildProcess | null = null
 
@@ -191,16 +193,13 @@ export class EngineManager extends EventEmitter {
     const c = snapshot?.credits
     if (c) {
       this.status.codex.credits = c.unlimited
-        ? { label: 'Credits', detail: 'Unlimited', exact: true }
+        ? { label: 'Credits', detail: 'Unlimited', exact: true, spendable: true }
         : c.hasCredits
-          ? { label: 'Credits', detail: `${c.balance ?? '?'} left`, exact: true }
+          ? { label: 'Credits', detail: `${c.balance ?? '?'} left`, exact: true, spendable: Number(c.balance ?? 1) !== 0, ...(Number.isFinite(parseFloat(c.balance)) ? { left: parseFloat(c.balance) } : {}) }
           : { label: 'Credits', detail: 'None on this plan', exact: true }
     }
-    const primary = merged[0]
-    if (primary) {
-      this.calibrators.codex.observePercent(primary.usedPercent)
-      this.opts.onLimitSnapshot?.('codex', primary)
-    }
+    if (merged[0]) this.calibrators.codex.observePercent(merged[0].usedPercent)
+    for (const w of fresh) this.opts.onLimitSnapshot?.('codex', w)
     if (fresh.length && !snapshot?.rateLimitReachedType && fresh.every((w) => w.usedPercent < 100)) this.codexExhaustedUntil = null
     if (snapshot?.rateLimitReachedType) {
       const reset = merged.filter((w) => w.usedPercent >= 100).map((w) => w.resetsAt ?? 0)
@@ -221,17 +220,31 @@ export class EngineManager extends EventEmitter {
 
   recordClaudeOverage(o: { status: string | null; reason: string | null; using: boolean }): void {
     const detail = o.using ? 'In use now' : o.status === 'allowed' || o.status === 'allowed_warning' ? 'Available' : o.reason === 'org_level_disabled' ? 'Turned off by your organisation' : o.status === 'rejected' ? 'Off' : (o.status ?? 'Unknown')
-    this.status.claude.credits = { label: 'Extra usage', detail, exact: true }
-    this.emit('status', this.getStatus())
+    this.status.claude.credits = { label: 'Extra usage', detail, exact: true, spendable: o.using || o.status === 'allowed' || o.status === 'allowed_warning', using: o.using }
+    // Paying for extra usage means a limit is already used up, even when Claude Code still says "allowed".
+    if (o.using) {
+      const resets = [...this.claudeLimits.windows.values()].filter((w) => w.usedPercent >= 100 && w.resetsAt).map((w) => w.resetsAt!)
+      if (resets.length) this.guessed.claude = false
+      else if ((this.claudeLimits.exhaustedUntil ?? 0) <= Date.now()) this.guessed.claude = true
+      this.claudeLimits.exhaustedUntil = Math.max(this.claudeLimits.exhaustedUntil ?? 0, ...resets) || (this.claudeLimits.windows.get('5-hour')?.resetsAt ?? Date.now() + 30 * 60_000)
+      this.overageMark = true
+    } else if (this.overageMark) {
+      this.overageMark = false
+      this.claudeLimits.exhaustedUntil = null
+    }
+    this.recompute('claude')
   }
 
   recordClaudeRateLimit(info: { status: string; resetsAt: number | null; limitType: string | null; utilization: number | null }): void {
     const lt = info.limitType ?? 'five_hour'
     const label = lt === 'five_hour' ? '5-hour' : lt.startsWith('seven_day') ? `Weekly${lt.length > 9 ? ' ' + lt.slice(10).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : ''}` : lt.includes('week') ? 'Weekly' : lt
     const pct = info.status === 'rejected' ? 100 : info.utilization !== null ? (info.utilization <= 1 ? info.utilization * 100 : info.utilization) : info.status === 'allowed_warning' ? Math.max(this.opts.nearLimitPercent, this.claudeLimits.windows.get(label)?.usedPercent ?? 0) : (this.claudeLimits.windows.get(label)?.usedPercent ?? 0)
-    const w: LimitWindow = { label, usedPercent: Math.round(pct), resetsAt: info.resetsAt ?? Date.now() + (label.startsWith('Weekly') ? 10080 : 300) * 60_000, windowMins: label.startsWith('Weekly') ? 10080 : 300, exact: info.utilization !== null }
+    const w: LimitWindow = { label, usedPercent: Math.round(pct), resetsAt: info.resetsAt ?? Date.now() + (label.startsWith('Weekly') ? 10080 : 300) * 60_000, windowMins: label.startsWith('Weekly') ? 10080 : 300, exact: info.utilization !== null, ...(info.resetsAt ? {} : { resetGuessed: true }) }
     this.claudeLimits.windows.set(label, w)
-    if (info.status === 'rejected') this.claudeLimits.exhaustedUntil = info.resetsAt ?? Date.now() + 30 * 60_000
+    if (info.status === 'rejected') {
+      this.claudeLimits.exhaustedUntil = info.resetsAt ?? Date.now() + 30 * 60_000
+      this.guessed.claude = !info.resetsAt
+    }
     if (w.exact && label === '5-hour') this.calibrators.claude.observePercent(w.usedPercent)
     this.opts.onLimitSnapshot?.('claude', w)
     this.status.claude.windows = [...this.claudeLimits.windows.values()]
@@ -245,7 +258,10 @@ export class EngineManager extends EventEmitter {
   }
 
   markExhausted(engine: EngineId, resetsAt: number | null): void {
-    const until = resetsAt ?? Date.now() + 30 * 60_000
+    // Codex names no time with the refusal, but its windows usually do.
+    const known = resetsAt ?? Math.max(0, ...this.status[engine].windows.filter((w) => w.usedPercent >= 95 && !w.resetGuessed && (w.resetsAt ?? 0) > Date.now()).map((w) => w.resetsAt!))
+    this.guessed[engine] = !known
+    const until = known || Date.now() + 30 * 60_000
     if (engine === 'claude') this.claudeLimits.exhaustedUntil = until
     else this.codexExhaustedUntil = until
     this.recompute(engine)
@@ -258,7 +274,7 @@ export class EngineManager extends EventEmitter {
       w.usedPercent = Math.min(100, w.usedPercent + heavyEq / this.calibrators.claude.value)
       this.status.claude.windows = [...this.claudeLimits.windows.values()]
     } else if (!w) {
-      this.claudeLimits.windows.set('5-hour', { label: '5-hour', usedPercent: heavyEq / this.calibrators.claude.value, resetsAt: Date.now() + 300 * 60_000, windowMins: 300, exact: false })
+      this.claudeLimits.windows.set('5-hour', { label: '5-hour', usedPercent: heavyEq / this.calibrators.claude.value, resetsAt: Date.now() + 300 * 60_000, windowMins: 300, exact: false, resetGuessed: true })
       this.status.claude.windows = [...this.claudeLimits.windows.values()]
     }
     this.recompute('claude')
@@ -282,6 +298,7 @@ export class EngineManager extends EventEmitter {
     st.state = state
     st.resetsAt = state === 'exhausted' ? (until ?? Math.max(...st.windows.filter((w) => w.usedPercent >= 100 && w.resetsAt).map((w) => w.resetsAt as number), -Infinity)) : null
     if (st.resetsAt === -Infinity) st.resetsAt = null
+    st.resetGuessed = state === 'exhausted' && (this.guessed[engine] || !st.resetsAt)
     this.emit('status', this.getStatus())
   }
 

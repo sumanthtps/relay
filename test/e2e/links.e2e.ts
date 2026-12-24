@@ -18,13 +18,13 @@ const db = new RelayDb(join(data, 'relay.db'))
 db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true, theme: 'dark' })
 db.close()
 const env = { ...process.env, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud'), HOME: data }
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['.'], env })
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env })
 const win = await app.firstWindow()
 await win.setViewportSize({ width: 1440, height: 900 })
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 await win.getByRole('button', { name: /^New/ }).first().click()
-await win.getByRole('radio', { name: 'Direct' }).click()
-const box = win.getByPlaceholder('Ask Thunder a question or start a task…')
+await win.getByRole('radio', { name: 'Off' }).click()
+const box = win.getByRole('textbox', { name: 'Message', exact: true })
 const targets = [`http://127.0.0.1:${port}/page`, join(files, 'sample.md'), `file://${join(files, 'sample.pdf')}`, `~/files/sample.tsv`, `file://${encodeURI(join(files, 'sample.csv'))}#L3`]
 await box.fill('LINKS: ' + targets.join(' '))
 await box.press('Enter')

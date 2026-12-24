@@ -1,10 +1,12 @@
 import { Modal } from './Modal'
+import { dollars, spendTip } from '../../shared/prices'
+import { share } from './UsagePopover'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { DiaUsage } from './Dia'
+import { reviewLinks } from '../../shared/reviewDiff'
 import { I } from './icons'
 import { ProviderCard } from './Providers'
 import { Dropdown } from './Dropdown'
-import { SearchField } from './SearchField'
 import { modelOptions, EFFORT_OPTIONS } from './Settings'
 import { api, getState, newChat, openProjectChat, openProject, openSession, safe, set, useStore } from './store'
 import type { Effort, OrchestratorMode, Session } from '../../shared/types'
@@ -38,7 +40,7 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 export function UsagePage() {
   const [r, setR] = useState<Awaited<ReturnType<typeof api.call<'usage'>>> | null>(null)
   useEffect(() => void api.call('usage').then(setR), [])
-  const total = r?.rows.reduce((a, x) => a + x.heavyEq, 0) ?? 0
+  const total = Object.values(r?.spend ?? {}).reduce((a, x) => a + x.usd, 0)
   const catalog = useStore((s) => s.catalog)
   return (
     <Page title="Usage, last 7 days">
@@ -49,15 +51,15 @@ export function UsagePage() {
           <div style={{ color: 'var(--tx3)', fontSize: 13 }}>than running the same steps on the heaviest model, in heavy-model token equivalents. An estimate from API price ratios, not a measurement of your plan limits.</div>
         </div>
       )}
-      <Section title="By model">
+      <Section title="By model" hint="At public API prices, not a bill">
         {!r?.rows.length && <div style={{ color: 'var(--tx3)', fontSize: 13 }}>No runs yet.</div>}
         {r?.rows.map((x) => (
           <div key={`${x.engine}-${x.model}`} className="row">
             <span className="dot" style={{ background: x.engine === 'claude' ? 'var(--cl)' : 'var(--cx)' }} />
             <span style={{ flexGrow: 1 }}>{catalog.find((m) => m.id === x.model)?.label ?? x.model} <span style={{ color: 'var(--tx3)', fontSize: 12 }}>· {x.tier}</span></span>
             <span style={{ fontSize: 12.5, color: 'var(--tx2)', width: 90, textAlign: 'right' }}>{x.runs} runs</span>
-            <span style={{ fontSize: 12.5, color: 'var(--tx2)', width: 120, textAlign: 'right' }}>{Math.round(x.tokens / 1000)}k tokens</span>
-            <span style={{ fontSize: 12.5, width: 80, textAlign: 'right' }}>{total ? Math.round((x.heavyEq / total) * 100) : 0}%</span>
+            <span style={{ fontSize: 12.5, color: 'var(--tx2)', width: 120, textAlign: 'right' }} title={r.spend[`${x.engine}-${x.model}`] && spendTip(r.spend[`${x.engine}-${x.model}`])}>{r.spend[`${x.engine}-${x.model}`] && dollars(r.spend[`${x.engine}-${x.model}`])}</span>
+            <span style={{ fontSize: 12.5, width: 80, textAlign: 'right' }}>{share(r.spend[`${x.engine}-${x.model}`]?.usd ?? 0, total)}</span>
           </div>
         ))}
       </Section>
@@ -65,7 +67,7 @@ export function UsagePage() {
   )
 }
 
-function NewProjectModal({ close }: { close: () => void }) {
+export function NewProjectModal({ close }: { close: () => void }) {
   const [name, setName] = useState('')
   const [instructions, setInstructions] = useState('')
   const [paths, setPaths] = useState<string[]>([])
@@ -118,54 +120,6 @@ function NewProjectModal({ close }: { close: () => void }) {
         </div>
       </form>
     </Modal>
-  )
-}
-
-export function ProjectsPage() {
-  const projects = useStore((s) => s.projects)
-  const sessions = useStore((s) => s.sessions)
-  const [creating, setCreating] = useState(false)
-  const [search, setSearch] = useState('')
-  const query = search.trim().toLowerCase()
-  const visible = projects.filter((p) => p.name.toLowerCase().includes(query) || p.path.toLowerCase().includes(query))
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt)
-  const chatCounts = new Map<string, number>()
-  for (const session of sessions) {
-    if (session.projectId) chatCounts.set(session.projectId, (chatCounts.get(session.projectId) ?? 0) + 1)
-  }
-  return (
-    <Page title="Projects" action={<button type="button" className="btn pr" aria-label="New project" onClick={() => setCreating(true)}><I n="plus" />New</button>}>
-      {creating && <NewProjectModal close={() => setCreating(false)} />}
-      {projects.length === 0 && <div className="empty">No projects yet. Choose New to create one with its own instructions and context.</div>}
-      {projects.length > 0 && <div className="project-catalog">
-        <div className="project-catalog-tools">
-          <SearchField label="Search projects" value={search} onChange={setSearch} />
-          <span role="status">{query ? `${visible.length} of ${projects.length}` : `${projects.length} project${projects.length === 1 ? '' : 's'}`}</span>
-        </div>
-        {visible.length === 0 ? <div className="empty">No projects match your search.</div> : <div className="card project-list">
-          {visible.map((p) => (
-            <div key={p.id} className="project-list-row">
-              <button type="button" className="project-list-open" title={p.path} onClick={() => void openProjectChat(p.id)}>
-                <span className="bi" aria-hidden="true">{p.name.slice(0, 2).toUpperCase()}</span>
-                <span className="project-list-name"><strong>{p.name}</strong><span className="mono">{p.path.replace(/^\/Users\/[^/]+/, '~')}</span></span>
-              </button>
-              <span className="project-list-count">{chatCounts.get(p.id) ?? 0} {chatCounts.get(p.id) === 1 ? 'chat' : 'chats'}</span>
-              <div className="project-list-actions">
-                <button type="button" className="ib" title={p.pinned ? 'Unpin project' : 'Pin project'} aria-label={`Pin ${p.name}`} aria-pressed={p.pinned} onClick={async (e) => {
-                  const button = e.currentTarget
-                  if (await safe(api.call('updateProject', p.id, { pinned: !p.pinned })) === null) return
-                  const keepFocus = document.activeElement === button
-                  set((st) => ({ projects: st.projects.map((x) => x.id === p.id ? { ...x, pinned: !p.pinned } : x) }))
-                  if (keepFocus) requestAnimationFrame(() => { if (document.activeElement === document.body) button.focus() })
-                }}><I n="pin" s={14} /></button>
-                <button type="button" className="ib" title="New chat" aria-label="New chat" onClick={() => void newChat(p.id)}><I n="plus" s={14} /></button>
-                <button type="button" className="ib" title="Remove from Thunder" aria-label="Remove from Thunder" onClick={() => { if (confirm(`Remove ${p.name} from Thunder? Files stay on disk.`)) void safe(api.call('removeProject', p.id)).then((result) => { if (result !== null) set((st) => ({ projects: st.projects.filter((x) => x.id !== p.id) })) }) }}><I n="trash" s={14} /></button>
-              </div>
-            </div>
-          ))}
-        </div>}
-      </div>}
-    </Page>
   )
 }
 
@@ -270,8 +224,14 @@ function ChatSearch() {
     return () => { stale = true; clearTimeout(t) }
   }, [query, outline, attempt])
 
-  const hits = query ? Array.isArray(result) ? result.slice(0, 30) : [] : sessions.filter((s) => !s.parentId).slice(0, 20)
+  const hits = query ? Array.isArray(result) ? result.slice(0, 30) : [] : sessions.filter((s) => !s.parentId && (s.id !== getState().homeId || s.title !== 'New chat')).slice(0, 20)
   const close = () => set({ palette: false })
+  const link = /pull\/\d+/.test(query) ? reviewLinks(query).urls : []
+  const review = async () => {
+    close()
+    const started = await safe(link.length === 1 ? api.call('crStart', link[0]!) : api.call('crStartMany', link))
+    if (started) set({ page: 'review', reviewId: started.id })
+  }
   const navigate = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.nativeEvent.isComposing || e.altKey || e.metaKey || e.ctrlKey) return
     const buttons = [...(list.current?.querySelectorAll<HTMLButtonElement>('[data-search-result]') ?? [])]
@@ -303,12 +263,13 @@ function ChatSearch() {
       <div className="card rise chat-search" onKeyDown={navigate}>
         <div className="chat-search-input">
           <I n="search" />
-          <input ref={input} autoFocus aria-label="Search chats" placeholder="Search chats and messages" value={q} onChange={(e) => updateQuery(e.target.value)} />
+          <input ref={input} autoFocus aria-label="Search chats" placeholder="Search chats, or paste a pull request link" value={q} onChange={(e) => updateQuery(e.target.value)} />
           {q && <button type="button" className="ib sm" aria-label="Clear search" title="Clear search" onClick={() => { updateQuery(''); input.current?.focus() }}><I n="x" s={14} /></button>}
         </div>
         <div ref={list} className="scroll chat-search-results">
           {!query && current && <button type="button" className="si" data-search-result onClick={() => { updateQuery('outline'); input.current?.focus() }}><I n="threads" /><span className="tx">Conversation outline</span><I n="chevr" s={14} /></button>}
-          <div className="chat-search-status" role="status">{status}</div>
+          {link.length > 0 && <button type="button" className="si" data-search-result data-chat-result onClick={() => void review()}><I n="pr" /><span className="tx">Review {link.length === 1 ? 'this pull request' : `these ${link.length} pull requests`}</span><span className="chat-search-project">{link.map((u) => u.split('/').slice(4).join(' ').replace(' pull ', ' #')).join(', ')}</span></button>}
+          {!link.length && <div className="chat-search-status" role="status">{status}</div>}
           {result === 'error' && !outline && <button type="button" className="btn gh" onClick={() => { setResult(null); setAttempt(attempt + 1); input.current?.focus() }}>Retry search</button>}
           {outline ? prompts.map((m) => (
             <button key={m.id} type="button" className="si" data-search-result onClick={() => set({ palette: false, messageJump: m.id })}>

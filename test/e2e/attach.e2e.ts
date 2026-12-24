@@ -9,6 +9,10 @@ import { RelayDb } from '../../src/core/db'
 const shots = process.env.SHOTS ?? join(tmpdir(), 'relay-attach-shots')
 mkdirSync(shots, { recursive: true })
 const data = mkdtempSync(join(tmpdir(), 'relay-attach-'))
+if (!process.env.RELAY_REAL_CLIPBOARD) {
+  console.error('This test replaces what is on the clipboard. Run it with RELAY_REAL_CLIPBOARD=1 when nobody is using this Mac.')
+  process.exit(2)
+}
 const files = join(data, 'files')
 mkdirSync(files)
 for (const f of ['chart.png', 'sample.pdf', 'sample.csv']) copyFileSync(join('test/fixtures/viewer', f), join(files, f))
@@ -16,14 +20,14 @@ const db = new RelayDb(join(data, 'relay.db'))
 db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true, theme: 'light' })
 db.close()
 const env = { ...process.env, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud'), HOME: data }
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['.'], env })
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env })
 const win = await app.firstWindow()
 await win.setViewportSize({ width: 1440, height: 900 })
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 const check = (ok: boolean, m: string) => (ok ? console.log('ok', m) : fail(m))
 await win.getByRole('button', { name: /^New/ }).first().click()
-await win.getByRole('radio', { name: 'Direct' }).click()
-const box = win.getByPlaceholder('Ask Thunder a question or start a task…')
+await win.getByRole('radio', { name: 'Off' }).click()
+const box = win.getByRole('textbox', { name: 'Message', exact: true })
 await box.click()
 execFileSync('osascript', ['-l', 'JavaScript', '-e', `ObjC.import('AppKit'); const pb = $.NSPasteboard.generalPasteboard; pb.clearContents; pb.writeObjects($([$.NSImage.alloc.initWithContentsOfFile(${JSON.stringify(join(files, 'chart.png'))})]));`])
 await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.paste())

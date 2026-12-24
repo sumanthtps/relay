@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import readline from 'node:readline'
 
@@ -11,6 +13,8 @@ if (args[0] === '--version') { console.log('2.1.345 (Claude Code)'); process.exi
 if (args[0] === 'auth' && args[1] === 'status') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: 'test@example.com', subscriptionType: 'max' })); process.exit(0) }
 if (args[0] === 'auth') process.exit(0)
 if (args[0] === 'mcp') {
+  if (process.env.FAKE_MCP_LOG && args[1] !== 'list') appendFileSync(process.env.FAKE_MCP_LOG, JSON.stringify(['claude', ...args]) + '\n')
+  if (args[1] === 'list' && process.env.FAKE_CONNECTORS) console.log('docs-server: https://docs.example.org/mcp (HTTP) - ! Needs authentication')
   if (args[1] === 'list') {
     console.log('claude.ai Linear: https://mcp.linear.app/mcp (HTTP) - ✔ Connected')
     if (process.env.FAKE_DIA || process.env.FAKE_CONNECTORS) {
@@ -18,6 +22,15 @@ if (args[0] === 'mcp') {
     }
   }
   if (args[1] === 'list' && process.cwd().endsWith('/has-slack')) console.log('slack: https://mcp.slack.com/mcp (HTTP) - ✔ Connected')
+  process.exit(0)
+}
+
+if (process.env.FAKE_ARGS_LOG && args[0] === '-p' && !args.includes('--max-turns')) appendFileSync(process.env.FAKE_ARGS_LOG, JSON.stringify(['claude', ...args]) + '\n')
+// What the real one prints first when Thunder asks which skills there are.
+if (process.env.FAKE_SKILLS && args.includes('--max-turns')) {
+  const names = (d, end = '') => { try { return readdirSync(join(homedir(), '.claude', d)).filter((n) => n.endsWith(end)).map((n) => n.slice(0, n.length - end.length)) } catch { return [] } }
+  const skills = [...names('skills'), 'kit:layout', 'kit:contrast', 'dataviz']
+  out({ type: 'system', subtype: 'init', session_id: 'x', tools: ['Read', 'mcp__claude_ai_Notion__search', 'mcp__claude_ai_Notion__create_page', 'mcp__claude_ai_Slack__send_message'], skills, slash_commands: [...skills, ...names('commands', '.md')], agents: [], plugins: [{ name: 'kit', source: 'kit@demo', path: join(homedir(), 'kit') }] })
   process.exit(0)
 }
 
@@ -46,6 +59,26 @@ async function askApproval(toolName, input) {
   return JSON.parse(res.result.content[0].text)
 }
 
+async function useWeb(name, args) {
+  const cfg = JSON.parse(readFileSync(mcpPath, 'utf8'))
+  if (!cfg.mcpServers.thunder) return 'no browser'
+  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
+  const res = await (await fetch(cfg.mcpServers.thunder.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: args } }) })).json()
+  return res.result.content.map((c) => c.text ?? `(${c.mimeType} ${c.data.length > 2000 ? 'picture' : 'empty'})`).join('\n')
+}
+
+// Runs WEB[name {"json"}] in order. In the values, @Label becomes that item's number on the last page read.
+async function browse(text) {
+  let page = ''
+  for (const [, name, json] of text.matchAll(/WEB\[(\w+) (\{.*?\})\](?![}\],])/g)) {
+    const args = JSON.parse(json.replace(/"@(.+?)"/g, (_, l) => new RegExp(`\\[(\\d+) \\w+ "${l}"`).exec(page)?.[1] ?? '0'))
+    const got = await useWeb(name, args)
+    if (got.includes('<page>')) page = got
+    else page = page + '\n' + got
+  }
+  return page
+}
+
 function plan(text) {
   if (text.includes('LOCAL_TEXT_PLAN')) return { title: 'Explain a closure', needs_plan: true, subtasks: [
     { id: 'answer', title: 'Explain a closure', kind: 'answer', goal: 'Explain a closure.', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }
@@ -67,10 +100,20 @@ function plan(text) {
 }
 
 const rl = readline.createInterface({ input: process.stdin })
+let running = false
+const added = []
 rl.on('line', async (line) => {
   const msg = JSON.parse(line)
   const content = msg.message.content
   const text = Array.isArray(content) ? content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : String(content)
+  // Like the real one: a message that arrives mid-reply is taken in, then echoed back with its id.
+  if (running) {
+    if (text.includes('NEVER_READ')) return
+    added.push(text)
+    out({ type: 'user', uuid: msg.uuid, isReplay: true, message: msg.message })
+    return
+  }
+  running = true
   out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: ['Read', 'Bash'], mcp_servers: [{ name: 'relay', status: 'connected' }], permissionMode: 'default' })
   const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0 }
   if (process.env.FAKE_DIA && (text.startsWith('Read only ') || text.startsWith('Today ') || text.startsWith('Help with the selected window'))) {
@@ -96,8 +139,21 @@ rl.on('line', async (line) => {
     out({ type: 'result', subtype: 'success', is_error: true, result: `Claude AI usage limit reached|${Math.floor(Date.now() / 1000) + 3600}`, session_id: sessionId, usage, num_turns: 1 })
     return
   }
+  if (text.startsWith('Give a second opinion')) {
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { verdict: 'partly', summary: 'Mostly right.', differences: ['The date is a day out.'] }, session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
+  if (schema && JSON.parse(schema).properties?.met) {
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: text.includes('DOUBT') ? { met: false, missing: 'No test run in the record.' } : { met: true, missing: '' }, session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
   if (schema) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: JSON.parse(schema).properties?.verdict ? { verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' } : plan(text), session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
+  if (text.includes('EXTRA_USAGE')) {
+    out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', resetsAt: Math.floor(Date.now() / 1000) + 3600, rateLimitType: 'five_hour', overageStatus: 'allowed', isUsingOverage: true } })
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'Paid with credits', session_id: sessionId, usage, num_turns: 1, total_cost_usd: 3 })
     return
   }
   let reply = `echo[${model}/${effort}]: ${text.slice(0, 60)}`
@@ -120,7 +176,37 @@ rl.on('line', async (line) => {
   if (text.includes('Goal: conflicting requirement')) reply = 'RELAY_DISPUTE clarify the return type'
   if (text.includes('LINKS:')) reply = 'Links:\n\n' + text.split('LINKS:')[1].trim().split(/\s+/).map((f, i) => `- [link ${i + 1}](${f})`).join('\n')
   if (text.includes('FILES:')) reply = 'Here are the files:\n\n' + text.split('FILES:')[1].trim().split(/\s+/).map((f) => '- `' + f + '`').join('\n')
-  if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, instructions: flag('--append-system-prompt'), images: content.length - 1, sessionId })
+  if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, instructions: flag('--append-system-prompt'), images: content.length - 1, sessionId, forkAt: flag('--resume-session-at'), fork: args.includes('--fork-session') })
+  // "EDIT_FILE name=content" writes in the working folder, like a real worker would.
+  const edits = [...text.split('Project brief from')[0].matchAll(/EDIT_FILE (\S+?)=(\S+)/g)]
+  edits.forEach(([, file, body], i) => {
+    writeFileSync(file, body.replaceAll('_', '\n') + '\n')
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'e' + i, name: 'Edit', input: { file_path: process.cwd() + '/' + file } }] } })
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'e' + i, content: 'ok', is_error: false }] } })
+  })
+  // The same messages Claude Code 2.1.355 sends for its step list.
+  const task = (id, name, input, content) => {
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } })
+    out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: false }] } })
+  }
+  const listed = text.includes('MAKE_STEPS')
+  if (listed) {
+    ;['Read the receipt page and the code that adds up the total', 'Fix the rounding', 'Run the checks'].forEach((subject, i) => task('s' + i, 'TaskCreate', { subject, description: subject }, `Task #${i + 1} created successfully: ${subject}`))
+    task('u1', 'TaskUpdate', { taskId: '1', status: 'in_progress' }, 'Updated task #1 status')
+    task('u2', 'TaskUpdate', { taskId: '1', status: 'completed' }, 'Updated task #1 status')
+    task('u3', 'TaskUpdate', { taskId: '2', status: 'in_progress' }, 'Updated task #2 status')
+  }
+  const wait = /SLOW_(\d+)/.exec(text)
+  if (text.startsWith('The finish line is not reached')) await new Promise((r) => setTimeout(r, Number(process.env.FAKE_ROUND_MS ?? 0)))
+  if (wait) await new Promise((r) => setTimeout(r, Number(wait[1])))
+  if (listed) {
+    task('u4', 'TaskUpdate', { taskId: '2', status: 'completed' }, 'Updated task #2 status')
+    task('u5', 'TaskUpdate', { taskId: '3', status: 'in_progress' }, 'Updated task #3 status')
+    if (wait) await new Promise((r) => setTimeout(r, Number(wait[1])))
+    task('u6', 'TaskUpdate', { taskId: '3', status: 'completed' }, 'Updated task #3 status')
+  }
+  if (text.includes('EMPTY_BRIEF')) reply += '\n\n<brief>\ndecided: none\nopen: none\n</brief>'
+  else if (text.includes('MAKE_BRIEF')) reply = 'Finished.\n\n<brief>\ndecided: Money is stored in cents.\nopen: The receipt page.\n</brief>'
   if (text.includes('ASK_INPUT')) {
     const a = await askApproval('AskUserQuestion', { questions: [{ question: 'Which color?', options: [{ label: 'Blue' }, { label: 'Green' }] }] })
     reply += ' answer=' + (a.updatedInput?.answers['Which color?'] ?? 'skipped')
@@ -132,6 +218,7 @@ rl.on('line', async (line) => {
       out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't' + i, name: 'Bash', input: { command: commands[i - 1] } }] } })
       out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't' + i, content: i === 4 ? 'Expected an empty chart when no date is selected.' : 'Passed', is_error: i === 4 }] } })
     }
+    await new Promise((r) => setTimeout(r, Number(/HOLD_(\d+)/.exec(text)?.[1] ?? 0)))
   }
   if (text.includes('USE_BASH')) {
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'rm -rf build' } }] }, session_id: sessionId, parent_tool_use_id: null })
@@ -139,8 +226,16 @@ rl.on('line', async (line) => {
     reply += ` approval=${answer.behavior}`
     out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: answer.behavior === 'allow' ? 'done' : answer.message, is_error: answer.behavior !== 'allow' }] }, session_id: sessionId })
   }
-  for (const part of reply.match(/.{1,10}/g)) out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: part } }, session_id: sessionId, parent_tool_use_id: null })
-  out({ type: 'assistant', message: { content: [{ type: 'text', text: reply }] }, session_id: sessionId, parent_tool_use_id: null })
+  if (added.length) reply += ' +added: ' + added.join(' | ')
+  const cmd = /RUN_CMD\[(.+?)\]/.exec(text)
+  if (text.includes('WEB[')) reply = (/REPLY\[([^]*?)\]END/.exec(text)?.[1] ?? '') + (text.includes('SHOW_PAGE') ? await browse(text) : (await browse(text), ''))
+  reply ||= 'ok'
+  // A finish line. Its own words choose the claim.
+  if (text.includes('The user set a finish line for')) reply += `\n\n<goal>${text.includes('CLAIM_DONE') ? 'done: tests pass' : text.includes('CLAIM_STUCK') ? 'stuck: I need the staging password' : 'working: two tests fail'}</goal>`
+  if (cmd) reply += ` ran=${(await askApproval('Bash', { command: cmd[1] })).behavior}`
+  for (const part of reply.match(/[^]{1,10}/g)) out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: part } }, session_id: sessionId, parent_tool_use_id: null })
+  out({ type: 'assistant', uuid: randomUUID(), message: { content: [{ type: 'text', text: reply }] }, session_id: sessionId, parent_tool_use_id: null })
   out({ type: 'result', subtype: 'success', is_error: false, result: reply, session_id: sessionId, usage, total_cost_usd: 0.001, num_turns: 1, duration_ms: 5 })
+  running = false
 })
 rl.on('close', () => process.exit(0))

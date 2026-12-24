@@ -2,6 +2,10 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { JsonRpcConnection } from '../jsonrpc'
 import { cleanEnv } from '../env'
+import type { ThreadForkParams } from './protocol/v2/ThreadForkParams'
+import type { ThreadForkResponse } from './protocol/v2/ThreadForkResponse'
+import type { TurnSteerParams } from './protocol/v2/TurnSteerParams'
+import type { TurnSteerResponse } from './protocol/v2/TurnSteerResponse'
 import type { GetAccountResponse } from './protocol/v2/GetAccountResponse'
 import type { GetAccountRateLimitsResponse } from './protocol/v2/GetAccountRateLimitsResponse'
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot'
@@ -165,8 +169,16 @@ export class CodexAppServer extends EventEmitter {
     return this.request<ThreadResumeResponse>('thread/resume', { threadId, ...overrides })
   }
 
+  forkThread(params: ThreadForkParams): Promise<ThreadForkResponse> {
+    return this.request<ThreadForkResponse>('thread/fork', params)
+  }
+
   startTurn(params: TurnStartParams): Promise<TurnStartResponse> {
     return this.request<TurnStartResponse>('turn/start', params)
+  }
+
+  steerTurn(params: TurnSteerParams): Promise<TurnSteerResponse> {
+    return this.request<TurnSteerResponse>('turn/steer', params)
   }
 
   interruptTurn(threadId: string, turnId: string): Promise<unknown> {

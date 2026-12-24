@@ -18,7 +18,7 @@ const db = new RelayDb(join(dataDir, 'relay.db'))
 db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true, autoApproveDelaySec: 1 })
 db.addProject(proj, 'acme-web')
 db.close()
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, env: { ...process.env, HOME: home, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } } : { args: ['.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, env: { ...process.env, HOME: home, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } } : { args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env: { ...process.env, HOME: home, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dataDir, 'ud') } })
 const win = await app.firstWindow()
 await win.setViewportSize({ width: 1440, height: 900 })
 const errs: string[] = []
@@ -33,7 +33,7 @@ await shot('empty')
 await step('chat', async () => {
   await win.getByRole('button', { name: /^New/ }).first().click()
   await shot('new-chat')
-  await win.getByRole('radio', { name: 'Direct' }).click()
+  await win.getByRole('radio', { name: 'Off' }).click()
   await send('hello there'); await win.getByText('echo[').first().waitFor()
   await send('TABLE please'); await win.locator('table').first().waitFor()
   await shot('chat-table')
@@ -50,7 +50,7 @@ await step('approval', async () => {
   await win.getByRole('button', { name: 'Deny', exact: true }).click(); await win.getByText(/approval=deny/).first().waitFor()
 })
 await step('plan', async () => {
-  await win.getByRole('radio', { name: 'Plan' }).click()
+  await win.getByRole('radio', { name: 'On' }).click()
   await send('Fix REL-1 and then post in #eng'); await win.getByText(/Run the plan|Starting in/).first().waitFor(); await shot('plan-card')
   await win.getByText(/^Done$/).first().waitFor({ timeout: 60000 }); await shot('plan-done')
 })
@@ -66,24 +66,26 @@ await step('selection', async () => {
 await step('sidebar menu', async () => { await win.locator('.si').filter({ hasText: 'hello there' }).first().click({ button: 'right' }); await shot('session-menu'); await win.keyboard.press('Escape') })
 await step('project', async () => {
   await win.locator('.si').filter({ hasText: 'acme-web' }).first().click()
+  await win.locator('.river-sheet').waitFor(); await shot('project-river')
+  await win.getByRole('button', { name: 'Open full chat' }).click()
   await win.getByPlaceholder(/Ask or start a task in acme-web/).waitFor(); await shot('project-empty')
   await send('Fix the login bug in auth.ts'); await win.locator('.si').filter({ hasText: 'Fix the login bug' }).first().waitFor({ timeout: 30000 }); await win.waitForTimeout(2500)
   await shot('project-thread')
   await win.getByRole('tab', { name: /Context/ }).click(); await shot('project-context')
 })
 await step('settings', async () => {
-  await win.getByRole('button', { name: 'Settings', exact: true }).click()
+  await win.keyboard.press('Meta+,')
   console.log('font before settings', await win.evaluate(() => getComputedStyle(document.querySelector('.app') as HTMLElement).fontFamily))
-  for (const t of ['Account', 'Appearance', 'Your Thunder', 'Permissions', 'Orchestrator', 'Plugins', 'Shortcuts']) { await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: t, exact: true }).click(); await shot(`settings-${t.split(' ')[0].toLowerCase()}`) }
+  for (const t of ['Permissions', 'Dia', 'Models', 'Plans', 'Connectors', 'You', 'Appearance', 'This Mac']) { await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: t, exact: true }).click(); await shot(`settings-${t.toLowerCase().replace(' ', '-')}`) }
   await win.keyboard.press('Escape')
 })
 await step('pages', async () => {
   for (const p of ['Projects', 'Taxila', 'Artifacts', 'Code', 'Scheduled']) { await win.getByRole(['Artifacts', 'Code', 'Scheduled'].includes(p) ? 'tab' : 'button', { name: p, exact: true }).first().click(); await shot(`page-${p.toLowerCase()}`) }
   await win.getByRole('button', { name: 'New task' }).click(); await shot('scheduled-new')
-  await win.getByRole('button', { name: 'More' }).click(); await win.getByRole('button', { name: 'Usage', exact: true }).click(); await shot('page-usage')
+  await win.getByRole('button', { name: /account and settings/ }).click(); await win.getByRole('menuitem', { name: 'Usage' }).click(); await shot('page-usage')
 })
 await step('palette', async () => { await win.keyboard.press('Meta+k'); await shot('palette'); await win.keyboard.press('Escape') })
-await step('light', async () => { await win.locator('.si').filter({ hasText: 'hello there' }).first().click(); await win.getByRole('button', { name: 'Toggle dark and light mode' }).click(); await shot('light-chat'); await win.getByRole('button', { name: 'Toggle dark and light mode' }).click() })
+await step('light', async () => { await win.locator('.si').filter({ hasText: 'hello there' }).first().click(); await win.getByRole('button', { name: /account and settings/ }).click(); await win.getByRole('menuitem', { name: 'Light mode' }).click(); await shot('light-chat'); await win.getByRole('button', { name: /account and settings/ }).click(); await win.getByRole('menuitem', { name: 'Dark mode' }).click() })
 await step('narrow', async () => { await win.setViewportSize({ width: 1024, height: 720 }); await shot('narrow') })
 console.log('font', await win.evaluate(() => getComputedStyle(document.querySelector('.app') as HTMLElement).fontFamily))
 console.log('shots', n, 'errors', errs.length, errs.slice(0, 5).join(' | '))

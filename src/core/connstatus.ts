@@ -18,6 +18,8 @@ export interface ConnectorServer {
   target?: string
   label?: string
   appId?: string
+  /** Found running, but not in the tool's own config, so it can't be switched by name. */
+  bundled?: boolean
 }
 
 export interface ConnectorProvider {
@@ -26,6 +28,14 @@ export interface ConnectorProvider {
   aliases: string[]
   account: boolean
   appId?: string
+  /** The MCP server in this provider's own config, when there is one to sign in to or remove. */
+  server?: string
+  /** Every name and app this provider knows it by, for switching it off in a turn. */
+  servers?: string[]
+  appIds?: string[]
+  target?: string
+  /** Switched off in Thunder. The sign-in stays. */
+  off?: boolean
 }
 
 export interface ConnectorRow {
@@ -59,7 +69,23 @@ const SERVICES = [
   { id: 'atlassian', label: 'Atlassian', aliases: ['jira', 'confluence'], host: 'mcp.atlassian.com' },
   { id: 'vercel', label: 'Vercel', host: 'mcp.vercel.com' },
   { id: 'chrome', label: 'Chrome', aliases: ['chrome-devtools', 'claude-in-chrome'] },
-  { id: 'claude-docs', label: 'Claude Docs' }
+  { id: 'claude-docs', label: 'Claude Docs' },
+  { id: 'asana', label: 'Asana', host: 'mcp.asana.com' },
+  { id: 'clickup', label: 'ClickUp', host: 'mcp.clickup.com' },
+  { id: 'miro', label: 'Miro', host: 'mcp.miro.com' },
+  { id: 'todoist', label: 'Todoist', host: 'ai.todoist.net' },
+  { id: 'zoom', label: 'Zoom', host: 'mcp.zoom.us' },
+  { id: 'cloudflare', label: 'Cloudflare', host: 'mcp.cloudflare.com' },
+  { id: 'netlify', label: 'Netlify', host: 'mcp.netlify.com' },
+  { id: 'posthog', label: 'PostHog', host: 'mcp.posthog.com' },
+  { id: 'sentry', label: 'Sentry', host: 'mcp.sentry.dev' },
+  { id: 'supabase', label: 'Supabase', host: 'mcp.supabase.com' },
+  { id: 'airtable', label: 'Airtable', host: 'mcp.airtable.com' },
+  { id: 'canva', label: 'Canva', host: 'mcp.canva.com' },
+  { id: 'dropbox', label: 'Dropbox', host: 'mcp.dropbox.com' },
+  { id: 'hubspot', label: 'HubSpot', host: 'mcp.hubspot.com' },
+  { id: 'intercom', label: 'Intercom', host: 'mcp.intercom.com' },
+  { id: 'stripe', label: 'Stripe', host: 'mcp.stripe.com' }
 ] as const satisfies readonly { id: string; label: string; aliases?: readonly string[]; host?: string }[]
 
 const normalize = (name: string) => name.trim().toLowerCase().replace(/^claude[._ -]ai[._ -]+/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
@@ -126,17 +152,22 @@ export function buildRows(claude: ConnectorServer[], codex: ConnectorServer[]): 
   for (const [engine, servers] of [['claude', claude], ['codex', codex]] as const) {
     for (const server of servers) {
       if (ignored.has(key(server.name))) continue
-      const service = serviceFor(server)
+      // An app that came inside a plugin is still that app.
+      const inside = /^plugin:/i.test(server.name) ? server.name.split(':').slice(1) : []
+      const service = serviceFor(server) ?? inside.map((part) => byName.get(key(part))).find(Boolean)
       const id = service?.id ?? normalize(server.label ?? server.name)
       if (!id) continue
-      const group = groups.get(id) ?? { label: service?.label ?? server.label ?? server.name.replace(/^claude\.ai\s+/i, ''), claude: [], codex: [] }
+      const group = groups.get(id) ?? { label: service?.label ?? server.label ?? inside.at(-1) ?? server.name.replace(/^claude\.ai\s+/i, ''), claude: [], codex: [] }
       group[engine].push(server)
       groups.set(id, group)
     }
   }
   const provider = (servers: ConnectorServer[]): ConnectorProvider => {
     const best = [...servers].sort((a, b) => stateOrder[a.state] - stateOrder[b.state] || Number(a.account) - Number(b.account))[0]
-    return { name: best?.name ?? null, state: best?.state ?? 'missing', account: !!best?.account, appId: best?.appId,
+    const own = servers.filter((s) => !s.account && !s.bundled && !/^plugin[:_]/i.test(s.name))
+    const server = own[0]?.name
+    const target = servers.find((s) => s.target)?.target
+    return { ...(server ? { server } : {}), ...(target ? { target } : {}), servers: servers.filter((s) => !s.appId && !s.bundled).map((s) => s.name), appIds: servers.flatMap((s) => s.appId ? [s.appId] : []), name: best?.name ?? null, state: best?.state ?? 'missing', account: !!best?.account, appId: best?.appId,
       aliases: [...new Set(servers.flatMap((s) => s.appId ? [s.name, s.appId] : [s.name]))] }
   }
   return [...groups].map(([id, g]) => ({ id, label: g.label, claude: provider(g.claude), codex: provider(g.codex) }))
@@ -259,7 +290,7 @@ export async function readCodexList(bin: string | null, cwd: string, request: Co
     const next = serverStatus(row)
     const previous = servers.get(row.name)
     if (next.state === 'unverified' && previous?.state === 'connected') next.state = previous.state
-    servers.set(row.name, { ...next, target: previous?.target ?? next.target })
+    servers.set(row.name, { ...next, target: previous?.target ?? next.target, ...(previous ? {} : { bundled: true }) })
   }
   return { servers: [...servers.values(), ...(apps.status === 'fulfilled' ? apps.value.servers : [])],
     failed: cli.status === 'rejected' || runtime.status === 'rejected' || apps.status === 'rejected' || apps.value.failed }

@@ -1,15 +1,20 @@
 #!/usr/bin/env node
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import readline from 'node:readline'
 import { randomUUID } from 'node:crypto'
 const args = process.argv.slice(2)
 if (args[0] === '--version') { console.log('codex-cli 0.174.0'); process.exit(0) }
 if (args[0] === 'mcp') {
+  if (process.env.FAKE_MCP_LOG && args[1] !== 'list') appendFileSync(process.env.FAKE_MCP_LOG, JSON.stringify(['codex', ...args]) + '\n')
   if (args[1] === 'list') console.log(JSON.stringify(process.env.FAKE_DRIVE ? [{ name: 'google-drive', enabled: true, auth_status: 'oauth' }] : []))
   process.exit(0)
 }
 if (args[0] !== 'app-server') process.exit(2)
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 let nextServerId = 1000
+const live = new Map()
 const waiting = new Map()
 const threads = new Map()
 let used = Number(process.env.FAKE_CODEX_USED ?? 10)
@@ -32,13 +37,22 @@ async function turn(threadId, turnId, params) {
     out({ method: 'item/started', params: { threadId, turnId, item } })
     out({ method: 'item/completed', params: { threadId, turnId, item: { ...item, exitCode: oracle ? 1 : 0 } } })
   }
-  if (params.outputSchema?.properties?.verdict) reply = JSON.stringify({ verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' })
+  if (text.startsWith('Give a second opinion')) reply = JSON.stringify({ verdict: 'agree', summary: 'Same answer.', differences: [] })
+  else if (params.outputSchema?.properties?.verdict) reply = JSON.stringify({ verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' })
+  else if (params.outputSchema?.properties?.met) reply = JSON.stringify({ met: !text.includes('DOUBT'), missing: '' })
   else if (params.outputSchema) reply = JSON.stringify({ title: 'Codex plan', needs_plan: true, direct_answer: null, subtasks: [{ id: 's1', title: 'Summarise', kind: 'summarize', goal: 'sum', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }] })
   if (text.includes('ASK_INPUT')) {
     const a = await ask('item/tool/requestUserInput', { threadId, turnId, questions: [{ id: 'color', question: 'Which color?', options: [{ label: 'Blue' }] }] })
     reply += ' answer=' + (a.answers.color?.answers.join(', ') ?? 'skipped')
   }
-  if (text.includes('NO_COMPLETION')) return
+  if (text.split('Earlier in this conversation')[0].includes('NO_COMPLETION')) return
+  const pause = !text.includes('MAKE_STEPS') && /SLOW_(\d+)/.exec(text)
+  if (pause) {
+    live.set(turnId, [])
+    await new Promise((r) => setTimeout(r, Number(pause[1])))
+    if (live.get(turnId).length) reply += ' +added: ' + live.get(turnId).join(' | ')
+    live.delete(turnId)
+  }
   if (text.includes('COMMENTARY_ONLY')) {
     out({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', text: 'Working on it', phase: 'commentary' } } })
     out({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } })
@@ -64,7 +78,16 @@ async function turn(threadId, turnId, params) {
     reply += ` decision=${res.decision}`
     out({ method: 'item/completed', params: { threadId, turnId, item: { type: 'commandExecution', id: 'c1', command: 'git push --force', cwd: '/tmp', aggregatedOutput: res.decision, exitCode: res.decision === 'accept' ? 0 : 1 } } })
   }
-  for (const part of reply.match(/.{1,12}/g)) out({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'm1', delta: part } })
+  if (text.includes('MAKE_STEPS')) {
+    // As Codex 0.174 sends it once tools.update_plan is on.
+    const plan = (...status) => out({ method: 'turn/plan/updated', params: { threadId, turnId, explanation: null, plan: ['Read the page', 'Fix the total'].map((step, i) => ({ step, status: status[i] })) } })
+    plan('inProgress', 'pending')
+    plan('completed', 'inProgress')
+    const wait = /SLOW_(\d+)/.exec(text)
+    if (wait) await new Promise((r) => setTimeout(r, Number(wait[1])))
+  }
+  if (text.includes('The user set a finish line for')) reply += `\n\n<goal>${text.includes('CLAIM_DONE') ? 'done: tests pass' : 'working: two tests fail'}</goal>`
+  for (const part of reply.match(/[^]{1,12}/g)) out({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'm1', delta: part } })
   out({ method: 'item/completed', params: { threadId, turnId, contentTokenCount: 7, item: { type: 'agentMessage', id: 'm1', text: reply, phase: 'final_answer' } } })
   t.total += 2000
   out({ method: 'thread/tokenUsage/updated', params: { threadId, turnId, tokenUsage: { total: { totalTokens: t.total, inputTokens: t.total, cachedInputTokens: t.total / 2, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 0 }, last: { totalTokens: 2000, inputTokens: 2000, cachedInputTokens: 1000, cacheWriteInputTokens: 0, outputTokens: 10, reasoningOutputTokens: 0 }, modelContextWindow: null } } })
@@ -79,10 +102,14 @@ rl.on('line', (line) => {
   if (msg.id === undefined) return
   const reply = (result) => out({ id: msg.id, result })
   const p = msg.params ?? {}
+  if (process.env.FAKE_ARGS_LOG && /^thread\/(start|resume|fork)$/.test(msg.method)) appendFileSync(process.env.FAKE_ARGS_LOG, JSON.stringify(['codex', msg.method, p.config, p.approvalPolicy]) + '\n')
   switch (msg.method) {
     case 'initialize': return reply({ userAgent: 'fake' })
     case 'account/read': return reply({ account: { type: 'chatgpt', email: 'cx@example.com', planType: 'plus', workspaceName: null }, userId: 'u', requiresOpenaiAuth: true })
-    case 'skills/list': return reply({ data: [{ skills: ['inspect', 'sample'].map((name) => ({ name, enabled: true, description: 'Test skill' })) }] })
+    case 'plugin/installed': return reply({ marketplaces: [], marketplaceLoadErrors: [] })
+    case 'thread/unsubscribe': if (process.env.FAKE_ARGS_LOG) appendFileSync(process.env.FAKE_ARGS_LOG, JSON.stringify(['codex', msg.method]) + '\n'); return reply({ status: 'unsubscribed' })
+    case 'skills/list': if (process.env.FAKE_SKILLS) return reply({ data: [{ skills: readdirSync(join(homedir(), '.agents/skills')).map((name) => ({ name, enabled: true, scope: 'user', path: join(homedir(), '.agents/skills', name, 'SKILL.md'), description: /description: (.*)/.exec(readFileSync(join(homedir(), '.agents/skills', name, 'SKILL.md'), 'utf8'))?.[1] ?? '' })) }] })
+      return reply({ data: [{ skills: ['inspect', 'sample'].map((name) => ({ name, enabled: true, description: 'Test skill' })) }] })
     case 'model/list': return reply({ data: models, nextCursor: null })
     case 'mcpServerStatus/list': return reply({ data: [], nextCursor: null })
     case 'app/list': return reply({ data: process.env.FAKE_CONNECTORS ? [{ id: 'slack-fixture', name: 'Slack', isAccessible: true, isEnabled: true }, { id: 'example-missing', name: 'Directory app', isAccessible: false, isEnabled: true }] : [], nextCursor: null })
@@ -93,6 +120,12 @@ rl.on('line', (line) => {
     case 'thread/resume': { if (!threads.has(p.threadId)) threads.set(p.threadId, { model: p.model, total: 5000 }); return reply({ thread: { id: p.threadId, turns: [] }, model: p.model }) }
     case 'turn/start': { const turnId = randomUUID(); reply({ turn: { id: turnId, items: [], status: 'inProgress' } }); setTimeout(() => turn(p.threadId, turnId, p), 5); return }
     case 'turn/interrupt': return reply({})
+    case 'turn/steer': {
+      if (!live.has(p.expectedTurnId)) return out({ id: msg.id, error: { code: -32600, message: 'no active turn to steer' } })
+      live.get(p.expectedTurnId).push(p.input.map((i) => i.text ?? '').join(' '))
+      return reply({ turnId: p.expectedTurnId })
+    }
+    case 'thread/fork': { const id = `${p.threadId}@${p.lastTurnId}`; threads.set(id, { model: p.model, total: 5000 }); return reply({ thread: { id, turns: [] }, model: p.model }) }
     default: out({ id: msg.id, error: { code: -32601, message: 'unknown ' + msg.method } })
   }
 })

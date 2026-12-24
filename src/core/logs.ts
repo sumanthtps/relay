@@ -53,6 +53,8 @@ function describe(tool: string, input: any): { kind: LogKind; title: string; det
   if (tool === 'WebSearch') return { kind: 'tool', ...describeWebSearch(i) }
   if (tool === 'WebFetch') return { kind: 'tool', title: 'Fetched a page', detail: String(i.url ?? '') }
   if (tool === 'TodoWrite') return { kind: 'tool', title: 'Updated its to-do list', detail: Array.isArray(i.todos) ? `${i.todos.length} items` : '' }
+  if (tool === 'TaskCreate') return { kind: 'tool', title: 'Added a step', detail: String(i.subject ?? '') }
+  if (tool === 'TaskUpdate') return { kind: 'tool', title: 'Updated its steps', detail: '' }
   if (tool === 'Task' || tool === 'Agent') return { kind: 'tool', title: 'Started a subagent', detail: String(i.description ?? i.prompt ?? '').slice(0, 200) }
   if (tool.startsWith('mcp__')) {
     const [, server, name] = tool.split('__')

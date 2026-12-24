@@ -3,7 +3,7 @@ import { _electron as electron } from 'playwright'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { RelayDb } from '../../src/core/db'
 
 const shots = process.env.SHOTS ?? join(tmpdir(), 'relay-rv-shots')
@@ -18,7 +18,7 @@ g('init', '-q', '-b', 'main'); g('add', '-A'); g('-c', 'user.email=t@x', '-c', '
 writeFileSync(join(repo, 'src/money.js'), 'export function toCents(amount) {\n  return Math.round(amount * 10)\n}\n')
 writeFileSync(join(repo, 'src/discount.js'), "export function discount(total, pct) {\n  return total - total * pct / 10\n}\n")
 const db = new RelayDb(join(data, 'relay.db'))
-db.saveSettings({ onboarded: true, theme: 'dark', ...(process.env.REAL ? {} : { claudePathOverride: 'x', codexPathOverride: 'y' }) })
+db.saveSettings({ onboarded: true, theme: 'dark', ...(process.env.REAL ? {} : { claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') }) })
 if (!process.env.REAL) {
   db.kvSet('cr:index', ['snapshot'])
   db.kvSet('cr:snapshot', {
@@ -28,13 +28,18 @@ if (!process.env.REAL) {
   db.kvSet('cr:diff:snapshot', 'diff --git a/saved.js b/saved.js\n--- a/saved.js\n+++ b/saved.js\n@@ -1 +1 @@\n-old\n+new')
 }
 db.close()
-const env = { ...process.env, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud') }
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['.'], env })
+const env = { ...process.env, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud'), ...(process.env.REAL ? {} : { HOME: data }) }
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env })
 const win = await app.firstWindow()
 await win.setViewportSize({ width: 1500, height: 920 })
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 const check = (ok: boolean, m: string) => (ok ? console.log('ok', m) : fail(m))
 await win.getByRole('button', { name: /^New/ }).first().click()
+// The first message turns Home into a chat, with its side pane.
+await win.locator('#composer').fill('hello')
+await win.locator('#composer').press('Enter')
+await win.locator('.home').waitFor({ state: 'detached' })
+await win.locator('.assistant-reply').first().waitFor()
 await app.evaluate(({ dialog }, p) => { (dialog as any).showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, repo)
 await win.getByTitle('Change the folder this chat works in').click()
 await win.waitForTimeout(800)
@@ -52,8 +57,9 @@ if (process.env.REAL) {
   await win.screenshot({ path: join(shots, 'rv-review.png') })
 } else {
   await win.getByRole('button', { name: 'Open review', exact: true }).click({ timeout: 8000 })
-  await win.locator('.dv-file[data-path="saved.js"]').waitFor({ timeout: 6000 })
-  check(await win.locator('.dv-file').count() === 1, 'opens reviewed snapshot independently of working tree')
+  await win.getByRole('button', { name: 'Read it', exact: true }).click({ timeout: 8000 })
+  await win.locator('.isle-file[data-file="saved.js"]').waitFor({ timeout: 6000 })
+  check(await win.locator('.isle-file[data-file]').count() === 1, 'opens reviewed snapshot independently of working tree')
 }
 await app.close()
 console.log(process.exitCode ? 'reviewpane e2e FAILED' : 'reviewpane e2e passed')

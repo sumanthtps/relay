@@ -3,15 +3,7 @@ import { mkdirSync, mkdtempSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { findApplication } from '../src/core/dia/apps'
-import { requestedApp } from '../src/shared/dia-control'
 
-it('routes standalone launches without treating multi-step tasks as app names', () => {
-  expect(requestedApp('Please open Mail.')).toBe('Mail')
-  expect(requestedApp('Launch the Google Chrome app')).toBe('Google Chrome')
-  expect(requestedApp('open Calendar and add an event')).toBeUndefined()
-  expect(requestedApp('Open https://example.org')).toBeUndefined()
-  expect(requestedApp('Fill out this form')).toBeUndefined()
-})
 it('only resolves installed application directories by name', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dia-apps-'))
   const bundle = join(root, 'Google Chrome.app')

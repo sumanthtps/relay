@@ -14,12 +14,12 @@
     "test": "vitest run",
     "test:live": "vitest run --config vitest.live.config.ts",
     "package": "sh scripts/dia-native.sh && electron-vite build && electron-builder --mac --dir",
-    "test:dia-browser": "electron-vite build && node test/e2e/dia-browser.e2e.mjs",
     "test:build-flow": "electron-vite build && tsx test/e2e/build.e2e.ts",
     "test:workflows": "electron-vite build && tsx test/e2e/workflows.e2e.ts",
     "test:ui": "electron-vite build && tsx test/e2e/ui.e2e.ts",
     "spike:codex": "tsx scripts/spike-codex.ts",
     "dist": "sh scripts/dia-native.sh && electron-vite build && electron-builder --mac dmg --publish never",
+    "test:review": "electron-vite build && tsx test/e2e/isles.e2e.ts",
     "test:a11y": "electron-vite build && tsx test/e2e/accessibility.e2e.ts"
   },
   "devDependencies": {
@@ -85,12 +85,22 @@
       "icon": "build/icon.icns",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Dia uses your microphone for voice commands and meeting transcripts when you start listening.",
+        "CFBundleDocumentTypes": [{ "CFBundleTypeName": "Files and folders", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate", "LSItemContentTypes": ["public.data", "public.folder"] }],
+        "NSAppleEventsUsageDescription": "Thunder lists your open Chrome and Safari tabs when you choose to bring one into a chat.",
         "NSAudioCaptureUsageDescription": "Dia transcribes audio from the meeting app you select."
       },
       "extraResources": [
         {
           "from": "out/native/dia-listen",
           "to": "dia-listen"
+        },
+        {
+          "from": "out/native/dia-hand",
+          "to": "dia-hand"
+        },
+        {
+          "from": "out/native/paste-files",
+          "to": "paste-files"
         }
       ]
     },

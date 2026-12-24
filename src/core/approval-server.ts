@@ -5,6 +5,10 @@ import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
+import { CONTROLS, WEB_TOOLS, type WebResult, type WebTool } from './web'
+
+export const DESK_TOOLS = ['plan_tidy', 'bin_files', 'find_skill'] as const
+export type DeskTool = (typeof DESK_TOOLS)[number]
 
 export const APPROVAL_SERVER_NAME = 'relay'
 export const APPROVAL_TOOL = `mcp__${APPROVAL_SERVER_NAME}__approve`
@@ -24,6 +28,9 @@ export class ApprovalServer {
   private server: Server | null = null
   private tokens = new Set<string>()
   port = 0
+
+  // Set once the app has a browser to offer.
+  web: ((token: string, tool: WebTool | DeskTool, args: Record<string, unknown>, signal: AbortSignal) => Promise<WebResult>) | null = null
 
   constructor(private resolver: ApprovalResolver) {}
 
@@ -57,6 +64,10 @@ export class ApprovalServer {
 
   urlFor(token: string): string {
     return `http://127.0.0.1:${this.port}/mcp/${token}`
+  }
+
+  webUrl(token: string): string {
+    return `http://127.0.0.1:${this.port}/web/${token}`
   }
 
   writeMcpConfig(dir: string, token: string, extraServers: Record<string, unknown> = {}): string {
@@ -97,9 +108,38 @@ export class ApprovalServer {
     return mcp
   }
 
+  private buildWeb(token: string, signal: AbortSignal): McpServer {
+    const mcp = new McpServer({ name: 'thunder', version: '0.1.0' })
+    const tab = z.number().optional().describe('Tab number. The current tab if left out.')
+    const ref = z.number().describe('The number in front of the item, from the page text.')
+    const about: Record<WebTool | DeskTool, [string, Record<string, z.ZodType>]> = {
+      open_page: ['Open a web page beside the chat and read it. Opens a new tab, or give tab to reuse one.', { url: z.string(), tab }],
+      read_page: ['Read a tab again.', { tab, find: z.string().optional().describe('Only the lines around these words.'), from: z.number().optional().describe('Read on from this character.') }],
+      press: ['Press a link or button. Thunder checks with the user before anything that sends, pays, posts, deletes or signs in.', { ref, tab }],
+      fill: ['Type into a field, or choose from a list.', { ref, text: z.string(), enter: z.boolean().optional().describe('Press Enter after.'), tab }],
+      look: ['See a picture of the page, and its errors. For checking a page being made.', { phone: z.boolean().optional().describe('In phone size.'), tab }],
+      hand_over: ['Let the user do a part themselves, such as signing in or paying. Waits until they are done.', { why: z.string().describe('What they should do, in a few words.'), tab }],
+      control: ['Everything else in the browser. back, forward, reload, tabs (list), switch, close, scroll (way, times = screens, ref to scroll inside something), wait (text to appear, times = seconds), hover (ref: point the mouse at it without pressing, for menus and tips that open that way), keys (key such as Enter or cmd+a, times), type (text at the cursor), click_at (x, y in the last look picture, for drawings and embedded pages), drag (ref or x, y to to_ref or to_x, to_y), upload (ref, files), script (JavaScript in text, with return). Prefer press and fill where they work.', {
+        do: z.enum(CONTROLS), tab, ref: z.number().optional(), x: z.number().optional(), y: z.number().optional(), to_ref: z.number().optional(), to_x: z.number().optional(), to_y: z.number().optional(),
+        way: z.enum(['up', 'down', 'left', 'right', 'top', 'bottom']).optional(), times: z.number().optional(), key: z.string().optional(), text: z.string().optional(), files: z.array(z.string()).max(10).optional()
+      }],
+      plan_tidy: ['Show the user how you would sort or rename files in this chat’s folder. Nothing moves until they press Move, so use this and not shell commands. Put files you are unsure about in “Not sure”.', { moves: z.array(z.object({ from: z.string(), to: z.string() })).describe('Paths inside the chat’s folder, with the new folder and name in to.') }],
+      bin_files: ['Move files to the Bin, after the user agrees. Use this in place of rm.', { paths: z.array(z.string()).max(200) }],
+      find_skill: ['Search the public skills directory for a skill that fits a task. The user sees the results and decides. Send only a few general words, nothing about the user.', { words: z.string() }]
+    }
+    for (const name of [...WEB_TOOLS, ...DESK_TOOLS]) {
+      const [description, inputSchema] = about[name]
+      mcp.registerTool(name, { description, inputSchema, annotations: { readOnlyHint: name === 'read_page' || name === 'open_page' || name === 'look' } }, async (args: Record<string, unknown>) => {
+        const r = await this.web!(token, name, args, signal).catch((e: Error): WebResult => ({ text: e.message, error: true }))
+        return { isError: !!r.error, content: [{ type: 'text' as const, text: r.text }, ...(r.png ? [{ type: 'image' as const, data: r.png, mimeType: 'image/png' }] : [])] }
+      })
+    }
+    return mcp
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const m = req.url?.match(/^\/mcp\/([a-f0-9]+)\/?$/)
-    if (!m || !this.tokens.has(m[1])) {
+    const m = req.url?.match(/^\/(mcp|web)\/([a-f0-9]+)\/?$/)
+    if (!m || !this.tokens.has(m[2]!) || m[1] === 'web' && !this.web) {
       res.writeHead(404).end()
       return
     }
@@ -107,7 +147,8 @@ export class ApprovalServer {
       res.writeHead(405, { Allow: 'POST' }).end()
       return
     }
-    const token = m[1]
+    const token = m[2]!
+    const gone = new AbortController()
     const chunks: Buffer[] = []
     for await (const c of req) chunks.push(c as Buffer)
     let body: unknown
@@ -117,9 +158,10 @@ export class ApprovalServer {
       res.writeHead(400).end()
       return
     }
-    const mcp = this.buildMcp(token)
+    const mcp = m[1] === 'web' ? this.buildWeb(token, gone.signal) : this.buildMcp(token)
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     res.on('close', () => {
+      gone.abort()
       void transport.close()
       void mcp.close()
     })

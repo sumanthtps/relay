@@ -12,6 +12,7 @@ import { entry, web } from './digest'
 import { z } from 'zod'
 
 export const hash = (s: string) => createHash('sha256').update(s).digest('hex')
+export type Spent = (u: Usage, engine: string, model: string) => void
 export const tokens = (u: Usage) => u.inputTokens + u.outputTokens + u.cacheWriteTokens
 export function json(text: string) {
   return JSON.parse(
@@ -24,7 +25,7 @@ export function json(text: string) {
 const instructions = {
   'google-calendar':
     'Today and tomorrow timed non-cancelled events with other attendees. Include stable event id, attendees and description, start and end.',
-  gmail: 'Unread and starred mail from the past 24 hours and threads waiting for my reply.',
+  gmail: 'Unread and starred mail from the past 24 hours, threads waiting for my reply, and replies I sent since then with detail starting "I replied".',
   slack: 'Mentions, DMs, announcements and unanswered threads.',
   notion: 'Pages I own or am mentioned in with changes.',
   linear: 'Assigned issues with changes, open projects and shipped issues.',
@@ -85,15 +86,15 @@ export async function collect(
   source: Source | 'youtube',
   since: number,
   signal: AbortSignal,
-  usage: (n: number) => void,
+  usage: Spent,
   topic = ''
 ): Promise<Entry[]> {
   if (source === 'github') {
     const results = await Promise.all(
-      ['--review-requested=@me', '--author=@me', '--author=@me --checks=failure'].map(async (filter) => {
+      ['--review-requested=@me --state=open', '--author=@me --state=open', '--author=@me --checks=failure --state=open', '--author=@me --merged --sort=updated'].map(async (filter) => {
         const { stdout } = await promisify(execFile)(
           'gh',
-          ['search', 'prs', ...filter.split(' '), '--state=open', '--limit=25', '--json', 'title,url,updatedAt,commentsCount'],
+          ['search', 'prs', ...filter.split(' '), '--limit=25', '--json', 'title,url,updatedAt,commentsCount'],
           { env: cleanEnv(), timeout: 15000, signal }
         )
         return JSON.parse(stdout).map((x: any) =>
@@ -101,7 +102,7 @@ export async function collect(
             'github',
             x.title,
             x.url,
-            (filter.includes('failure') ? 'Failing checks' : filter.startsWith('--review') ? 'Review requested' : 'Your PR') +
+            (filter.includes('merged') ? 'Merged' : filter.includes('failure') ? 'Failing checks' : filter.startsWith('--review') ? 'Review requested' : 'Your PR') +
               ' · ' +
               x.commentsCount +
               ' comments',
@@ -114,6 +115,8 @@ export async function collect(
   }
   const bin = relay.engines.claudeCli.path
   if (!bin) throw Error('Claude unavailable')
+  // Reading apps in the background never spends credits.
+  if (relay.engines.statusOf('claude').state === 'exhausted') throw Error('Claude plan used up')
   const cwd = join(relay.dataDir, 'dia')
   mkdirSync(cwd, { recursive: true })
   let tools = ['WebSearch']
@@ -161,7 +164,7 @@ export async function collect(
     )
     proc.endInput()
     const r = await result
-    usage(tokens(r.usage))
+    usage(r.usage, 'claude', model)
     if (!r.ok) throw Error('Read failed')
     return parseItems(source, r.text)
   } finally {

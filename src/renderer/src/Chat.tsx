@@ -1,17 +1,27 @@
+import { RewindDialog } from './Keep'
+import { hideBrief } from '../../shared/brief'
+import { useSteps, WorkDots, working } from './StepCard'
 import { openMemory } from './SharedMemory'
+import { dollars, spendOf, spendTip } from '../../shared/prices'
 import { previewWaves, totalTokens, usageTokens } from '../../shared/waves'
 import { unwrapShell } from '../../shared/shell'
 import { describeWebSearch } from '../../shared/webSearch'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { I, ProviderLogo } from './icons'
+import { SecretRows } from './Secrets'
 import { openBrowser } from './Browser'
+import { SentQuotes } from './ChatBits'
+import { SkillCards } from './Skills'
+import { AppOffCard } from './Connectors'
+import type { SkillHit } from '../../shared/types'
 import { Markdown } from './md'
+import { Countdown, EditBox, Folded, SecondOpinion, SideNote, VersionNav } from './ChatBits'
 import { middleTruncate, openFile, fileIcon } from './files'
-import { Composer, EffortIcon, engineColor } from './Composer'
+import { Composer, EffortIcon, engineColor, type Destination } from './Composer'
 import { threadColor } from './Thread'
 import { ProjectIcon } from './ProjectSettings'
 import { usePopover } from './popover'
-import { addQuote, api, approveDraft, askInSideChat, getState, laneKey, loadSessionData, modelInfo, newChat, openSession, safe, set, toast, useStore } from './store'
+import { addQuote, api, approveDraft, askInSideChat, getState, laneKey, loadSessionData, modelInfo, newChat, openRiver, openSession, safe, set, toast, useStore } from './store'
 
 import { folderFailure } from '../../shared/folder'
 import { stepKey } from '../../shared/types'
@@ -20,8 +30,8 @@ import type { ApprovalRequest, ChatMessage, Plan, RelayEvent, Session, Usage } f
 const modelLabel = (id: string) => modelInfo(id)?.label ?? id
 
 export function ReplyModel({ model, usage }: { model: string; usage?: Usage }) {
-  const total = usageTokens(usage)
-  return <span className="answer-model" title={total > 0 ? `${total.toLocaleString()} total tokens consumed` : undefined}>{modelLabel(model)}</span>
+  const spend = usage && usageTokens(usage) > 0 ? spendOf(model, usage) : null
+  return <span className="answer-model" title={spend ? `${dollars(spend)}\n${spendTip(spend)}` : undefined}>{modelLabel(model)}</span>
 }
 
 export function fmtPct(n: number): string {
@@ -75,40 +85,61 @@ function Questions({ a }: { a: ApprovalRequest }) {
 
 export function ApprovalCard({ a }: { a: ApprovalRequest }) {
   if (a.questions) return <Questions a={a} />
-  const danger = a.sideEffect === 'exec' || a.sideEffect === 'write'
+  const own = a.tool.startsWith('mcp__thunder__') ? a.tool.slice(14) : ''
+  const input = a.input as { host?: string; label?: string; filled?: string[]; signIn?: boolean; paths?: string[]; files?: string[]; script?: string } | undefined
+  const binned = input?.paths ?? []
+  const name = a.engine === 'claude' ? 'Claude' : 'Codex'
+  const title = a.secrets?.length ? `This push looks like it contains ${a.secrets.length === 1 ? 'a secret' : `${a.secrets.length} secrets`}` : own === 'press' ? `Press “${input?.label || 'an unnamed button'}” on ${input?.host}?` : own === 'use_sign_in' ? `Let ${name} use your sign-in on ${input?.host}?` : own === 'your_turn' ? a.summary : own === 'attach_file' ? `Give ${input?.files?.length === 1 ? 'this file' : 'these files'} to ${input?.host}?` : own === 'run_script' ? `Run this script on ${input?.host}?` : own === 'bin_files' ? `Move ${binned.length === 1 ? 'this' : `these ${binned.length}`} to the Bin?` : ''
+  const detail = own === 'attach_file' ? input?.files?.join('\n') : own === 'run_script' ? input?.script : own === 'bin_files' ? binned.join('\n') : own === 'press' ? input?.filled?.join('\n') : own === 'use_sign_in' ? 'It sees that site as you do, from now on. You can turn this off beside the address.' : own === 'your_turn' ? `The page is yours. ${name} waits.${input?.signIn ? ' After you sign in, it can use that sign-in on this site.' : ''}` : ''
+  const danger = own === 'attach_file' || own === 'run_script' || own === 'press' || own === 'bin_files' || a.sideEffect === 'exec' || a.sideEffect === 'write'
   const decide = (d: 'allow_once' | 'allow_session' | 'always' | 'deny') => void safe(api.call('resolveApproval', a.id, d))
   return (
     <div className="card rise" style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10, borderColor: danger ? 'var(--wn)' : 'var(--ln)' }} role="group" aria-label="Permission request">
       <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
         <I n="shield" s={16} style={{ color: danger ? 'var(--wn)' : 'var(--ac)', marginTop: 2 }} />
         <div style={{ flexGrow: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 600, fontSize: 13.5 }}>{a.engine === 'claude' ? 'Claude Code' : 'Codex'} wants to {a.sideEffect === 'exec' ? 'run a command' : a.sideEffect === 'write' ? 'make a change' : 'use a tool'}</div>
-          <div className="mono" style={{ color: 'var(--tx2)', wordBreak: 'break-word', marginTop: 2 }}>{a.summary}</div>
+          <div style={{ fontWeight: 600, fontSize: 13.5 }}>{title || (`${a.engine === 'claude' ? 'Claude Code' : 'Codex'} wants to ${a.sideEffect === 'exec' ? 'run a command' : a.sideEffect === 'write' ? 'make a change' : 'use a tool'}`)}</div>
+          {own ? detail && <div style={{ color: 'var(--tx2)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', marginTop: 2, maxHeight: '24vh', overflowY: 'auto' }}>{detail}</div> : <div className="mono" style={{ color: 'var(--tx2)', wordBreak: 'break-word', marginTop: 2 }}>{a.summary}</div>}
+          {!!a.secrets?.length && <SecretRows list={a.secrets} />}
+          <Countdown a={a} />
         </div>
       </div>
       <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-        <button type="button" className="btn dn" onClick={() => decide('deny')}>Deny</button>
+        <button type="button" className="btn dn" onClick={() => decide('deny')}>{a.secrets?.length ? 'Stop the push' : own === 'your_turn' ? 'Not now' : own ? 'No' : 'Deny'}</button>
         {!a.onceOnly && <><button type="button" className="btn gh" onClick={() => decide('always')} title="Always allow this in this project">Always</button>
         <button type="button" className="btn gh" onClick={() => decide('allow_session')}>This chat</button></>}
-        <button type="button" className="btn pr" onClick={() => decide('allow_once')}>Allow</button>
+        <button type="button" className="btn pr" onClick={() => decide('allow_once')}>{own === 'press' ? 'Press it' : own === 'your_turn' ? 'Done' : own === 'bin_files' ? 'Move to the Bin' : a.secrets?.length ? 'Push anyway' : 'Allow'}</button>
       </div>
     </div>
   )
 }
 
-export function StepsRow({ events, title = 'Activity', live = false }: { events: RelayEvent[]; title?: string; live?: boolean }) {
-  const [open, setOpen] = useState(true)
-  const actions = events.filter((e) => ['tool_call', 'diff', 'error'].includes(e.kind) ||
-    (e.kind === 'status' && ['escalated', 'rerouted', 'failed'].includes(String(e.payload.state)))).slice(-5)
+export function StepsRow({ events, title = 'Activity', live = false, answered = false }: { events: RelayEvent[]; title?: string; live?: boolean; answered?: boolean }) {
+  const [chosen, setChosen] = useState<boolean | null>(null)
+  const list = useRef<HTMLDivElement>(null)
+  // Thunder's browser writes its own steps, in plain words.
+  const actions = events.filter((e) => ['tool_call', 'diff', 'error'].includes(e.kind) && !String(e.payload.tool ?? '').startsWith('mcp__thunder__') ||
+    (e.kind === 'status' && ['web', 'escalated', 'rerouted', 'failed'].includes(String(e.payload.state))))
+  const working = live && !answered
+  // Opening or closing it by hand lasts until the answer arrives. Then it folds.
+  const [was, setWas] = useState(working)
+  if (was !== working) { setWas(working); if (!working) setChosen(null) }
+  const open = chosen ?? working
+  useLayoutEffect(() => {
+    if (live && list.current) list.current.scrollTop = list.current.scrollHeight
+  }, [live, open, actions.length])
   if (!actions.length) return null
+  const took = Math.round((events.at(-1)!.at - actions[0]!.at) / 1000)
+  const bad = actions.filter((e) => e.kind === 'error' || events.some((r) => r.kind === 'tool_result' && r.payload.id === e.payload.id && r.payload.isError)).length
   return (
     <div className="activity-log">
-      <button className="steps-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span>{title}</span><I n="chev" s={14} style={{ transform: open ? 'none' : 'rotate(-90deg)' }} />
+      <button className="steps-toggle" aria-expanded={open} onClick={() => setChosen(!open)}>
+        <span>{open ? title : `${actions.length} step${actions.length === 1 ? '' : 's'}${took > 0 ? ` · ${took < 60 ? `${took}s` : `${Math.floor(took / 60)}m ${took % 60}s`}` : ''}${bad ? ` · ${bad} failed` : ''}`}</span><I n="chev" s={14} style={{ transform: open ? 'none' : 'rotate(-90deg)' }} />
       </button>
-      {open && <div className="timeline" aria-label="Latest activity" role="list">
+      {open && <div ref={list} className="timeline" aria-label="Latest activity" role="list">
         {actions.map((e) => {
           const p = e.payload
+          if (p.state === 'web') return <div role="listitem" key={e.id}><div className="timeline-label"><I n="browser" s={15} /><span>{String(p.message)}</span></div></div>
           const result = e.kind === 'tool_call' ? events.find((r) => r.kind === 'tool_result' && r.subtaskId === e.subtaskId && r.at >= e.at && r.payload.id === p.id) : null
           const failed = !!result?.payload.isError || e.kind === 'error' || p.state === 'failed'
           const pending = live && e.kind === 'tool_call' && !result
@@ -180,6 +211,7 @@ function toolVerb(tool: string): string {
   if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') return 'Editing'
   if (tool === 'Grep' || tool === 'Glob' || tool === 'WebSearch') return 'Searching'
   if (tool === 'WebFetch') return 'Fetching'
+  if (tool === 'TaskCreate' || tool === 'TaskUpdate') return 'Planning'
   if (tool.startsWith('mcp__')) return tool.split('__')[1] ?? 'Using'
   return tool
 }
@@ -219,10 +251,15 @@ function CopyMessage({ text, label = 'Copy' }: { text: string; label?: string })
 }
 
 function MsgActions({ text, session, m }: { text: string; session: Session; m?: ChatMessage }) {
+  const engines = useStore((s) => s.engines)
+  const other = m?.meta?.engine === 'claude' ? 'codex' : 'claude'
+  const canCheck = m?.meta?.path === 'direct' && m.meta.engine !== 'ollama' && !m.meta.second && !m.meta.error && !session.projectId && engines.some((e) => e.engine === other && ['available', 'near_limit'].includes(e.state))
   const sm = { height: 28, minWidth: 28 }
   return (
     <div className="acts">
-      {m && <ReactButton m={m} session={session} />}
+      {m && session.projectId && <ReactButton m={m} session={session} />}
+      {canCheck && <button type="button" className="ib" style={sm} title={`Ask ${other === 'claude' ? 'Claude' : 'Codex'} for a second opinion`} aria-label="Second opinion" onClick={() => void safe(api.call('secondOpinion', session.id, m!.id))}><I n="checks" s={14} /></button>}
+      {m && session.parentId && <button type="button" className="ib" title="Put this in the main chat" style={{ height: 28, fontSize: 12.5 }} onClick={() => void safe(api.call('bringBack', session.id, m.id)).then(() => toast('Added to the main chat'))}><I n="merge" s={14} />Bring it back</button>}
       <button type="button" className="ib" style={sm} title="Quote and ask here" aria-label="Quote and ask here" onClick={() => addQuote(session.id, quoteSelection(text))}><I n="quote" s={14} /></button>
       {!session.parentId && <button type="button" className="ib" style={sm} title="Ask in a side chat" aria-label="Ask in a side chat" onClick={() => void askInSideChat(session, quoteSelection(text))}><I n="threads" s={14} /></button>}
       <CopyMessage text={text} />
@@ -332,7 +369,8 @@ function ReviewCard({ m, session }: { m: ChatMessage; session: Session }) {
   )
 }
 
-function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Session; plans: Plan[]; until?: number }) {
+function MessageView({ m, session, plans, until, links, before }: { m: ChatMessage; session: Session; plans: Plan[]; until?: number; links?: boolean; before?: ChatMessage }) {
+  const [editing, setEditing] = useState(false)
   const meta = (m.meta ?? {}) as Record<string, any>
   const isFinal = meta.kind === 'final'
   const lane = useStore((s) => s.lanes[laneKey(session.id, isFinal ? `final:${meta.planId}` : null)])
@@ -344,15 +382,16 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
   if (m.role === 'user')
     return (
       <div className="msg" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
-        {(m.meta as any)?.quote && <div style={{ fontSize: 12, color: 'var(--tx3)', borderLeft: '2px solid var(--ln2)', paddingLeft: 8, maxWidth: '80%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{String(meta.quote).split('\n\n…\n\n').map((q, i) => <div key={i} title={q} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{q}</div>)}</div>}
+        {typeof meta.quote === 'string' && <SentQuotes quote={meta.quote} />}
         {(Array.isArray(meta.imagePaths) || Array.isArray(meta.files)) && <div className="attachments" style={{ justifyContent: 'flex-end', marginBottom: 2 }}>
           {((meta.imagePaths as string[]) ?? []).map((p) => <SentImage key={p} path={p} />)}
           {((meta.files as string[]) ?? []).map((p) => <button key={p} type="button" className="attach-file" title={p} onClick={() => openFile(p)}>{fileIcon(p, !/\.[a-z0-9]{1,8}$/i.test(p), 16)}<span>{middleTruncate(p.split('/').pop() ?? p, 26)}</span></button>)}
         </div>}
-        <div className="user-bubble-wrap" tabIndex={-1}>
-          <UserTools m={m} session={session} />
+        {editing ? <EditBox m={m} session={session} onClose={() => setEditing(false)} /> : <div className="user-bubble-wrap" tabIndex={-1}>
+          <UserTools m={m} session={session} onEdit={(!session.projectId || session.parentId) && !meta.planId ? () => setEditing(true) : undefined} />
           <div style={{ background: 'var(--rs)', borderRadius: 16, padding: '9px 14px', maxWidth: '100%', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.content}</div>
-        </div>
+        </div>}
+        <VersionNav m={m} session={session} />
         <Reactions m={m} session={session} align="end" />
       </div>
     )
@@ -364,10 +403,13 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
       </button>
     )
   }
+  if (meta.kind === 'skills') return <SkillCards hits={meta.skills as SkillHit[]} session={session} />
+  if (meta.kind === 'app-off') return <AppOffCard noteId={m.id} label={String(meta.label)} project={/project/.test(m.content)} session={session} />
+  if (meta.kind === 'side') return <SideNote m={m} />
   if (m.role === 'system')
     return (
-      <div style={{ fontSize: 12.5, color: meta.kind === 'error' ? 'var(--bd)' : 'var(--wn)', display: 'flex', gap: 6, alignItems: 'center' }}>
-        <I n={meta.kind === 'error' ? 'x' : 'refresh'} s={12} />
+      <div style={{ fontSize: 12.5, color: meta.kind === 'error' ? 'var(--bd)' : meta.kind === 'goal' ? 'var(--tx3)' : 'var(--wn)', display: 'flex', gap: 6, alignItems: 'center' }}>
+        <I n={meta.kind === 'error' ? 'x' : meta.kind === 'goal' ? 'goal' : 'refresh'} s={12} />
         {m.content}
       </div>
     )
@@ -377,19 +419,22 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
     if (plan && session.projectId && meta.thread && plan.status === 'done') return null
     if (plan && session.projectId && meta.thread && plan.status !== 'draft') return <ThreadLink plan={plan} started />
     if (!plan) return null
+    // The river already shows and starts this thread.
+    if (links) return <ThreadLink plan={plan} />
     if (plan.status === 'draft' || plan.rows.length < 2) return <><PlanDecision plan={plan} /><PlanActivity plan={plan} /></>
     return <ProgressCard plan={plan} />
   }
   const streaming = meta.streaming === true
-  const text = streaming ? (lane?.text ?? '') : m.content
+  const text = streaming ? hideBrief(lane?.text ?? '') : m.content
   const claude = meta.engine === 'claude'
   const local = meta.engine === 'ollama'
   const name = local ? 'Ollama' : claude ? 'Claude' : 'Codex'
+  const sameModel = !session.projectId && !!before && ['model', 'effort'].every((k) => before.meta?.[k] === meta[k])
   const threadPlan = session.projectId && isFinal && meta.planId ? plans.find((p) => p.id === meta.planId) : undefined
   return (
-    <div className="msg assistant-reply">
+    <div className={`msg assistant-reply${streaming ? ' working' : ''}`}>
       {threadPlan && <ThreadLink plan={threadPlan} />}
-      {meta.model && <div className="answer-header" title={meta.reason}>
+      {meta.model && !sameModel && <div className="answer-header" title={meta.reason}>
         <span className="provider-symbol" style={{ color: engineColor(meta.engine) }}>
           {local ? <I n="cpu" s={18} /> : <ProviderLogo engine={claude ? 'claude' : 'codex'} size={20} />}
         </span>
@@ -397,11 +442,13 @@ function MessageView({ m, session, plans, until }: { m: ChatMessage; session: Se
         <ReplyModel model={meta.model} usage={streaming ? undefined : meta.usage} />
         {meta.effort && <EffortIcon effort={meta.effort} size={13} />}
       </div>}
-      {!isFinal && lane && <StepsRow live={streaming} title={streaming ? 'Working on your request' : 'Activity'} events={lane.events.filter((e) => e.at >= m.createdAt && (!until || e.at < until))} />}
+      {!isFinal && lane && <StepsRow live={streaming} title={streaming ? 'Working on your request' : 'Activity'} events={lane.events.filter((e) => e.at >= m.createdAt && (!until || e.at < until) && (!meta.endedAt || e.at <= meta.endedAt))} answered={!!text} />}
       {text ? <Markdown text={text} reply /> : streaming ? null : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
       {meta.error && meta.error !== text && !streaming && <div style={{ color: 'var(--bd)', fontSize: 12.5 }}>{String(meta.error).slice(0, 400)}</div>}
       {streaming && <ActivityLine events={(lane?.events ?? []).filter((e) => e.at >= m.createdAt)} engine={meta.engine} />}
+      {!streaming && !!meta.leftOut && <p className="left-out">The first {meta.leftOut === 1 ? 'message' : `${meta.leftOut} messages`} of this chat did not fit, so this model has not read {meta.leftOut === 1 ? 'it' : 'them'}. <button type="button" onClick={() => set({ settingsOpen: true, settingsTab: 'local-models' })}>Let it read more</button></p>}
       {!streaming && text && <MsgActions text={m.content} session={session} m={m} />}
+      <SecondOpinion m={m} />
       <Reactions m={m} session={session} align="start" />
     </div>
   )
@@ -496,7 +543,7 @@ function ChatStarters({ sessionId, project }: { sessionId: string; project: bool
   )
 }
 
-export function ChatView({ session, compact }: { session: Session; compact?: boolean }) {
+export function ChatView({ session, compact, to }: { session: Session; compact?: boolean; to?: Destination }) {
   const sidebarHidden = useStore((s) => s.sidebarHidden)
   const loadedMessages = useStore((s) => s.messages[session.id])
   const messages = loadedMessages ?? []
@@ -507,12 +554,28 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
   const settings = useStore((s) => s.settings)
   const mainLane = useStore((s) => s.lanes[laneKey(session.id, null)])
   const messageJump = useStore((s) => compact ? undefined : s.messageJump)
+  const [foldedFor, setFoldedFor] = useState<string | null>(null)
+  const canFold = !compact && !to && !project && messages.filter((m) => m.role === 'user').length > 1
+  const folded = canFold && foldedFor === session.id
+  const setFolded = (on: boolean) => setFoldedFor(on ? session.id : null)
+  useEffect(() => {
+    if (!canFold) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || e.key.toLowerCase() !== 'e' || e.repeat) return
+      e.preventDefault()
+      setFolded(!folded)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [canFold, folded, session.id])
   const scroller = useRef<HTMLDivElement>(null)
   const browsing = useStore((s) => s.browsing)
+  const filing = useStore((s) => s.filing) && !session.projectId
+  const isDiaChat = session.title.startsWith('Dia · ')
   const [showAll, setShowAll] = useState(false)
   const [away, setAway] = useState(false)
   const stick = useRef(true)
-  const showStart = !compact && loadedMessages?.length === 0 && session.status === 'idle' && approvals.length === 0
+  const showStart = !compact && !to && loadedMessages?.length === 0 && session.status === 'idle' && approvals.length === 0
   const virtual = settings?.virtualization !== false && !showAll && messages.length > 60
   const shown = virtual ? messages.slice(-60) : messages
   const lastLen = (mainLane?.text.length ?? 0) + messages.length + approvals.length + (mainLane?.events.length ?? 0)
@@ -567,8 +630,8 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
 
   return (
     <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-      {!compact && (
-        <header className="drag" style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: `0 10px 0 ${sidebarHidden ? 190 : 20}px` }}>
+      {!compact && !to && (
+        <header className="drag" style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: `0 10px 0 ${sidebarHidden ? 284 : 20}px` }}>
           {project ? (
             <>
               <ProjectIcon projectId={project.id} />
@@ -583,10 +646,13 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
             </>
           )}
           <div style={{ flexGrow: 1 }} />
+          {project && <button type="button" className="ib nodrag" title="River" aria-label="Open the river" onClick={() => void openRiver(project.id, getState().openPlanId)}><I n="river" s={17} /></button>}
+          {canFold && <button type="button" className={`ib nodrag ${folded ? 'on' : ''}`} title={folded ? 'Show everything ⌘E' : 'Show only my questions ⌘E'} aria-label="Fold to questions" aria-pressed={folded} onClick={() => setFolded(!folded)}><I n="lines" s={16} /></button>}
           <button className="ib nodrag" title="Shared memory" aria-label="Shared memory" onClick={() => openMemory(session.id)}><I n="brain" s={17} /></button>
           {project && <button type="button" className="ib nodrag" title="Project settings" aria-label="Project settings" onClick={() => set({ projectSettings: project.id })}><I n="gear" s={16} /></button>}
-          <button className={`ib nodrag ${browsing ? 'on' : ''}`} title="Open Chromium browser" aria-pressed={browsing} aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
-          <button type="button" className={`ib nodrag ${pane && !browsing ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-expanded={!!pane && !browsing} aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, pane: getState().browsing ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
+          {!project && !isDiaChat && <button type="button" className={`ib nodrag ${filing ? 'on' : ''}`} title="Files" aria-label="Files" aria-pressed={filing} onClick={() => set({ filing: !filing })}><I n="folder" s={16} /></button>}
+          <button className={`ib nodrag ${browsing && !filing ? 'on' : ''}`} title="Browser" aria-pressed={browsing && !filing} aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
+          <button type="button" className={`ib nodrag ${pane && !browsing && !filing ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-expanded={!!pane && !browsing && !filing} aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, filing: false, pane: getState().browsing || filing ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
         </header>
       )}
       <div className={`chat-body ${showStart ? 'chat-start scroll' : ''}`}>
@@ -594,7 +660,7 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
           <div ref={scroller} onScroll={onScroll} className="scroll transcript" tabIndex={showStart ? undefined : 0} role="region" aria-label={compact ? "Side chat messages" : "Chat messages"} style={{ position: 'relative', minHeight: 0, padding: compact ? '8px 14px 14px' : '8px 24px 24px', display: 'flex', justifyContent: 'center' }}>
             <div className="sr-only" role="status">{approvals.length ? 'Approval requested' : busy ? 'Working' : messages.length ? 'Conversation updated' : ''}</div>
             <SelectionPopover session={session} container={scroller} />
-            <div style={{ width: '100%', maxWidth: 'var(--tw)', display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className={project ? undefined : `strand${approvals.length ? ' asks-you' : ''}`} style={{ width: '100%', maxWidth: 'var(--tw)', display: 'flex', flexDirection: 'column', gap: 16 }}>
               {showStart && (
                 <div className="chat-welcome">
                   <I n="logo" s={60} />
@@ -602,10 +668,11 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
                   <p>{project ? 'Ask about this project or start a task in its own thread.' : 'Ask a question, start a task, or paste a pull request link to review it.'}</p>
                 </div>
               )}
+              {messages.length === 0 && to && <div className="empty">Type a task to start.</div>}
               {messages.length === 0 && compact && <div className="empty">Ask about the quoted text without adding to the main chat.</div>}
               {virtual && <button type="button" className="btn gh" style={{ alignSelf: 'center' }} onClick={() => setShowAll(true)}>Show {messages.length - 60} earlier messages</button>}
-              {shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} /></div>)}
-              {approvals.filter((a) => !a.subtaskId).map((a) => <ApprovalCard key={a.id} a={a} />)}
+              {folded && <Folded messages={messages} onOpen={(id) => { setFolded(false); set({ messageJump: id }) }} />}
+              {!folded && shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} before={shown.slice(0, i).findLast((x) => x.role !== 'user' && x.meta?.model)} links={!!to} /></div>)}
               {approvals.some((a) => a.subtaskId) && (
                 <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel', openPlanId: approvals.find((a) => a.subtaskId)?.subtaskId?.split('/')[0] ?? null })}><I n="shield" />A step needs your input</button>
               )}
@@ -619,8 +686,8 @@ export function ChatView({ session, compact }: { session: Session; compact?: boo
             setAway(false)
           }}><I n="down" s={15} />Jump to latest</button>}
         </div>
-        <Composer key={session.id} session={session} compact={compact} />
-        {showStart && <ChatStarters sessionId={session.id} project={!!project} />}
+        <Composer key={session.id} session={session} compact={compact} to={to} />
+        {showStart && project && <ChatStarters sessionId={session.id} project />}
       </div>
     </div>
   )
@@ -677,13 +744,17 @@ function SentImage({ path }: { path: string }) {
 }
 
 function ThreadLink({ plan, started }: { plan: Plan; started?: boolean }) {
-  return (
-    <button type="button" className="thread-link" title={`Open “${plan.title}”`} onClick={() => set({ openPlanId: plan.id, pane: 'panel', browsing: false })}>
+  const { bind, card } = useSteps(plan)
+  const live = working(plan)
+  return <>
+    <button type="button" className="thread-link" title={live ? undefined : `Open “${plan.title}”`} {...bind} onClick={() => set({ openPlanId: plan.id, pane: 'panel', browsing: false })}>
       <span aria-hidden="true">↳</span>
-      <span className={`dot${plan.status === 'running' ? ' pulse' : ''}`} style={{ background: threadColor(plan), width: 6, height: 6 }} />
+      <span className="dot" style={{ background: threadColor(plan), width: 6, height: 6 }} />
       <span className="tt">{started ? `Started thread · ${plan.title}` : plan.title}</span>
+      {live && <WorkDots />}
     </button>
-  )
+    {card}
+  </>
 }
 
 function ProjectMenu({ projectId, path }: { projectId: string; path: string }) {
@@ -703,7 +774,7 @@ function ProjectMenu({ projectId, path }: { projectId: string; path: string }) {
   )
 }
 
-function StepStatus({ status }: { status: string }) {
+export function StepStatus({ status }: { status: string }) {
   if (status === 'done') return <span role="img" className="pc-ic done" aria-label="Done"><I n="check" s={11} w={3} /></span>
   if (status === 'running') return <span role="img" className="pc-ic spin" aria-label="Running" />
   if (status === 'failed' || status === 'blocked') return <span role="img" className="pc-ic fail" aria-label={status === 'blocked' ? 'Blocked' : 'Failed'}><I n="x" s={11} w={3} /></span>
@@ -727,10 +798,10 @@ function ProgressCard({ plan }: { plan: Plan }) {
       </button>
       <ul className="pc-list">
         {shown.map((r) => {
-          const t = totalTokens(r)
+          const spend = totalTokens(r) ? spendOf(r.assignment.model, r.usage!) : null
           const model = modelInfo(r.assignment.model)
           return (
-            <li key={r.id} className={`pc-row ${r.status}`} title={`${r.title}\n${model?.label ?? r.assignment.model} · ${r.assignment.effort} effort${t ? ` · ${t.toLocaleString()} tokens` : ''}${r.assignment.reason ? `\n${r.assignment.reason}` : ''}`}>
+            <li key={r.id} className={`pc-row ${r.status}`} title={`${r.title}\n${model?.label ?? r.assignment.model} · ${r.assignment.effort} effort${spend ? ` · ${dollars(spend)}\n${spendTip(spend)}` : ''}${r.assignment.reason ? `\n${r.assignment.reason}` : ''}`}>
               <StepStatus status={r.waitReason ? 'pending' : r.status} />
               <span className="pc-text">{r.title}</span>
               <span className="pc-model"><span className="dot" style={{ background: engineColor(model?.engine ?? r.assignment.engine), width: 6, height: 6 }} />{model?.label.replace(/^GPT-/, '').replace(/ \d+(\.\d+)?$/, '') ?? r.assignment.model}</span>
@@ -757,12 +828,16 @@ function ReactButton({ m, session }: { m: ChatMessage; session: Session }) {
   )
 }
 
-function UserTools({ m, session }: { m: ChatMessage; session: Session }) {
+function UserTools({ m, session, onEdit }: { m: ChatMessage; session: Session; onEdit?: () => void }) {
+  const [rewind, setRewind] = useState(false)
   return (
     <div className="user-tools">
-      <ReactButton m={m} session={session} />
+      {session.projectId && <ReactButton m={m} session={session} />}
+      {onEdit && <button type="button" className="ib" style={{ height: 28, minWidth: 28 }} title={session.status === 'idle' ? 'Edit and send again' : 'Edit when the reply is done'} aria-label="Edit message" disabled={session.status !== 'idle'} onClick={onEdit}><I n="edit" s={14} /></button>}
       <button type="button" className="ib" style={{ height: 28, minWidth: 28 }} title="Reply" aria-label="Reply" onClick={() => addQuote(session.id, m.content.slice(0, 600))}><I n="reply" s={14} /></button>
+      {onEdit && <button type="button" className="ib" style={{ height: 28, minWidth: 28 }} title={session.status === 'idle' ? 'Rewind to here' : 'Rewind when the reply is done'} aria-label="Rewind to here" disabled={session.status !== 'idle'} onClick={() => setRewind(true)}><I n="history" s={14} /></button>}
       <CopyMessage text={m.content} label="Copy message" />
+      {rewind && <RewindDialog m={m} session={session} close={() => setRewind(false)} />}
     </div>
   )
 }

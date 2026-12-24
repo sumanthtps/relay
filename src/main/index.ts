@@ -3,12 +3,14 @@ import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { wireDia } from './dia'
-import { createBrowser } from './browser'
+import { keepAwake } from './awake'
+import { createBrowser, type Browser } from './browser'
 import { Relay } from '../core/relay'
+import { isExtensionChange } from '../core/extensions'
 import { buildApi, type RelayApi } from './api'
 import { registerScheme, handleScheme, setPreviewCache } from './preview'
 
-let browser: ReturnType<typeof createBrowser> | undefined
+let browser: Browser | undefined
 let win: BrowserWindow | null = null
 let relay: Relay | null = null
 
@@ -23,37 +25,6 @@ function send(type: string, data: unknown): void {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('relay:event', { type, data })
 }
 
-let diaPanel: BrowserWindow | undefined
-function toggleDiaPanel(height?: number) {
-  if (height !== undefined) {
-    if (diaPanel && Number.isFinite(height)) {
-      const { workArea } = screen.getDisplayMatching(diaPanel.getBounds())
-      const next = Math.min(workArea.height, Math.max(50, Math.ceil(height)))
-      if (next !== diaPanel.getBounds().height) diaPanel.setBounds({ height: next })
-    }
-    return
-  }
-  if (diaPanel) { diaPanel.close(); return }
-  send('dia-panel-opening', null)
-  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
-  const width = Math.min(380, area.width)
-  const panel = diaPanel = new BrowserWindow({
-    width, height: 64, x: Math.round(area.x + (area.width-width)/2), y: area.y+6,
-    frame: false, transparent: true, show: false, alwaysOnTop: true, fullscreenable: false,
-    resizable: false, minimizable: false, maximizable: false, skipTaskbar: true, hasShadow: false,
-    webPreferences: {preload:join(import.meta.dirname,'../preload/index.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}
-  })
-  panel.setVisibleOnAllWorkspaces(true,{visibleOnFullScreen:true})
-  const id = panel.webContents.id
-  trusted.add(id)
-  panel.once('closed',()=>{trusted.delete(id);diaPanel=undefined})
-  panel.webContents.setWindowOpenHandler(()=>({action:'deny'}))
-  panel.webContents.on('will-navigate',e=>e.preventDefault())
-  panel.once('ready-to-show',()=>{panel.show();panel.focus()})
-  if(!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void panel.loadURL(process.env.ELECTRON_RENDERER_URL+'#dia-live')
-  else void panel.loadFile(join(import.meta.dirname,'../renderer/index.html'),{hash:'dia-live'})
-}
-
 function openThreadWindow(planId: string): void {
   const w = new BrowserWindow({
     width: 760,
@@ -61,7 +32,7 @@ function openThreadWindow(planId: string): void {
     minWidth: 420,
     minHeight: 420,
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#F5F4EF',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0C181C' : '#F5F4EF',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 14 },
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true }
@@ -106,6 +77,26 @@ app.on('open-url', (e, url) => {
   else pendingLink = url
 })
 
+// Open With, and files dropped on the Dock icon. They go to a new chat, and wait there.
+let pendingFiles: string[] = []
+let askTimer: NodeJS.Timeout | undefined
+app.on('open-file', (e, path) => {
+  e.preventDefault()
+  pendingFiles.push(path)
+  if (relay) askAboutFiles()
+})
+function askAboutFiles(): void {
+  clearTimeout(askTimer)
+  askTimer = setTimeout(() => {
+    if (!win || win.isDestroyed()) createWindow()
+    win?.show()
+    win?.focus()
+    const go = () => { const paths = pendingFiles; pendingFiles = []; if (paths.length) send('ask-files', paths) }
+    if (win?.webContents.isLoading()) win.webContents.once('did-finish-load', () => setTimeout(go, 600))
+    else go()
+  }, 150)
+}
+
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1440,
@@ -113,7 +104,7 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 620,
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#F5F4EF',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0C181C' : '#F5F4EF',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 14 },
     webPreferences: {
@@ -130,7 +121,8 @@ function createWindow(): void {
   mainWindow.on('enter-full-screen', syncTitleBar)
   mainWindow.on('leave-full-screen', syncTitleBar)
   mainWindow.webContents.on('did-finish-load', syncTitleBar)
-  browser = createBrowser(win, send)
+  browser = createBrowser(win, { send, folder: (sid) => { try { return relay?.outputFolder(sid).path ?? null } catch { return null } } })
+  relay?.setWebHost(browser.host)
   win.once('ready-to-show', () => win?.show())
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url)
@@ -228,7 +220,7 @@ function buildMenu(): void {
 function newMainWindow(sessionId?: string): void {
   const w = new BrowserWindow({
     width: 1200, height: 820, minWidth: 960, minHeight: 620, show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1B1B1A' : '#F5F4EF',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0C181C' : '#F5F4EF',
     titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 14 },
     webPreferences: { preload: join(import.meta.dirname, '../preload/index.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, plugins: true }
   })
@@ -279,8 +271,22 @@ else app.whenReady().then(async () => {
     if (prev === p.status) return
     if (p.status === 'paused' && relay!.getSettings().notifyApproval) notify('Wave ready for review', p.title, p.sessionId)
     if (!relay!.getSettings().notifyDone) return
-    if (p.status === 'done') notify('Task finished', p.title, p.sessionId)
-    if (p.status === 'failed') notify('Task finished with problems', p.title, p.sessionId)
+    if (p.status !== 'done' && p.status !== 'failed') return
+    // Work that waits for a limit, or goes another round, has not finished.
+    setTimeout(() => {
+      const goal = relay!.goals()[p.id]
+      if (relay!.waits()[p.id] || goal && goal.state !== 'paused') return
+      notify(p.status === 'done' ? 'Task finished' : 'Task finished with problems', p.title, p.sessionId)
+    }, 1000)
+  })
+  const lastGoal = new Map<string, string>()
+  relay.on('goal', ({ key, goal }: any) => {
+    const prev = lastGoal.get(key)
+    lastGoal.set(key, goal?.state)
+    if (!prev || prev === goal?.state || !relay!.getSettings().notifyDone) return
+    const sessionId = relay!.db.getPlan(key)?.sessionId ?? key
+    if (goal?.state === 'done') notify('Finish line reached', goal.text, sessionId)
+    if (goal?.state === 'paused' && goal.why) notify('Paused before the finish line', goal.why, sessionId)
   })
   relay.on('approval', (r: any) => {
     if (relay!.getSettings().notifyApproval) notify('Thunder needs your approval', r.summary, r.sessionId)
@@ -294,11 +300,18 @@ else app.whenReady().then(async () => {
     send('open-thread', { planId: r.planId, sessionId: r.sessionId, reminder: true })
   })
   relay.restoreReminders()
+  const letSleep = keepAwake(relay)
+  app.on('before-quit', letSleep)
   {
     const { watch, existsSync: ex } = await import('node:fs')
     const home = app.getPath('home')
     let t: ReturnType<typeof setTimeout> | null = null
-    const bump = () => { if (t) clearTimeout(t); t = setTimeout(() => relay?.refreshExtensions(), 3000) }
+    let last = 0
+    const bump = (_e: string, file: string | null) => {
+      if (!isExtensionChange(file)) return
+      if (t) clearTimeout(t)
+      t = setTimeout(() => { last = Date.now(); relay?.refreshExtensions() }, Math.max(3000, last + 30_000 - Date.now()))
+    }
     for (const d of ['.claude/skills', '.claude/commands', '.claude/plugins', '.claude/agents', '.codex/skills', '.codex/prompts', '.codex/plugins']) {
       const p = join(home, d)
       if (ex(p)) try { watch(p, { recursive: true }, bump) } catch { }
@@ -306,12 +319,15 @@ else app.whenReady().then(async () => {
     setTimeout(() => void relay?.extensions(home).catch(() => {}), 6000)
   }
   // macOS registers both current and legacy thread links from the app bundle.
+  if (pendingFiles.length) setTimeout(askAboutFiles, 1500)
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['dia', 'code-review', 'extensions', 'project-meta', 'plan-deleted', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'auto-approve', 'schedules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  for (const ev of ['dia', 'code-review', 'extensions', 'project-meta', 'reach', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'behind', 'wait', 'goal', 'rewound', 'status', 'settings', 'auto-approve', 'schedules', 'event-rules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
+  relay.setWebHost(browser?.host ?? null)
+  relay.trash = (path) => shell.trashItem(path)
   const api: RelayApi = buildApi(relay, {
-    browser: async (action) => browser?.(action),
+    browser: async (action) => browser?.act(action),
     pickFolder: async () => {
       const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'] })
       return r.canceled ? null : r.filePaths[0]
@@ -338,6 +354,8 @@ else app.whenReady().then(async () => {
     reveal: (path: string) => shell.showItemInFolder(path),
     openPathDefault: (path: string) => void shell.openPath(path),
     openTerminal: (dir: string) => { execFile('/usr/bin/open', ['-a', 'Terminal', dir]) },
+    trust: (id) => trusted.add(id),
+    untrust: (id) => trusted.delete(id),
     openThreadWindow: (planId: string) => openThreadWindow(planId),
     openChatWindow: (sessionId: string) => {
       if (!relay!.db.getSession(sessionId)) throw new Error('Chat not found')
@@ -364,12 +382,10 @@ else app.whenReady().then(async () => {
       try {
         if (name === 'diaListen') args = [args[0], args[1], args[2], _e.sender.id]
         if (name === 'diaStopVoice') args = [args[0], args[1], _e.sender.id]
-        if (name === 'diaStopWake') args = [_e.sender.id]
-        if (name === 'diaShare' || name === 'diaApply') args = [args[0], _e.sender.id]
-        if (name === 'diaInterrupt' || name === 'diaPauseIfOwner' || name === 'diaCancelAnswer') args = [_e.sender.id]
-        if (name === 'diaSuggest') args = [args[0], args[1], args[2], args[3], _e.sender.id]
-        if (name === 'diaAnswer') args = [args[0], args[1], args[2], _e.sender.id]
-        const localArgumentCount: Record<string, number> = { localModelPickSource: 0, localModelPickContext: 0, localModelPreviewContext: 1, localModelApply: 3, localModelApplyBatch: 1, localModelUndo: 2, localModelCheckFile: 2, localModelPull: 2, localModelChat: 3, localModelStop: 1 }
+        if (name === 'diaLiveStart') args = [args[0], args[1], _e.sender.id]
+        if (name === 'diaLiveSay') args = [args[0], args[1], _e.sender.id]
+        if (name === 'diaLiveEnd') args = [args[0], _e.sender.id]
+        const localArgumentCount: Record<string, number> = { localModelPull: 2, localModelStop: 1 }
         if (Object.hasOwn(localArgumentCount, name)) {
           const count = localArgumentCount[name]
           args = [...Array.from({ length: count }, (_, index) => args[index]), _e.sender.id]
@@ -380,18 +396,23 @@ else app.whenReady().then(async () => {
       }
     })
   }
-  relay.on('dia-panel', toggleDiaPanel)
-  relay.on('notify', (n: { title: string; body: string }) => {
+  relay.on('error-message', (e: Error) => send('error', { message: e.message }))
+  relay.on('dia-open-chat', (id: string) => openThreadLink('thunder://chat/' + id))
+  relay.on('notify', (n: { title: string; body: string; sessionId?: string }) => {
     if (!Notification.isSupported()) return
     const note = new Notification({ title: n.title, body: n.body })
-    note.on('click', () => { win?.show(); win?.focus(); send('open-review', null) })
+    note.on('click', () => { win?.show(); win?.focus(); if (n.sessionId) openThreadLink('thunder://chat/' + n.sessionId); else send('open-review', null) })
     note.show()
   })
-  if (!process.env.RELAY_DATA_DIR) setInterval(() => void relay?.codeReviewer.autoTick(), 20 * 60 * 1000).unref()
+  if (!process.env.RELAY_DATA_DIR) {
+    setInterval(() => void relay?.codeReviewer.autoTick(), 20 * 60 * 1000).unref()
+    setInterval(() => void relay?.prCare.tick(), 5 * 60 * 1000).unref()
+    setInterval(() => void relay?.githubEvents.tick(), 5 * 60 * 1000).unref()
+  }
   createWindow()
   await relay.init().catch((e) => send('fatal', String(e)))
   wireDia(relay, (job, id) => {
-    if (job === 'desktop') return toggleDiaPanel()
+    if (job === 'desktop') return relay!.emit('dia-light')
     if (!win || win.isDestroyed()) createWindow()
     const open = () => win?.webContents.send('relay:event', { type: 'open-dia', data: { job, id } })
     win?.show()

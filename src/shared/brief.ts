@@ -1,0 +1,64 @@
+import type { Plan } from './types'
+
+export interface BriefNote { decided: string[]; open: string[] }
+export interface BriefEntry extends BriefNote {
+  planId: string
+  sessionId: string
+  title: string
+  files: string[]
+  state: 'done' | 'ready' | 'merged'
+  at: number
+}
+
+export const BRIEF_ASK = `After your answer, add one last block for the other threads in this project, exactly in this form:
+<brief>
+decided: one short decision or finding they need, if any
+open: one short thing still open, if any
+</brief>
+Use at most three "decided:" lines and two "open:" lines, each under 25 words. Leave out lines with nothing to say. Never put secrets in it.`
+
+const lines = (body: string, key: string, max: number) => [...body.matchAll(new RegExp(`^\\s*[-*]?\\s*${key}:\\s*(.+)$`, 'gim'))]
+  .map((m) => m[1].trim().slice(0, 240)).filter((x) => !/^(none|nothing|n\/?a|-)\.?$/i.test(x)).slice(0, max)
+
+export function takeBrief(text: string): { text: string; note: BriefNote | null } {
+  const at = text.lastIndexOf('<brief>')
+  if (at < 0) return { text, note: null }
+  const end = text.indexOf('</brief>', at)
+  const body = text.slice(at + 7, end < 0 ? undefined : end)
+  const rest = (text.slice(0, at) + (end < 0 ? '' : text.slice(end + 8))).trimEnd()
+  return { text: rest, note: { decided: lines(body, 'decided', 3), open: lines(body, 'open', 2) } }
+}
+
+// Hide the block while it is still being written.
+const TAGS = ['<brief>', '<goal>']
+export const hideBrief = (text: string): string => {
+  const at = Math.min(...TAGS.map((t) => text.lastIndexOf(t)).filter((n) => n >= 0), text.length)
+  if (at < text.length) return text.slice(0, at).trimEnd()
+  const open = text.lastIndexOf('<')
+  return open >= 0 && TAGS.some((t) => t.startsWith(text.slice(open))) ? text.slice(0, open).trimEnd() : text
+}
+
+export function briefText(entries: BriefEntry[], except?: string, room = 4000): string {
+  const out: string[] = []
+  for (const e of [...entries].sort((a, b) => b.at - a.at)) {
+    if (e.planId === except) continue
+    const files = e.files.length ? ` Changed ${e.files.slice(0, 6).join(', ')}${e.files.length > 6 ? ` and ${e.files.length - 6} more` : ''}${e.state === 'ready' ? ' (not merged into the project yet)' : ''}.` : ''
+    const item = `- ${e.title}:${e.decided.length ? ' ' + e.decided.join(' ') : ''}${files}${e.open.length ? ` Still open: ${e.open.join(' ')}` : ''}`
+    if (item.length > room) break
+    room -= item.length
+    out.push(item)
+  }
+  return out.join('\n')
+}
+
+export const threadFiles = (p: Plan): string[] => p.diff?.files.map((f) => f.path) ??
+  [...new Set(p.rows.flatMap((r) => r.evidence?.files ?? []))].map((f) => relativeTo(f, p.tree?.path) ?? relativeTo(f, p.workspace) ?? f)
+
+export function relativeTo(file: string, root: string | undefined): string | null {
+  if (!root) return null
+  if (!file.startsWith('/')) return file
+  const base = root.replace(/\/$/, '') + '/'
+  // macOS reports /tmp and /var folders with and without /private.
+  for (const [f, b] of [[file, base], [file.replace(/^\/private/, ''), base.replace(/^\/private/, '')]]) if (f.startsWith(b)) return f.slice(b.length)
+  return null
+}

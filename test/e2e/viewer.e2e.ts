@@ -16,7 +16,7 @@ const db = new RelayDb(join(data, 'relay.db'))
 db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true, theme: (process.env.THEME as 'light' | 'dark') ?? 'light' })
 db.close()
 const env = { ...process.env, RELAY_DATA_DIR: data, RELAY_USER_DATA: join(data, 'ud'), HOME: data }
-const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['.'], env })
+const app = await electron.launch(process.env.APP ? { executablePath: process.env.APP, args: [], env } : { args: ['-r', './test/e2e/helpers/quiet.cjs', '.'], env })
 const win = await app.firstWindow()
 const errors: string[] = []
 win.on('pageerror', (e) => errors.push(String(e)))
@@ -27,8 +27,8 @@ const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 const extra = (process.env.EXTRA ?? '').split('|').filter(Boolean).map((src, i) => { const n = `real-${i}${src.slice(src.lastIndexOf('.'))}`; copyFileSync(src, join(files, n)); return n })
 const order = ['sample.pdf', 'chart.png', 'sample.svg', 'sample.md', 'sample.csv', 'sample.tsv', 'sample.xlsx', 'sample.docx', 'sample.pptx', 'sample.ts', 'sample.mp4', 'sample.mp3', 'sample.zip', ...extra]
 await win.getByRole('button', { name: /^New/ }).first().click()
-await win.getByRole('radio', { name: 'Direct' }).click()
-const box = win.getByPlaceholder('Ask Thunder a question or start a task…')
+await win.getByRole('radio', { name: 'Off' }).click()
+const box = win.getByRole('textbox', { name: 'Message', exact: true })
 await box.fill('FILES: ' + order.map((f) => join(files, f)).join(' '))
 await box.press('Enter')
 await win.locator('.pathchip').nth(order.length - 1).waitFor({ timeout: 30000 })

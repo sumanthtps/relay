@@ -1,3 +1,4 @@
+import type { WorkStep } from './steps'
 export type EngineId = 'claude' | 'codex'
 export type Tier = 'light' | 'mid' | 'heavy'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -15,7 +16,7 @@ export interface ModelInfo {
   isDefault?: boolean
 }
 
-export type RelayEventKind = 'text' | 'thinking' | 'tool_call' | 'tool_result' | 'diff' | 'approval' | 'usage' | 'status' | 'error'
+export type RelayEventKind = 'text' | 'thinking' | 'tool_call' | 'tool_result' | 'diff' | 'approval' | 'usage' | 'status' | 'error' | 'steps'
 
 export interface RelayEvent {
   id: string
@@ -31,6 +32,8 @@ export interface Usage {
   outputTokens: number
   cacheReadTokens: number
   cacheWriteTokens: number
+  // The part of cacheWriteTokens kept for an hour, which costs more.
+  cacheWriteLongTokens?: number
 }
 
 export interface LimitWindow {
@@ -39,6 +42,8 @@ export interface LimitWindow {
   resetsAt: number | null
   windowMins: number | null
   exact: boolean
+  // The provider did not say when it resets, so resetsAt is Thunder's own guess.
+  resetGuessed?: boolean
 }
 
 export type EngineState = 'available' | 'near_limit' | 'exhausted' | 'signed_out' | 'missing'
@@ -53,8 +58,10 @@ export interface EngineStatus {
   plan: string | null
   state: EngineState
   resetsAt: number | null
+  resetGuessed?: boolean
   windows: LimitWindow[]
-  credits: { label: string; detail: string; exact: boolean } | null
+  // spendable: the plan can go past its limit on credits. left: Codex's balance, when it says.
+  credits: { label: string; detail: string; exact: boolean; spendable?: boolean; using?: boolean; left?: number } | null
   error: string | null
 }
 
@@ -111,6 +118,8 @@ export interface PlanRow extends PlanSubtask {
   finishedAt?: number
   waitReason?: 'provider' | 'workspace'
   evidence?: StepEvidence
+  // The model's own list for this step, as it last reported it.
+  steps?: WorkStep[]
   dispute?: string
   previousFailure?: string
   revision?: number
@@ -134,6 +143,7 @@ export interface StepEvidence {
   usedTools?: boolean
   checks: { command: string; passed: boolean; output?: string }[]
   files: string[]
+  reads?: string[]
   latest?: Record<string, { passed: boolean; output?: string }>
 }
 
@@ -147,7 +157,26 @@ export interface StepEdit {
   acceptance?: string
 }
 
+// A thread's own copy of a Git project. Its changes stay there until the user merges them.
+export interface ThreadTree { root: string; sub: string; path: string; base: string }
+export interface ThreadDiff {
+  files: { path: string; added: number; removed: number; status: string; diff: string }[]
+  added: number
+  removed: number
+}
+
 export interface Plan {
+  // Held for a limit, and when it carries on.
+  waitUntil?: number
+  tree?: ThreadTree
+  diff?: Omit<ThreadDiff, 'files'> & { files: Omit<ThreadDiff['files'][number], 'diff'>[] }
+  mergedAt?: number | null
+  startedAt?: number
+  finishedAt?: number
+  after?: string
+  race?: string
+  queued?: string[]
+  mergeAfter?: string | null
   reviewWaves?: boolean
   workspace?: string
   revision?: number
@@ -178,8 +207,82 @@ export interface UserQuestion {
   secret: boolean
 }
 
+// Work held until a plan's limit resets. The key is the chat, or the thread it belongs to.
+export interface Wait {
+  kind: 'send' | 'steer' | 'plan'
+  sessionId: string
+  planId?: string
+  messageId?: string
+  text: string
+  images?: string[]
+  files?: string[]
+  quote?: string | null
+  forceMode?: OrchestratorMode
+  // Where a message in a project was going.
+  to?: { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean; goal?: GoalDraft | null }
+  // Part of the reply was written before the limit.
+  partway?: boolean
+  engines: EngineId[]
+  until: number
+  // The provider did not say when, so this is a guess.
+  about: boolean
+  // The guessed time has passed, but sending could cost credits, so a person says when.
+  ask?: boolean
+}
+
+export interface GoalDraft { text: string; check?: string; cap: number }
+
+// A finish line for a chat or a thread. Spending is counted in percent of a 5-hour window.
+export interface Goal extends GoalDraft {
+  state: 'working' | 'checking' | 'paused' | 'done'
+  used: number
+  rounds: number
+  why?: string
+  capped?: boolean
+  left?: string
+  same?: number
+  since: number
+}
+
+export interface RewindFile { path: string; change: 'back' | 'changed' | 'removed'; added: number; removed: number }
+
+export interface RewindPreview {
+  files: RewindFile[]
+  now: string | null
+  // Why files cannot be put back at all.
+  reason: string | null
+  cannot: { path: string; why: string }[]
+  ran: boolean
+  messages: number
+}
+
+export interface Rewound { text: string; at: number; files: number; chat: boolean }
+
+// A message waiting for the reply before it to finish.
+export interface QueuedMessage {
+  id: string
+  text: string
+  images: string[]
+  files: string[]
+  quote: string | null
+  at: number
+}
+
+export interface Handover {
+  brief: string
+  whole: boolean
+  words: number
+  from: string
+}
+
 export interface ApprovalRequest {
+  // Deleting, paying, sending, posting or another step that is hard to undo.
+  danger?: boolean
+  // When Thunder says yes by itself, in Auto.
+  autoAt?: number
   questions?: UserQuestion[]
+  // Places that look like a secret in what a push would send. Never the value.
+  secrets?: { id: string; file: string; line: number; kind: string }[]
   onceOnly?: boolean
   id: string
   sessionId: string
@@ -239,6 +342,7 @@ export interface Settings {
   defaultPermMode: PermMode
   autoApprove: boolean
   reviewWaves?: boolean
+  balancePlans?: boolean
   autoApproveDelaySec: number
   stallMinutes?: number
   nearLimitPercent: number
@@ -264,6 +368,8 @@ export interface Settings {
   codeFont: string
   codeFontSize: number
   failover: boolean
+  // When every plan is used up, hold the work and carry on after the reset.
+  waitForReset: boolean
   globalInstructions: string
   memorySearch: boolean
   memoryGenerate: boolean
@@ -271,6 +377,11 @@ export interface Settings {
   notifyDone: boolean
   notifyApproval: boolean
   scanCodexOutputs: boolean
+  keepAwake: 'never' | 'power' | 'always'
+  // Auto compares models on this Mac's own results, and asks before it changes one.
+  learnModels: boolean
+  // How much Thunder may spend each time you agree to use credits: dollars for Claude, credits for Codex.
+  creditCap: Record<EngineId, number>
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -305,13 +416,18 @@ export const DEFAULT_SETTINGS: Settings = {
   codeFont: '',
   codeFontSize: 13,
   failover: true,
+  waitForReset: true,
   globalInstructions: '',
   memorySearch: false,
   memoryGenerate: false,
   memorySensitive: false,
   notifyDone: true,
   notifyApproval: true,
-  scanCodexOutputs: false
+  scanCodexOutputs: false,
+  balancePlans: true,
+  learnModels: true,
+  keepAwake: 'power',
+  creditCap: { claude: 5, codex: 100 }
 }
 
 export interface SharedNote {
@@ -328,6 +444,26 @@ export interface MemoryItem {
   source: 'you' | 'chat' | 'import'
   sessionId: string | null
   createdAt: number
+}
+
+export interface EventStart { at: number; number: number; title: string; url: string; sessionId: string | null; why: string; byHand?: boolean }
+
+// Starts work in a project when something happens to an issue on GitHub.
+export interface EventRule {
+  id: string
+  repo: string
+  on: 'opened' | 'labeled' | 'assigned'
+  label: string
+  projectId: string
+  prompt: string
+  anyone: boolean
+  perDay: number
+  enabled: boolean
+  since: number
+  seen: string[]
+  started: EventStart[]
+  lookedAt: number | null
+  error: string | null
 }
 
 export interface ScheduledTask {
@@ -371,6 +507,35 @@ export interface Profile {
   photo: string | null
 }
 
-export type BrowserAction = { kind: 'navigate'; url: string } |
+export type BrowserAction = { sid: string } & ({ kind: 'navigate'; url: string; fresh?: boolean } |
   { kind: 'bounds'; x: number; y: number; width: number; height: number } |
-  { kind: 'hide' | 'close' | 'back' | 'forward' | 'reload' | 'stop' | 'quote' | 'devtools' }
+  { kind: 'tab' | 'close-tab'; tab: number } | { kind: 'shot'; n: number } | { kind: 'teach'; on: boolean } |
+  { kind: 'hide' | 'close' | 'back' | 'forward' | 'reload' | 'stop' | 'quote' | 'devtools' | 'phone' | 'point' | 'give' | 'forget' })
+
+export type WebAccess = 'use' | 'read' | 'no'
+export interface WebSite { access: WebAccess; signIn: boolean }
+export interface WebTab { id: number; url: string; title: string; loading: boolean; back: boolean; forward: boolean; error: string; failedUrl: string; lamp: '' | 'work' | 'done' | 'need'; guest: boolean }
+export interface WebStep { do: 'press' | 'fill'; kind: string; label: string; url: string; text?: string; secret?: boolean }
+export interface Chore {
+  id: string
+  name: string
+  kind: 'steps' | 'watch'
+  sessionId: string
+  url: string
+  steps: WebStep[]
+  every: 'daily' | 'monthly' | null
+  time: string
+  day?: number
+  lastRun: number | null
+  nextRun: number | null
+  lastError: string | null
+}
+export interface WebState { tabs: WebTab[]; active: number | null; held: boolean; why: string; phone: boolean; shots: number; taught: WebStep[] | null }
+
+export interface FileRow { name: string; path: string; dir: boolean; size: number; at: number; read?: boolean }
+export interface TidyMove { from: string; to: string }
+export interface TidyPlan { root: string; moves: TidyMove[]; state: 'planned' | 'moved'; made: string[]; error: string | null }
+export interface SkillHit { source: string; id: string; name: string; installs: number; checks: { by: string; risk: string }[]; have?: boolean }
+export interface SkillText { sha: string; text: string; files: string[]; scripts: string[]; print: string }
+export interface AddedSkill { source: string; id: string; sha: string; print: string; at: number; update?: string | null; edited?: boolean }
+export interface Repeat { sessionId: string; texts: string[]; words: string[]; have: { name: string; invoke: string; description: string } | null }

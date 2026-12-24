@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -50,6 +51,11 @@ afterEach(async () => {
 })
 
 describe('Thunder backend with fake CLIs', () => {
+  it('ignores a usage reading that arrives after Thunder closes', async () => {
+    await relay.shutdown()
+    expect(() => relay.engines.recordClaudeRateLimit({ status: 'allowed', resetsAt: Date.now() + 3_600_000, limitType: 'five_hour', utilization: 0.31 })).not.toThrow()
+    await boot()
+  })
   it('detects both engines as signed in and loads the Codex catalog', () => {
     const st = relay.engines.getStatus()
     expect(st.map((s) => [s.engine, s.signedIn, s.state])).toEqual([['claude', true, 'available'], ['codex', true, 'available']])
@@ -261,7 +267,7 @@ describe('Thunder backend with fake CLIs', () => {
     expect(relay.sessionDetail(s.id).messages.pop()!.content).toBe('Direct from planner')
   })
 
-  it('uses Ollama for chat, project history, and tool-free planner steps', async () => {
+  it('uses Ollama only where it was picked: a chat, a project, or a plan step', async () => {
     const model = localModelInfo('example:3b')
     const usage = { inputTokens: 20, outputTokens: 8, cacheReadTokens: 4, cacheWriteTokens: 0 }
     const fetch = vi.fn(async (url: string, options?: RequestInit) => {
@@ -273,10 +279,15 @@ describe('Thunder backend with fake CLIs', () => {
       throw new Error(`Unexpected request: ${url}`)
     })
     vi.stubGlobal('fetch', fetch)
-    const chat = relay.createSession({ projectId: null, mode: 'auto', model: 'haiku' })
+    for (const picked of ['haiku', 'opus', 'gpt-6-luna']) {
+      const cloud = relay.createSession({ projectId: null, mode: 'auto', model: picked })
+      await relay.send(cloud.id, 'What is a closure?')
+      expect(relay.sessionDetail(cloud.id).messages.at(-1)).toMatchObject({ role: 'assistant', meta: { model: picked } })
+    }
+    expect(fetch).not.toHaveBeenCalled()
+    const chat = relay.createSession({ projectId: null, mode: 'auto', model: model.id })
     await relay.send(chat.id, 'What is a closure?')
     expect(relay.sessionDetail(chat.id).messages.at(-1)).toMatchObject({ content: 'Local answer', meta: { engine: 'ollama', model: model.id, usage } })
-    expect(relay.db.getSession(chat.id)?.model).toBe('haiku')
 
     const project = relay.db.addProject(dir, 'Local project')
     relay.setProjectInstructions(project.id, 'Keep answers short.')
@@ -297,18 +308,19 @@ describe('Thunder backend with fake CLIs', () => {
     expect(request.messages).toContainEqual({ role: 'assistant', content: 'Local answer' })
     expect(relay.db.getSession(projectChat.id)?.nativeSessionId).toBeNull()
 
+    relay.saveSettings({ autoApprove: false })
     const planned = relay.createSession({ projectId: null, mode: 'on', model: 'haiku' })
     await relay.send(planned.id, 'LOCAL_TEXT_PLAN')
+    const [draft] = relay.db.listPlans(planned.id)
+    expect(draft.rows[0].assignment.model).not.toContain('ollama')
+    relay.editPlanRow(draft.id, draft.rows[0].id, { model: model.id })
+    await relay.approvePlan(draft.id)
     await waitFor(() => relay.db.listPlans(planned.id)[0]?.status === 'done')
     const [step] = relay.db.listPlans(planned.id)[0].rows
     expect(step).toMatchObject({ assignment: { model: model.id }, resultSummary: 'Local answer', usage })
     expect(relay.sessionDetail(planned.id).messages.at(-1)).toMatchObject({ meta: { engine: 'ollama', model: model.id, usage } })
     expect(step.estimate.claude.high + step.estimate.codex.high).toBe(0)
 
-    const before = fetch.mock.calls.length
-    await relay.send(chat.id, 'NOPLAN summarise my Slack')
-    expect(relay.sessionDetail(chat.id).messages.at(-1)?.content).toBe('Direct from planner')
-    expect(fetch.mock.calls.length).toBe(before)
   })
 
   it('retries once when the planner returns an invalid plan', async () => {
@@ -339,6 +351,80 @@ describe('permission modes', () => {
     await relay.send(s.id, 'USE_BASH again')
     expect(asked).toBe(1)
     expect(relay.sessionDetail(s.id).messages.filter((m) => m.role === 'assistant').pop()!.content).toContain('approval=deny')
+  })
+  it('Dia’s background tasks ask before anything not plainly harmless, whatever was allowed elsewhere', async () => {
+    relay.saveSettings({ defaultPermMode: 'full' })
+    const s = relay.createSession({ projectId: null, mode: 'auto', model: 'sonnet' })
+    relay.setCareful(s.id)
+    relay.saveSettings({ defaultPermMode: 'auto' })
+    expect(relay.db.getSession(s.id)?.permMode).toBe('auto')
+    relay.db.addAllowRule('*|mcp__gmail__send_message')
+    const asked: string[] = []
+    relay.on('approval', (r: ApprovalRequest) => { asked.push(r.tool); relay.resolveApproval(r.id, 'deny') })
+    const run = (id: string, tool: string, input: object = {}) => (relay as any).decide({ runId: 'r', sessionId: id, subtaskId: null, engine: 'claude', cwd: '/repo', allowedTools: ['Bash', 'mcp__gmail__*'], sessionAllowed: new Set(), untrustedSeen: false, direct: false, permMode: 'auto' }, tool, input)
+    for (const [tool, input] of [['mcp__gmail__send_message'], ['mcp__gmail__elicitation'], ['mcp__shop__pay_invoice'], ['Bash', { command: 'mv a b' }]] as const) expect((await run(s.id, tool, input)).allow, tool).toBe(false)
+    expect(asked).toHaveLength(4)
+    expect((await run(s.id, 'mcp__gmail__search_threads')).allow).toBe(true)
+    expect((await run(s.id, 'Bash', { command: 'ls' })).allow).toBe(true)
+    expect(asked).toHaveLength(4)
+    const other = relay.createSession({ projectId: null, mode: 'auto', model: 'sonnet' })
+    expect((await run(other.id, 'Bash', { command: 'mv a b' })).allow).toBe(true)
+  })
+  it('a push that would send a secret waits for a person, with no time limit, whatever was allowed', async () => {
+    const repo = join(dir, 'push'), git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@localhost', '-c', 'commit.gpgsign=false', ...a], { cwd: repo })
+    mkdirSync(repo)
+    git('init', '-q')
+    writeFileSync(join(repo, 'a.ts'), `const k = '${['gh', 'p_', 'aB3'.repeat(12)].join('')}'\n`)
+    git('add', '-A'); git('commit', '-qm', 'x')
+    const asked: ApprovalRequest[] = []
+    relay.on('approval', (r: ApprovalRequest) => { asked.push(r); relay.updateSession(r.sessionId, { permMode: 'full' }); setTimeout(() => relay.resolveApproval(r.id, 'deny'), 20) })
+    const s = relay.createSession({ projectId: null, mode: 'auto', model: 'sonnet' })
+    relay.db.addAllowRule('*|Bash(git push)')
+    const answer = await (relay as any).decide({ runId: 'r', sessionId: s.id, subtaskId: null, engine: 'claude', cwd: repo, allowedTools: ['Bash'], sessionAllowed: new Set(['Bash(git push)']), untrustedSeen: false, direct: false, asks: true, permMode: 'auto' }, 'Bash', { command: 'git push origin HEAD' })
+    expect(asked).toMatchObject([{ onceOnly: true, danger: true, secrets: [{ file: 'a.ts', line: 1, kind: 'GitHub token' }] }])
+    expect(asked[0]!.autoAt).toBeUndefined()
+    expect(answer).toMatchObject({ allow: false, why: expect.stringContaining('a.ts line 1') })
+    expect(JSON.stringify([asked, answer, relay.sessionDetail(s.id)])).not.toContain('aB3aB3')
+  })
+  it('an app told to ask always asks, one told to read never writes, and one that is off does nothing', async () => {
+    relay.saveSettings({ defaultPermMode: 'full' })
+    const s = relay.createSession({ projectId: null, mode: 'auto', model: 'sonnet' })
+    const asked: ApprovalRequest[] = []
+    relay.on('approval', (r: ApprovalRequest) => { asked.push(r); relay.resolveApproval(r.id, 'allow_once') })
+    const run = async (tool: string, permMode = 'full') => (await (relay as any).decide({ runId: 'r', sessionId: s.id, subtaskId: null, engine: 'claude', cwd: '/repo', allowedTools: ['mcp__linear__*'], sessionAllowed: new Set(), untrustedSeen: false, direct: false, permMode }, tool, {})).allow
+    expect(await run('mcp__linear__create_issue')).toBe(true)
+    expect(asked).toHaveLength(0)
+    relay.setReach({ rules: { linear: 'ask' } })
+    expect(await run('mcp__linear__list_issues')).toBe(true)
+    expect(await run('mcp__linear__create_issue')).toBe(true)
+    expect(asked).toHaveLength(2)
+    relay.setReach({ rules: { linear: 'read' } })
+    expect(await run('mcp__linear__create_issue')).toBe(false)
+    expect(await run('mcp__linear__list_issues')).toBe(true)
+    expect(asked).toHaveLength(2)
+    relay.setReach({ rules: {}, apps: { linear: ['claude'] } })
+    expect(await run('mcp__linear__list_issues')).toBe(false)
+    expect(await run('mcp__notion__search')).toBe(true)
+  })
+  it('offers to turn an app on when it is asked for, and carries on without it when told to', async () => {
+    const s = relay.createSession({ projectId: null, mode: 'off', model: 'haiku' })
+    relay.setReach({ apps: { linear: ['claude', 'codex'] } })
+    await relay.send(s.id, 'Find the bug in Linear')
+    const said = () => relay.sessionDetail(s.id).messages.map((m) => m.role)
+    expect(said()).toEqual(['user', 'system'])
+    await relay.answerApp(s.id, relay.sessionDetail(s.id).messages[1]!.id, false)
+    expect(said()).toEqual(['user', 'assistant'])
+    expect(relay.reach().apps).toEqual({ linear: ['claude', 'codex'] })
+    await relay.send(s.id, 'Look in Linear again')
+    await relay.answerApp(s.id, relay.sessionDetail(s.id).messages.at(-1)!.id, true)
+    expect(said()).toEqual(['user', 'assistant', 'user', 'assistant'])
+    expect(relay.reach().apps).toEqual({})
+  })
+  it('does not stop to offer an app when nobody typed the message', async () => {
+    const s = relay.createSession({ projectId: null, mode: 'off', model: 'haiku' })
+    relay.setReach({ apps: { linear: ['claude', 'codex'] } })
+    await relay.send(s.id, 'Find the bug in Linear', { again: true })
+    expect(relay.sessionDetail(s.id).messages.map((m) => m.role)).toEqual(['user', 'assistant'])
   })
   it('side chats start in plan mode and quotes reach the model', async () => {
     const parent = relay.createSession({ projectId: null, mode: 'off', model: 'haiku' })

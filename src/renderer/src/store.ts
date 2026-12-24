@@ -1,6 +1,10 @@
 import { useSyncExternalStore } from 'react'
 import { localModelInfo, localModelName, type ChatModelInfo, type InstalledModel } from '../../shared/localModels'
-import type { ApprovalRequest, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
+import type { LearnAsk } from '../../shared/learn'
+import type { ReviewAsk } from '../../shared/sidebar'
+import type { BriefEntry } from '../../shared/brief'
+import { splitQuote } from '../../shared/quotes'
+import type { ApprovalRequest, Chore, Repeat, TidyPlan, WebSite, WebState, Handover, QueuedMessage, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
 
 export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
 export type TaxilaTab = keyof typeof taxilaTabs
@@ -17,7 +21,10 @@ export interface State {
   noteDialog?: { sessionId: string; text?: string }
   creator?: 'skill' | 'command' | 'record'
   browsing: boolean
-  browser: { url: string; loading: boolean; back: boolean; forward: boolean; error: string; failedUrl?: string }
+  web: Record<string, WebState>
+  webSites: Record<string, WebSite>
+  chores: Chore[]
+  tabPicker?: boolean
   ready: boolean
   settings: Settings | null
   projects: Project[]
@@ -26,9 +33,13 @@ export interface State {
   catalog: ModelInfo[]
   localModels: InstalledModel[]
   approvals: ApprovalRequest[]
+  queues: Record<string, QueuedMessage[]>
+  handovers: Record<string, Handover | null>
   currentProjectId: string | null
   currentSessionId: string | null
   page: Page
+  river: string | null
+  briefs: Record<string, BriefEntry[]>
   diaTarget?: {job: string; id: string}
   pane: 'panel' | null
   contextVersion: number
@@ -56,17 +67,58 @@ export interface State {
   extVersion?: number
   autoApprove: Record<string, number>
   toast: string | null
+  undo?: () => void
+  unread: string[]
+  later: Record<string, number>
+  reviewAsks: ReviewAsk[]
+  attach?: { sessionId: string; paths: string[] }
+  homeId?: string
+  taxilaQuery?: string
+  // True once Thunder has chosen what to show first.
+  landed?: boolean
+  fill?: { sessionId: string; text: string }
+  filing: boolean
+  filesVersion: number
+  tidies: Record<string, TidyPlan | null>
+  waits: Record<string, import('../../shared/types').Wait>
+  goals: Record<string, import('../../shared/types').Goal>
+  goalDrafts: Record<string, import('../../shared/types').GoalDraft | null>
+  rewound: Record<string, import('../../shared/types').Rewound | null>
+  repeats: Record<string, Repeat | null>
+  // One suggestion at a time, in the chat whose work brought it.
+  learnAsk: { sessionId: string; ask: LearnAsk } | null
+  behind: Record<string, { id: string; text: string }[]>
   login: { engine: string; url?: string; text?: string; done?: boolean; ok?: boolean; error?: string } | null
   palette: boolean
   messageJump?: string
   profile: import('../../shared/types').Profile | null
   memories: import('../../shared/types').MemoryItem[]
   schedules: import('../../shared/types').ScheduledTask[]
+  eventRules: import('../../shared/types').EventRule[]
+}
+
+const stored = <T>(key: string, empty: T): T => {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+    return value && typeof value === 'object' && Array.isArray(value) === Array.isArray(empty) ? value as T : empty
+  } catch { return empty }
 }
 
 let state: State = {
   browsing: false,
-  browser: { url: '', loading: false, back: false, forward: false, error: '' },
+  filing: false,
+  filesVersion: 0,
+  tidies: {},
+  waits: {},
+  goals: {},
+  goalDrafts: {},
+  rewound: {},
+  repeats: {},
+  learnAsk: null,
+  behind: {},
+  web: {},
+  webSites: {},
+  chores: [],
   ready: false,
   settings: null,
   projects: [],
@@ -75,9 +127,13 @@ let state: State = {
   catalog: [],
   localModels: [],
   approvals: [],
+  queues: {},
+  handovers: {},
   currentProjectId: null,
   currentSessionId: null,
   page: 'chat',
+  river: null,
+  briefs: {},
   pane: window.innerWidth < 1180 ? null : 'panel',
   contextVersion: 0,
   drafts: {},
@@ -99,11 +155,15 @@ let state: State = {
   lanes: {},
   autoApprove: {},
   toast: null,
+  unread: stored<string[]>('thunder:unread', []).filter((x) => typeof x === 'string'),
+  later: stored<Record<string, number>>('thunder:later', {}),
+  reviewAsks: [],
   login: null,
   palette: false,
   profile: null,
   memories: [],
-  schedules: []
+  schedules: [],
+  eventRules: []
 }
 
 const listeners = new Set<() => void>()
@@ -116,21 +176,25 @@ export function getState(): State {
 interface View {
   reviewId?: string | null
   page: Page
+  river: string | null
   sessionId: string | null
   planId: string | null
 }
 const back: View[] = []
 const fwd: View[] = []
 let navigating = false
-const viewOf = (s: State): View => ({ page: s.page, reviewId: s.reviewId, sessionId: s.currentSessionId, planId: s.openPlanId })
-const same = (a: View, b: View) => a.page === b.page && a.reviewId === b.reviewId && a.sessionId === b.sessionId && a.planId === b.planId
+const viewOf = (s: State): View => ({ page: s.page, river: s.river, reviewId: s.reviewId, sessionId: s.currentSessionId, planId: s.openPlanId })
+const same = (a: View, b: View) => a.page === b.page && a.river === b.river && a.reviewId === b.reviewId && a.sessionId === b.sessionId && a.planId === b.planId
 
 export function set(patch: Partial<State> | ((s: State) => Partial<State>)): void {
   const p = typeof patch === 'function' ? patch(state) : patch
   const before = viewOf(state)
   state = { ...state, ...p }
   if (state.page !== 'review') state.reviewId = undefined
+  if (p.currentSessionId && !('browsing' in p) && !state.web[p.currentSessionId]?.tabs.length) state = { ...state, browsing: false }
   if (p.openPlanId || p.sideChat) state = { ...state, browsing: false }
+  // One thing beside the chat at a time.
+  if (!('filing' in p) && (p.browsing || p.pane || p.openPlanId || p.sideChat || p.currentSessionId)) state = { ...state, filing: false }
   const after = viewOf(state)
   if (!navigating && state.ready && !same(before, after) && (before.sessionId || before.page !== 'chat')) {
     back.push(before)
@@ -148,8 +212,9 @@ function go(from: View[], to: View[]): void {
   to.push(viewOf(state))
   navigating = true
   const sid = v.sessionId
-  set({ page: v.page, reviewId: v.reviewId, currentSessionId: sid, currentProjectId: state.sessions.find((x) => x.id === sid)?.projectId ?? null, openPlanId: v.planId })
+  set({ page: v.page, river: v.river, reviewId: v.reviewId, currentSessionId: sid, currentProjectId: state.sessions.find((x) => x.id === sid)?.projectId ?? null, openPlanId: v.planId })
   navigating = false
+  if (v.sessionId) setUnread(v.sessionId, false)
   if (v.sessionId && !state.messages[v.sessionId]) void loadSessionData(v.sessionId)
 }
 
@@ -169,10 +234,42 @@ export function useStore<T>(sel: (s: State) => T): T {
 export const api = window.relay
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null
-export function toast(msg: string): void {
-  set({ toast: msg })
+export function toast(msg: string, undo?: () => void): void {
+  set({ toast: msg, undo })
   if (toastTimer) clearTimeout(toastTimer)
-  if (state.settings?.popups !== 'keep') toastTimer = setTimeout(() => set({ toast: null }), 4500)
+  if (state.settings?.popups !== 'keep') toastTimer = setTimeout(() => set({ toast: null, undo: undefined }), undo ? 7000 : 4500)
+}
+
+export function setUnread(id: string, on: boolean): void {
+  if (state.unread.includes(id) === on) return
+  const unread = on ? [id, ...state.unread] : state.unread.filter((x) => x !== id)
+  localStorage.setItem('thunder:unread', JSON.stringify(unread))
+  set({ unread })
+}
+
+export function putOff(key: string, until: number | null): void {
+  const later = Object.fromEntries(Object.entries(state.later).filter(([k, at]) => k !== key && at > Date.now()))
+  if (until) later[key] = until
+  localStorage.setItem('thunder:later', JSON.stringify(later))
+  set({ later })
+}
+
+export function readStored(key: string | null): void {
+  if (key === 'thunder:unread') set({ unread: stored<string[]>(key, []) })
+  if (key === 'thunder:later') set({ later: stored<Record<string, number>>(key, {}) })
+}
+
+let reviewTimer: ReturnType<typeof setTimeout> | null = null
+export function refreshReviewAsks(wait = 0): void {
+  if (reviewTimer) clearTimeout(reviewTimer)
+  reviewTimer = setTimeout(() => {
+    void api.call('crList').then((list) => set({
+      reviewAsks: list.filter((r) => r.status === 'done' && !r.local && !r.sent).map((r) => ({
+        id: r.id, number: r.pr.number, repo: r.pr.repo, title: r.pr.title, at: r.createdAt,
+        comments: r.comments.filter((c) => !c.published && !c.aside && !c.resolved && c.disposition !== 'false-positive').map((c) => ({ id: c.id, file: c.file, line: c.line ?? null, title: c.title }))
+      }))
+    })).catch(() => {})
+  }, wait)
 }
 
 export function approveDraft(id: string): void {
@@ -198,6 +295,11 @@ export function laneKey(sessionId: string, subtaskId: string | null): string {
   return `${sessionId}:${subtaskId ?? 'main'}`
 }
 
+const AWAY_MS = 3600e3
+const SEEN = 'thunder:seen'
+const longAway = () => { const t = Number(localStorage.getItem(SEEN)); return t > 0 && Date.now() - t >= AWAY_MS }
+export function noteSeen(): void { localStorage.setItem(SEEN, String(Date.now())) }
+
 export async function loadState(initialChatId?: string, restore = true): Promise<void> {
   const s = await api.call('state')
   const firstProject = state.currentProjectId
@@ -208,17 +310,23 @@ export async function loadState(initialChatId?: string, restore = true): Promise
     set((st) => ({ plans: { ...by, ...st.plans } }))
   })
   void api.call('schedules').then((schedules) => set({ schedules }))
-  set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, currentProjectId: firstProject })
+  void api.call('eventRules').then((eventRules) => set({ eventRules }))
+  void api.call('chores').then((chores) => set({ chores }))
+  set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, waits: s.waits, goals: s.goals, currentProjectId: firstProject })
   void refreshLocalModels()
   if (!restore) return
+  refreshReviewAsks()
   if (initialChatId && s.sessions.some((session) => session.id === initialChatId)) {
     await openSession(initialChatId)
   } else if (!state.currentSessionId) {
-    const v = await api.call('lastView')
-    if (v?.sessionId && !state.currentSessionId && state.page === 'chat' && state.sessions.some((x) => x.id === v.sessionId)) {
+    const away = !state.landed && longAway()
+    const v = away ? null : await api.call('lastView')
+    if (away && !state.currentSessionId && state.page === 'chat') await newChat(null)
+    else if (v?.sessionId && !state.currentSessionId && state.page === 'chat' && state.sessions.some((x) => x.id === v.sessionId)) {
       await openSession(v.sessionId, { planId: v.planId, remember: false })
     }
   }
+  set({ landed: true })
 }
 
 export async function loadDetachedThread(planId: string): Promise<Plan | null> {
@@ -232,6 +340,7 @@ export async function loadDetachedThread(planId: string): Promise<Plan | null> {
 
 export async function openSession(id: string | null, options: { planId?: string | null; remember?: boolean } = {}): Promise<void> {
   const sess = state.sessions.find((x) => x.id === id)
+  if (id) setUnread(id, false)
   set({ currentSessionId: id, page: 'chat', openPlanId: options.planId ?? null, currentProjectId: sess?.projectId ?? null,
     ...(options.planId ? { pane: 'panel' as const } : {}) })
   if (id && sess && !sess.parentId && options.remember !== false) {
@@ -258,6 +367,9 @@ export async function loadSessionData(id: string): Promise<void> {
   const isSide = !!d.session.parentId || state.currentSessionId !== id
   set((st) => ({
     messages: { ...st.messages, [id]: d.messages },
+    queues: { ...st.queues, [id]: d.queue },
+    handovers: { ...st.handovers, [id]: d.handover },
+    rewound: { ...st.rewound, [id]: d.rewound },
     plans: { ...st.plans, [id]: d.plans },
     lanes,
     currentProjectId: isSide ? st.currentProjectId : d.session!.projectId,
@@ -281,9 +393,13 @@ function upsert<T extends { id: string }>(list: T[], item: T, front = false): T[
 export function handleEvent(msg: { type: string; data: any }): void {
   const d = msg.data
   switch (msg.type) {
-    case 'session':
+    case 'session': {
+      const was = state.sessions.find((x) => x.id === d.id)?.status
+      const seen = state.currentSessionId === d.id && ['chat', 'projects'].includes(state.page)
+      if (d.status === 'idle' && (was === 'running' || was === 'planning') && !d.parentId && !seen && !(d.projectId && state.plans[d.id]?.some((x) => !x.resolvedAt)) && !location.hash.startsWith('#thread=')) setUnread(d.id, true)
       set((s) => ({ sessions: upsert(s.sessions, d as Session, !(d as Session).parentId).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt) }))
       break
+    }
     case 'message': {
       const m = d as ChatMessage
       set((s) => {
@@ -330,8 +446,57 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'approval-resolved':
       set((s) => ({ approvals: s.approvals.filter((a) => a.id !== d.id) }))
       break
-    case 'browser':
-      set({ browser: d })
+    case 'queue':
+      set((s) => ({ queues: { ...s.queues, [d.sessionId]: d.queue } }))
+      break
+    case 'handover':
+      set((s) => ({ handovers: { ...s.handovers, [d.sessionId]: d.handover } }))
+      break
+    case 'messages':
+      set((s) => ({ messages: { ...s.messages, [d.sessionId]: d.messages } }))
+      break
+    case 'web':
+      set((s) => ({ web: { ...s.web, [d.sid]: d.state } }))
+      break
+    case 'tidy':
+      set((s) => ({ tidies: { ...s.tidies, [d.sessionId]: d.plan }, filesVersion: s.filesVersion + 1, ...(d.plan?.state === 'planned' && s.currentSessionId === d.sessionId && s.page === 'chat' ? { filing: true, viewer: null } : {}) }))
+      break
+    case 'wait':
+    case 'goal':
+      set((s) => {
+        const [k, value] = msg.type === 'wait' ? ['waits', d.wait] as const : ['goals', d.goal] as const
+        const next: Record<string, unknown> = { ...s[k] }
+        if (value) next[d.key] = value
+        else delete next[d.key]
+        return { [k]: next }
+      })
+      break
+    case 'rewound':
+      set((s) => ({ rewound: { ...s.rewound, [d.sessionId]: d.rewound } }))
+      break
+    case 'behind':
+      set((s) => ({ behind: { ...s.behind, [d.sessionId]: d.list } }))
+      break
+    case 'learned':
+      set({ learnAsk: d })
+      break
+    case 'repeat':
+      set((s) => ({ repeats: { ...s.repeats, [d.sessionId]: d } }))
+      break
+    case 'ask-files':
+      void newChat().then(() => { const id = getState().currentSessionId; if (id) set({ page: 'chat', attach: { sessionId: id, paths: d } }) })
+      break
+    case 'chores':
+      set({ chores: d })
+      break
+    case 'web-sites':
+      set({ webSites: d })
+      break
+    case 'web-show':
+      if (state.currentSessionId === d.sid && state.page === 'chat') set({ browsing: true, viewer: null })
+      break
+    case 'brief':
+      set((s) => ({ briefs: { ...s.briefs, [d.projectId]: d.entries } }))
       break
     case 'context-changed':
       set((s) => ({ contextVersion: s.contextVersion + 1 }))
@@ -370,6 +535,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'code-review':
       set((s) => ({ crTick: (s.crTick ?? 0) + 1 }))
+      if (!location.hash.startsWith('#thread=')) refreshReviewAsks(500)
       break
     case 'extensions':
       set((s) => ({ extVersion: (s.extVersion ?? 0) + 1 }))
@@ -388,6 +554,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'memories':
       set({ memories: d })
+      break
+    case 'event-rules':
+      set({ eventRules: d })
       break
     case 'schedules':
       set({ schedules: d })
@@ -421,11 +590,13 @@ export function handleEvent(msg: { type: string; data: any }): void {
   }
 }
 
-export async function newChat(projectId: string | null = null): Promise<void> {
-  const s = await safe(api.call('createSession', { projectId }))
+export async function newChat(projectId: string | null = null, paths: string[] = []): Promise<void> {
+  const home = projectId ? null : await safe(api.call('homeChat'))
+  const s = home?.session ?? (projectId ? await safe(api.call('createSession', { projectId })) : null)
   if (s) {
-    set((st) => ({ sessions: upsert(st.sessions, s, true) }))
+    set((st) => ({ ...(home ? { homeId: s.id } : {}), sessions: upsert(st.sessions.filter((x) => x.id !== home?.dropped), s, true), ...(paths.length ? { attach: { sessionId: s.id, paths } } : {}) }))
     await openSession(s.id)
+    if (home) requestAnimationFrame(() => document.getElementById('composer')?.focus())
   }
 }
 
@@ -447,13 +618,45 @@ export function modelInfo(id: string | undefined): ChatModelInfo | undefined {
   return local ? localModelInfo(local) : state.catalog.find((m) => m.id === id)
 }
 
+// A project opens on its river, with its latest chat underneath.
+export async function openRiver(projectId: string, planId: string | null = null): Promise<void> {
+  const last = localStorage.getItem(`relay.last.${projectId}`)
+  const chats = state.sessions.filter((x) => !x.parentId && x.projectId === projectId)
+  let chat = chats.find((x) => x.id === last) ?? chats[0]
+  if (!chat) {
+    const made = await safe(api.call('createSession', { projectId }))
+    if (!made) return
+    set((st) => ({ sessions: upsert(st.sessions, made, true) }))
+    chat = made
+  }
+  set({ page: 'projects', river: projectId, currentProjectId: projectId, currentSessionId: chat.id, openPlanId: planId, browsing: false })
+  localStorage.setItem(`relay.last.${projectId}`, chat.id)
+  localStorage.setItem('relay.lastAny', chat.id)
+  void safe(api.call('setLastView', { sessionId: chat.id, planId }))
+  void api.call('projectPlans', projectId).then((list) => set((st) => {
+    const plans = { ...st.plans }
+    for (const id of new Set(list.map((p) => p.sessionId))) plans[id] = list.filter((p) => p.sessionId === id)
+    return { plans }
+  }))
+  void api.call('brief', projectId).then((entries) => set((st) => ({ briefs: { ...st.briefs, [projectId]: entries } })))
+  await loadSessionData(chat.id)
+  if (!planId) set({ openPlanId: null })
+}
+
 export async function openProjectChat(projectId: string | null): Promise<void> {
+  if (projectId) return openRiver(projectId)
   const last = localStorage.getItem(`relay.last.${projectId ?? 'none'}`)
   const candidates = state.sessions.filter((x) => !x.parentId && x.projectId === projectId)
   const pick = candidates.find((x) => x.id === last) ?? candidates[0]
   set({ currentProjectId: projectId })
   if (pick) await openSession(pick.id)
   else await newChat(projectId)
+}
+
+// A thread in a project opens on that project's river, with its own chat underneath.
+export async function openRiverThread(projectId: string, sessionId: string, planId: string): Promise<void> {
+  localStorage.setItem(`relay.last.${projectId}`, sessionId)
+  await openRiver(projectId, planId)
 }
 
 export async function openThread(sessionId: string, planId: string): Promise<void> {
@@ -466,7 +669,7 @@ export async function openThread(sessionId: string, planId: string): Promise<voi
 }
 
 export function addQuote(id: string, text: string): void {
-  set((s) => ({ quote: { ...s.quote, [id]: [...new Set([...(s.quote[id] ?? []), text])] } }))
+  set((s) => ({ quote: { ...s.quote, [id]: (s.quote[id] ?? []).some((q) => splitQuote(q).text === text) ? s.quote[id]! : [...(s.quote[id] ?? []), text] } }))
   window.getSelection()?.removeAllRanges()
 }
 
@@ -518,8 +721,9 @@ export async function menuAction(d: string): Promise<void> {
 
 export function syncMenuState(): void {
   const st = getState()
-  if (lastSession && lastSession !== st.currentSessionId && !closedStack.includes(lastSession)) closedStack.push(lastSession)
+  const unused = (id: string | null) => !!id && id === st.homeId && st.sessions.find((x) => x.id === id)?.title === 'New chat'
+  if (lastSession && !unused(lastSession) && lastSession !== st.currentSessionId && !closedStack.includes(lastSession)) closedStack.push(lastSession)
   lastSession = st.currentSessionId
   const sess = st.sessions.find((x) => x.id === st.currentSessionId)
-  void api.call('menuState', { session: !!sess, project: !!sess?.projectId, thread: !!st.openPlanId, canBack: st.canBack, canForward: st.canForward, closed: closedStack.length > 0 }).catch(() => {})
+  void api.call('menuState', { session: !!sess && !unused(sess.id), project: !!sess?.projectId, thread: !!st.openPlanId, canBack: st.canBack, canForward: st.canForward, closed: closedStack.length > 0 }).catch(() => {})
 }

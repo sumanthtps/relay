@@ -1,13 +1,15 @@
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { rmSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { ClaudeProcess, type ClaudeStreamEvent } from './claude/engine'
 import { CodexAppServer } from './codex/engine'
 import { APPROVAL_TOOL, type ApprovalServer } from './approval-server'
 import { unwrapShell } from '../shared/shell'
-import { failed } from './turn-guard'
+import { addUsage, failed } from './turn-guard'
 import { classifyTool } from './policy'
 import type { Effort, EngineId, RelayEventKind, Usage } from '../shared/types'
+import type { TurnReach } from './reach'
 import type { WebSearchItem } from './codex/protocol/WebSearchItem'
 
 export interface RunContext {
@@ -21,6 +23,9 @@ export interface RunContext {
   untrustedSeen: boolean
   direct: boolean
   permMode: 'manual' | 'acceptEdits' | 'plan' | 'auto' | 'full'
+  readOnly?: boolean
+  // Ask Thunder about every command, so it can stop the dangerous ones.
+  asks?: boolean
 }
 
 export type Emit = (kind: RelayEventKind, payload: Record<string, unknown>) => void
@@ -34,18 +39,33 @@ export interface TurnRequest {
   connectorApps?: { id: string; name: string }[]
   images?: { mediaType: string; base64: string; path?: string }[]
   resumeId?: string | null
+  // Continue from this earlier point, in a copy of the conversation.
+  forkAt?: string | null
   instructions?: string
   addDirs?: string[]
   jsonSchema?: object | null
   noTools?: boolean
+  // Ask for the model's own step list.
+  steps?: boolean
+  // Offer Thunder's own browser.
+  web?: boolean
   persist?: boolean
   mcpServers?: Record<string, unknown>
   sandbox?: 'read-only' | 'workspace-write'
   name?: string
+  // Apps and skills that are off or limited in this turn.
+  reach?: TurnReach | null
   ctx: RunContext
   emit: Emit
   signal?: AbortSignal
+  // Called once the reply has started, with a way to add a message to it.
+  onLive?: (steer: Steer) => void
+  // How much this turn has used so far.
+  onSpend?: (usage: Usage) => void
 }
+
+export type TurnImage = { mediaType: string; base64: string; path?: string }
+export type Steer = (id: string, text: string, images?: TurnImage[]) => Promise<boolean>
 
 export interface TurnResult {
   ok: boolean
@@ -58,6 +78,10 @@ export interface TurnResult {
   error: string | null
   cancelled: boolean
   retryBlocked?: boolean
+  // Messages added during the reply that the model never took in.
+  unread?: string[]
+  // Where this reply ended in the provider's own record.
+  nativeTurn?: string | null
 }
 
 export const NO_TOOLS_NOTE = 'Do not run shell commands, read files or call tools in this turn. Everything you need is in the message. Answer directly.'
@@ -78,25 +102,29 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   const token = deps.approvals.newRunToken()
   if (!req.noTools) deps.registerRun(token, req.ctx)
   const dir = deps.configDir ?? join(tmpdir(), 'relay-mcp')
-  const mcpPath = deps.approvals.writeMcpConfig(dir, token, req.mcpServers ?? {})
+  const mcpPath = deps.approvals.writeMcpConfig(dir, token, { ...req.mcpServers, ...(req.web ? { thunder: { type: 'http', url: deps.approvals.webUrl(token) } } : {}) })
   const proc = new ClaudeProcess({
     bin: deps.bin,
     cwd: req.cwd,
     model: req.model,
     effort: req.effort,
     resume: req.resumeId ?? null,
+    ...(req.resumeId && req.forkAt ? { forkSession: true } : {}),
+    disallowedTools: req.reach?.claude.disallowed,
+    extraArgs: [...(req.resumeId && req.forkAt ? ['--resume-session-at', req.forkAt] : []), ...(req.reach?.claude.settings ? ['--settings', JSON.stringify(req.reach.claude.settings)] : [])],
     appendSystemPrompt: req.instructions,
     addDirs: req.addDirs,
     jsonSchema: req.jsonSchema ?? null,
-    tools: req.noTools ? [''] : null,
-    allowedTools: req.noTools ? [] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite'],
+    tools: req.noTools ? [''] : req.ctx.readOnly ? ['ToolSearch'] : null,
+    allowedTools: req.noTools || req.ctx.readOnly ? [] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', ...(req.web ? ['mcp__thunder__*'] : [])],
     mcpConfigPath: mcpPath,
     strictMcpConfig: !!req.noTools,
     disableSlashCommands: !!req.noTools,
     settingSources: req.noTools ? '' : undefined,
     permissionPromptTool: req.noTools ? undefined : APPROVAL_TOOL,
-    permissionMode: req.noTools ? undefined : req.ctx.permMode === 'plan' ? 'plan' : req.ctx.permMode === 'full' ? 'bypassPermissions' : 'manual',
+    permissionMode: req.noTools ? undefined : req.ctx.permMode === 'plan' ? 'plan' : req.ctx.permMode === 'full' && !req.ctx.readOnly ? 'bypassPermissions' : 'manual',
     persistSession: req.persist !== false,
+    replayUserMessages: !!req.onLive,
     name: req.name
   })
   let killTimer: NodeJS.Timeout | undefined
@@ -106,13 +134,45 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   }
   req.signal?.addEventListener('abort', onAbort)
   let retryBlocked = false
+  const spent = new Map<string, Usage>()
   proc.on('event', (ev: ClaudeStreamEvent) => {
+    if (ev.type === 'spend' && req.onSpend) {
+      spent.set(ev.id, ev.usage)
+      req.onSpend([...spent.values()].reduce(sumUsage, ZERO_USAGE))
+    }
     if (ev.type === 'tool_use' && ev.name.startsWith('mcp__') && classifyTool(ev.name) !== 'read') retryBlocked = true
     forwardClaudeEvent(ev, req)
   })
   try {
     proc.send(req.prompt, (req.images ?? []).map((i) => ({ mediaType: i.mediaType, base64: i.base64 })))
-    const result = await proc.waitForResult()
+    const waiting = new Map<string, string>()
+    let open = true
+    let last: string | null = null
+    const results: Extract<ClaudeStreamEvent, { type: 'result' }>[] = []
+    proc.on('raw', (raw: any) => {
+      if (raw?.type === 'user' && raw.uuid) waiting.delete(raw.uuid)
+      if (raw?.type === 'assistant' && raw.uuid && !raw.parent_tool_use_id) last = raw.uuid
+    })
+    proc.on('event', (ev: ClaudeStreamEvent) => { if (ev.type === 'result') results.push(ev) })
+    req.onLive?.(async (id, text, images) => {
+      if (!open || proc.exited || req.signal?.aborted) return false
+      const uuid = randomUUID()
+      waiting.set(uuid, id)
+      proc.send(text, images, uuid)
+      return true
+    })
+    let result = await proc.waitForResult()
+    // A message that arrives as the reply ends starts another turn of its own.
+    for (let n = 1; waiting.size && result.ok && !req.signal?.aborted; n++) {
+      const before = waiting.size
+      const end = Date.now() + 3000
+      while (results.length <= n && !proc.exited && (waiting.size < before || Date.now() < end)) await new Promise((r) => setTimeout(r, 25))
+      const more = results[n]
+      if (!more) break
+      result = { ...more, usage: sumUsage(result.usage, more.usage) }
+    }
+    open = false
+    const unread = [...waiting.values()]
     proc.endInput()
     return {
       ok: result.ok,
@@ -120,10 +180,12 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
       structured: result.structured,
       usage: result.usage,
       nativeId: result.sessionId ?? proc.sessionId,
+      nativeTurn: last,
       limitReached: result.limitReached,
       error: result.ok ? null : result.text || result.subtype,
       cancelled: !!req.signal?.aborted,
-      retryBlocked
+      retryBlocked,
+      ...(unread.length ? { unread } : {})
     }
   } catch (e) {
     return {
@@ -151,6 +213,9 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   }
 }
 
+// Keeps the start of a long answer, and how long it was.
+const longText = (text: string) => ({ content: text.slice(0, 4000), ...(text.length > 4000 ? { chars: text.length } : {}) })
+
 export function forwardClaudeEvent(ev: ClaudeStreamEvent, req: Pick<TurnRequest, 'emit' | 'ctx'>): void {
   switch (ev.type) {
     case 'init':
@@ -167,7 +232,7 @@ export function forwardClaudeEvent(ev: ClaudeStreamEvent, req: Pick<TurnRequest,
       req.emit('tool_call', { id: ev.id, tool: ev.name, input: ev.input as Record<string, unknown>, nested: !!ev.parentToolUseId })
       break
     case 'tool_result':
-      req.emit('tool_result', { id: ev.toolUseId, content: ev.content.slice(0, 4000), isError: ev.isError })
+      req.emit('tool_result', { id: ev.toolUseId, ...longText(ev.content), isError: ev.isError })
       break
     case 'overage':
       req.emit('usage', { overage: { status: ev.status, reason: ev.reason, using: ev.using } })
@@ -201,6 +266,8 @@ function webSearchInput(item: WebSearchItem): Record<string, unknown> | undefine
   return query ? { query } : undefined
 }
 
+const openedWith = new WeakMap<CodexAppServer, Map<string, string>>()
+
 export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Promise<TurnResult> {
   const s = deps.server
   const stopped = { ...failed('Stopped.'), cancelled: true }
@@ -209,18 +276,25 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   const options = {
     model: req.model,
     cwd: req.cwd,
-    approvalPolicy: req.noTools || req.ctx.permMode === 'manual' ? 'untrusted' : req.ctx.permMode === 'full' ? 'never' : 'on-request',
+    approvalPolicy: req.noTools || req.ctx.permMode === 'manual' || (req.ctx.asks && req.ctx.permMode === 'auto') ? 'untrusted' : req.ctx.permMode === 'full' && !req.reach?.asks ? 'never' : 'on-request',
     sandbox: req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'),
     developerInstructions: req.noTools ? [req.instructions, NO_TOOLS_NOTE].filter(Boolean).join('\n\n') : (req.instructions ?? null),
     config: codexConfig(req)
   } as const
   try {
-    const opening = req.resumeId
+    // Codex keeps an open thread's settings, so close it first when what it may reach has changed.
+    const reach = req.reach?.key ?? ''
+    if (req.resumeId && (openedWith.get(s)?.get(req.resumeId) ?? '') !== reach) await s.request('thread/unsubscribe', { threadId: req.resumeId }, 5000).catch(() => undefined)
+    const opening = req.resumeId && req.forkAt
+      ? s.forkThread({ ...options, threadId: req.resumeId, lastTurnId: req.forkAt, excludeTurns: true })
+      : req.resumeId
       ? s.resumeThread(req.resumeId, { ...options, excludeTurns: true })
       : s.startThread({ ...options, ephemeral: req.persist === false })
     const thread = await untilAborted(opening, req.signal)
     if (!thread || req.signal?.aborted) return stopped
     threadId = thread.thread.id
+    if (!openedWith.has(s)) openedWith.set(s, new Map())
+    openedWith.get(s)!.set(threadId, reach)
   } catch (e) {
     const message = (e as Error).message
     return { ...failed(message), limitReached: limitFromError(message) }
@@ -265,6 +339,9 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
           }
           break
         }
+        case 'turn/plan/updated':
+          req.emit('steps', { plan: params.plan })
+          break
         case 'item/completed': {
           const it = params.item
           if (it.type === 'agentMessage') {
@@ -275,7 +352,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
           else if (it.type === 'fileChange') {
             req.emit('diff', { id: it.id, isError: it.status === 'failed' || it.status === 'declined', files: (it.changes ?? []).map((c: any) => ({ path: c.path, kind: c.kind?.type ?? c.kind, diff: String(c.diff ?? '').slice(0, 20000) })) })
           } else if (it.type === 'mcpToolCall')
-            req.emit('tool_result', { id: it.id, content: JSON.stringify(it.result ?? it.error ?? null).slice(0, 4000), isError: !!it.error })
+            req.emit('tool_result', { id: it.id, ...longText(JSON.stringify(it.result ?? it.error ?? null)), isError: !!it.error })
           else if (it.type === 'webSearch') {
             req.ctx.untrustedSeen = true
             const started = webSearches.delete(it.id)
@@ -291,6 +368,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
             const u: Usage = { inputTokens: t.inputTokens - t.cachedInputTokens, outputTokens: t.outputTokens, cacheReadTokens: t.cachedInputTokens, cacheWriteTokens: t.cacheWriteInputTokens ?? 0 }
             if (!startTotal) startTotal = req.resumeId ? subtractUsage(u, lastUsageOf(params.tokenUsage.last)) : ZERO_USAGE
             lastTotal = u
+            req.onSpend?.(subtractUsage(u, startTotal))
           }
           break
         }
@@ -346,6 +424,14 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
     }
     turnId = started.turn.id
     if (req.signal?.aborted) interrupt(turnId)
+    const expectedTurnId = turnId
+    req.onLive?.(async (_id, text, images) => {
+      if (req.signal?.aborted) return false
+      const extra: any[] = [{ type: 'text', text, text_elements: [] }]
+      for (const img of images ?? []) extra.push(img.path ? { type: 'localImage', path: img.path } : { type: 'image', url: 'data:' + img.mediaType + ';base64,' + img.base64 })
+      // Codex refuses when the turn has already ended; the message then waits its turn.
+      return s.steerTurn({ threadId, input: extra, expectedTurnId }).then(() => true, () => false)
+    })
     const end = await Promise.race([done, unconfirmed])
     const usage = lastTotal ? subtractUsage(lastTotal, startTotal ?? ZERO_USAGE) : ZERO_USAGE
     if (!end) return { ...stopped, usage, retryBlocked: true, error: 'Codex did not confirm that it stopped. Check the thread before retrying.' }
@@ -372,6 +458,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
       structured,
       usage,
       nativeId: threadId,
+      nativeTurn: turnId,
       limitReached: limit,
       error: ok ? null : (errorText ?? end.status),
       cancelled: end.status === 'interrupted' || !!req.signal?.aborted
@@ -405,6 +492,12 @@ function lastUsageOf(t: any): Usage {
   return { inputTokens: t.inputTokens - t.cachedInputTokens, outputTokens: t.outputTokens, cacheReadTokens: t.cachedInputTokens, cacheWriteTokens: t.cacheWriteInputTokens ?? 0 }
 }
 
+function sumUsage(a: Usage, b: Usage): Usage {
+  const out = { ...a }
+  addUsage(out, b)
+  return out
+}
+
 export function subtractUsage(a: Usage, b: Usage): Usage {
   return {
     inputTokens: Math.max(0, a.inputTokens - b.inputTokens),
@@ -420,7 +513,10 @@ function limitFromError(msg: string): { resetsAt: number | null } | null {
 
 function codexConfig(req: TurnRequest): Record<string, any> | null {
   const cfg: Record<string, any> = {}
+  // Codex leaves its step list off unless asked.
+  if (req.steps) cfg['tools.update_plan.enabled'] = true
   if (req.mcpServers && Object.keys(req.mcpServers).length) cfg.mcp_servers = req.mcpServers
+  Object.assign(cfg, req.reach?.codex)
   if (req.addDirs?.length) cfg['sandbox_workspace_write.writable_roots'] = req.addDirs
   return Object.keys(cfg).length ? cfg : null
 }

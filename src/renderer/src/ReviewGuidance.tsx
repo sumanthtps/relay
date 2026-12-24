@@ -173,7 +173,7 @@ export function ReviewGuidance({ kind, cfg, scopes, reviews, initial, onEdit, on
       <button className="ib" type="button" aria-label="Close guidance dialog" disabled={busy} onClick={() => dialog.current?.close()}><I n="x" /></button>
     </header>
     {memory && <div className="crg-tabs" role="group" aria-label="Memory type">
-      {([['relay', 'Relay memory', relayCount], ['custom', 'Custom memory', customCount]] as const).map(([key, label, count]) =>
+      {([['relay', 'Thunder memory', relayCount], ['custom', 'Custom memory', customCount]] as const).map(([key, label, count]) =>
         <button key={key} type="button" aria-pressed={tab === key} disabled={busy} onClick={() => {
           setTab(key); setDraft(null); setFilter('active'); setScopeFilter(''); setArea(''); setSelection(''); setError('')
         }}>{label}<span>{count}</span></button>)}
@@ -258,7 +258,7 @@ export function ReviewGuidance({ kind, cfg, scopes, reviews, initial, onEdit, on
     {memory && <footer className="crg-footer">
       <label className="crg-check"><input type="checkbox" aria-label="Use review history" checked={cfg.useHistory} onChange={(e) =>
         onConfig({ useHistory: e.target.checked })} />Use review history</label>
-      {tab === 'relay' && <label className="crg-check"><input type="checkbox" aria-label="Save Relay lessons as disabled" checked={cfg.saveReviewLessons} disabled={!cfg.useHistory} onChange={(e) =>
+      {tab === 'relay' && <label className="crg-check"><input type="checkbox" aria-label="Save Thunder lessons as disabled" checked={cfg.saveReviewLessons} disabled={!cfg.useHistory} onChange={(e) =>
         onConfig({ saveReviewLessons: e.target.checked })} />Auto-save lessons for approval</label>}
     </footer>}
   </dialog>

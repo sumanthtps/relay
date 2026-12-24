@@ -1,3 +1,5 @@
+import type { Outcome } from '../shared/learn'
+import type { TokenCount } from '../shared/prices'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -27,6 +29,7 @@ CREATE TABLE IF NOT EXISTS limit_snapshot (id TEXT PRIMARY KEY, engine TEXT NOT 
 CREATE TABLE IF NOT EXISTS routing_rule (id TEXT PRIMARY KEY, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS allow_rule (key TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS tool_call (id TEXT PRIMARY KEY, session_id TEXT, subtask_id TEXT, engine TEXT, tool TEXT NOT NULL, side_effect TEXT, decision TEXT NOT NULL, decided_by TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS outcome (key TEXT PRIMARY KEY, grp TEXT NOT NULL, model TEXT NOT NULL, ok INTEGER NOT NULL, usd REAL NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pinned_item (id TEXT PRIMARY KEY, project_id TEXT, kind TEXT NOT NULL, path TEXT NOT NULL, created_at INTEGER NOT NULL);
 `
@@ -44,6 +47,7 @@ export class RelayDb {
     const cols = (this.db.prepare('PRAGMA table_info(session)').all() as any[]).map((c) => c.name)
     if (!cols.includes('parent_id')) this.db.exec('ALTER TABLE session ADD COLUMN parent_id TEXT')
     if (!cols.includes('perm_mode')) this.db.exec("ALTER TABLE session ADD COLUMN perm_mode TEXT NOT NULL DEFAULT 'manual'")
+    if (!(this.db.prepare('PRAGMA table_info(usage)').all() as any[]).some((c) => c.name === 'cache_write_long')) this.db.exec('ALTER TABLE usage ADD COLUMN cache_write_long INTEGER NOT NULL DEFAULT 0')
   }
 
   recoverInterrupted(): void {
@@ -63,6 +67,10 @@ export class RelayDb {
       WHERE role = 'assistant' AND json_extract(meta, '$.streaming') = 1;
       UPDATE session SET status = 'idle' WHERE status != 'idle';
       UPDATE session SET status = 'awaiting_approval' WHERE id IN (SELECT session_id FROM plan WHERE status = 'paused')`)
+  }
+
+  get open(): boolean {
+    return this.db.isOpen
   }
 
   close(): void {
@@ -196,7 +204,8 @@ export class RelayDb {
   deleteSession(id: string): void {
     const children = (this.db.prepare('SELECT id FROM session WHERE parent_id = ?').all(id) as any[]).map((r) => String(r.id))
     for (const sid of [id, ...children]) {
-      for (const k of [`notes:chat:${sid}`, `instructions:session:${sid}`, `cwd:session:${sid}`, `output:session:${sid}`]) this.kvDelete(k)
+      for (const k of [`notes:chat:${sid}`, `instructions:session:${sid}`, `cwd:session:${sid}`, `output:session:${sid}`, `queue:${sid}`, `handover:${sid}`, `fork:${sid}`, `tidy:${sid}`]) this.kvDelete(k)
+      this.db.prepare('DELETE FROM kv WHERE key LIKE ?').run(`versions:${sid}:%`)
       for (const t of ['message', 'plan', 'event', 'engine_session']) this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid)
       this.db.prepare('DELETE FROM session WHERE id = ?').run(sid)
     }
@@ -248,6 +257,16 @@ export class RelayDb {
       meta: r.meta ? JSON.parse(r.meta) : null,
       createdAt: r.created_at
     }))
+  }
+
+  removeMessages(ids: string[]): void {
+    const del = this.db.prepare('DELETE FROM message WHERE id = ?')
+    for (const id of ids) del.run(id)
+  }
+
+  putBackMessages(messages: ChatMessage[]): void {
+    const add = this.db.prepare('INSERT OR REPLACE INTO message(id, session_id, role, content, meta, created_at) VALUES(?,?,?,?,?,?)')
+    for (const m of messages) add.run(m.id, m.sessionId, m.role, m.content, m.meta ? json(m.meta) : null, m.createdAt)
   }
 
   savePlan(p: Plan): void {
@@ -305,13 +324,26 @@ export class RelayDb {
     output: number
     cacheRead: number
     cacheWrite: number
+    cacheWriteLong?: number
     heavyEq: number
     role: 'orchestrator' | 'worker' | 'direct'
   }): void {
     this.db
-      .prepare('INSERT INTO usage(id, session_id, project_id, subtask_id, kind, engine, model, tier, input, output, cache_read, cache_write, heavy_eq, role, at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(randomUUID(), u.sessionId, u.projectId, u.subtaskId, u.kind, u.engine, u.model, u.tier, u.input, u.output, u.cacheRead, u.cacheWrite, u.heavyEq, u.role, Date.now())
+      .prepare('INSERT INTO usage(id, session_id, project_id, subtask_id, kind, engine, model, tier, input, output, cache_read, cache_write, cache_write_long, heavy_eq, role, at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(randomUUID(), u.sessionId, u.projectId, u.subtaskId, u.kind, u.engine, u.model, u.tier, u.input, u.output, u.cacheRead, u.cacheWrite, u.cacheWriteLong ?? 0, u.heavyEq, u.role, Date.now())
   }
+
+  // How a step ended, for Auto to learn from. The key is the step and the model that did it.
+  addOutcome(key: string, o: Outcome): void {
+    this.db.prepare('INSERT OR REPLACE INTO outcome(key, grp, model, ok, usd, at) VALUES(?,?,?,?,?,?)').run(`${key}|${o.model}`, o.group, o.model, o.ok ? 1 : 0, o.usd, Date.now())
+  }
+  sentBack(key: string): void {
+    this.db.prepare('UPDATE outcome SET ok = 0 WHERE key >= ? AND key < ?').run(`${key}|`, `${key}}`)
+  }
+  outcomes(sinceMs: number): Outcome[] {
+    return (this.db.prepare('SELECT grp, model, ok, usd FROM outcome WHERE at >= ? ORDER BY at DESC, rowid DESC').all(sinceMs) as any[]).map((r) => ({ group: r.grp, model: r.model, ok: !!r.ok, usd: r.usd }))
+  }
+  clearOutcomes(): void { this.db.exec('DELETE FROM outcome') }
 
   history(): HistorySample[] {
     return (this.db.prepare("SELECT kind, model, project_id, SUM(heavy_eq) AS h FROM usage WHERE role = 'worker' AND kind IS NOT NULL GROUP BY subtask_id, session_id, engine, model ORDER BY MAX(at) DESC LIMIT 5000").all() as any[]).map((r) => ({
@@ -320,6 +352,16 @@ export class RelayDb {
       projectId: r.project_id,
       heavyEq: r.h
     }))
+  }
+
+  // Tokens by thread, chat and model. A step's id starts with its thread's id, then a slash.
+  usageRows(sinceMs: number, where: { projectId?: string | null; sessionId?: string } = {}): { sessionId: string; planId: string | null; engine: string; model: string; tokens: TokenCount }[] {
+    const by = where.projectId ? ['AND project_id = ?', where.projectId] : where.sessionId ? ['AND session_id = ?', where.sessionId] : ['']
+    return (this.db
+      .prepare(`SELECT session_id, CASE WHEN instr(subtask_id, '/') > 1 THEN substr(subtask_id, 1, instr(subtask_id, '/') - 1) END AS plan, engine, model,
+        SUM(input) AS i, SUM(cache_read) AS r, SUM(cache_write) AS w, SUM(cache_write_long) AS wl, SUM(output) AS o
+        FROM usage WHERE at >= ? ${by[0]} GROUP BY session_id, plan, engine, model`)
+      .all(sinceMs, ...by.slice(1)) as any[]).map((r) => ({ sessionId: r.session_id, planId: r.plan ?? null, engine: r.engine, model: r.model, tokens: { input: r.i, cacheRead: r.r, cacheWrite: r.w, cacheWriteLong: r.wl, output: r.o } }))
   }
 
   usageSummary(sinceMs: number): { engine: string; model: string; tier: string; heavyEq: number; tokens: number; runs: number }[] {
@@ -340,6 +382,11 @@ export class RelayDb {
     this.db.prepare('INSERT INTO limit_snapshot(id, engine, window, used_pct, resets_at, exact, read_at) VALUES(?,?,?,?,?,?,?)').run(randomUUID(), engine, window, usedPct, resetsAt, exact ? 1 : 0, Date.now())
   }
 
+  limitReadings(engine: string, window: string, since: number): { used: number; at: number }[] {
+    const read = (where: string) => (this.db.prepare(`SELECT used_pct, read_at FROM limit_snapshot WHERE engine = ? AND window = ? AND ${where}`).all(engine, window, since) as any[]).map((r) => ({ used: r.used_pct, at: r.read_at }))
+    return [...read('read_at < ? ORDER BY read_at DESC LIMIT 1'), ...read('read_at >= ? ORDER BY read_at')]
+  }
+
   latestLimits(engine: string): { label: string; usedPercent: number; resetsAt: number | null; exact: boolean; readAt: number }[] {
     return (this.db
       .prepare('SELECT window, used_pct, resets_at, exact, read_at FROM limit_snapshot WHERE engine = ? AND read_at = (SELECT MAX(read_at) FROM limit_snapshot s2 WHERE s2.engine = limit_snapshot.engine AND s2.window = limit_snapshot.window)')
@@ -352,6 +399,23 @@ export class RelayDb {
 
   engineSessions(sessionId: string): { subtaskId: string | null; engine: string; nativeId: string; model: string | null }[] {
     return (this.db.prepare('SELECT * FROM engine_session WHERE session_id = ? ORDER BY at, rowid').all(sessionId) as any[]).map((r) => ({ subtaskId: r.subtask_id, engine: r.engine, nativeId: r.native_id, model: r.model }))
+  }
+
+  // What the person asked in ordinary chats, newest first.
+  userMessages(since: number, limit: number): { sessionId: string; text: string; at: number }[] {
+    return (this.db.prepare(`SELECT m.session_id, m.content, m.created_at FROM message m JOIN session s ON s.id = m.session_id WHERE m.role = 'user' AND s.project_id IS NULL AND m.created_at > ? AND length(m.content) <= 600 ORDER BY m.created_at DESC LIMIT ?`).all(since, limit) as any[]).map((r) => ({ sessionId: r.session_id, text: r.content, at: r.created_at }))
+  }
+
+  /** Which apps, skills and skill files were used since a date, one row for each tool and name. */
+  toolUse(since: number): { first: number | null; calls: { tool: string; name: string | null; uses: number }[]; answers: { tool: string; chars: number; n: number }[]; typed: string[] } {
+    const first = (this.db.prepare('SELECT min(at) AS at FROM event').get() as any)?.at ?? null
+    const calls = this.db.prepare(`SELECT tool, name, count(*) AS uses FROM (SELECT json_extract(payload,'$.tool') AS tool, CASE json_extract(payload,'$.tool') WHEN 'Skill' THEN json_extract(payload,'$.input.skill') WHEN 'Bash' THEN json_extract(payload,'$.input.command') END AS name
+      FROM event WHERE kind = 'tool_call' AND at >= ? AND (payload LIKE '%mcp\\_\\_%' ESCAPE '\\' OR payload LIKE '%"tool":"Skill"%' OR payload LIKE '%SKILL.md%')) GROUP BY tool, name`).all(since) as any[]
+    const answers = this.db.prepare(`WITH c AS MATERIALIZED (SELECT session_id, json_extract(payload,'$.id') AS id, json_extract(payload,'$.tool') AS tool FROM event WHERE kind = 'tool_call' AND at >= ? AND payload LIKE '%"tool":"mcp\\_\\_%' ESCAPE '\\'),
+      r AS MATERIALIZED (SELECT session_id, json_extract(payload,'$.id') AS id, coalesce(json_extract(payload,'$.chars'), length(json_extract(payload,'$.content'))) AS chars FROM event WHERE kind = 'tool_result' AND at >= ? AND session_id IN (SELECT session_id FROM c) AND NOT coalesce(json_extract(payload,'$.isError'),0))
+      SELECT c.tool, sum(r.chars) AS chars, count(*) AS n FROM c JOIN r ON r.session_id = c.session_id AND r.id = c.id GROUP BY c.tool`).all(since, since) as any[]
+    const typed = (this.db.prepare(`SELECT substr(content, 1, 120) AS t FROM message WHERE role = 'user' AND created_at >= ? AND (content LIKE '/%' OR content LIKE '$%')`).all(since) as any[]).map((r) => r.t as string)
+    return { first, calls, answers, typed }
   }
 
   searchMessages(words: string[], excludeSession: string, limit: number): ChatMessage[] {

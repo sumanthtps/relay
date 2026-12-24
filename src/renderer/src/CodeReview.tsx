@@ -1,413 +1,302 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { I } from './icons'
-import { ReviewSettings, modelName, useReviewConfig, type SettingsRequest } from './ReviewSettings'
-import { ReviewWorkspace } from './ReviewWorkspace'
-import { Preflight } from './ReviewPanels'
-import { ManualReviewComments } from './ManualReviewComments'
-import { removeReviewLink, reviewLinks } from '../../shared/reviewDiff'
-import type { ReviewMode } from '../../core/codereview'
-import type { ManualReviewComment } from '../../shared/reviewNotes'
-import type { MergeCursor, PullQueueItem, PullQueueKind } from '../../core/pullQueues'
-import './review.css'
+import { SearchField } from './SearchField'
 import { api, safe, set, toast, useStore } from './store'
+import { planLeft, useEngines } from './river/views'
+import { read as speak, type Reading as Voice } from './day/voice'
+import { GITHUB_SIGNED_OUT } from '../../shared/github'
+import { matchPath, reviewLinks } from '../../shared/reviewDiff'
+import { localModelName } from '../../shared/localModels'
+import type { CodeReview, PrThread, ReviewConfig } from '../../core/codereview'
+import type { MergeCursor, PullQueueItem } from '../../core/pullQueues'
+import { RoomContext, type Pane, type Room, type Since, type Spot } from './isles/ctx'
+import { ago, commentsOf, hillsOf, inTab, islesOf, leavesOf, level, openComment, stateOf, toLookAt, type Isle, type Queues, type Tab } from './isles/model'
+import { Faces, MainPane, SendPane } from './isles/Main'
+import { KnowPane } from './isles/Know'
+import { Dot, openLink, Tool } from './isles/Notes'
+import { Reading, type Reader } from './isles/Reading'
+import { Sea, type SeaMode } from './isles/scene'
+import { SetupPane } from './isles/Setup'
+import { see, seenOf, useSeen } from './isles/seen'
+import { LAYERS } from './isles/shader'
+import './isles/isles.css'
 
-type Review = NonNullable<Awaited<ReturnType<typeof api.call<'crGet'>>>>
-type Pr = PullQueueItem
-type RequestStatus = 'todo' | 'running' | 'ready' | 'updated' | 'failed' | 'posted'
-type InboxView = { name: string; tab: string; query: string; repo: string; updated: boolean; status?: RequestStatus | ''; grouped?: boolean }
-const requestStatusLabels: Record<RequestStatus, string> = {
-  todo: 'To review', running: 'Reviewing', ready: 'Ready to triage', updated: 'PR updated', failed: 'Review stopped', posted: 'Review posted'
-}
-const queueTabs = [
-  ['Requested', 'Needs my review', 'requested'],
-  ['Awaiting', 'Awaiting others', 'awaiting'],
-  ['Reviewed', 'Reviewed by me', 'reviewed'],
-  ['Merged', 'Merged by me', 'merged']
-] as const
+const TABS: [Tab, string][] = [['all', 'All'], ['needs', 'Needs my review'], ['mine', 'Mine in review'], ['reviewed', 'Reviewed by me'], ['merged', 'Merged by me'], ['history', 'History']]
+type Row = { key: string; title: string; repo: string; by: string; text: string; tone: string; faces: Isle['reviewers']; at: number; open: () => void }
 
-const reviewTarget = (r: Review) => r.local ? [r.local.cwd, r.pr.head, r.mode?.scope ?? 'all'].join('\n') :
-  [r.pr, ...(r.related ?? [])].map((p) => p.url.toLowerCase()).sort().join('\n')
-
-function age(value: number | string) {
-  const minutes = Math.floor((Date.now() - new Date(value).getTime()) / 60000)
-  if (minutes < 1) return 'Just now'
-  if (minutes < 60) return `${minutes}m ago`
-  if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`
-  return new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-}
-
-function requestStatus(pr: Pr, run?: Review): RequestStatus {
-  if (!run) return 'todo'
-  if (run.status === 'running') return 'running'
-  if (run.status === 'failed') return 'failed'
-  if (run.reviewUrl) return 'posted'
-  return Date.parse(pr.updatedAt) > run.createdAt ? 'updated' : 'ready'
-}
-
-function PullPreview({ pr, run, busy, canAdd, close, pick, start, open }: {
-  pr: Pr; run?: Review; busy: boolean; canAdd: boolean; close: () => void; pick: () => void; start: () => void; open: (id: string) => void
-}) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => { dialog.current?.showModal() }, [])
-  return <dialog ref={dialog} className="cr-preview cr-pr-preview" aria-label="Pull request details" onClose={close}>
-    <div className="cr-pr-title">Pull request<button className="ib" aria-label="Close pull request details" onClick={() => dialog.current?.close()}><I n="x" /></button></div>
-    <div className="cr-pr-preview-title"><span className="mono">{pr.repo}#{pr.number}</span><h2>{pr.title}</h2>
-      <p>{pr.author || 'Unknown author'} · {pr.kind === 'merged' ? 'Merged' : 'Updated'} {age(pr.updatedAt)}</p>
-    </div>
-    {run && <div className="cr-pr-preview-run"><strong>{requestStatusLabels[requestStatus(pr, run)]}</strong><span>{run.comments.length} findings · {age(run.createdAt)}</span></div>}
-    <div className="cr-comp-row">
-      <button className="btn gh sm" onClick={() => void safe(api.call('openExternal', pr.url))}>Open on GitHub<I n="link" /></button>
-      <button className="btn gh sm" onClick={() => void safe(api.call('copyText', pr.url)).then((result) => { if (result !== null) toast('Pull request link copied') })}>Copy link</button>
-    </div>
-    <div className="cr-comp-row">
-      <button className="btn sm" disabled={!canAdd} onClick={() => { dialog.current?.close(); pick() }}>Add to review</button>
-      {run ? <button className="btn cr-primary" onClick={() => { dialog.current?.close(); open(run.id) }}>Open latest review</button> :
-        <button className="btn cr-primary" disabled={busy} onClick={() => { dialog.current?.close(); start() }}>Review this PR</button>}
-    </div>
-  </dialog>
+function useConfig() {
+  const [cfg, putCfg] = useState<ReviewConfig | null>(null)
+  const load = () => void safe(api.call('crConfig')).then(putCfg)
+  useEffect(load, [])
+  const setCfg = useCallback((patch: Partial<ReviewConfig>) => {
+    putCfg((c) => c && { ...c, ...patch })
+    void safe(api.call('crSetConfig', patch)).then((ok) => { if (!ok) load() })
+  }, [])
+  return { cfg, setCfg, putCfg: useCallback((next: ReviewConfig | null) => { if (next) putCfg(next) }, []) }
 }
 
 export function CodeReviewPage() {
-  const catalog = useStore((s) => s.catalog)
-  const hidden = useStore((s) => s.sidebarHidden)
-  const tick = useStore((s) => s.crTick)
-  const { cfg, setCfg, editGuidance } = useReviewConfig()
-  const [reviews, setReviews] = useState<Review[]>([])
-  const current = useStore((s) => s.reviewId)
-  const [showSetup, setSetup] = useState(false)
-  const [request, setRequest] = useState<SettingsRequest>()
-  const showPanel = (request: SettingsRequest) => { setRequest(request); setSetup(true) }
-  const [url, setUrl] = useState('')
-  const [manualComments, setManualComments] = useState<ManualReviewComment[]>([])
-  const [showManual, setShowManual] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [prs, setPrs] = useState<Pr[]>([])
-  const [loading, setLoading] = useState<PullQueueKind[]>(['requested', 'awaiting', 'reviewed'])
-  const [queueErrors, setQueueErrors] = useState<Partial<Record<PullQueueKind, string>>>({})
-  const [renderLimit, setRenderLimit] = useState<Partial<Record<PullQueueKind, number>>>({})
-  const [mergeRows, setMergeRows] = useState<Pr[]>([])
-  const [mergeJob, setMergeJob] = useState(0)
-  const [mergeStatus, setMergeStatus] = useState({ checked: 0, done: false, loading: false })
-  const mergeCursor = useRef<MergeCursor | null>(null)
-  const [query, setQuery] = useState('')
-  const [tab, setTab] = useState('All')
-  const [repo, setRepo] = useState('')
-  const [updated, setUpdated] = useState(false)
-  const [reviewStatus, setReviewStatus] = useState<RequestStatus | ''>('')
-  const [grouped, setGrouped] = useState(() => localStorage.getItem('thunder:review-group-repo') === 'true')
-  const [inspecting, setInspecting] = useState<Pr | null>(null)
-  const groupRows = (enabled: boolean) => { setGrouped(enabled); localStorage.setItem('thunder:review-group-repo', String(enabled)) }
-  const [views, setViews] = useState<InboxView[]>(() => { try { return JSON.parse(localStorage.getItem('thunder:review-inbox') ?? '[]') } catch { return [] } })
-  const [viewName, setViewName] = useState('')
-  const [savedName, selectView] = useState('')
-  const [showViews, setShowViews] = useState(false)
-  const saveViews = (next: InboxView[]) => { setViews(next); localStorage.setItem('thunder:review-inbox', JSON.stringify(next)) }
-  const input = useRef<HTMLTextAreaElement>(null)
-  const cur = reviews.find((r) => r.id === current)
-  const { urls, error, focus } = reviewLinks(url)
-  const scopes = cur?.local ? [cur.local.github, cur.local.cwd].filter((s): s is string => !!s)
-    : cur ? [cur.pr, ...(cur.related ?? [])].map((p) => p.owner + '/' + p.repo) : urls.map((u) => u.split('/').slice(3, 5).join('/'))
-  const [security, setSecurity] = useState(false)
-  const [options, setOptions] = useState<ReviewMode>({})
-  const runMode = { ...options, focus: options.focus ?? (focus || undefined), security, manualComments }
-  const effectiveSetup = options.setup ?? cfg
-  const reviewerSummary = effectiveSetup
-    ? `${effectiveSetup.reviewers.length} reviewer${effectiveSetup.reviewers.length === 1 ? '' : 's'}${effectiveSetup.reviewers.length > 1 ? ' · merged by ' + modelName(effectiveSetup.consolidator.model, catalog) : ''}`
-    : 'Review settings'
-  const [pins, setPins] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('thunder:pinned-prs') ?? '[]') } catch { return [] } })
-  const togglePin = (u: string) => { const n = pins.includes(u) ? pins.filter((x) => x !== u) : [u, ...pins].slice(0, 50); setPins(n); localStorage.setItem('thunder:pinned-prs', JSON.stringify(n)) }
-  const loadQueue = async (kind: 'requested' | 'awaiting' | 'reviewed') => {
-    setLoading((kinds) => kinds.includes(kind) ? kinds : [...kinds, kind])
-    setQueueErrors((errors) => ({ ...errors, [kind]: undefined }))
+  const sidebarHidden = useStore((s) => s.sidebarHidden), tick = useStore((s) => s.crTick), reviewId = useStore((s) => s.reviewId), engines = useEngines(), theme = useStore((s) => s.settings?.theme)
+  const { cfg, setCfg, putCfg } = useConfig()
+  const [reviews, setReviews] = useState<CodeReview[] | null>(null)
+  const [queues, setQueues] = useState<Queues>({})
+  const [errors, setErrors] = useState<Partial<Record<Tab | 'requested' | 'awaiting', string>>>({})
+  const [older, setOlder] = useState<{ cursor: MergeCursor | null; busy: boolean }>({ cursor: null, busy: false })
+  const [tab, setTab] = useState<Tab>('all')
+  const [flat, setFlat] = useState(() => localStorage.getItem('thunder:cr-rows') === '1')
+  const [find, setFind] = useState('')
+  const [key, setKey] = useState<string | null>(null)
+  const [mode, setMode] = useState<SeaMode>('home')
+  const [pane, setPane] = useState<Pane>('')
+  const [nid, setNid] = useState<string | null>(null)
+  const [diff, setDiff] = useState<{ id: string; text: string } | null>(null)
+  const [threads, setThreads] = useState<{ key: string; list: PrThread[] }>({ key: '', list: [] })
+  const [since, setSince] = useState<{ id: string; value: Since | null }>({ id: '', value: null })
+  const [shown, setShown] = useState<Set<string>>(new Set())
+  const [asks, setAsks] = useState<string[]>([])
+  const [text, setText] = useState('')
+  const [here, setHere] = useState('')
+  const [width, setWidth] = useState(1200)
+  const [tour, setTour] = useState<{ say: string; spot: Spot } | null>(null)
+  const [works, setWorks] = useState(true)
+  const seen = useSeen()
+  const stage = useRef<HTMLDivElement>(null), water = useRef<HTMLCanvasElement>(null), ink = useRef<HTMLCanvasElement>(null), orb = useRef<HTMLDivElement>(null), reader = useRef<Reader>(null), panel = useRef<HTMLElement>(null)
+  const scene = useRef<Sea>(null), voice = useRef<Voice>(null), side = useRef(0)
+  const narrow = width < 760, nav = width < 940 ? 0 : 212
+  side.current = nav
+
+  const load = useCallback(() => void safe(api.call('crList')).then((rows) => { if (rows) setReviews(rows) }), [])
+  useEffect(load, [tick])
+  const queue = useCallback(async (kind: 'requested' | 'awaiting' | 'reviewed') => {
     try {
       const rows = await api.call('crPullQueue', kind)
-      setPrs((prev) => [...prev.filter((p) => p.kind !== kind), ...rows])
-    } catch (e) { setQueueErrors((errors) => ({ ...errors, [kind]: (e as Error).message })) }
-    finally { setLoading((kinds) => kinds.filter((k) => k !== kind)) }
-  }
-  const loadPrs = () => { for (const kind of ['requested', 'awaiting', 'reviewed'] as const) void loadQueue(kind) }
-  useEffect(loadPrs, [])
-  const restartMerges = () => {
-    mergeCursor.current = null
-    setMergeRows([])
-    setMergeStatus({ checked: 0, done: false, loading: true })
-    setQueueErrors((errors) => ({ ...errors, merged: undefined }))
-    setMergeJob((job) => job + 1)
+      setQueues((q) => ({ ...q, [kind]: rows }))
+      setErrors((e) => ({ ...e, [kind]: undefined }))
+    } catch (e) { setErrors((x) => ({ ...x, [kind]: (e as Error).message })) }
+  }, [])
+  const refresh = useCallback(() => { void queue('requested'); void queue('awaiting') }, [])
+  useEffect(() => {
+    refresh()
+    const timer = setInterval(() => { if (!document.hidden) refresh() }, 5 * 60_000)
+    return () => clearInterval(timer)
+  }, [])
+  const merges = async (cursor: MergeCursor | null) => {
+    setOlder({ cursor, busy: true })
+    try {
+      const page = await api.call('crMergePage', cursor)
+      setQueues((q) => ({ ...q, merged: [...new Map([...(cursor ? q.merged ?? [] : []), ...page.rows].map((p) => [p.url, p])).values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) }))
+      setErrors((e) => ({ ...e, merged: undefined }))
+      setOlder({ cursor: page.cursor, busy: false })
+    } catch (e) { setErrors((x) => ({ ...x, merged: (e as Error).message })); setOlder({ cursor, busy: false }) }
   }
   useEffect(() => {
-    if (tab === 'Merged' && !mergeJob) restartMerges()
-  }, [tab, mergeJob])
+    if (tab === 'reviewed' && !queues.reviewed) void queue('reviewed')
+    if (tab === 'merged' && !queues.merged && !older.busy) void merges(null)
+  }, [tab])
+
+  const { isles, me } = useMemo(() => islesOf(reviews ?? [], queues, reviewId ?? null), [reviews, queues, reviewId])
+  const isle = isles.find((i) => i.key === key) ?? null, review = isle?.review ?? null
+  const matches = (i: { title: string; repo: string; author: string; reviewers: Isle['reviewers'] }) => !find.trim() || `${i.title} ${i.repo} ${i.author} ${i.reviewers.map((v) => v.name).join(' ')}`.toLowerCase().includes(find.trim().toLowerCase())
+  const inside = isles.filter((i) => inTab(i, tab)), listed = inside.filter(matches)
+  const listing = flat || !works || tab === 'reviewed' || tab === 'merged' || tab === 'history'
+  const afloat = useMemo(() => { const sea = tab === 'reviewed' || tab === 'merged' || tab === 'history' ? [] : listed; return isle && !sea.slice(0, LAYERS).includes(isle) ? [isle, ...sea] : sea }, [isles, tab, find, key])
+  const drawn = afloat.slice(0, LAYERS)
+
+  const text_ = diff && diff.id === review?.id ? diff.text : ''
+  const leaves = useMemo(() => isle ? leavesOf(isle, text_) : [], [isle, text_])
+  const mark = (i: Isle) => `${i.key}@${(i.tag ? [i.review!.pr, ...(i.review!.related ?? [])].find((p) => p.url.toLowerCase() === i.key) : i.review?.pr)?.commit ?? ''}`
+  const seenIn = (i: Isle) => (path: string) => { const fresh = i.review?.fresh; return fresh && !fresh[path]?.length ? 1 : seenOf(mark(i), path) }
+
   useEffect(() => {
-    if (!mergeJob || !mergeStatus.loading) return
-    let active = true
-    const scan = async () => {
-      try {
-        do {
-          const page = await api.call('crMergePage', mergeCursor.current)
-          if (!active) return
-          mergeCursor.current = page.cursor
-          setMergeRows((rows) => [...new Map([...rows, ...page.rows].map((p) => [p.url, p])).values()])
-          setMergeStatus((prev) => ({ checked: prev.checked + page.checked, done: !page.cursor, loading: !!page.cursor }))
-        } while (active && mergeCursor.current)
-      } catch (e) {
-        if (active) {
-          setQueueErrors((errors) => ({ ...errors, merged: (e as Error).message }))
-          setMergeStatus((prev) => ({ ...prev, loading: false }))
-        }
+    const sea = new Sea(stage.current!, water.current!, ink.current!, () => side.current)
+    scene.current = sea
+    setWorks(sea.works)
+    const watch = new ResizeObserver(() => setWidth(stage.current!.clientWidth))
+    watch.observe(stage.current!)
+    return () => { watch.disconnect(); voice.current?.stop(); sea.dispose() }
+  }, [])
+  useEffect(() => scene.current?.theme(), [theme])
+  useEffect(() => { if (scene.current) scene.current.covered = listing && mode === 'home' }, [listing, mode])
+  useEffect(() => scene.current?.set(drawn.map((i) => ({
+    key: i.key, hills: hillsOf(i, i === isle ? leaves : leavesOf(i, '')), running: i.review?.status === 'running', readers: i.review?.reviewers.filter((r) => r.status === 'running').length || 1, seen: seenIn(i), group: i.group,
+    lights: commentsOf(i).filter((c) => c.published || c.resolved || openComment(c)).map((c) => ({ id: c.id, path: c.file, level: level(c), open: openComment(c) }))
+  }))), [drawn, leaves, seen])
+  useEffect(() => scene.current?.go(isle ? mode : 'home', isle ? key : null), [mode, key, !!isle])
+  useEffect(() => { if (scene.current) { scene.current.file = tour?.spot.file ?? here; scene.current.light = nid; scene.current.wake() } }, [here, nid, tour])
+
+  const stopTour = () => { voice.current?.stop(); voice.current = null; setTour(null) }
+  const home = useCallback(() => { stopTour(); setMode('home'); setKey(null); setPane(''); setNid(null); set({ reviewId: undefined }) }, [])
+  const enter = (at: string, id?: string) => { stopTour(); setKey(at); setNid(null); setShown(new Set()); setMode('over'); setPane('main'); set({ reviewId: id }) }
+  const openUrl = async (url: string) => {
+    const at = url.toLowerCase(), known = isles.find((i) => i.key === at)?.review ?? (reviews ?? []).filter((r) => !r.quick && !r.local && [r.pr, ...(r.related ?? [])].some((p) => p.url.toLowerCase() === at)).sort((a, b) => b.createdAt - a.createdAt)[0]
+    if (isles.some((i) => i.key === at) || known) enter(at, known?.id)
+    if (known && !known.quick) return
+    const opened = await safe(api.call('crRead', url))
+    if (!opened) return
+    setReviews((rows) => rows?.some((r) => r.id === opened.id) ? rows : [opened, ...(rows ?? [])])
+    enter(at, opened.id)
+  }
+  // Other pages open a review by its id.
+  useEffect(() => {
+    if (!reviews) return
+    if (!reviewId) { if (key && review && mode !== 'home') home(); return }
+    if (review?.id === reviewId) return
+    const first = isles.find((i) => i.review?.id === reviewId)
+    if (first) { setKey(first.key); setNid(null); setMode((m) => m === 'home' ? 'over' : m); setPane((p) => p || 'main') } else if (!reviews.some((r) => r.id === reviewId)) home()
+  }, [reviewId, reviews, isles])
+
+  useEffect(() => {
+    if (!review || review.local && review.status === 'running') return
+    let live = true
+    void api.call('crDiff', review.id).then((text) => { if (live) setDiff({ id: review.id, text }) }).catch(() => {})
+    return () => { live = false }
+  }, [review?.id, review?.status, review?.files?.length])
+  const [again_, bump] = useState(0)
+  useEffect(() => {
+    if (!isle?.url || !review || review.status !== 'done') return
+    let live = true
+    void api.call('crThreads', isle.url).then((list) => { if (live) setThreads({ key: isle.key, list }) }).catch(() => {})
+    if (!review.quick) void api.call('crSince', review.id).then((value) => { if (live) setSince({ id: review.id, value }) }).catch(() => {})
+    return () => { live = false }
+  }, [review?.id, isle?.key, review?.status, again_])
+
+  const show = (r: CodeReview | null) => { if (r) { setReviews((rows) => rows?.some((x) => x.id === r.id) ? rows : [r, ...(rows ?? [])]); if (mode !== 'home') { setMode('over'); setPane('main'); set({ reviewId: r.id }) } } }
+  const start = async (urls: string[], words: string[]) => { const r = await safe(urls.length === 1 ? api.call('crStart', urls[0]!, { asks: words }) : api.call('crStartMany', urls, { asks: words })); show(r); return r }
+  const reading = (spot?: Spot) => {
+    if (!isle || review?.status !== 'done') return
+    const target = spot ?? { file: leaves.find((l) => l.kind !== 'quiet' && seenIn(isle)(l.path) < 1)?.path ?? leaves[0]?.path ?? '', line: null }
+    const other = isle.tag && !target.file.startsWith(isle.tag) ? isles.find((i) => i.group === isle.group && target.file.startsWith(i.tag)) : undefined
+    if (other) setKey(other.key)
+    setNid(target.id ?? null)
+    const was = mode === 'read' && !other
+    setMode('read')
+    setPane('')
+    setTimeout(() => reader.current?.to(target, !was), was ? 0 : 40)
+  }
+  const walk = () => {
+    const stops = (review?.walk ?? []).filter((w) => !isle!.tag || w.file.startsWith(isle!.tag))
+    if (!stops.length || tour) return
+    voice.current = speak(stops.map((w) => w.say), false, {
+      line: (i) => { const w = stops[i]!, spot = { file: matchPath(leaves.map((l) => l.path), w.file) ?? w.file, line: w.line }; setTour({ say: w.say, spot }); reading(spot) },
+      word: () => {}, silent: () => {}, done: () => setTour(null)
+    })
+  }
+  // Dia's light rests at the end of the line she is talking about.
+  useEffect(() => {
+    if (!tour) return
+    const place = () => {
+      const line = stage.current?.querySelector('.isle-line.cur'), words = line?.querySelector('span span, span'), box = stage.current!.getBoundingClientRect()
+      const at = line?.getBoundingClientRect(), end = words?.getBoundingClientRect()
+      if (orb.current) orb.current.style.transform = at ? `translate(${Math.min((end?.right ?? at.right) - box.left + 24, box.width - (narrow ? 30 : 330))}px,${at.top - box.top + at.height / 2}px)` : `translate(${box.width / 2}px,${box.height - 130}px)`
+    }
+    const timer = setInterval(place, 250)
+    place()
+    return () => clearInterval(timer)
+  }, [tour, narrow])
+
+  const shut = () => { setPane(mode === 'over' ? 'main' : '') }
+  const back = () => { stopTour(); if (mode === 'read') { setMode('over'); setPane('main'); setNid(null) } else home() }
+  const next = (step: number) => {
+    const order = new Map(leaves.map((l, i) => [l.path, i])), list = isle ? toLookAt(isle).sort((a, b) => (order.get(a.file) ?? 99) - (order.get(b.file) ?? 99) || (a.line ?? 0) - (b.line ?? 0)) : []
+    if (!list.length) return
+    const at = list.findIndex((c) => c.id === nid), c = list[(at + step + list.length + (at < 0 && step < 0 ? 1 : 0)) % list.length]!
+    reading({ file: c.file, line: c.line, id: c.id })
+  }
+  useEffect(() => {
+    const press = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('[role=dialog],dialog[open]')) return
+      const typing = (e.target as HTMLElement).closest?.('input,textarea,select,[role=menu]')
+      if (e.key === 'Escape') {
+        if (tour) stopTour(); else if (typing) (e.target as HTMLElement).blur(); else if (pane && pane !== 'main') shut(); else if (nid) setNid(null); else if (mode !== 'home') back(); else return
+        e.preventDefault()
+      } else if (!typing && mode === 'read') {
+        if (e.key === 'j') next(1); else if (e.key === 'k') next(-1); else if (nid && 'pfx'.includes(e.key)) window.dispatchEvent(new CustomEvent('isle-key', { detail: e.key }))
       }
     }
-    void scan()
-    return () => { active = false }
-  }, [mergeJob, mergeStatus.loading])
-  useEffect(() => {
-    let live = true
-    void safe(api.call('crList')).then((rows) => { if (live && rows) setReviews(rows) })
-    return () => { live = false }
-  }, [tick])
-  useEffect(() => { setSetup(false); setRequest(undefined) }, [current])
-  const open = (id: string | null) => { set({ reviewId: id ?? undefined }) }
-  const start = async (links: string[], mode: ReviewMode = links === urls ? runMode : { ...options, security }) => {
-    if (busy || !links.length) return
-    setBusy(true)
-    const r = await safe(links.length === 1 ? api.call('crStart', links[0]!, mode) : api.call('crStartMany', links, mode))
-    setBusy(false)
-    if (r) {
-      setReviews((rows) => rows.some((x) => x.id === r.id) ? rows : [r, ...rows])
-      open(r.id)
-      if (links === urls) setUrl((draft) => draft === url ? '' : draft)
-      if (links === urls) setManualComments((comments) => comments.filter((note) => !manualComments.includes(note)))
-      setOptions({})
-    }
-  }
-  const rerun = async (files?: string[]) => {
-    if (!cur || busy) return
-    setBusy(true)
-    const next = await safe(api.call('crRerun', cur.id, files))
-    setBusy(false)
-    if (next) {
-      setReviews((rows) => rows.some((x) => x.id === next.id) ? rows : [next, ...rows])
-      open(next.id)
-    }
-  }
-  const remove = async (id: string) => {
-    if (!confirm('Delete this review from Thunder? Nothing on GitHub changes.')) return
-    if (await safe(api.call('crDelete', id)) !== null) setReviews((rows) => rows.filter((x) => x.id !== id))
-  }
-  const matches = (s: string) => s.toLowerCase().includes(query.toLowerCase().trim())
-  const allPrs = [...prs, ...mergeRows]
-  const repos = [...new Set([...allPrs.map((p) => p.repo), ...reviews.flatMap((r) => r.local ? [r.local.github ?? r.pr.repo] : [r.pr, ...(r.related ?? [])].map((p) => p.owner + '/' + p.repo))].filter(Boolean))].sort()
-  const past = reviews.filter((r) => (!repo || (r.local ? [r.local.github ?? r.pr.repo] : [r.pr, ...(r.related ?? [])].map((p) => p.owner + '/' + p.repo)).includes(repo))
-    && matches(`${r.pr.title} ${r.pr.owner}/${r.pr.repo}#${r.pr.number} ${r.pr.author} ${r.pr.head} ${r.status}`))
-  const lastRun = new Map<string, number>()
-  const latest = new Map<string, Review>()
-  for (const r of reviews) for (const p of [r.pr, ...(r.related ?? [])]) {
-    if (p.url && !latest.has(p.url.toLowerCase())) latest.set(p.url.toLowerCase(), r)
-  }
-  for (const r of reviews) if (r.status === 'done') for (const p of [r.pr, ...(r.related ?? [])]) {
-    lastRun.set(p.url.toLowerCase(), Math.max(lastRun.get(p.url.toLowerCase()) ?? 0, r.createdAt))
-  }
-  const requests = allPrs.filter((p) => (!repo || p.repo === repo) && matches(`${p.title} ${p.repo}#${p.number} ${p.author}`) &&
-    (p.kind !== 'requested' || !reviewStatus || reviewStatus === requestStatus(p, latest.get(p.url.toLowerCase()))) &&
-    (!updated || (lastRun.has(p.url.toLowerCase()) && Date.parse(p.updatedAt) > lastRun.get(p.url.toLowerCase())!)))
-  const earlier = cur ? reviews.filter((r) => r.status === 'done' && r.id !== cur.id && r.createdAt <= cur.createdAt && reviewTarget(r) === reviewTarget(cur)) : []
-  const pick = (p: Pr) => {
-    setUrl((s) => s.trim() ? s.trim() + '\n' + p.url : p.url)
-    input.current?.focus()
-    input.current?.scrollIntoView({ block: 'nearest' })
-  }
-  const page = useRef<HTMLDivElement>(null)
-  const [compact, setCompact] = useState(false)
-  useEffect(() => {
-    const obs = new ResizeObserver(([entry]) => setCompact(entry!.contentRect.width <= 870))
-    obs.observe(page.current!)
-    return () => obs.disconnect()
-  }, [])
-  return (
-    <div className="cr" ref={page}>
-      <header className="cr-head drag" style={hidden ? { paddingLeft: 178 } : undefined}>
-        {cur ? <button className="btn gh sm nodrag" onClick={() => open(null)}><I n="back" />Code review</button> : <span className="cr-h">Code review</span>}
-        {cur && <span className="cr-crumb">{cur.local ? cur.pr.repo : `${cur.pr.repo}#${cur.pr.number}`}</span>}
-        <div className="cr-actions nodrag">
-          {cur && cur.status !== 'running' && <button className="btn gh sm" disabled={busy} onClick={() => void rerun()}><I n="refresh" />Run again</button>}
-          {cur && <button className="btn sm" onClick={() => open(null)}><I n="plus" />New review</button>}
-          <button className="btn gh sm" title="Review settings" aria-label="Review settings" aria-expanded={showSetup} onClick={() => { setRequest(undefined); setSetup(!showSetup) }}><I n="sliders" s={15} />Settings</button>
-        </div>
-      </header>
-      <div className={`cr-body ${cur ? 'reading' : 'home'}`}>
-        {cur ? <ReviewWorkspace key={cur.id} r={cur} compact={compact} earlier={earlier} onOpen={open} onRerun={rerun} busy={busy}
-          onRemember={(note) => showPanel({ tab: 'Memory', note })} /> : (
-          <div className="cr-main scroll">
-            <div className="cr-inbox">
-              <h2 className="cr-kicker"><I n="pr" s={21} />New review</h2>
-              <div className="cr-composer">
-                <textarea ref={input} autoFocus spellCheck={false} rows={Math.min(6, url.split('\n').length)} placeholder="Paste a GitHub pull request link, then optionally what to focus on" aria-label="Pull request link" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void start(urls) }
-                }} />
-                {urls.length > 0 && <div className="cr-picked" aria-label="Selected pull requests">
-                  {urls.map((u) => {
-                    const repo = u.split('/').slice(3, 5).join('/')
-                    const tag = repo + '#' + u.split('/').pop()
-                    const pr = prs.find((p) => p.url === u)
-                    return <div key={u}><I n="pr" s={14} /><strong>{tag}</strong><span title={pr?.title}>{pr?.title}</span>
-                      <button className="ib sm" aria-label={`Remove ${tag}`} onClick={() => setUrl(removeReviewLink(url, u))}><I n="x" /></button>
-                    </div>
-                  })}
-                </div>}
-                {runMode.focus && urls.length > 0 && <div className="cr-focus" title="One-off focus for this review">Focus: {runMode.focus}</div>}
-                <div className="cr-composer-bar">
-                  <div className="cr-composer-options">
-                    <button className="btn gh sm" aria-label={`Settings for this review · ${reviewerSummary}`} onClick={() => showPanel({ tab: 'This run' })}><I n="threads" />{reviewerSummary}</button>
-                    <button className={'btn gh sm cr-toggle' + (security ? ' on' : '')} aria-pressed={security} title="Security review: look only for exploitable problems" onClick={() => setSecurity(!security)}><I n="shield" />Security</button>
-                    {!!urls.length && <button type="button" className="btn gh sm" onClick={() => setShowManual(true)}>
-                      <I n="quote" s={13} />Manual comments{manualComments.length > 0 && ` (${manualComments.length})`}
-                    </button>}
-                  </div>
-                  <div className="cr-composer-submit">
-                    <Preflight urls={urls} mode={runMode} disabled={busy} />
-                    <button className="btn cr-primary" aria-label="Start review" disabled={busy || !urls.length} onClick={() => void start(urls)}>Start review{urls.length > 1 && ` (${urls.length})`}<I n="send" /></button>
-                  </div>
-                </div>
-              </div>
-              <div className="cr-composer-meta">
-                <div className={error ? 'cr-error' : 'cr-hint'}>{error || 'Add up to 6 related PRs. Nothing posts to GitHub until you publish.'}</div>
-                {cfg && effectiveSetup && <div className="cr-plan">
-                  <button onClick={() => showPanel({ tab: 'Setup' })}><I n="sliders" s={13} />
-                    {({ low: 'All levels', medium: 'Medium +', high: 'High only' })[effectiveSetup.minSeverity]} · {effectiveSetup.checklists.filter((c) => c.on).length} checklists
-                  </button>
-                </div>}
-              </div>
-              <div className="cr-list-tools">
-                <nav className="cr-tabs" aria-label="Review queues">
-                  <button aria-pressed={tab === 'All'} onClick={() => setTab('All')}>All</button>
-                  {queueTabs.map(([key, label, kind]) => <button key={key} aria-pressed={key === tab} onClick={() => setTab(key)}>{label}<span>{
-                    loading.includes(kind) || (kind === 'merged' && !mergeStatus.done && !mergeRows.length) ? '…' : requests.filter((p) => p.kind === kind).length
-                  }</span></button>)}
-                  <button aria-pressed={tab === 'History'} onClick={() => setTab('History')}>History</button>
-                </nav>
-                <div className="cr-inbox-toolbar">
-                  <label className="cr-search"><I n="search" /><input type="search" aria-label="Search reviews and pull requests" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} /></label>
-                  {tab !== 'History' && <div className="cr-queue-options">
-                    {(tab === 'All' || tab === 'Requested') && <select className="inp" aria-label="Review request status" value={reviewStatus}
-                      onChange={(e) => setReviewStatus(e.target.value as RequestStatus | '')}>
-                      <option value="">All request statuses</option>
-                      {Object.entries(requestStatusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-                    </select>}
-                    <label><input type="checkbox" checked={grouped} onChange={(e) => groupRows(e.target.checked)} />Group by repository</label>
-                  </div>}
-                  <div className="cr-inbox-actions">
-                    <button className="ib" disabled={tab === 'Merged' ? mergeStatus.loading : !!loading.length} aria-label="Refresh pull requests" title="Refresh pull requests" onClick={tab === 'Merged' ? restartMerges : loadPrs}><span className={loading.length ? 'spin' : ''}><I n="refresh" /></span></button>
-                    <button type="button" className="btn gh sm" aria-expanded={showViews} onClick={() => setShowViews(!showViews)}>Inbox views</button>
-                  </div>
-                </div>
-              </div>
-              {showViews && <div className="cr-inbox-views">
-                <select className="inp" aria-label="Saved inbox view" value={savedName} onChange={(e) => {
-                  const view = views.find((v) => v.name === e.target.value)
-                  selectView(view?.name ?? '')
-                  setViewName(view?.name ?? '')
-                  setTab(view?.tab === 'Mine' ? 'Awaiting' : view?.tab ?? 'All'); setQuery(view?.query ?? ''); setRepo(view?.repo ?? ''); setUpdated(view?.updated ?? false)
-                  setReviewStatus(view?.status ?? ''); groupRows(view?.grouped ?? false)
-                }}><option value="">All inbox items</option>{views.map((v) => <option key={v.name}>{v.name}</option>)}</select>
-                <select className="inp" aria-label="Inbox repository" value={repo} onChange={(e) => setRepo(e.target.value)}>
-                  <option value="">All repositories</option>
-                  {repo && !repos.includes(repo) && <option>{repo}</option>}
-                  {repos.map((p) => <option key={p}>{p}</option>)}
-                </select>
-                <label><input type="checkbox" checked={updated} onChange={(e) => setUpdated(e.target.checked)} />Updated since last review</label>
-                <form onSubmit={(e) => {
-                  e.preventDefault()
-                  const name = viewName.trim()
-                  if (!name) return
-                  saveViews([...views.filter((v) => v.name !== name), { name, tab, query, repo, updated, status: reviewStatus, grouped }])
-                  selectView(name)
-                }}>
-                  <input className="inp" aria-label="Inbox view name" placeholder="View name" value={viewName} maxLength={48} onChange={(e) => setViewName(e.target.value)} />
-                  <button type="submit" className="btn sm" disabled={!viewName.trim()}>Save view</button>
-                  {savedName && <button type="button" className="btn gh sm" onClick={() => { saveViews(views.filter((v) => v.name !== savedName)); selectView(''); setViewName('') }}>Delete view</button>}
-                </form>
-              </div>}
-              {queueTabs.map(([filter, title, kind]) => {
-                if (tab !== 'All' && tab !== filter) return null
-                const list = requests.filter((p) => p.kind === kind).sort((a, b) => Number(pins.includes(b.url)) - Number(pins.includes(a.url)) || b.updatedAt.localeCompare(a.updatedAt))
-                const limit = renderLimit[kind] ?? 40
-                const groups = new Map<string, Pr[]>()
-                for (const p of list.slice(0, limit)) {
-                  const key = grouped ? p.repo : ''
-                  const rows = groups.get(key) ?? []
-                  rows.push(p)
-                  groups.set(key, rows)
-                }
-                const active = kind === 'merged' ? mergeStatus.loading : loading.includes(kind)
-                const empty = kind === 'requested' ? 'No open PRs request your review.' : kind === 'awaiting' ? 'None of your open PRs are awaiting review.' :
-                  kind === 'reviewed' ? 'No submitted reviews found.' : 'No merges by your GitHub account found.'
-                return <section key={kind} className="cr-queue-section">
-                  <h3>{title}<span>{list.length}</span></h3>
-                  {queueErrors[kind] && <div className="cr-error" role="alert">{queueErrors[kind]} <button className="linkish" onClick={() => {
-                    if (kind === 'merged') {
-                      setQueueErrors((errors) => ({ ...errors, merged: undefined }))
-                      setMergeStatus((prev) => ({ ...prev, loading: true }))
-                      setMergeJob((job) => job + 1)
-                    } else void loadQueue(kind)
-                  }}>Retry</button></div>}
-                  {kind === 'merged' && <div className="cr-merge-status">
-                    {active ? <><span role="status">Checking merge history · {mergeStatus.checked.toLocaleString()} PRs checked</span>
-                      <button type="button" className="btn gh sm" onClick={() => setMergeStatus((prev) => ({ ...prev, loading: false }))}>Pause</button></> :
-                      !mergeJob ? <button className="btn sm" onClick={restartMerges}>Load merge history</button> :
-                        mergeStatus.done ? <span>{mergeStatus.checked.toLocaleString()} merged PRs checked across your accessible repositories</span> :
-                          !queueErrors.merged && <button type="button" className="btn sm" onClick={() => setMergeStatus((prev) => ({ ...prev, loading: true }))}>Resume merge history</button>}
-                  </div>}
-                  {!list.length && !queueErrors[kind] && (kind !== 'merged' || mergeStatus.done) && <div className="cr-none">{active ? 'Loading pull requests…' : query || repo || updated || (kind === 'requested' && reviewStatus) ? 'No matching pull requests' : empty}</div>}
-                  {[...groups].map(([group, entries]) => <div key={group} className={group ? 'cr-queue-group' : undefined}>
-                    {group && <h4 className="mono">{group}</h4>}
-                    {entries.map((p) => {
-                    const run = kind === 'requested' ? latest.get(p.url.toLowerCase()) : undefined
-                    const action = run ? () => open(run.id) : kind === 'requested' || kind === 'awaiting' ? () => void start([p.url]) :
-                      () => void api.call('openExternal', p.url)
-                    const status = requestStatus(p, run)
-                    return <div className="cr-item cr-pr-row" key={p.url}>
-                    <I n="pr" s={17} color="var(--ok)" />
-                    <button className="cr-open" title={p.url} onClick={() => setInspecting(p)}>
-                      <strong>{p.title}</strong><span>{p.repo} #{p.number} · {p.author}</span>
-                    </button>
-                    <div className="cr-item-meta">
-                      {kind === 'requested' && <span className={`cr-todo-status ${status}`}>{requestStatusLabels[status]}</span>}
-                      <time>{age(p.updatedAt)}</time>
-                    </div>
-                    <div className="cr-item-actions">
-                      <button className={'ib cr-pin' + (pins.includes(p.url) ? ' on' : '')} title={pins.includes(p.url) ? 'Unpin' : 'Pin to the top'} aria-pressed={pins.includes(p.url)} aria-label={`Pin ${p.title}`} onClick={() => togglePin(p.url)}><I n="pin" s={14} /></button>
-                      <button className="ib" title="Add to new review" aria-label={`Add ${p.title} to new review`} disabled={urls.includes(p.url) || urls.length >= 6} onClick={() => pick(p)}><I n="plus" /></button>
-                      <button className="btn sm" disabled={busy} onClick={action}>{run ? 'Open review' : kind === 'requested' || kind === 'awaiting' ? 'Review' : 'Open on GitHub'}</button>
-                    </div>
-                  </div>})}</div>)}
-                  {list.length > limit && <button type="button" className="btn sm" onClick={() => setRenderLimit((prev) => ({ ...prev, [kind]: limit + 40 }))}>Show more ({list.length - limit})</button>}
-                </section>
-              })}
-              {(tab === 'All' || tab === 'History') && <section className="cr-queue-section">
-                <h3>Past reviews<span>{past.length}</span></h3>
-                {!past.length && <div className="cr-none">{query ? 'No matching reviews' : 'Your reviews will appear here.'}</div>}
-                {past.map((r) => <div className="cr-item" key={r.id}>
-                  {r.status === 'running' ? <span className="pc-ic spin" /> : <I n={r.status === 'done' ? 'check' : 'x'} s={17} color={r.status === 'done' ? 'var(--ok)' : 'var(--bd)'} />}
-                  <button className="cr-open" onClick={() => open(r.id)}>
-                    <strong>{r.pr.title}</strong>
-                    <span>{r.local ? `${r.pr.repo} · Local` : `${r.pr.owner}/${r.pr.repo} #${r.pr.number}`}{r.related?.length ? ` + ${r.related.length} related` : ''} · {r.status === 'done' ? `${r.comments.filter((c) => !c.resolved).length} open / ${r.comments.length} findings` : r.status === 'running' ? r.stage : r.error}</span>
-                  </button>
-                  <time title={new Date(r.createdAt).toLocaleString()}>{age(r.createdAt)}</time>
-                  <button className="ib cr-del" aria-label="Delete review" title="Delete review" onClick={() => void remove(r.id)}><I n="trash" /></button>
-                </div>)}
-              </section>}
-            </div>
-          </div>
-        )}
-        {cfg && showSetup && <><button className="cr-shade" aria-label="Dismiss settings" onClick={() => setSetup(false)} /><ReviewSettings scopes={scopes} request={request}
-          cfg={cfg} setCfg={setCfg} editGuidance={editGuidance} reviews={reviews} onOpenReview={open}
-          close={() => setSetup(false)} run={!cur ? { mode: options, onChange: setOptions } : undefined} /></>}
-        {inspecting && <PullPreview pr={inspecting} run={latest.get(inspecting.url.toLowerCase())} busy={busy}
-          canAdd={urls.length < 6 && !urls.includes(inspecting.url)} close={() => setInspecting(null)} pick={() => pick(inspecting)}
-          start={() => void start([inspecting.url])} open={open} />}
-        {showManual && <ManualReviewComments entries={manualComments} close={() => setShowManual(false)} onChange={setManualComments} />}
-      </div>
-    </div>
-  )
-}
+    window.addEventListener('keydown', press)
+    return () => window.removeEventListener('keydown', press)
+  })
+  useEffect(() => { panel.current?.scrollTo(0, 0) }, [pane, key])
 
-export { EffortIcon } from './Composer'
+  const say = async () => {
+    const words = text.trim()
+    if (!words) return
+    if (mode !== 'home' && review) {
+      if (reviewLinks(words).urls.length) return toast('Go back to add pull requests')
+      if (await safe(api.call('crAsk', review.id, words))) setText('')
+      return
+    }
+    const { urls, focus, error } = reviewLinks(words)
+    if (!urls.length) { if (/https?:|github\.com/i.test(words)) return toast(error); setAsks((a) => [...a, words]); return setText('') }
+    if (error) return toast(error)
+    const r = await start(urls, [...asks, ...(focus ? [focus] : [])])
+    if (r) { setText(''); setAsks([]); setTab('all'); setFlat(false) }
+  }
+
+  const rowOf = (i: Isle): Row => ({ key: i.key, title: i.title, repo: `${i.repo} #${i.number}`, by: i.mine ? 'yours' : `from ${i.author || 'someone'}`, text: stateOf(i, me).text, tone: stateOf(i, me).tone, faces: i.reviewers, at: i.at, open: () => i.url ? void openUrl(i.url) : enter(i.key, i.review?.id) })
+  const pullRow = (p: PullQueueItem): Row => { const mine = p.reviewers.find((v) => v.name === me); return { key: p.url, title: p.title, repo: `${p.repo} #${p.number}`, by: p.author === me ? 'yours' : `from ${p.author}`, tone: '', at: Date.parse(p.updatedAt), faces: p.reviewers, open: () => void openUrl(p.url), text: p.kind === 'merged' ? 'You merged it' : mine ? { approved: 'You approved', changes: 'You asked for changes', commented: 'You commented', waiting: 'Asked again' }[mine.state] : 'You reviewed it' } }
+  const past = (reviews ?? []).filter((r) => !r.quick || r.sent || r.comments.some((c) => c.published)).sort((a, b) => b.createdAt - a.createdAt)
+  const pastRow = (r: CodeReview): Row => ({ key: r.id, title: r.pr.title.startsWith('http') ? `${r.pr.repo} #${r.pr.number}` : r.pr.title, repo: r.local ? `${r.pr.repo}, on this Mac` : `${r.pr.owner}/${r.pr.repo} #${r.pr.number}${r.related?.length ? ` and ${r.related.length} more` : ''}`, by: r.pr.author && r.pr.author !== me ? `from ${r.pr.author}` : 'yours', tone: r.status === 'failed' ? 'need' : '', faces: [], at: r.createdAt,
+    text: r.status === 'running' ? 'Being read' : r.status === 'failed' ? 'Stopped' : `${r.comments.length} found, ${r.comments.filter((c) => c.published).length} sent`, open: () => enter(r.local ? `local:${r.id}` : r.pr.url.toLowerCase(), r.id) })
+  const hit = (row: Row) => !find.trim() || `${row.title} ${row.repo} ${row.by} ${row.faces.map((v) => v.name).join(' ')}`.toLowerCase().includes(find.trim().toLowerCase())
+  const rows = !listing ? [] : tab === 'history' ? past.map(pastRow).filter(hit) : tab === 'reviewed' || tab === 'merged' ? (queues[tab] ?? []).map(pullRow).filter(hit) : listed.map(rowOf)
+  const counts: Partial<Record<Tab, number>> = { all: isles.length, needs: isles.filter((i) => inTab(i, 'needs')).length, mine: isles.filter((i) => inTab(i, 'mine')).length, reviewed: queues.reviewed?.length, merged: queues.merged?.length, history: past.length }
+  const loading = tab === 'history' ? !reviews : tab === 'reviewed' || tab === 'merged' ? !queues[tab] && !errors[tab] : !reviews || (!queues.requested && !errors.requested) || (!queues.awaiting && !errors.awaiting)
+  const signedOut = Object.values(errors).includes(GITHUB_SIGNED_OUT), trouble = !signedOut && (tab === 'reviewed' || tab === 'merged' ? errors[tab] : errors.requested ?? errors.awaiting)
+  const gauges = (['claude', 'codex'] as const).map((e) => ({ e, left: planLeft(engines, e) })).filter((g) => g.left !== null)
+  const gauge = gauges.map((g) => `${g.e === 'claude' ? 'Claude' : 'Codex'} ${g.left}% left`).join(', ')
+  const count = isle ? toLookAt(isle).length : 0, readable = leaves.filter((l) => l.kind !== 'quiet'), done = isle ? readable.filter((l) => seenIn(isle)(l.path) >= 1).length : 0
+  const team = cfg?.reviewers ?? [], at = tour?.spot.file ?? here
+
+  const room: Room | null = cfg && {
+    isle, isles, me, leaves, threads: threads.key === key ? threads.list : [], since: since.id === review?.id ? since.value : null, cfg, setCfg, putCfg,
+    seen: isle ? seenIn(isle) : () => 0, see: (path, value) => { if (isle) see(mark(isle), path, value) },
+    shown, showFix: (id) => setShown((s) => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n }),
+    go: reading, open: (k) => { const to = isles.find((i) => i.key === k); if (to) enter(k, to.review?.id) }, pane: setPane, shut,
+    start: (urls, words) => void start(urls, words), again: (files) => { if (review) void safe(api.call('crRerun', review.id, files)).then(show) }, walk, refresh: () => { refresh(); load(); bump((n) => n + 1) }
+  }
+  const setup = <button type="button" className={`ib nodrag${pane === 'setup' ? ' on' : ''}`} aria-pressed={pane === 'setup'} title="Reviewers and checks" aria-label="Reviewers and checks" onClick={() => pane === 'setup' ? shut() : setPane('setup')}><I n="sliders" s={17} /></button>
+
+  return <div className="isles">
+    <header className="drag isle-top" style={{ paddingLeft: sidebarHidden ? 284 : undefined }}>
+      {mode === 'home' || !isle ? <><h1>Code review</h1><span className="gap" />
+        <span className="nodrag isle-search"><SearchField label="Find a pull request" value={find} onChange={setFind} /></span>
+        {works && !['reviewed', 'merged', 'history'].includes(tab) && <span className="nodrag"><Tool icon={flat ? 'map' : 'rows'} label={flat ? 'Show islands' : 'Show as a list'} on={flat} onClick={() => { setFlat(!flat); localStorage.setItem('thunder:cr-rows', flat ? '0' : '1') }} /></span>}
+        <button type="button" className={`ib nodrag${pane === 'know' ? ' on' : ''}`} aria-pressed={pane === 'know'} title="What it knows" aria-label="What it knows" onClick={() => pane === 'know' ? shut() : setPane('know')}><I n="book" s={17} /></button>{setup}
+      </> : <><button type="button" className="ib nodrag" title="Back (Esc)" aria-label="Back" onClick={back}><I n="back" s={17} /></button><h1 title={isle.title}>{isle.title}</h1><small>{isle.repo.split('/').pop()}{isle.number ? ` #${isle.number}` : ''}</small><span className="gap" />
+        {!!review?.walk?.length && review.status === 'done' && <button type="button" className="ib nodrag" title="Walk through it with Dia" aria-label="Walk through it with Dia" onClick={walk}><span className="isle-orb small" /></button>}{setup}
+        {isle.url && <button type="button" className="ib nodrag" title="Open on GitHub" aria-label="Open on GitHub" onClick={() => openLink(isle.url)}><I n="link" s={16} /></button>}</>}
+      {gauges.length > 0 && <button type="button" className="ib nodrag river-gauge" title={gauge} aria-label={`Plan left: ${gauge}`} onClick={() => set({ page: 'usage' })}>{gauges.map((g) => <span key={g.e}><i style={{ height: `${g.left}%` }} /></span>)}</button>}
+    </header>
+    <div ref={stage} className={`isle-stage${narrow ? ' narrow' : ''}${pane ? ' paned' : ''}`} data-mode={mode} style={{ '--nav': `${nav}px` } as React.CSSProperties}>
+      <canvas ref={water} aria-hidden="true" /><canvas ref={ink} aria-hidden="true" />
+      {mode !== 'read' && drawn.map((i) => { const state = stateOf(i, me); return <button key={i.key} data-isle={i.key} type="button" tabIndex={mode === 'home' && !listing ? 0 : -1} className={`isle-land isle-off ${state.tone}`} title={`${i.repo} #${i.number}, ${i.mine ? 'yours' : `from ${i.author}`}`} onClick={() => i.url ? void openUrl(i.url) : enter(i.key, i.review?.id)}><span><b>{i.title}</b>{i.mine && i.reviewers.length > 0 ? <Faces list={i.reviewers} me={me} /> : <small>{state.text}</small>}</span></button> })}
+      {mode === 'over' && isle && <>{hillsOf(isle, leaves).filter((h) => h.name).map((h) => <button key={h.path} data-hill={h.path} type="button" className={`isle-file-tag isle-off${h.quiet ? ' quiet' : ''}`} title={h.path} onClick={() => reading({ file: h.path, line: null })}>{h.name}</button>)}
+        {commentsOf(isle).filter((c) => openComment(c) || c.published).map((c) => <button key={c.id} data-light={c.id} type="button" className="isle-light isle-off" title={c.title} aria-label={c.title} onClick={() => reading({ file: c.file, line: c.line, id: c.id })} />)}</>}
+      {mode === 'home' && <><nav className="isle-tabs" aria-label="Lists">{TABS.map(([k, label]) => <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}>{label}{counts[k] !== undefined && <small>{counts[k]}</small>}</button>)}</nav>
+        {listing && <section className="isle-list scroll" tabIndex={0} aria-label="Pull requests"><div>{rows.map((r) => <button key={r.key} type="button" className="isle-row-pr" onClick={r.open}><span><b>{r.title}</b><small>{r.repo}, {r.by}</small></span><span className={r.tone}>{r.text}</span><span><Faces list={r.faces} me={me} /></span><small>{ago(r.at)}</small></button>)}
+          {!rows.length && <p role="status">{loading ? 'Loading' : find.trim() ? 'Nothing matches.' : 'Nothing here.'}</p>}
+          {tab === 'merged' && older.cursor && <div className="isle-more"><button type="button" className="btn sm" disabled={older.busy} onClick={() => void merges(older.cursor)}>{older.busy ? 'Looking' : 'Look for older ones'}</button></div>}</div></section>}
+        {!listing && !drawn.length && <p className="isle-none" role="status">{loading ? 'Loading your pull requests' : find.trim() ? 'Nothing matches.' : tab === 'needs' ? 'Nobody is waiting for you.' : 'Paste a pull request link to start.'}</p>}
+        {!listing && afloat.length > LAYERS && <button type="button" className="btn sm isle-extra" onClick={() => setFlat(true)}>{afloat.length - LAYERS} more</button>}
+        {(signedOut || trouble) && <div className="isle-trouble" role="alert"><span>{signedOut ? 'Sign in to GitHub to see your pull requests.' : trouble}</span>{signedOut ? <button type="button" className="btn sm pr" onClick={() => set({ settingsOpen: true })}>Open settings</button> : <button type="button" className="btn sm" onClick={() => tab === 'merged' ? void merges(older.cursor) : tab === 'reviewed' ? void queue('reviewed') : refresh()}>Try again</button>}</div>}</>}
+
+      {room && <RoomContext.Provider value={room}>
+        {mode === 'read' && isle && review && <>
+          {nav > 0 && <nav className="isle-nav scroll" aria-label="Files, in reading order">{leaves.map((l) => { const worst = commentsOf(isle).filter((c) => c.file === l.path && openComment(c) && !c.aside).sort((a, b) => level(a) - level(b))[0]; return <button key={l.path} type="button" aria-current={at === l.path} title={l.path} onClick={() => reading({ file: l.path, line: null })}><i style={{ '--k': `${room.seen(l.path) * 360}deg` } as React.CSSProperties} /><span>{l.name}</span>{worst && <Dot tone={level(worst)} />}</button> })}</nav>}
+          <section className="isle-read" aria-label="Changes"><Reading key={isle.key} ref={reader} diff={text_} point={tour?.spot ?? null} nid={nid} pick={setNid} here={setHere} narrow={narrow} />
+            <footer><button type="button" className="btn" title="Back to the island" onClick={back}><I n="map" s={15} />Island</button><small>{readable.length && done === readable.length ? 'All read' : `${done} of ${readable.length} read`}</small>
+              {count > 0 && <button type="button" className="btn" title="Next (J)" onClick={() => next(1)}>Next</button>}
+              {!isle.mine && !review.local && !review.sent && <button type="button" className="btn pr" onClick={() => setPane('send')}>{count ? `Send review (${count})` : 'Approve'}</button>}</footer></section></>}
+        <aside ref={panel} className={`isle-pane scroll${pane ? ' on' : ''}`} aria-label="Details" inert={!pane}>{pane === 'setup' ? <SetupPane /> : pane === 'know' ? <KnowPane /> : pane === 'send' && review ? <SendPane key={review.id} sent={() => { setPane('main'); setMode('over') }} /> : pane === 'main' && isle ? <MainPane read={() => reading()} /> : null}</aside>
+      </RoomContext.Provider>}
+
+      {mode !== 'read' && <form className="isle-say" onSubmit={(e) => { e.preventDefault(); void say() }}>
+        {mode === 'home' && asks.length > 0 && <div className="isle-next">{asks.map((a, i) => <span key={i}><small>Next review</small>{a}<button type="button" className="ib sm" title="Remove" aria-label={`Remove: ${a}`} onClick={() => setAsks(asks.filter((_, n) => n !== i))}><I n="x" s={14} /></button></span>)}</div>}
+        <input aria-label={mode === 'home' ? 'Pull request links or instructions' : 'Tell the reviewers something'} placeholder={mode === 'home' ? 'Paste pull request links, and say what to look for' : 'Tell the reviewers something'} spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+        {mode === 'home' && <button type="button" className="isle-team" title={`${team.length} ${team.length === 1 ? 'reviewer' : 'reviewers'}`} aria-label="Choose reviewers" onClick={() => setPane('setup')}>{team.map((r) => <Dot key={r.model} local={!!localModelName(r.model)} />)}</button>}
+        <button className="ib send" title={mode === 'home' ? 'Start review' : 'Tell them'} aria-label={mode === 'home' ? 'Start review' : 'Tell them'} disabled={!text.trim() || (mode !== 'home' && !review)}><I n="send" s={16} /></button></form>}
+      {tour && <><div ref={orb} className="isle-orb" /><div className="isle-caption" role="status"><span>{tour.say}</span><button type="button" className="ib" title="Stop" aria-label="Stop the walk" onClick={stopTour}><I n="stop" s={14} /></button></div></>}
+    </div>
+  </div>
+}
