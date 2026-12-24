@@ -229,6 +229,11 @@ try {
     await gone(card)
     await w.waitForFunction(async (id) => (await (window as any).relay.call('sessionDetail', id)).messages.some((m: any) => m.content.includes('And on travel?')), budget.id)
     await row('Household budget').getByText('New', { exact: true }).waitFor({ timeout: 15000 })
+    // The chat is free again, and what was sent is not waiting in the box.
+    await main('Household budget').hover()
+    await card.getByRole('textbox').waitFor({ timeout: 15000 })
+    assert.equal(await card.getByRole('textbox').inputValue(), '')
+    await away(); await gone(card)
   })
   await step('the preview leaves with the pointer', async () => {
     await main('Weekend in Lisbon').hover(); await card.waitFor(); await away(); await gone(card)
