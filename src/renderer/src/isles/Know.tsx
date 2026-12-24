@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ConnectorIcon, I } from '../icons'
-import { api, safe, toast } from '../store'
+import { api, safe, toast, useKept } from '../store'
 import { MAX_SOURCES, SOURCE_NAMES, type AppNote, type SourceKind } from '../../../shared/reviewApps'
 import { instructionsFor, scopeMatches } from '../../../shared/reviewGuidance'
 import { useRoom } from './ctx'
@@ -15,10 +15,10 @@ export function KnowPane() {
   const here = isle?.repo.includes('/') ? isle.repo : null
   const repos = here ? [here] : [...new Set([...Object.keys(cfg.apps), ...isles.map((i) => i.repo).filter((r) => r.includes('/'))])]
   const [picked, setPicked] = useState('')
-  const [link, setLink] = useState('')
-  const [note, setNote] = useState('')
+  const [link, setLink] = useKept('know:link', '')
   const [syncing, setSyncing] = useState(false)
   const repo = here ?? (repos.includes(picked) ? picked : repos[0] ?? ''), app = cfg.apps[repo], sources = app?.sources ?? []
+  const [note, setNote] = useKept(`know:${repo}`, '')
   const review = isle?.review, x = (i: number) => sources.length < 2 ? 180 : 30 + (i * 300) / (sources.length - 1)
   const sync = async (name = repo) => { setSyncing(true); putCfg(await safe(api.call('crSyncApp', name))); setSyncing(false) }
   const add = async () => {

@@ -5,7 +5,7 @@ import { CATALOG } from '../../core/connectorCatalog'
 import type { Extension } from '../../core/extensions'
 import type { AppRule, Reach } from '../../core/reach'
 import type { EngineId, Session, SkillHit } from '../../shared/types'
-import { api, safe, set, toast, useStore } from './store'
+import { api, safe, set, toast, useStore, useKept } from './store'
 import { brandFor, ConnectorIcon, I, ProviderLogo } from './icons'
 import { SkillCards, SkillDirectory } from './Skills'
 import './connectors.css'
@@ -52,7 +52,7 @@ export function ConnectorsBody({ onCount }: { onCount?: (on: number) => void }) 
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const [flow, setFlow] = useState<Flow | null>(null)
-  const [form, setForm] = useState<ServerForm | null>(null)
+  const [form, setForm] = useKept<ServerForm | null>('server', null)
   const [making, setMaking] = useState(false)
   const [found, setFound] = useState<{ q: string; hits: SkillHit[] } | null>(null)
   const [inventory, setInventory] = useState<ConnectorInventory | null>(null)

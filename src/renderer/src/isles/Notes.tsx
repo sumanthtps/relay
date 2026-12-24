@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { I } from '../icons'
-import { api, openSession, safe, toast } from '../store'
+import { api, openSession, safe, toast, useKept } from '../store'
 import type { PrThread, ReviewAsk, ReviewComment } from '../../../core/codereview'
 import { isManualFinding } from '../../../shared/reviewNotes'
 import { useRoom } from './ctx'
@@ -27,9 +27,10 @@ const cardProps = (at: number, cls = '') => ({ className: `isle-note ${cls}`, 'd
 
 export function FindingNote({ c, at, current, pick }: { c: ReviewComment; at: number; current: boolean; pick: () => void }) {
   const room = useRoom(), isle = room.isle!, r = isle.review!
-  const [edit, setEdit] = useState(false)
-  const [title, setTitle] = useState(c.title)
-  const [detail, setDetail] = useState(c.detail)
+  const [change, setChange] = useKept<{ title: string; detail: string } | null>(`note:${r.id}:${c.id}`, null)
+  const { title, detail } = change ?? c, edit = !!change
+  const setTitle = (title: string) => setChange({ title, detail }), setDetail = (detail: string) => setChange({ title, detail })
+  const setEdit = (on: boolean) => setChange(on ? { title: c.title, detail: c.detail } : null)
   const [why, setWhy] = useState(false)
   const [sure, setSure] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -113,10 +114,10 @@ function PostedNote({ c, at, thread, current, pick }: { c: ReviewComment; at: nu
 
 function Reply({ url, thread, draft }: { url: string; thread: PrThread; draft?: () => Promise<string | null> }) {
   const { refresh } = useRoom()
-  const [text, setText] = useState('')
   const [until, setUntil] = useState(0)
   const [busy, setBusy] = useState(false)
   const first = thread.comments[0]!, key = `reply:${url}:${first.id}`
+  const [text, setText] = useKept(key, '')
   const send = async () => { setUntil(Date.now() + 5000); const sent = await safe(api.call('crAnswerThread', url, first.id, text)); setUntil(0); if (sent) { setText(''); refresh() } }
   if (until) return <Countdown until={until} undo={() => void takeBack(key)}>Replying as you</Countdown>
   return <><textarea rows={text.length > 90 ? 4 : 1} aria-label="Reply" placeholder="Reply" value={text} onChange={(e) => setText(e.target.value)} />
@@ -146,11 +147,11 @@ export function AskNote({ a, at, close, comment }: { a: ReviewAsk; at: number; c
 
 export function LineBox({ at, file, line, side, start, close }: { at: number; file: string; line: number; side: 'LEFT' | 'RIGHT'; start: string; close: () => void }) {
   const r = useRoom().isle!.review!
-  const [text, setText] = useState(start)
+  const [text, setText] = useKept(`line:${r.id}:${file}:${line}:${side}:${start}`, start)
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { box.current?.focus({ preventScroll: true }) }, [file, line, side])
-  const ask = () => { if (text.trim()) void safe(api.call('crAsk', r.id, text, { file, line })).then((x) => { if (x) close() }) }
-  const comment = () => { if (text.trim()) void safe(api.call('crAddInline', r.id, file, { side, start: line, end: line }, text)).then((x) => { if (x) close() }) }
+  const ask = () => { if (text.trim()) void safe(api.call('crAsk', r.id, text, { file, line })).then((x) => { if (x) { setText(undefined); close() } }) }
+  const comment = () => { if (text.trim()) void safe(api.call('crAddInline', r.id, file, { side, start: line, end: line }, text)).then((x) => { if (x) { setText(undefined); close() } }) }
   return <form {...cardProps(at, 'cur')} onSubmit={(e) => { e.preventDefault(); ask() }}>
     <textarea ref={box} rows={2} aria-label="Ask or comment" placeholder={r.local ? 'Ask about this line' : 'Ask, or write a comment'} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close() } if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (e.metaKey && !r.local) comment(); else ask() } }} />
     <div className="isle-row"><button className="btn sm" title="Only you see the answer (Enter)" disabled={!text.trim()}><I n="ask" s={14} />Ask</button>{!r.local && <button type="button" className="btn sm" title="Keep it as your comment (⌘ Enter)" disabled={!text.trim()} onClick={comment}><I n="chat" s={14} />Comment</button>}<Tool icon="x" label="Close" onClick={close} /></div></form>

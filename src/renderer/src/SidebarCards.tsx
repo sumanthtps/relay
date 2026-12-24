@@ -9,7 +9,7 @@ import { canSteer } from '../../shared/waves'
 import { LATER_MS, type Need, type Row } from '../../shared/sidebar'
 import type { Ticket } from '../../shared/tickets'
 import type { Plan } from '../../shared/types'
-import { api, approveDraft, openRiver, openRiverThread, openSession, putOff, refreshReviewAsks, safe, set, toast, useStore } from './store'
+import { api, approveDraft, openRiver, openRiverThread, openSession, putOff, refreshReviewAsks, safe, set, toast, useStore, useKept } from './store'
 
 // A card beside the sidebar, level with its row and always fully on screen.
 function Beside({ at, className, label, children, ...rest }: { at: number; className: string; label: string; children: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
@@ -126,7 +126,7 @@ export function Peek({ row, at, close, onEnter, onLeave }: { row: Row; at: numbe
   const { session, plan } = row
   const live = useStore((s) => s.messages[session.id])
   const [last, setLast] = useState<string | null>(plan ? summaryOf(plan) || plan.request || '' : null)
-  const [text, setText] = useState('')
+  const [text, setText] = useKept(`peek:${plan?.id ?? session.id}`, '')
   const locked = plan ? !(canSteer(plan) || plan.status === 'running' && plan.rows.length === 1) : session.status !== 'idle'
   useEffect(() => {
     if (plan) return
