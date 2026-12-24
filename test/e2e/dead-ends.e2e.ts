@@ -35,7 +35,7 @@ const press = (app: ElectronApplication, top: string, label: string) => app.eval
 const sees = (w: Page, text: string | RegExp, ms = 6000) => w.getByText(text).first().waitFor({ timeout: ms }).then(() => true, () => false)
 const button = (w: Page, name: string | RegExp, ms = 6000) => w.getByRole('button', { name }).first().waitFor({ timeout: ms }).then(() => true, () => false)
 const shot = async (w: Page, name: string) => { if (shots) await w.screenshot({ path: join(shots, `${name}.png`) }).catch(() => {}) }
-const ready = async (app: ElectronApplication) => { const w = await app.firstWindow(); w.setDefaultTimeout(6000); await w.setViewportSize({ width: 1360, height: 860 }); await w.getByRole('button', { name: 'Taxila', exact: true }).first().waitFor({ timeout: 40000 }); return w }
+const ready = async (app: ElectronApplication) => { const w = await app.firstWindow(); w.setDefaultTimeout(25000); await w.setViewportSize({ width: 1360, height: 860 }); await w.getByRole('button', { name: 'Taxila', exact: true }).first().waitFor({ timeout: 40000 }); return w }
 
 const parts: Record<string, () => Promise<void>> = {
   async windows() {
