@@ -224,7 +224,7 @@ function ChatSearch() {
     return () => { stale = true; clearTimeout(t) }
   }, [query, outline, attempt])
 
-  const hits = query ? Array.isArray(result) ? result.slice(0, 30) : [] : sessions.filter((s) => !s.parentId).slice(0, 20)
+  const hits = query ? Array.isArray(result) ? result.slice(0, 30) : [] : sessions.filter((s) => !s.parentId && (s.id !== getState().homeId || s.title !== 'New chat')).slice(0, 20)
   const close = () => set({ palette: false })
   const link = /pull\/\d+/.test(query) ? reviewLinks(query).urls : []
   const review = async () => {

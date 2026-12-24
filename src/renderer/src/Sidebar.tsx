@@ -100,7 +100,8 @@ export function Sidebar() {
   const all = useNeeds()
   const shown = useRef(new Set<string>())
   const waiting = over ? all.filter((n) => shown.current.has(n.key)) : all
-  const list = useMemo(() => listRows({ projects, sessions, plans, approvals, unread, now: Math.max(now, Date.now()) }), [projects, sessions, plans, approvals, unread, now])
+  const homeId = useStore((s) => s.homeId)
+  const list = useMemo(() => listRows({ projects, sessions: sessions.filter((s) => s.id !== homeId || s.title !== 'New chat'), plans, approvals, unread, now: Math.max(now, Date.now()) }), [homeId, projects, sessions, plans, approvals, unread, now])
   const rank = useRef(new Map<string, number>())
   const ordered = over ? [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || (rank.current.get(a.key) ?? -1) - (rank.current.get(b.key) ?? -1)) : list
   useEffect(() => {

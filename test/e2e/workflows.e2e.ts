@@ -86,7 +86,7 @@ try {
   await w.locator('aside').getByText('Folder recovery', { exact: true }).first().click()
   await w.locator('aside').getByText('Long conversation', { exact: true }).first().click()
   await btn('Show 4 earlier messages').waitFor()
-  const box = w.getByPlaceholder('Ask Thunder a question or start a task…')
+  const box = w.getByRole('textbox', { name: 'Message', exact: true })
   await box.press('ArrowUp')
   assert.equal(await box.inputValue(), 'Outline prompt 64')
   await box.press('ArrowUp')
@@ -109,6 +109,9 @@ try {
   await box.press('ArrowUp')
   assert.equal(await box.inputValue(), '')
   const send = async (text: string) => { await box.fill(text); await box.press('Enter') }
+  // The first message turns Home into a chat, with its side pane.
+  await send('hello')
+  await w.getByText(/echo\[.*hello/).first().waitFor()
   await w.getByRole('button', { name: /Instructions/ }).first().click()
   const dlg = w.getByRole('dialog', { name: 'Instructions' })
   await dlg.locator('textarea').fill('Reply in short paragraphs.')
@@ -123,7 +126,7 @@ try {
   const usage = w.locator('.usage-dock').getByRole('button', { name: 'Usage' })
   assert.equal(await usage.getAttribute('aria-expanded'), 'false')
   await usage.click()
-  await w.getByText('Nothing used in this chat yet.').waitFor()
+  await w.getByText('This chat on Claude').waitFor()
   await usage.click()
   assert.equal(await usage.getAttribute('aria-expanded'), 'false')
   await send('Check the dashboard before release')

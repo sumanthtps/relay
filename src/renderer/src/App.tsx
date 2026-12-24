@@ -10,6 +10,7 @@ import { DiaPage } from './Dia'
 import { CodeReviewPage } from './CodeReview'
 import { ThreadView } from './Thread'
 import { ChatView } from './Chat'
+import { Home } from './home/Home'
 import { Pane } from './Pane'
 import { TaxilaPage } from './Taxila'
 import { PluginsPage } from './Plugins'
@@ -18,7 +19,7 @@ import { RiverPage } from './river/RiverPage'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
 import { FileViewer } from './files'
-import { api, approveDraft, getState, goBack, goForward, handleEvent, isTaxilaTab, loadDetachedThread, loadSessionData, loadState, newChat, openProject, orderedThreads, readStored, set, toast as toastFn, useStore, syncMenuState } from './store'
+import { api, approveDraft, getState, goBack, goForward, handleEvent, isTaxilaTab, loadDetachedThread, loadSessionData, loadState, newChat, noteSeen, orderedThreads, readStored, set, toast as toastFn, useStore, syncMenuState } from './store'
 import type { Settings } from '../../shared/types'
 
 function useSystem(query: string): boolean {
@@ -119,6 +120,13 @@ export function App() {
   return <MainApp initialChatId={chatId} />
 }
 
+// With no chat to show, Home opens as soon as Thunder has looked for the last one.
+function ToHome() {
+  const landed = useStore((s) => s.landed)
+  useEffect(() => { if (landed) void newChat(null) }, [landed])
+  return <div className="welcome-titlebar drag" />
+}
+
 function MainApp({ initialChatId }: { initialChatId?: string }) {
   const viewer = useStore((s) => s.viewer)
   const browsing = useStore((s) => s.browsing)
@@ -130,6 +138,9 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
   const toastMsg = useStore((s) => s.toast)
   const undo = useStore((s) => s.undo)
   const session = useStore((s) => s.sessions.find((x) => x.id === s.currentSessionId))
+  const messages = useStore((s) => session ? s.messages[session.id] : undefined)
+  const asked = useStore((s) => s.approvals.some((a) => a.sessionId === session?.id))
+  const isHome = !!session && !session.projectId && !session.parentId && session.title === 'New chat' && session.status === 'idle' && !messages?.length && !asked
   const sysDark = useSystem('(prefers-color-scheme: dark)')
   const sysReduce = useSystem('(prefers-reduced-motion: reduce)')
   const sysContrast = useSystem('(prefers-contrast: more)')
@@ -212,6 +223,10 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
         if (box) box.focus()
       }
     }
+    const seen = () => { if (document.hasFocus()) noteSeen() }
+    const seenTimer = setInterval(seen, 60_000)
+    window.addEventListener('blur', noteSeen)
+    window.addEventListener('pagehide', seen)
     const onStorage = (e: StorageEvent) => readStored(e.key)
     window.addEventListener('storage', onStorage)
     window.addEventListener('keydown', onKey)
@@ -224,6 +239,9 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
     layout.observe(document.body)
     return () => {
       off()
+      clearInterval(seenTimer)
+      window.removeEventListener('blur', noteSeen)
+      window.removeEventListener('pagehide', seen)
       window.removeEventListener('storage', onStorage)
       window.removeEventListener('keydown', onKey)
       layout.disconnect()
@@ -234,7 +252,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
   const planIdNow = useStore((s) => s.openPlanId)
   const cb = useStore((s) => s.canBack)
   const cf = useStore((s) => s.canForward)
-  useEffect(() => { syncMenuState() }, [curId, planIdNow, cb, cf])
+  useEffect(() => { syncMenuState() }, [curId, planIdNow, cb, cf, isHome])
 
   useEffect(() => {
     document.documentElement.style.colorScheme = cls.startsWith('lt') ? 'light' : 'dark'
@@ -270,22 +288,11 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
           {(page === 'dia' || page === 'dia-ai') && <DiaPage key={page} daily={page === 'dia-ai'} />}
           {page === 'review' && <CodeReviewPage />}
           {isTaxilaTab(page) && <TaxilaPage tab={page} />}
-          {page === 'chat' && (session ? <ChatView key={session.id} session={session} /> : (
-            <div className="chat-home">
-              <div className="welcome-titlebar drag" />
-              <div className="chat-home-content chat-welcome">
-                <I n="logo" s={60} />
-                <h1>What should we work on?</h1>
-                <p>Start a conversation or choose a folder to work in.</p>
-                <div className="chat-home-actions">
-                  <button type="button" className="btn pr" onClick={() => void newChat(null)}><I n="plus" />New chat</button>
-                  <button type="button" className="btn" onClick={() => void openProject()}><I n="folder" />Open project</button>
-                </div>
-              </div>
-            </div>
+          {page === 'chat' && (session ? isHome ? <Home key={session.id} session={session} /> : <ChatView key={session.id} session={session} /> : (
+            <ToHome />
           ))}
         </div>
-        {viewer ? <FileViewer /> : page === 'chat' && (filing && session && !session.projectId ? <FilesPane key={session.id} session={session} /> : browsing ? <BrowserPane /> : session && <Pane key={session.id} session={session} />)}
+        {viewer ? <FileViewer /> : page === 'chat' && (filing && session && !session.projectId ? <FilesPane key={session.id} session={session} /> : browsing ? <BrowserPane /> : session && !isHome && <Pane key={session.id} session={session} />)}
       </main>
       <SharedMemory />
       <SkillCreator />

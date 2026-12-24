@@ -42,10 +42,10 @@ if (process.env.LIMIT_ONLY) {
 await win.getByText('Ready').first().waitFor({ timeout: 20000 })
 await win.screenshot({ path: join(shots, '01-onboarding.png') })
 await win.getByRole('button', { name: 'Start' }).click()
-await win.getByPlaceholder('Ask Thunder a question or start a task…').waitFor()
+await win.getByRole('textbox', { name: 'Message', exact: true }).waitFor()
 await win.screenshot({ path: join(shots, '02-empty-chat.png') })
 
-const box = win.getByPlaceholder('Ask Thunder a question or start a task…')
+const box = win.getByRole('textbox', { name: 'Message', exact: true })
 await win.getByRole('radio', { name: 'Off' }).click()
 await box.fill('hello there')
 await box.press('Enter')

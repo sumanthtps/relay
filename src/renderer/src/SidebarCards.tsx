@@ -76,26 +76,28 @@ function Changes({ p }: { p: Plan }) {
   </>
 }
 
-export function NeedCard({ n, at, close }: { n: Need; at: number; close: () => void }) {
+export function NeedInside({ n, close, count }: { n: Need; close: () => void; count?: string }) {
   const card = useRef<HTMLDivElement>(null)
   useEffect(() => { card.current?.focus({ preventScroll: true }) }, [n.key])
   const primary = () => card.current?.querySelector<HTMLButtonElement>('.btn.pr:enabled')
   return (
-    <Beside at={at} className="sb-need-card" label={n.ask} onKeyDown={(e) => {
+    <div ref={card} tabIndex={-1} className="sb-card-in" onKeyDown={(e) => {
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); e.stopPropagation(); primary()?.click() }
     }}>
-      <div ref={card} tabIndex={-1} className="sb-card-in">
-        <h3>{n.ask}</h3>
-        <small className="sb-from">{n.from}</small>
-        <Evidence n={n} />
-        <div className="sb-card-foot">
-          <button type="button" className="btn" onClick={() => { close(); openNeed(n) }}>{n.plans.length > 1 ? 'Compare' : 'Open'}</button>
-          <button type="button" className="ib" title="Not now, ask in an hour" aria-label="Not now, ask in an hour" onClick={() => { close(); later(n) }}><I n="clock" s={16} /></button>
-          <span aria-hidden="true">⌘↩</span>
-        </div>
+      <h3>{n.ask}</h3>
+      <small className="sb-from">{n.from}{count && ` · ${count}`}</small>
+      <Evidence n={n} />
+      <div className="sb-card-foot">
+        <button type="button" className="btn" onClick={() => { close(); openNeed(n) }}>{n.plans.length > 1 ? 'Compare' : 'Open'}</button>
+        <button type="button" className="ib" title="Not now, ask in an hour" aria-label="Not now, ask in an hour" onClick={() => { close(); later(n) }}><I n="clock" s={16} /></button>
+        <span aria-hidden="true">⌘↩</span>
       </div>
-    </Beside>
+    </div>
   )
+}
+
+export function NeedCard({ n, at, close }: { n: Need; at: number; close: () => void }) {
+  return <Beside at={at} className="sb-need-card" label={n.ask}><NeedInside n={n} close={close} /></Beside>
 }
 
 export function Peek({ row, at, close, onEnter, onLeave }: { row: Row; at: number; close: () => void; onEnter: () => void; onLeave: () => void }) {

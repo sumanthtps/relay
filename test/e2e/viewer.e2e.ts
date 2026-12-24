@@ -28,7 +28,7 @@ const extra = (process.env.EXTRA ?? '').split('|').filter(Boolean).map((src, i) 
 const order = ['sample.pdf', 'chart.png', 'sample.svg', 'sample.md', 'sample.csv', 'sample.tsv', 'sample.xlsx', 'sample.docx', 'sample.pptx', 'sample.ts', 'sample.mp4', 'sample.mp3', 'sample.zip', ...extra]
 await win.getByRole('button', { name: /^New/ }).first().click()
 await win.getByRole('radio', { name: 'Off' }).click()
-const box = win.getByPlaceholder('Ask Thunder a question or start a task…')
+const box = win.getByRole('textbox', { name: 'Message', exact: true })
 await box.fill('FILES: ' + order.map((f) => join(files, f)).join(' '))
 await box.press('Enter')
 await win.locator('.pathchip').nth(order.length - 1).waitFor({ timeout: 30000 })

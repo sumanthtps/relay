@@ -71,6 +71,10 @@ export interface State {
   later: Record<string, number>
   reviewAsks: ReviewAsk[]
   attach?: { sessionId: string; paths: string[] }
+  homeId?: string
+  taxilaQuery?: string
+  // True once Thunder has chosen what to show first.
+  landed?: boolean
   fill?: { sessionId: string; text: string }
   filing: boolean
   filesVersion: number
@@ -285,6 +289,11 @@ export function laneKey(sessionId: string, subtaskId: string | null): string {
   return `${sessionId}:${subtaskId ?? 'main'}`
 }
 
+const AWAY_MS = 3600e3
+const SEEN = 'thunder:seen'
+const longAway = () => { const t = Number(localStorage.getItem(SEEN)); return t > 0 && Date.now() - t >= AWAY_MS }
+export function noteSeen(): void { localStorage.setItem(SEEN, String(Date.now())) }
+
 export async function loadState(initialChatId?: string, restore = true): Promise<void> {
   const s = await api.call('state')
   const firstProject = state.currentProjectId
@@ -303,11 +312,14 @@ export async function loadState(initialChatId?: string, restore = true): Promise
   if (initialChatId && s.sessions.some((session) => session.id === initialChatId)) {
     await openSession(initialChatId)
   } else if (!state.currentSessionId) {
-    const v = await api.call('lastView')
-    if (v?.sessionId && !state.currentSessionId && state.page === 'chat' && state.sessions.some((x) => x.id === v.sessionId)) {
+    const away = !state.landed && longAway()
+    const v = away ? null : await api.call('lastView')
+    if (away && !state.currentSessionId && state.page === 'chat') await newChat(null)
+    else if (v?.sessionId && !state.currentSessionId && state.page === 'chat' && state.sessions.some((x) => x.id === v.sessionId)) {
       await openSession(v.sessionId, { planId: v.planId, remember: false })
     }
   }
+  set({ landed: true })
 }
 
 export async function loadDetachedThread(planId: string): Promise<Plan | null> {
@@ -566,10 +578,12 @@ export function handleEvent(msg: { type: string; data: any }): void {
 }
 
 export async function newChat(projectId: string | null = null, paths: string[] = []): Promise<void> {
-  const s = await safe(api.call('createSession', { projectId }))
+  const home = projectId ? null : await safe(api.call('homeChat'))
+  const s = home?.session ?? (projectId ? await safe(api.call('createSession', { projectId })) : null)
   if (s) {
-    set((st) => ({ sessions: upsert(st.sessions, s, true), ...(paths.length ? { attach: { sessionId: s.id, paths } } : {}) }))
+    set((st) => ({ ...(home ? { homeId: s.id } : {}), sessions: upsert(st.sessions.filter((x) => x.id !== home?.dropped), s, true), ...(paths.length ? { attach: { sessionId: s.id, paths } } : {}) }))
     await openSession(s.id)
+    if (home) requestAnimationFrame(() => document.getElementById('composer')?.focus())
   }
 }
 
@@ -694,8 +708,9 @@ export async function menuAction(d: string): Promise<void> {
 
 export function syncMenuState(): void {
   const st = getState()
-  if (lastSession && lastSession !== st.currentSessionId && !closedStack.includes(lastSession)) closedStack.push(lastSession)
+  const unused = (id: string | null) => !!id && id === st.homeId && st.sessions.find((x) => x.id === id)?.title === 'New chat'
+  if (lastSession && !unused(lastSession) && lastSession !== st.currentSessionId && !closedStack.includes(lastSession)) closedStack.push(lastSession)
   lastSession = st.currentSessionId
   const sess = st.sessions.find((x) => x.id === st.currentSessionId)
-  void api.call('menuState', { session: !!sess, project: !!sess?.projectId, thread: !!st.openPlanId, canBack: st.canBack, canForward: st.canForward, closed: closedStack.length > 0 }).catch(() => {})
+  void api.call('menuState', { session: !!sess && !unused(sess.id), project: !!sess?.projectId, thread: !!st.openPlanId, canBack: st.canBack, canForward: st.canForward, closed: closedStack.length > 0 }).catch(() => {})
 }

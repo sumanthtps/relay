@@ -35,6 +35,10 @@ await win.setViewportSize({ width: 1500, height: 920 })
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 const check = (ok: boolean, m: string) => (ok ? console.log('ok', m) : fail(m))
 await win.getByRole('button', { name: /^New/ }).first().click()
+// The first message turns Home into a chat, with its side pane.
+await win.locator('#composer').fill('hello')
+await win.locator('#composer').press('Enter')
+await win.locator('.home').waitFor({ state: 'detached' })
 await app.evaluate(({ dialog }, p) => { (dialog as any).showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, repo)
 await win.getByTitle('Change the folder this chat works in').click()
 await win.waitForTimeout(800)

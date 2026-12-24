@@ -31,7 +31,7 @@ const step = async (name: string, fn: () => Promise<void>) => {
 
 await win.waitForTimeout(4000)
 await shot('00-start')
-await step('new chat', async () => { await win.getByRole('button', { name: /^New/ }).first().click(); await win.getByPlaceholder('Ask Thunder a question or start a task…').waitFor({ timeout: 10000 }) })
+await step('new chat', async () => { await win.getByRole('button', { name: /^New/ }).first().click(); await win.getByRole('textbox', { name: 'Message', exact: true }).waitFor({ timeout: 10000 }) })
 const box = () => win.locator('#composer')
 await step('claude direct reply', async () => {
   await win.getByRole('radio', { name: 'Off' }).click()
