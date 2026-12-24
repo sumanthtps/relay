@@ -268,7 +268,12 @@ export interface QueuedMessage {
   at: number
 }
 
+// How much of what a model can hold a chat takes up. The model reads all of it for every message.
+export interface ChatFill { tokens: number; window: number | null }
+
 export interface Handover {
+  // The same model starts again from the brief, because the user shortened the chat.
+  short?: boolean
   brief: string
   whole: boolean
   words: number

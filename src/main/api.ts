@@ -506,6 +506,8 @@ export function buildApi(relay: Relay, host: Host) {
     showVersion: (id: string, messageId: string, n: number) => relay.showVersion(id, messageId, n),
     secondOpinion: (id: string, messageId: string) => relay.secondOpinion(id, messageId),
     bringBack: (sideId: string, messageId: string) => relay.bringBack(sideId, messageId),
+    shorten: (id: string) => relay.shorten(id),
+    undoShorten: (id: string) => relay.undoShorten(id),
     setHandover: (id: string, patch: { brief?: string; whole?: boolean }) => relay.setHandover(id, patch),
     stop: (id: string, planId?: string) => relay.stop(id, planId),
     configureBuild: (id: string, action: BuildAction, target?: string) => relay.configureBuild(id, action, target),

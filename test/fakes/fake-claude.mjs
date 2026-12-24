@@ -116,6 +116,7 @@ rl.on('line', async (line) => {
   running = true
   out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: ['Read', 'Bash'], mcp_servers: [{ name: 'relay', status: 'connected' }], permissionMode: 'default' })
   const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 1000, cache_creation_input_tokens: 0 }
+  const full = Number(/FULL_(\d+)/.exec(text)?.[1] ?? 0)
   if (process.env.FAKE_DIA && (text.startsWith('Read only ') || text.startsWith('Today ') || text.startsWith('Help with the selected window'))) {
     const source = text.split(' ')[2].replace('.', '')
     const event = source === 'google-calendar'
@@ -141,6 +142,10 @@ rl.on('line', async (line) => {
   }
   if (text.startsWith('Give a second opinion')) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { verdict: 'partly', summary: 'Mostly right.', differences: ['The date is a day out.'] }, session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
+  if (text.startsWith('Write a brief so that')) {
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'What the user wants\n- A receipt that adds up\n\nDecided\n- Money is stored in cents', session_id: sessionId, usage, num_turns: 1 })
     return
   }
   if (schema && JSON.parse(schema).properties?.met) {
@@ -234,8 +239,8 @@ rl.on('line', async (line) => {
   if (text.includes('The user set a finish line for')) reply += `\n\n<goal>${text.includes('CLAIM_DONE') ? 'done: tests pass' : text.includes('CLAIM_STUCK') ? 'stuck: I need the staging password' : 'working: two tests fail'}</goal>`
   if (cmd) reply += ` ran=${(await askApproval('Bash', { command: cmd[1] })).behavior}`
   for (const part of reply.match(/[^]{1,10}/g)) out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: part } }, session_id: sessionId, parent_tool_use_id: null })
-  out({ type: 'assistant', uuid: randomUUID(), message: { content: [{ type: 'text', text: reply }] }, session_id: sessionId, parent_tool_use_id: null })
-  out({ type: 'result', subtype: 'success', is_error: false, result: reply, session_id: sessionId, usage, total_cost_usd: 0.001, num_turns: 1, duration_ms: 5 })
+  out({ type: 'assistant', uuid: randomUUID(), message: { ...(full ? { id: randomUUID(), model, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: full * 2000 } } : {}), content: [{ type: 'text', text: reply }] }, session_id: sessionId, parent_tool_use_id: null })
+  out({ type: 'result', subtype: 'success', is_error: false, result: reply, session_id: sessionId, usage, ...(full ? { modelUsage: { [model]: { contextWindow: 200000 }, small: { contextWindow: 100 } } } : {}), total_cost_usd: 0.001, num_turns: 1, duration_ms: 5 })
   running = false
 })
 rl.on('close', () => process.exit(0))

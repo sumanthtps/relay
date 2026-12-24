@@ -36,7 +36,7 @@ import { GithubEvents } from './githubEvents'
 import { PrCare } from './prCare'
 import { secretsInCommand, type SecretFinding } from './secrets'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, needsCare, isDangerous } from './policy'
-import { loadImages, saveWholeChat, shortBrief, wholeChat, withContext, type Version, Versions } from './chat'
+import { loadImages, saveWholeChat, shortBrief, shortenAsk, wholeChat, withContext, type Version, Versions } from './chat'
 import { runClaudeTurn, runCodexTurn, type Steer, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
 import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
 import { chatLocal } from './localModels'
@@ -2229,10 +2229,54 @@ export class Relay extends EventEmitter {
 
   private needsHandover(sessionId: string): ChatMessage[] {
     const s = this.db.getSession(sessionId)
-    if (!s || s.projectId || s.nativeSessionId || localModelName(s.model)) return []
+    const short = this.db.kvGet(`short:${sessionId}`)
+    if (!s || s.projectId && !short || s.nativeSessionId || localModelName(s.model)) return []
     const said = this.db.listMessages(sessionId).filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content && !m.meta?.streaming)
     const last = said.findLast((m) => m.role === 'assistant')?.meta?.engine
-    return last && last !== s.engine ? said : []
+    return last && (short || last !== s.engine) ? said : []
+  }
+
+  // Starts the model again from a brief. The chat on screen stays as it is, and the model can look the rest up.
+  async shorten(sessionId: string): Promise<void> {
+    const session = this.db.getSession(sessionId)
+    if (!session?.nativeSessionId || localModelName(session.model)) throw new Error('There is nothing to shorten yet.')
+    if (this.isBusy(sessionId) || session.status !== 'idle') throw new Error('Wait for the reply to finish, or stop it first.')
+    const said = this.db.listMessages(sessionId).filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content && !m.meta?.streaming)
+    const files = this.chatOutputs(sessionId).filter((o) => o.kind === 'file').map((o) => o.target)
+    const run = this.trackRun(sessionId, null)
+    this.setStatus(sessionId, 'running')
+    try {
+      const light = this.engineAvailable(session.engine) ? preferredModel(this.catalog(), session.engine, 'light') : null
+      const res = light ? await this.oneShot({ engine: session.engine, model: light.id, effort: 'low', signal: run.controller.signal, prompt: shortenAsk(said) }).catch(() => null) : null
+      if (run.controller.signal.aborted) return
+      const brief = res?.ok && res.text.trim() ? [res.text.trim().slice(0, 8000), files.length ? `Files made:\n${files.slice(0, 12).map((f) => `- ${f}`).join('\n')}` : ''].filter(Boolean).join('\n\n') : shortBrief(said, files)
+      const note = this.addMessage({ sessionId, role: 'system', content: 'Shortened. The next message starts from a brief, and everything above can still be looked up.', meta: { kind: 'short' } })
+      this.db.kvSet(`short:${sessionId}`, { id: session.nativeSessionId, at: this.db.kvGet<string>(`fork:${sessionId}`), engine: session.engine, noteId: note.id })
+      this.db.kvDelete(`fork:${sessionId}`)
+      this.db.updateSession(sessionId, { nativeSessionId: null })
+      this.setHandover(sessionId, { brief, whole: false })
+    } finally {
+      this.untrackRun(sessionId, run)
+      if (!this.isBusy(sessionId)) this.setStatus(sessionId, 'idle')
+    }
+  }
+
+  undoShorten(sessionId: string): void {
+    const was = this.db.kvGet<{ id: string; at: string | null; engine: EngineId; noteId: string }>(`short:${sessionId}`)
+    if (!was) return
+    if (this.isBusy(sessionId)) throw new Error('Wait for the reply to finish, or stop it first.')
+    if (this.db.getSession(sessionId)?.engine === was.engine) {
+      this.db.updateSession(sessionId, { nativeSessionId: was.id })
+      if (was.at) this.db.kvSet(`fork:${sessionId}`, was.at)
+    }
+    this.dropMessages(sessionId, [was.noteId])
+    this.forgetBrief(sessionId)
+  }
+
+  private forgetBrief(sessionId: string): void {
+    this.db.kvDelete(`short:${sessionId}`)
+    this.db.kvDelete(`handover:${sessionId}`)
+    this.emit('handover', { sessionId, handover: this.handover(sessionId) })
   }
 
   // What the next model will be told, shown before it is sent.
@@ -2242,6 +2286,7 @@ export class Relay extends EventEmitter {
     const own = this.db.kvGet<{ brief?: string; whole?: boolean }>(`handover:${sessionId}`)
     const last = said.findLast((m) => m.role === 'assistant')!
     return {
+      ...(this.db.kvGet(`short:${sessionId}`) && last.meta?.engine === this.db.getSession(sessionId)?.engine ? { short: true } : {}),
       brief: own?.brief ?? shortBrief(said, this.chatOutputs(sessionId).filter((o) => o.kind === 'file').map((o) => o.target)),
       whole: !!own?.whole,
       words: wholeChat(said).split(/\s+/).length,
@@ -2297,6 +2342,7 @@ export class Relay extends EventEmitter {
     const prior = before.findLast((x) => x.role === 'assistant' && !x.meta?.error)
     const kept = prior?.meta?.engine === session.engine && prior.meta.nativeId && prior.meta.nativeTurn ? prior.meta : null
     this.db.updateSession(sessionId, { nativeSessionId: kept ? String(kept.nativeId) : null })
+    if (this.db.kvGet(`short:${sessionId}`)) this.forgetBrief(sessionId)
     if (kept) this.db.kvSet(`fork:${sessionId}`, kept.nativeTurn)
     else this.db.kvDelete(`fork:${sessionId}`)
     saved.current = saved.items.length
@@ -2863,7 +2909,7 @@ export class Relay extends EventEmitter {
       this.live.delete(session.id)
       if (forkAt && res.ok) this.db.kvDelete(forkKey)
       if (res.ok) for (const m of told) this.updateMsg(m.id, m.content, { ...m.meta, told: true })
-      if (res.ok && history.length) { this.db.kvDelete(`handover:${session.id}`); this.emit('handover', { sessionId: session.id, handover: null }) }
+      if (res.ok && history.length) this.forgetBrief(session.id)
       this.recordUsage(session, null, session.engine, session.model, res.usage, 'direct')
       if (extensionKey && res.nativeId) this.db.addEngineSession(session.id, extensionKey, session.engine, res.nativeId, session.model)
       else if (res.nativeId && res.nativeId !== session.nativeSessionId) {
@@ -2883,6 +2929,7 @@ export class Relay extends EventEmitter {
         nativeTurn: res.nativeTurn ?? null,
         reason,
         usage: res.usage,
+        context: res.context,
         contentTokenCount: res.contentTokenCount,
         heavyEq: heavyEquivalent(res.usage, tier),
         error: res.ok ? null : res.error,
@@ -3924,6 +3971,7 @@ export class Relay extends EventEmitter {
           lastId: before.at(-1)?.id ?? null
         }
         this.db.updateSession(sessionId, { nativeSessionId: kept ? String(kept.nativeId) : null })
+        if (this.db.kvGet(`short:${sessionId}`)) this.forgetBrief(sessionId)
         if (kept) this.db.kvSet(`fork:${sessionId}`, kept.nativeTurn)
         else this.db.kvDelete(`fork:${sessionId}`)
         this.dropMessages(sessionId, from.map((x) => x.id))

@@ -408,8 +408,8 @@ function MessageView({ m, session, plans, until, links, before }: { m: ChatMessa
   if (meta.kind === 'side') return <SideNote m={m} />
   if (m.role === 'system')
     return (
-      <div style={{ fontSize: 12.5, color: meta.kind === 'error' ? 'var(--bd)' : meta.kind === 'goal' ? 'var(--tx3)' : 'var(--wn)', display: 'flex', gap: 6, alignItems: 'center' }}>
-        <I n={meta.kind === 'error' ? 'x' : meta.kind === 'goal' ? 'goal' : 'refresh'} s={12} />
+      <div style={{ fontSize: 12.5, color: meta.kind === 'error' ? 'var(--bd)' : meta.kind === 'goal' || meta.kind === 'short' ? 'var(--tx3)' : 'var(--wn)', display: 'flex', gap: 6, alignItems: 'center' }}>
+        <I n={meta.kind === 'error' ? 'x' : meta.kind === 'goal' ? 'goal' : meta.kind === 'short' ? 'note' : 'refresh'} s={12} />
         {m.content}
       </div>
     )

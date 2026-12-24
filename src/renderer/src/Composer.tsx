@@ -1,4 +1,4 @@
-import { GoalButton, GoalCard, RewoundStrip, WaitCards } from './Keep'
+import { ChatFull, GoalButton, GoalCard, RewoundStrip, WaitCards } from './Keep'
 import type { GoalDraft } from '../../shared/types'
 import { UsageMenu } from './UsagePopover'
 import { HandoverCard, QueueList, Behind, Speak } from './ChatBits'
@@ -562,6 +562,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             {!local && <EffortPicker value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />}
             </span>
             <div style={{ flexGrow: 1 }} />
+            {!local && <ChatFull session={session} busy={busy} />}
             {windowLimit && <UsageMenu projectId={session.projectId} sessionId={session.id} label={ringTip}><Ring used={used} danger={est[1] > left || st?.state === 'exhausted'} /></UsageMenu>}
             {(canAside || to?.deliver && !local) && !message && !busy && <Speak onText={(t) => { setText(t); ta.current?.focus() }} />}
             {canAside && message && <button type="button" className="ib" title="Ask in the background ⌘↵" aria-label="Ask in the background" onClick={() => void aside()}><I n="threads" s={16} /></button>}

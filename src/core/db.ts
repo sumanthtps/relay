@@ -204,7 +204,7 @@ export class RelayDb {
   deleteSession(id: string): void {
     const children = (this.db.prepare('SELECT id FROM session WHERE parent_id = ?').all(id) as any[]).map((r) => String(r.id))
     for (const sid of [id, ...children]) {
-      for (const k of [`notes:chat:${sid}`, `instructions:session:${sid}`, `cwd:session:${sid}`, `output:session:${sid}`, `queue:${sid}`, `handover:${sid}`, `fork:${sid}`, `tidy:${sid}`]) this.kvDelete(k)
+      for (const k of [`notes:chat:${sid}`, `instructions:session:${sid}`, `cwd:session:${sid}`, `output:session:${sid}`, `queue:${sid}`, `handover:${sid}`, `short:${sid}`, `fork:${sid}`, `tidy:${sid}`]) this.kvDelete(k)
       this.db.prepare('DELETE FROM kv WHERE key LIKE ?').run(`versions:${sid}:%`)
       for (const t of ['message', 'plan', 'event', 'engine_session']) this.db.prepare(`DELETE FROM ${t} WHERE session_id = ?`).run(sid)
       this.db.prepare('DELETE FROM session WHERE id = ?').run(sid)
