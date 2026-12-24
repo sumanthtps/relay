@@ -302,10 +302,23 @@ export function refreshReviewAsks(wait = 0): void {
   }, wait)
 }
 
+// A step tested by a finished Oracle keeps the words it was tested with.
+export const specLocked = (plan: Plan, row: Plan['rows'][number]) => row.role === 'implementer' && plan.rows.some((r) => r.role === 'oracle' && r.status === 'done' && row.dependsOn.includes(r.id))
+export const specOpen = (plan: Plan, row: Plan['rows'][number]) => row.status === 'pending' && !specLocked(plan, row) && !['oracle', 'evaluator'].includes(row.role ?? '')
+
+// A step edited and not saved, on a page that may not be open now.
+function unsavedSpec(id: string): boolean {
+  const plan = Object.values(state.plans).flat().find((p) => p.id === id)
+  return !!plan?.rows.some((r) => {
+    const d = state.kept[`spec:${id}:${r.id}`] as { goal: string; acceptance: string } | undefined
+    return d && specOpen(plan, r) && (d.goal !== r.goal || d.acceptance !== r.acceptance)
+  })
+}
+
 export function approveDraft(id: string): void {
   const editor = document.querySelector<HTMLTextAreaElement>(`textarea[data-spec-plan="${CSS.escape(id)}"]`)
-  if (editor) {
-    editor.focus()
+  if (editor || unsavedSpec(id)) {
+    editor?.focus()
     toast('Save or discard the open spec before running this plan.')
     return
   }
