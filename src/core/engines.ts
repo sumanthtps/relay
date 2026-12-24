@@ -27,6 +27,7 @@ export class EngineManager extends EventEmitter {
   private status: Record<EngineId, EngineStatus>
   private claudeLimits: ClaudeLimitState = { windows: new Map(), exhaustedUntil: null }
   private codexExhaustedUntil: number | null = null
+  private guessed: Record<EngineId, boolean> = { claude: false, codex: false }
   readonly calibrators: Record<EngineId, TokensPerPercentCalibrator>
   private claudeLoginProc: ChildProcess | null = null
 
@@ -245,7 +246,10 @@ export class EngineManager extends EventEmitter {
   }
 
   markExhausted(engine: EngineId, resetsAt: number | null): void {
-    const until = resetsAt ?? Date.now() + 30 * 60_000
+    // Codex names no time with the refusal, but its windows usually do.
+    const known = resetsAt ?? Math.max(0, ...this.status[engine].windows.filter((w) => w.usedPercent >= 95 && !w.resetGuessed && (w.resetsAt ?? 0) > Date.now()).map((w) => w.resetsAt!))
+    this.guessed[engine] = !known
+    const until = known || Date.now() + 30 * 60_000
     if (engine === 'claude') this.claudeLimits.exhaustedUntil = until
     else this.codexExhaustedUntil = until
     this.recompute(engine)
@@ -282,6 +286,7 @@ export class EngineManager extends EventEmitter {
     st.state = state
     st.resetsAt = state === 'exhausted' ? (until ?? Math.max(...st.windows.filter((w) => w.usedPercent >= 100 && w.resetsAt).map((w) => w.resetsAt as number), -Infinity)) : null
     if (st.resetsAt === -Infinity) st.resetsAt = null
+    st.resetGuessed = state === 'exhausted' && (this.guessed[engine] || !st.resetsAt)
     this.emit('status', this.getStatus())
   }
 

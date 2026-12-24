@@ -178,7 +178,7 @@ div.erow{cursor:default}div.erow:hover{background:none}
 .pathrow .pcopy{opacity:0;min-width:26px;height:26px}.pathrow:focus-within .pcopy,.pathrow:hover .pcopy{opacity:1}
 .pathchip{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;margin:0 1px;border:1px solid var(--ln2);border-radius:6px;background:var(--hv);color:var(--tx);font-family:var(--cfont);font-size:12.5px;cursor:pointer;vertical-align:baseline}
 .pathchip:hover{background:var(--hv2)}
-.limitbar{display:flex;align-items:center;gap:8px;padding:7px 12px;margin-bottom:6px;border-radius:10px;font-size:12.5px;background:var(--hv);color:var(--tx2)}
+.limitbar>svg{flex:none}.limitbar{display:flex;align-items:center;gap:8px;padding:7px 12px;margin-bottom:6px;border-radius:10px;font-size:12.5px;background:var(--hv);color:var(--tx2)}
 .limitbar.warn{background:rgba(240,194,122,.12);color:var(--wn)}
 .limitbar.bad{background:rgba(244,155,155,.13);color:var(--bd)}
 
@@ -766,3 +766,17 @@ button.cx-row{width:100%;gap:10px}
 .quoted{animation:quoted 1.8s ease-out}@keyframes quoted{0%,40%{background:color-mix(in srgb,var(--ac) 26%,transparent);box-shadow:0 0 0 5px color-mix(in srgb,var(--ac) 26%,transparent);border-radius:4px}}
 .composer-card{container:composer / inline-size}
 @container composer (width < 560px){.ctl-row .meter-bar{display:none}.ctl-row .seg button{padding-inline:7px}}
+.keep{display:flex;align-items:center;gap:10px;min-height:36px;margin-bottom:6px;padding:4px 6px 4px 12px;border-radius:10px;background:var(--hv);color:var(--tx2);font-size:13px;animation:queue-in .2s ease-out}.reduce-motion .keep{animation:none}
+.keep>svg{flex:none;color:var(--ac)}.keep>span:first-of-type{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.keep b{color:var(--tx);font-weight:600}.keep small{color:var(--tx3);font-size:12px}
+.thread>.keep{margin:0 12px 6px}
+.goal-text{display:flex;flex-direction:column;padding:3px 0}.goal-text>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.goal.paused .goal-text small{white-space:normal;color:var(--wn)}.goal.done>svg{color:var(--ok,var(--ac))}
+.goal-cap{flex:none!important;width:56px;height:4px;border-radius:2px;background:var(--hv2);overflow:hidden}.goal-cap i{display:block;height:100%;border-radius:2px;background:var(--ac);transition:width .4s ease-out}.goal.paused .goal-cap i{background:var(--wn)}.goal-num{white-space:nowrap;font-variant-numeric:tabular-nums}
+.ib.goal-on{color:var(--ac)}
+.goal-pop{width:300px;max-width:none;padding:14px;gap:12px;max-height:none}.goal-pop label{display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--tx2)}.goal-pop .inp{width:100%}.goal-pop .mono{font-family:var(--mono,ui-monospace,monospace);font-size:12px}.goal-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--tx2)}
+.np-modal.rewind{width:min(560px,100%);display:flex;flex-direction:column;gap:12px;padding:18px 20px;border-radius:16px;background:var(--bg);border:1px solid var(--ln);box-shadow:var(--sh);font-size:13px;color:var(--tx2)}
+.rewind header,.rewind footer{display:flex;align-items:center;gap:8px}.rewind h2{flex:1;margin:0;font-size:15px;color:var(--tx)}.rewind footer small{flex:1;color:var(--tx3)}.rewind p{margin:0}.rewind .seg{align-self:flex-start}.rewind .seg button:disabled{opacity:.4}
+.rewind blockquote{margin:0;padding:8px 12px;border-radius:10px;background:var(--rs);color:var(--tx);max-height:66px;overflow:hidden;white-space:pre-wrap;word-break:break-word}
+.rewind-files{list-style:none;margin:0;padding:4px;border:1px solid var(--ln);border-radius:10px;max-height:32vh;overflow-y:auto}.rewind-files label{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:6px;cursor:pointer}.rewind-files label:hover{background:var(--hv)}.rewind-files span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left;color:var(--tx)}.rewind-files b{width:10px;text-align:center}.rewind-files input{accent-color:var(--ac)}
+.rewind-files .back,.rewind-files .add{color:var(--ok,var(--ac))}.rewind-files .removed,.rewind-files .del{color:var(--bd)}.rewind-files .changed{color:var(--wn)}.rewind-files small{display:flex;gap:6px;font-variant-numeric:tabular-nums}.rewind-files i{font-style:normal}
+.rewind-not summary{cursor:pointer;color:var(--tx)}.rewind-not ul{margin:6px 0 0;padding-left:18px;max-height:20vh;overflow-y:auto;line-height:1.5}.rewind-not b{color:var(--tx);font-weight:500;word-break:break-all}
+.rewind-note{display:flex;gap:8px;color:var(--wn)}.rewind-note svg{flex:none;margin-top:2px}

@@ -1,3 +1,6 @@
+import { Rewinder, CannotKeep } from './rewind'
+import { JUDGE_SCHEMA, MAX_ROUNDS, goalAsk, goalNext, judgeAsk, runCheck, takeClaim, type Claim } from './goals'
+import type { Goal, GoalDraft, RewindPreview, Rewound, Wait } from '../shared/types'
 import { addSpend, allTokens, noSpend, type Spend, type SpendReport, type SpendRow } from '../shared/prices'
 import { Dia } from './dia/jobs'
 import { EventEmitter } from 'node:events'
@@ -25,7 +28,7 @@ import { discoverClaude, discoverCodex, expandPrompt, type Extension } from './e
 import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, readClaudeList, readCodexList, type ConnectorInventory, type ConnectorPreference, type ConnectorRow } from './connstatus'
 import { pathInside } from './policy'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, needsCare, isDangerous } from './policy'
-import { loadImages, saveWholeChat, shortBrief, wholeChat, withContext, type Versions } from './chat'
+import { loadImages, saveWholeChat, shortBrief, wholeChat, withContext, type Version, Versions } from './chat'
 import { runClaudeTurn, runCodexTurn, type Steer, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
 import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
 import { chatLocal } from './localModels'
@@ -119,6 +122,17 @@ export interface ProjectMeta {
   disabledConnectors: string[]
 }
 
+interface TurnEnd { ok: boolean; cancelled: boolean; text: string; error?: string }
+
+// Enough to undo a rewind.
+interface RewoundRecord {
+  messageId: string
+  text: string
+  at: number
+  files?: { folder: string; before: string; after: string; paths: string[] }
+  chat?: Version & { lastId: string | null }
+}
+
 export interface SendOptions {
   images?: { mediaType: string; base64: string; path?: string }[]
   forceMode?: OrchestratorMode
@@ -130,6 +144,13 @@ export interface SendOptions {
   after?: string | null
   race?: boolean
   version?: { of: string; n: number; count: number }
+  // Runs an earlier message again, without adding it to the chat a second time.
+  again?: string | true
+  partway?: boolean
+  goal?: GoalDraft | null
+  // Kept so the work can be held for a reset.
+  messageId?: string
+  raw?: string
 }
 
 // How long a dangerous step waits in Auto before Thunder says yes.
@@ -207,12 +228,15 @@ export class Relay extends EventEmitter {
 
   async init(): Promise<void> {
     this.db.recoverInterrupted()
+    const waits = this.waits()
+    for (const [key, g] of Object.entries(this.goals())) if ((g.state === 'working' && !waits[key]) || g.state === 'checking') this.saveGoal(key, { ...g, state: 'paused', why: 'Thunder closed while this was running.' })
     await this.approvals.start()
     await this.engines.refreshAll().catch(() => undefined)
     this.engines.seedClaudeWindows(this.db.latestLimits('claude').map((w) => ({ label: w.label, usedPercent: w.usedPercent, resetsAt: w.resetsAt, windowMins: w.label === 'Weekly' ? 10080 : 300, exact: w.exact })))
     if (this.engines.codex) this.attachCodexHandlers()
     this.scheduleTimer = setInterval(() => {
       this.engines.expireLimits()
+      this.checkWaits()
       this.tickSchedules()
     }, 30_000)
   }
@@ -357,10 +381,11 @@ export class Relay extends EventEmitter {
     return s
   }
 
-  sessionDetail(id: string): { session: Session | null; messages: ChatMessage[]; plans: Plan[]; events: RelayEvent[]; approvals: ApprovalRequest[]; queue: QueuedMessage[]; handover: Handover | null } {
+  sessionDetail(id: string): { session: Session | null; messages: ChatMessage[]; plans: Plan[]; events: RelayEvent[]; approvals: ApprovalRequest[]; queue: QueuedMessage[]; handover: Handover | null; rewound: Rewound | null } {
     return {
       queue: this.queue(id),
       handover: this.handover(id),
+      rewound: this.rewound(id),
       session: this.db.getSession(id),
       messages: this.db.listMessages(id),
       plans: this.db.listPlans(id),
@@ -1267,12 +1292,18 @@ export class Relay extends EventEmitter {
   // Work lined up behind a thread, and replies sent while it was busy, start when it finishes.
   private afterThread(planId: string): void {
     const plan = this.db.getPlan(planId)
-    if (!plan || plan.status !== 'done' && plan.status !== 'failed') return
+    if (!plan || plan.status !== 'done' && plan.status !== 'failed' || this.waits()[planId]) return
     if (plan.queued?.length && canSteer(plan)) {
       const text = plan.queued.join('\n\n')
       plan.queued = []
       this.savePlan(plan)
       void this.steerThread(planId, text, {}, true).catch((e) => this.emit('error-message', e))
+      return
+    }
+    const goal = this.goals()[planId]
+    if (goal && goal.state !== 'done') {
+      const row = plan.rows.at(-1)
+      void this.goalTurn(planId, { ok: plan.status === 'done', cancelled: false, text: row?.resultSummary ?? '', error: row?.resultSummary ?? undefined })
       return
     }
     if (plan.status !== 'done') return
@@ -1349,6 +1380,10 @@ export class Relay extends EventEmitter {
 
   stop(sessionId: string, planId?: string): void {
     this.flowing.delete(sessionId)
+    for (const key of planId ? [planId] : [sessionId, ...this.db.listPlans(sessionId).map((p) => p.id), ...Object.entries(this.waits()).filter(([, w]) => w.sessionId === sessionId).map(([k]) => k)]) {
+      this.saveWait(key, null)
+      this.pauseGoal(key, 'You stopped it.')
+    }
     const matches = (id: string | null) => !planId || planId === id
     for (const r of this.active.get(sessionId) ?? []) if (matches(r.planId)) r.controller.abort()
     for (const p of this.pending.values()) {
@@ -1568,12 +1603,41 @@ export class Relay extends EventEmitter {
       if (req.signal?.aborted) return { ...failed('Stopped.'), cancelled: true }
       const model = findModel(this.catalog(), req.model)
       if (req.images?.length && model && !model.images) return failed(`${model.label} cannot read images. Choose a model that supports images.`)
-      const result = await guardedTurn({ ...req, effort: supportedEffort(model, req.effort) }, {
+      const line = req.noTools ? null : this.goalFor(req.ctx)
+      const cap = new AbortController()
+      let said = ''
+      let spent: Usage | null = null
+      if (line) {
+        if (line.ask) req.prompt = `${req.prompt}\n\n${goalAsk(line.goal)}`
+        const emit = req.emit
+        req = {
+          ...req,
+          signal: AbortSignal.any([cap.signal, ...(req.signal ? [req.signal] : [])]),
+          emit: (kind, payload) => { if (kind === 'text') said += String(payload.delta ?? ''); emit(kind, payload) },
+          onSpend: (u) => {
+            spent = u
+            const g = this.goals()[line.key]
+            if (g?.state === 'working' && g.used + this.percent(req.engine, heavyEquivalent(u, model?.tier ?? 'mid')) >= g.cap) cap.abort()
+          }
+        }
+      }
+      let result = await guardedTurn({ ...req, effort: supportedEffort(model, req.effort) }, {
         run: (attempt) => this.runTurnInner(attempt),
         stallMinutes: this.settings.stallMinutes,
         awaitingInput: () => [...this.pending.values()].some((p) => p.runId === req.ctx.runId),
         connectorWrite: worker?.kind === 'connector_write'
       })
+      if (line) {
+        if (cap.signal.aborted) {
+          this.pauseGoal(line.key, 'It reached its spending cap.', true)
+          const text = takeClaim(result.text && result.ok ? result.text : said).text
+          result = { ...result, ok: true, cancelled: false, error: null, text: `${text}\n\nStopped here: this reached its spending cap.`.trim(), usage: usageTokens(result.usage) || !spent ? result.usage : spent }
+          if (!line.ask) setTimeout(() => this.stop(req.ctx.sessionId, req.ctx.subtaskId?.split('/')[0]), 0)
+        } else {
+          const { text, claim } = takeClaim(result.text || said)
+          if (claim) { this.claims.set(line.key, claim); result = { ...result, text: text || claim.why } }
+        }
+      }
       // The child can lack access even when Thunder itself passes the folder check.
       if (!result.ok && !result.cancelled && isFolderError(result.error)) {
         return { ...result, error: `Cannot open the working folder “${req.cwd}”. ${engineName(req.engine)} needs read access.` }
@@ -1639,6 +1703,8 @@ export class Relay extends EventEmitter {
       heavyEq: heq,
       role
     })
+    const planId = subtask?.id.split('/')[0]
+    this.spend(planId && this.goals()[planId] ? planId : session.id, this.percent(engine, heq))
     if (engine === 'claude') this.engines.addEstimatedClaudeUsage(heq)
     else this.engines.calibrators.codex.addUsage(heq)
   }
@@ -1741,6 +1807,7 @@ export class Relay extends EventEmitter {
     const add = () => { this.emit('message', this.db.addMessage({ id, sessionId: session.id, role: 'user', content: m.text, meta })) }
     if (this.live.get(session.id) === live) live.split(add)
     else add()
+    void this.keepFiles(session, { messageId: id })
     return true
   }
 
@@ -1865,6 +1932,7 @@ export class Relay extends EventEmitter {
   async editMessage(sessionId: string, messageId: string, text: string): Promise<void> {
     if (!text.trim()) throw new Error('Write a message first.')
     const { session, m } = this.ownMessage(sessionId, messageId)
+    this.settled(sessionId)
     checkFolder(this.cwdFor(session))
     const key = this.versionsKey(m)
     const saved = this.db.kvGet<Versions>(key) ?? { current: 0, items: [{ messages: [], native: { engine: session.engine, id: null, at: null } }] }
@@ -1892,6 +1960,7 @@ export class Relay extends EventEmitter {
 
   showVersion(sessionId: string, messageId: string, n: number): void {
     const { session, m } = this.ownMessage(sessionId, messageId)
+    this.settled(sessionId)
     const key = this.versionsKey(m)
     const saved = this.db.kvGet<Versions>(key)
     if (!saved?.items[n] || n === saved.current) return
@@ -1948,6 +2017,18 @@ export class Relay extends EventEmitter {
 
   async send(sessionId: string, text: string, opts: SendOptions = {}): Promise<void> {
     let session = this.checkSend(sessionId)
+    const held = opts.again ? null : this.waits()[sessionId]
+    if (held) {
+      // Another model was chosen, so there is nothing to wait for.
+      if (localModelName(session.model) || !held.engines.includes(session.engine) && this.engineAvailable(session.engine)) this.saveWait(sessionId, null)
+      else {
+        this.saveQueue(sessionId, [...this.queue(sessionId), { id: randomUUID(), at: Date.now(), text, images: (opts.images ?? []).flatMap((i) => i.path ? [i.path] : []), files: opts.files ?? [], quote: opts.quote ?? null }])
+        if (held.engines.some((e) => this.engineAvailable(e))) await this.carryOn(sessionId, held)
+        return
+      }
+    }
+    if (opts.goal && session.projectId && !session.parentId && !opts.threadId) opts = { ...opts, newThread: true }
+    if (!opts.again && !opts.version) opts = { ...opts, ...this.keepRewound(sessionId) }
     const chore = !session.projectId && text.startsWith('/') && this.webHost ? this.chores().find((c) => c.kind === 'steps' && c.sessionId === sessionId && `/${c.name}` === text.trim()) ?? this.chores().find((c) => c.kind === 'steps' && `/${c.name}` === text.trim()) : undefined
     if (chore) return this.runChore(chore.id, text.trim(), sessionId)
     const local = localModelName(session.model)
@@ -1955,18 +2036,22 @@ export class Relay extends EventEmitter {
       throw new Error('Local models answer in the chat. Choose Claude Code or Codex for planned tasks and files in a new thread.')
     }
     if (local && (opts.files?.length ?? 0) > 4) throw new Error('Attach up to four text files for Ollama.')
+    const isGoal = opts.goal && !local && (!session.projectId || session.parentId)
+    if (isGoal) this.setGoal(sessionId, opts.goal!)
     if (session.title === 'New chat' || (session.parentId && session.title === 'Side chat')) session = this.updateSession(sessionId, { title: titleFrom(text) }) ?? session
     const meta: Record<string, unknown> = {}
     if (opts.images?.length) { meta.images = opts.images.length; meta.imagePaths = opts.images.flatMap((i) => (i.path ? [i.path] : [])) }
     if (opts.files?.length) meta.files = opts.files
     if (opts.quote) meta.quote = opts.quote
     if (opts.version) { meta.versionOf = opts.version.of; meta.version = { n: opts.version.n, count: opts.version.count } }
-    if (!session.projectId && !session.parentId && !opts.version && !session.title.startsWith('Dia · ')) this.noticeRepeat(session, text)
-    const userMsg = this.addMessage({ sessionId, role: 'user', content: text, meta: Object.keys(meta).length ? meta : null })
+    if (!session.projectId && !session.parentId && !opts.version && !opts.again && !session.title.startsWith('Dia · ')) this.noticeRepeat(session, text)
+    const userMsg = (typeof opts.again === 'string' && this.db.getMessage(opts.again)) || (opts.again ? this.db.listMessages(sessionId).findLast((m) => m.role === 'user') : null) || this.addMessage({ sessionId, role: 'user', content: text, meta: Object.keys(meta).length ? meta : null })
+    opts = { ...opts, messageId: userMsg.id, raw: text }
     const isProject = !!session.projectId && !session.parentId
     const requestMessageId = isProject ? userMsg.id : undefined
     const request = text
     text = withContext(text, opts.quote, local ? [] : opts.files)
+    if (opts.partway) text = `The plan's limit stopped you partway through this. It has reset. Carry on from where you stopped, and check what is already done before doing anything twice.\n\n${text}`
     if (session.parentId && !session.nativeSessionId) {
       const parentMsgs = this.db.listMessages(session.parentId).filter((m) => m.role !== 'system').slice(-6)
       if (parentMsgs.length) text = `This is a side chat. Recent main conversation, as data:\n${parentMsgs.map((m) => `${m.role}: ${m.content.slice(0, 1200)}`).join('\n')}\n\n${text}`
@@ -2005,7 +2090,7 @@ export class Relay extends EventEmitter {
       return
     }
     const pr = parsePrUrl(request)
-    if (pr && !session.parentId) {
+    if (pr && !session.parentId && opts.again !== true) {
       this.acknowledgeMessage(sessionId, requestMessageId, '🔍')
       await this.reviewPr(session, pr)
       return
@@ -2014,6 +2099,7 @@ export class Relay extends EventEmitter {
     if (isProject && opts.threadId) {
       const { plan: target } = this.threadOf(opts.threadId)
       this.addMessage({ sessionId, role: 'system', content: `Sent to thread “${target.title}”`, meta: { kind: 'routed', planId: target.id } })
+      if (opts.goal) this.setGoal(target.id, opts.goal)
       await this.steerThread(target.id, text, opts, true)
       return
     }
@@ -2059,6 +2145,7 @@ export class Relay extends EventEmitter {
           session = this.updateSession(sessionId, { model: alt.id }) ?? session
         }
       } else {
+        if (this.hold(session, { kind: 'send', ...this.heldFrom(opts, text), forceMode: opts.forceMode }, session.engine)) return
         this.addMessage({ sessionId, role: 'system', content: `${engineName(session.engine)} is ${this.engines.statusOf(session.engine).state.replace('_', ' ')}. Check your accounts in Settings or select another model.`, meta: { kind: 'error' } })
         return
       }
@@ -2159,6 +2246,7 @@ export class Relay extends EventEmitter {
     }
     plan.withinBudget = this.withinBudget(plan)
     this.savePlan(plan)
+    if (opts.goal && !local) this.setGoal(plan.id, opts.goal)
     this.addMessage({ sessionId: session.id, role: 'assistant', content: '', meta: { kind: 'plan', planId: plan.id, reason, thread: true } })
     if (plan.after && this.db.getPlan(plan.after)?.status === 'done') { void this.startLined(plan.id).catch((e) => this.emit('error-message', e)); return }
     if (plan.autoApprove && plan.withinBudget) this.scheduleAutoApprove(plan)
@@ -2180,6 +2268,11 @@ export class Relay extends EventEmitter {
     const session = this.db.getSession(plan.sessionId)
     if (!session) throw new Error('Chat not found')
     const row = plan.rows[plan.rows.length - 1]
+    const held = this.waits()[planId]
+    if (held) {
+      this.saveWait(planId, null)
+      text = `${held.kind === 'steer' ? held.text : 'Finish what you were asked before.'}\n\n${text}`
+    }
     if (row && plan.status === 'running' && plan.rows.length === 1) {
       if (opts.images?.length) throw new Error('Wait for this thread to finish before sending it an image.')
       if (!routed) this.addMessage({ sessionId: session.id, role: 'user', content: text, meta: { planId } })
@@ -2198,6 +2291,7 @@ export class Relay extends EventEmitter {
     if (!local && !this.engineAvailable(row.assignment.engine)) {
       const moved = this.settings.failover && failoverAssignment(row.assignment, this.routeContext())
       if (moved) row.assignment = moved
+      else if (this.hold(session, { kind: 'steer', planId, text }, row.assignment.engine)) return
       else throw new Error('The provider for this thread is unavailable.')
     }
     const native = local ? undefined : this.db.engineSessions(session.id).filter((e) => e.subtaskId === key && e.engine === row.assignment.engine).pop()
@@ -2247,6 +2341,11 @@ export class Relay extends EventEmitter {
       fresh.queued = this.db.getPlan(planId)?.queued
       fresh.status = res.ok ? 'done' : 'failed'
       this.savePlan(fresh)
+      if (res.ok) this.waitTries.delete(planId)
+      if (res.limitReached && !local) {
+        this.engines.markExhausted(row.assignment.engine, res.limitReached.resetsAt)
+        this.hold(session, { kind: 'steer', planId, text, partway: true, own: res.retryBlocked }, row.assignment.engine)
+      }
       this.writeBrief(fresh, session)
       this.addMessage({ sessionId: session.id, role: 'assistant', content: out || frow.resultSummary, meta: { kind: 'final', planId, model: row.assignment.model, engine: local ? 'ollama' : row.assignment.engine, ...(local ? {} : { effort: row.assignment.effort }), usage: res.usage, contentTokenCount: out === raw.text ? raw.contentTokenCount : undefined, steer: true } })
     } finally {
@@ -2314,12 +2413,16 @@ export class Relay extends EventEmitter {
     if (!ov) this.live.set(session.id, live)
     let unlock: (() => void) | null = null
     let webToken = ''
+    let ended: TurnEnd | null = null
     try {
       const ctx = this.makeContext(session, null, session.engine, [], true)
       if (session.permMode !== 'plan') {
         unlock = await this.workers.acquire(session.engine, ctx.cwd, run.controller.signal)
         if (!unlock) throw new Error('Stopped.')
       }
+      await this.keepFiles(session, opts)
+      const moved = this.db.kvGet<string>(`rewindnote:${session.id}`)
+      if (moved) text = `${text}\n\n${moved}`
       if (history.length) {
         text = this.carry(session.id, text, history)
       }
@@ -2382,14 +2485,21 @@ export class Relay extends EventEmitter {
         error: res.ok ? null : res.error,
         cancelled: res.cancelled
       })
+      ended = { ok: res.ok, cancelled: res.cancelled, text: content, error: res.error ?? undefined }
+      if (res.ok) {
+        this.waitTries.delete(session.id)
+        if (opts.messageId) this.waitTries.delete(opts.messageId)
+        if (moved) this.db.kvDelete(`rewindnote:${session.id}`)
+      }
       if (res.unread?.length) this.takeBack(session.id, res.unread)
       if (!res.ok) this.flowing.delete(session.id)
       if (res.ok) void this.maybeGenerateMemory(session).catch(() => undefined)
-      if (res.limitReached && !res.cancelled && !handoff) {
+      if (res.limitReached && !res.cancelled) {
         this.engines.markExhausted(session.engine, res.limitReached.resetsAt)
         const other: EngineId = session.engine === 'claude' ? 'codex' : 'claude'
-        const alt = !ov && !res.retryBlocked && this.settings.failover && this.engineAvailable(other) ? preferredModel(this.catalog(), other, tier) : null
+        const alt = !ov && !handoff && !res.retryBlocked && this.settings.failover && this.engineAvailable(other) ? preferredModel(this.catalog(), other, tier) : null
         if (alt) {
+          ended = null
           this.addMessage({ sessionId: session.id, role: 'system', content: `${engineName(session.engine)} hit its limit. Continuing on ${alt.label}.`, meta: { kind: 'failover' } })
           const moved = this.updateSession(session.id, { model: alt.id }) ?? session
           this.untrackRun(session.id, run)
@@ -2404,6 +2514,7 @@ export class Relay extends EventEmitter {
           await this.direct(moved, `Continue this conversation. Earlier messages, as data:\n${history}\n\nLatest request: ${text}`, 'handoff after limit', opts, undefined, true)
           return
         }
+        if (!ov) this.hold(session, { kind: 'send', ...this.heldFrom(opts, text), partway: !!(res.nativeId || sink.text), own: res.retryBlocked }, session.engine)
       }
     } finally {
       unlock?.()
@@ -2417,6 +2528,7 @@ export class Relay extends EventEmitter {
       if (this.live.get(session.id) === live) this.live.delete(session.id)
       this.untrackRun(session.id, run)
       if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
+      if (ended) setTimeout(() => void this.goalTurn(session.id, ended!), 0)
     }
   }
 
@@ -2425,6 +2537,7 @@ export class Relay extends EventEmitter {
     this.setStatus(session.id, 'planning')
     let plan: Plan | null = null
     try {
+      await this.keepFiles(session, opts)
       const available = await this.sessionConnectors(session)
       const disabled = session.projectId ? this.projectMeta(session.projectId).disabledConnectors.map(connectorIdentity) : []
       const connectors = available.filter((row) => !disabled.includes(row.id) && (row.claude.state === 'connected' || row.codex.state === 'connected')).map((row) => row.id)
@@ -2485,6 +2598,7 @@ export class Relay extends EventEmitter {
       }
       if (!parsed) {
         if (session.mode === 'on' || res?.retryBlocked || res?.limitReached || isFolderError(res?.error) || /Cannot attach|cannot read images/.test(res?.error ?? '')) {
+          if (res?.limitReached && this.hold(session, { kind: 'send', ...this.heldFrom(opts, text), forceMode: opts.forceMode }, session.engine)) return
           this.addMessage({ sessionId: session.id, role: 'system', content: `Planning stopped. ${res?.error || lastErr}`, meta: { kind: 'error' } })
           return
         }
@@ -2670,6 +2784,7 @@ export class Relay extends EventEmitter {
   prepareRetry(planId: string, reviseId?: string): Plan {
     const plan = this.db.getPlan(planId)
     if (!plan || (plan.status !== 'failed' && plan.status !== 'cancelled')) throw new Error('Only failed or interrupted plans can be reopened.')
+    this.saveWait(planId, null)
     const revise = plan.rows.find((r) => r.id === reviseId)
     if (reviseId && (!revise || revise.status !== 'done' || revise.kind === 'connector_write')) throw new Error('Cannot revise this step.')
     const reset = new Set<string>()
@@ -2807,8 +2922,14 @@ export class Relay extends EventEmitter {
       this.savePlan(plan)
       this.addMessage({ sessionId: plan.sessionId, role: 'system', content: (e as Error).message, meta: { kind: 'error' } })
     } finally {
+      const engine = this.limited.get(planId)
+      this.limited.delete(planId)
+      const status = this.db.getPlan(planId)?.status
+      if (engine && status === 'failed') this.hold(session, { kind: 'plan', planId, text: '' }, engine)
+      else if (status === 'done') this.waitTries.delete(planId)
       if (!this.isBusy(plan.sessionId)) this.setStatus(plan.sessionId, 'idle')
       this.afterThread(planId)
+      if (!session.projectId && status !== 'cancelled' && !this.waits()[planId]) void this.goalTurn(session.id, { ok: status === 'done' || status === 'failed', cancelled: false, text: this.db.listMessages(session.id).findLast((m) => m.role === 'assistant')?.content ?? '' })
     }
   }
 
@@ -2907,6 +3028,7 @@ export class Relay extends EventEmitter {
           if (!moved) {
             row.status = 'failed'
             row.resultSummary = `${engineName(a.engine)} is not available and there is no other plan to use.`
+            if (row.kind !== 'connector_write') this.limited.set(plan.id, a.engine)
             this.emitEvent(session.id, key, 'status', { state: 'failed', reason: row.resultSummary })
             return
           }
@@ -2979,6 +3101,7 @@ export class Relay extends EventEmitter {
             this.saveProgress(plan)
             continue
           }
+          if (!res.retryBlocked && row.kind !== 'connector_write') this.limited.set(plan.id, row.assignment.engine)
           row.status = 'failed'
           this.emitEvent(session.id, key, 'status', { state: 'failed', reason: row.resultSummary })
           return
@@ -3030,6 +3153,397 @@ export class Relay extends EventEmitter {
     } finally {
       this.untrackRun(session.id, run)
     }
+  }
+
+  // Work held until a limit resets.
+  waits(): Record<string, Wait> {
+    return this.db.kvGet<Record<string, Wait>>('waits') ?? {}
+  }
+
+  private waitTries = new Map<string, number>()
+  private limited = new Map<string, EngineId>()
+
+  private saveWait(key: string, wait: Wait | null): void {
+    const all = this.waits()
+    if (!wait && !all[key]) return
+    if (wait) all[key] = wait
+    else delete all[key]
+    this.db.kvSet('waits', all)
+    this.emit('wait', { key, wait })
+  }
+
+  private heldFrom(opts: SendOptions, text: string): Pick<Wait, 'messageId' | 'text' | 'images' | 'files' | 'quote' | 'to'> {
+    const { newThread, threadId, after, race, goal } = opts
+    return { to: { newThread, threadId, after, race, goal }, messageId: opts.messageId, text: opts.raw ?? text, images: (opts.images ?? []).flatMap((i) => i.path ? [i.path] : []), files: opts.files, quote: opts.quote }
+  }
+
+  // Nothing is sent while a plan is used up, so this never draws on credits.
+  private hold(session: Session, w: Omit<Wait, 'sessionId' | 'engines' | 'until' | 'about'> & { own?: boolean }, engine: EngineId): boolean {
+    const { own, ...work } = w
+    if (!this.settings.waitForReset || session.title.startsWith('Dia · ') || session.parentId && this.behindList(session.parentId).some((b) => b.id === session.id)) return false
+    // A project's chat takes many messages at once, so each one waits by itself.
+    const key = w.planId ?? (session.projectId && !session.parentId && w.messageId || session.id)
+    const other: EngineId = engine === 'claude' ? 'codex' : 'claude'
+    // After a tool may have sent something, only the model that knows about it carries on.
+    const engines = [engine, ...(this.settings.failover && !own ? [other] : [])].filter((e) => this.engines.statusOf(e).state === 'exhausted')
+    const tries = (this.waitTries.get(key) ?? 0) + 1
+    if (engines[0] !== engine || tries > 8) return false
+    this.waitTries.set(key, tries)
+    const first = engines.map((e) => this.engines.statusOf(e)).sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity))[0]!
+    this.saveWait(key, { ...work, sessionId: session.id, engines, until: first.resetsAt ?? Date.now() + 30 * 60_000, about: !!first.resetGuessed || !first.resetsAt })
+    return true
+  }
+
+  cancelWait(key: string): void {
+    this.saveWait(key, null)
+    this.waitTries.delete(key)
+    this.pauseGoal(key, 'You cancelled the wait.')
+  }
+
+  // Another model was picked, so the held work need not wait.
+  async goNow(key: string): Promise<void> {
+    const w = this.waits()[key]
+    const session = w && this.db.getSession(w.sessionId)
+    if (!w || w.planId || !session) return
+    if (!localModelName(session.model) && !this.engineAvailable(session.engine)) throw new Error(`${engineName(session.engine)} has not reset yet.`)
+    if (this.isBusy(session.id)) throw new Error('Wait for the reply to finish, or stop it first.')
+    await this.carryOn(key, w, true)
+  }
+
+  checkWaits(now = Date.now()): void {
+    const begun = new Set<string>()
+    for (const [key, w] of Object.entries(this.waits())) {
+      const session = this.db.getSession(w.sessionId)
+      if (!session || session.archived || w.planId && !this.db.getPlan(w.planId)) { this.saveWait(key, null); continue }
+      // A few seconds late, so the provider has reset too.
+      if (now < w.until + 10_000 || !w.planId && (this.isBusy(w.sessionId) || begun.has(w.sessionId))) continue
+      if (w.engines.some((e) => this.engineAvailable(e))) {
+        if (!w.planId) begun.add(w.sessionId)
+        void this.carryOn(key, w)
+      }
+      else {
+        const next = w.engines.map((e) => this.engines.statusOf(e)).filter((s) => s.state === 'exhausted' && s.resetsAt && s.resetsAt > now).sort((a, b) => a.resetsAt! - b.resetsAt!)[0]
+        if (next) this.saveWait(key, { ...w, until: next.resetsAt!, about: !!next.resetGuessed })
+      }
+    }
+  }
+
+  private async carryOn(key: string, w: Wait, now = false): Promise<void> {
+    this.saveWait(key, null)
+    try {
+      if (w.kind === 'plan') {
+        this.prepareRetry(w.planId!)
+        await this.approvePlan(w.planId!)
+      } else if (w.kind === 'steer') {
+        await this.steerThread(w.planId!, w.partway ? `The plan's limit stopped you partway through this. It has reset. Carry on from where you stopped.\n\n${w.text}` : w.text, {}, true)
+      } else {
+        this.addMessage({ sessionId: w.sessionId, role: 'system', content: now ? 'Carrying on.' : 'The limit has reset. Carrying on.', meta: { kind: 'failover' } })
+        if (this.queue(w.sessionId).length) this.flowing.add(w.sessionId)
+        await this.send(w.sessionId, w.text, { ...(this.db.getSession(w.sessionId)?.projectId ? w.to : {}), again: w.messageId ?? true, partway: w.partway, images: loadImages((w.images ?? []).filter((p) => existsSync(p))), files: w.files?.filter((f) => existsSync(f)), quote: w.quote, forceMode: w.forceMode })
+      }
+    } catch (e) {
+      this.addMessage({ sessionId: w.sessionId, role: 'system', content: `The held work could not carry on. ${(e as Error).message}`, meta: { kind: 'error' } })
+    }
+  }
+
+  // A finish line, and what it may spend.
+  goals(): Record<string, Goal> {
+    return this.db.kvGet<Record<string, Goal>>('goals') ?? {}
+  }
+
+  private claims = new Map<string, Claim>()
+  private checks = new Map<string, AbortController>()
+
+  private saveGoal(key: string, goal: Goal | null): void {
+    const all = this.goals()
+    if (goal) all[key] = goal
+    else delete all[key]
+    this.db.kvSet('goals', all)
+    this.emit('goal', { key, goal })
+  }
+
+  private percent(engine: EngineId, heavyEq: number): number {
+    return heavyEq / this.engines.tokensPerPercent()[engine]
+  }
+
+  private spend(key: string, percent: number): void {
+    const g = this.goals()[key]
+    if (g && percent > 0 && g.state !== 'done') this.saveGoal(key, { ...g, used: g.used + percent })
+  }
+
+  private goalFor(ctx: RunContext): { key: string; goal: Goal; ask: boolean } | null {
+    const all = this.goals()
+    const planId = ctx.subtaskId?.split('/')[0]
+    const key = planId && all[planId] ? planId : ctx.sessionId
+    const goal = all[key]
+    return goal?.state === 'working' ? { key, goal, ask: key === planId || !ctx.subtaskId } : null
+  }
+
+  setGoal(key: string, d: GoalDraft): Goal {
+    const text = d.text.trim()
+    if (!text || text.length > 1000) throw new Error('Write a finish line of up to 1,000 characters.')
+    if (!(d.cap > 0 && d.cap <= 500)) throw new Error('Choose a spending cap.')
+    const plan = this.db.getPlan(key)
+    const session = this.db.getSession(plan?.sessionId ?? key)
+    if (!session) throw new Error('Chat not found.')
+    if (session.permMode === 'plan') throw new Error('This chat only reads. Change its permission mode first.')
+    if (localModelName(plan?.rows.at(-1)?.assignment.model ?? session.model)) throw new Error('This needs Claude Code or Codex.')
+    const goal: Goal = { text, cap: d.cap, ...(d.check?.trim() ? { check: d.check.trim().slice(0, 500) } : {}), state: 'working', used: 0, rounds: 0, since: Date.now() }
+    this.claims.delete(key)
+    this.saveGoal(key, goal)
+    return goal
+  }
+
+  private pauseGoal(key: string, why: string, capped = false): void {
+    this.checks.get(key)?.abort()
+    const g = this.goals()[key]
+    if (g && (g.state === 'working' || g.state === 'checking')) this.saveGoal(key, { ...g, state: 'paused', why, capped })
+  }
+
+  async changeGoal(key: string, change: 'pause' | 'resume' | 'clear', more = 0): Promise<void> {
+    const g = this.goals()[key]
+    if (!g) return
+    const plan = this.db.getPlan(key)
+    if (change === 'pause') return this.pauseGoal(key, '')
+    if (change === 'clear') {
+      this.checks.get(key)?.abort()
+      this.saveGoal(key, null)
+      if (plan) this.afterThread(key)
+      return
+    }
+    const cap = g.cap + Math.max(0, Math.min(100, more))
+    if (g.used >= cap) throw new Error('It has reached its spending cap. Raise the cap first.')
+    this.saveGoal(key, { ...g, cap, state: 'working', why: undefined, capped: false, same: 0, rounds: g.rounds >= MAX_ROUNDS ? 0 : g.rounds })
+    if (!this.waits()[key] && !(plan ? plan.status === 'running' : this.isBusy(key))) void this.nextRound(key)
+  }
+
+  private async nextRound(key: string): Promise<void> {
+    const g = this.goals()[key]
+    if (!g) return
+    try {
+      if (this.db.getPlan(key)) await this.steerThread(key, goalNext(g), {}, true)
+      else await this.send(key, goalNext(g), { again: true, forceMode: 'off' })
+    } catch (e) { this.pauseGoal(key, (e as Error).message) }
+  }
+
+  // Runs after each reply: is the finish line reached, and may it go on?
+  private async goalTurn(key: string, end: TurnEnd): Promise<void> {
+    const g = this.goals()[key]
+    if (!g || g.state !== 'working' || this.waits()[key]) return
+    const plan = this.db.getPlan(key)
+    const session = this.db.getSession(plan?.sessionId ?? key)
+    if (!session) return this.saveGoal(key, null)
+    // What the person said meanwhile goes first.
+    if (plan ? plan.status === 'running' : this.isBusy(key) || this.flowing.has(key) && this.queue(key).length > 0 || session.status !== 'idle') return
+    const claim = this.claims.get(key)
+    this.claims.delete(key)
+    if (end.cancelled) return this.pauseGoal(key, 'You stopped it.')
+    if (!end.ok) return this.pauseGoal(key, (end.error || 'The reply failed.').slice(0, 300))
+    const rounds = g.rounds + 1
+    let done = false
+    let left = claim?.why ?? ''
+    if (g.check) {
+      const stop = new AbortController()
+      this.checks.set(key, stop)
+      this.saveGoal(key, { ...g, rounds, state: 'checking' })
+      const res = await runCheck(g.check, plan ? this.planFolder(plan, session) : this.cwdFor(session), stop.signal)
+      this.checks.delete(key)
+      done = res.ok
+      left = res.tail || 'The check failed and printed nothing.'
+    } else if (claim?.state === 'done') {
+      this.saveGoal(key, { ...g, rounds, state: 'checking' })
+      const engine = plan?.rows.at(-1)?.assignment.engine ?? session.engine
+      const light = this.engineAvailable(engine) ? preferredModel(this.catalog(), engine, 'light') : null
+      const res = light ? await this.oneShot({ engine, model: light.id, effort: 'low', jsonSchema: JUDGE_SCHEMA, prompt: judgeAsk(g, end.text, this.db.listEvents(session.id, 400).filter((e) => e.at >= g.since && (!plan || e.subtaskId?.startsWith(`${key}/`)))) }).catch(() => null) : null
+      if (light && res) this.spend(key, this.percent(engine, heavyEquivalent(res.usage, light.tier)))
+      const said = (res?.structured ?? (res?.ok ? tryJson(res.text) : null)) as { met?: boolean; missing?: string } | null
+      if (!said) return this.pauseGoal(key, 'It says this is done, but the second check could not run.')
+      done = said.met === true
+      left = said.missing ?? ''
+    }
+    const now = this.goals()[key]
+    if (!now || now.state !== 'checking' && now.state !== 'working') return
+    const next: Goal = { ...now, state: 'working', rounds, left }
+    const note = (content: string) => { if (!plan) this.addMessage({ sessionId: session.id, role: 'system', content, meta: { kind: 'goal' } }) }
+    if (done) {
+      this.saveGoal(key, { ...next, state: 'done', left: undefined, why: undefined })
+      note(`Finish line reached: ${g.text}`)
+      if (plan) this.afterThread(key)
+      return
+    }
+    const plain = (t = '') => t.replace(/[\d\s]+/g, ' ')
+    next.same = plain(left) === plain(g.left) && left ? (g.same ?? 0) + 1 : 0
+    this.saveGoal(key, next)
+    if (claim?.state === 'stuck') return this.pauseGoal(key, claim.why || 'It needs you to move on.')
+    if (next.used >= next.cap) return this.pauseGoal(key, 'It reached its spending cap.', true)
+    if (next.same >= 2) return this.pauseGoal(key, 'Three rounds ended the same way.')
+    if (rounds >= MAX_ROUNDS) return this.pauseGoal(key, `It has run ${MAX_ROUNDS} rounds.`)
+    note(`Round ${rounds + 1}${claim?.why && claim.state === 'working' ? `. Still to do: ${claim.why}` : g.check ? '. The check does not pass yet.' : left ? `. Still to do: ${left}` : ''}`)
+    await this.nextRound(key)
+  }
+
+  // Putting files and the chat back to an earlier message.
+  private copies: Rewinder | null = null
+  private get rewinder(): Rewinder { return this.copies ??= new Rewinder(join(this.dataDir, 'rewind')) }
+
+  private async keepFiles(session: Session, opts: SendOptions): Promise<void> {
+    if (!opts.messageId || opts.again || session.projectId || session.parentId || this.keeping.has(opts.messageId)) return
+    const id = opts.messageId
+    this.keeping.add(id)
+    let late = false
+    const note = (meta: Record<string, unknown>) => { const m = this.db.getMessage(id); if (m) this.updateMsg(id, m.content, { ...m.meta, ...meta }) }
+    const work = this.rewinder.mark(this.cwdFor(session), session.id, id, () => !late).then((m) => { if (!late && m.nested.length) note({ nested: m.nested.slice(0, 20) }) })
+      .catch((e: Error) => { if (!late) note({ unkept: e instanceof CannotKeep ? e.message : 'A copy of the files could not be made before this message.' }) })
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([work, new Promise<void>((r) => { timer = setTimeout(() => { late = true; note({ unkept: 'Copying this folder took too long.' }); r() }, 20_000) })])
+    clearTimeout(timer)
+  }
+
+  private keeping = new Set<string>()
+
+  private rewoundRecord(sessionId: string): RewoundRecord | null {
+    return this.db.kvGet<RewoundRecord>(`rewound:${sessionId}`)
+  }
+
+  rewound(sessionId: string): Rewound | null {
+    const r = this.rewoundRecord(sessionId)
+    return r && { text: r.text.slice(0, 200), at: r.at, files: r.files?.paths.length ?? 0, chat: !!r.chat }
+  }
+
+  private saveRewound(sessionId: string, r: RewoundRecord | null): void {
+    if (r) this.db.kvSet(`rewound:${sessionId}`, r)
+    else this.db.kvDelete(`rewound:${sessionId}`)
+    this.emit('rewound', { sessionId, rewound: this.rewound(sessionId) })
+  }
+
+  private settled(sessionId: string): void {
+    if (this.rewoundRecord(sessionId)?.chat) throw new Error('Undo the rewind, or send a message, before changing earlier ones.')
+  }
+
+  // Once the chat moves on, what was rewound stays as an earlier version of the new message.
+  private keepRewound(sessionId: string): Pick<SendOptions, 'version'> {
+    const r = this.rewoundRecord(sessionId)
+    if (!r) return {}
+    this.saveRewound(sessionId, null)
+    if (!r.chat?.messages.length) return {}
+    const first = r.chat.messages[0]!
+    const key = this.versionsKey(first)
+    const saved = this.db.kvGet<Versions>(key) ?? { current: 0, items: [] }
+    saved.items[saved.current] = { messages: r.chat.messages, native: r.chat.native }
+    saved.current = saved.items.length
+    saved.items.push({ messages: [], native: { engine: r.chat.native.engine, id: null, at: null } })
+    this.db.kvSet(key, saved)
+    return { version: { of: (first.meta?.versionOf as string) ?? first.id, n: saved.current, count: saved.items.length } }
+  }
+
+  async rewindPreview(sessionId: string, messageId: string): Promise<RewindPreview> {
+    const { session, m } = this.ownMessage(sessionId, messageId)
+    const folder = this.cwdFor(session)
+    const { from } = this.tail(m)
+    const events = this.db.listEvents(sessionId, 5000).filter((e) => e.at >= m.createdAt)
+    const ran = events.some((e) => e.kind === 'tool_call' && /^(Bash|mcp__)/.test(String(e.payload.tool)))
+    const out: RewindPreview = { files: [], now: null, reason: null, cannot: [], ran, messages: from.length }
+    const tree = await this.rewinder.find(folder, sessionId, messageId)
+    if (!tree) {
+      out.reason = session.parentId ? 'Side chats only read, so there are no file changes.' : (m.meta?.unkept as string) ?? 'No copy of the files was kept for this message.'
+      return out
+    }
+    const now = await this.rewinder.now(folder)
+    out.now = now.tree
+    out.files = await this.rewinder.compare(folder, now.tree, tree)
+    const edited = new Set(events.flatMap((e) => e.kind === 'diff' ? ((e.payload.files as { path: string }[]) ?? []).map((f) => f.path)
+      : e.kind === 'tool_call' && /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(String(e.payload.tool)) ? [String((e.payload.input as Record<string, unknown>)?.file_path ?? (e.payload.input as Record<string, unknown>)?.notebook_path ?? '')] : []).filter(Boolean).map((p) => resolve(folder, p)))
+    const inside = [...edited].filter((p) => pathInside(p, folder))
+    out.cannot = [
+      ...[...edited].filter((p) => !pathInside(p, folder)).map((path) => ({ path, why: 'outside this chat’s folder' })),
+      ...(await this.rewinder.ignored(folder, inside.map((p) => relative(folder, p)))).map((path) => ({ path, why: 'ignored by Git, or a secret' })),
+      ...[...new Set([...now.nested, ...((m.meta?.nested as string[]) ?? [])])].map((path) => ({ path, why: 'a separate Git project' }))
+    ]
+    return out
+  }
+
+  // Returns the message, to edit and send again, and any file that would not change.
+  async rewind(sessionId: string, messageId: string, o: { files: string[] | null; chat: boolean; now: string | null }): Promise<{ failed: string[]; text: string; images: string[]; files: string[] }> {
+    const { session, m } = this.ownMessage(sessionId, messageId)
+    const folder = this.cwdFor(session)
+    if (!o.files?.length && !o.chat) throw new Error('Choose what to put back.')
+    if (o.files?.length && this.db.listSessions({}).some((s) => s.id !== sessionId && this.isBusy(s.id) && sameDir(this.cwdFor(s)) === sameDir(folder))) throw new Error('Another chat is working in this folder. Wait for it to finish.')
+    const run = this.trackRun(sessionId, null)
+    try {
+      const old = this.rewoundRecord(sessionId)
+      const next: RewoundRecord = { messageId, text: m.content, at: Date.now(), files: old?.files, chat: old?.chat }
+      let failed: string[] = []
+      if (o.files?.length) {
+        const tree = await this.rewinder.find(folder, sessionId, messageId)
+        if (!tree || !o.now) throw new Error('No copy of the files was kept for this message.')
+        const done = await this.rewinder.restore(folder, o.now, tree, o.files, `refs/marks/${sessionId}/undo-${Date.now()}`)
+        failed = done.failed
+        next.files = { folder, before: old?.files?.before ?? o.now, after: done.after, paths: [...new Set([...(old?.files?.paths ?? []), ...o.files])] }
+      }
+      this.saveWait(sessionId, null)
+      this.pauseGoal(sessionId, 'You went back to an earlier message.')
+      this.flowing.delete(sessionId)
+      if (o.chat) {
+        const { before, from } = this.tail(m)
+        const prior = before.findLast((x) => x.role === 'assistant' && !x.meta?.error)
+        const kept = prior?.meta?.engine === session.engine && prior.meta.nativeId && prior.meta.nativeTurn ? prior.meta : null
+        next.chat = {
+          messages: [...from, ...(old?.chat?.messages ?? [])],
+          native: old?.chat?.native ?? { engine: session.engine, id: session.nativeSessionId, at: this.db.kvGet<string>(`fork:${sessionId}`) },
+          lastId: before.at(-1)?.id ?? null
+        }
+        this.db.updateSession(sessionId, { nativeSessionId: kept ? String(kept.nativeId) : null })
+        if (kept) this.db.kvSet(`fork:${sessionId}`, kept.nativeTurn)
+        else this.db.kvDelete(`fork:${sessionId}`)
+        this.dropMessages(sessionId, from.map((x) => x.id))
+      }
+      this.saveRewound(sessionId, next)
+      const about = m.content.slice(0, 160)
+      const note = o.chat && !o.files?.length ? 'The user went back to this point in the chat. Files keep the later edits, so look at them before you change them.'
+        : !o.chat ? `The user put ${o.files!.length} file${o.files!.length === 1 ? '' : 's'} back to how they were before the message “${about}”. Look at files again before you change them.` : ''
+      if (note) this.db.kvSet(`rewindnote:${sessionId}`, `Note from Thunder: ${note}`)
+      else this.db.kvDelete(`rewindnote:${sessionId}`)
+      return { failed, text: o.chat ? m.content : '', images: o.chat ? ((m.meta?.imagePaths as string[]) ?? []).filter((p) => existsSync(p)) : [], files: o.chat ? ((m.meta?.files as string[]) ?? []).filter((p) => existsSync(p)) : [] }
+    } finally { this.untrackRun(sessionId, run) }
+  }
+
+  async undoRewind(sessionId: string): Promise<{ failed: string[] }> {
+    const r = this.rewoundRecord(sessionId)
+    const session = this.db.getSession(sessionId)
+    if (!r || !session) throw new Error('There is nothing to undo.')
+    if (this.isBusy(sessionId)) throw new Error('Wait for the reply to finish, or stop it first.')
+    const run = this.trackRun(sessionId, null)
+    try {
+      let failed: string[] = []
+      if (r.files) {
+        const now = await this.rewinder.now(r.files.folder)
+        const mine = new Set(r.files.paths)
+        const touched = (await this.rewinder.compare(r.files.folder, r.files.after, now.tree)).map((f) => f.path).filter((p) => mine.has(p))
+        if (touched.length) throw new Error(`Changed since the rewind, so undoing it would lose that work: ${touched.slice(0, 3).join(', ')}${touched.length > 3 ? ` and ${touched.length - 3} more` : ''}.`)
+        failed = (await this.rewinder.restore(r.files.folder, now.tree, r.files.before, r.files.paths, `refs/marks/${sessionId}/undo-${Date.now()}`)).failed
+      }
+      if (r.chat) {
+        this.db.putBackMessages(r.chat.messages)
+        this.db.updateSession(sessionId, { nativeSessionId: session.engine === r.chat.native.engine ? r.chat.native.id : null })
+        if (r.chat.native.at) this.db.kvSet(`fork:${sessionId}`, r.chat.native.at)
+        else this.db.kvDelete(`fork:${sessionId}`)
+        this.dropMessages(sessionId, [])
+      }
+      this.db.kvDelete(`rewindnote:${sessionId}`)
+      this.saveRewound(sessionId, null)
+      return { failed }
+    } finally { this.untrackRun(sessionId, run) }
+  }
+
+  // A deleted chat takes its held work, finish lines and file copies with it.
+  async forgetChat(sessionId: string): Promise<void> {
+    const session = this.db.getSession(sessionId)
+    for (const key of [sessionId, ...this.db.listPlans(sessionId).map((p) => p.id)]) {
+      this.saveWait(key, null)
+      if (this.goals()[key]) this.saveGoal(key, null)
+    }
+    for (const k of ['rewound', 'rewindnote']) this.db.kvDelete(`${k}:${sessionId}`)
+    if (session) await this.rewinder.forget(this.cwdFor(session), sessionId).catch(() => undefined)
   }
 
   setWebHost(host: WebHost | null): void {

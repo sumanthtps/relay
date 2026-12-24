@@ -226,6 +226,7 @@ function Orchestrator({ s, save }: { s: Settings; save: (p: Partial<Settings>) =
         <Dropdown label="Default effort" align="right" value={s.defaultEffort} onChange={(defaultEffort) => save({ defaultEffort })} options={EFFORT_OPTIONS} />
       </Row>
       <Row label="Failover" hint="When one plan hits its limit, continue on the other."><Toggle label="Failover" on={s.failover} onChange={(failover) => save({ failover })} /></Row>
+      <Row label="Continue after a limit resets" hint="When every plan is used up, work waits and carries on by itself. It never uses credits."><Toggle label="Continue after a limit resets" on={s.waitForReset} onChange={(waitForReset) => save({ waitForReset })} /></Row>
       <Row label="Near-limit threshold" hint="Above this share of a window, routing moves work to the other plan (%)."><input aria-label="Near-limit threshold" className="inp" style={{ width: 64 }} type="number" min={10} max={99} value={s.nearLimitPercent} onChange={(e) => save({ nearLimitPercent: Number(e.target.value) })} /></Row>
       <Row label="Workers per tool" hint="Maximum concurrent workers across all plans."><input aria-label="Workers per tool" className="inp" style={{ width: 64 }} type="number" min={1} max={4} value={s.maxWorkersPerEngine} onChange={(e) => save({ maxWorkersPerEngine: Math.max(1, Math.min(4, Number(e.target.value))) })} /></Row>
       <H>Routing rules</H>

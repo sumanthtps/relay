@@ -58,6 +58,7 @@ export interface EngineStatus {
   plan: string | null
   state: EngineState
   resetsAt: number | null
+  resetGuessed?: boolean
   windows: LimitWindow[]
   credits: { label: string; detail: string; exact: boolean } | null
   error: string | null
@@ -203,6 +204,55 @@ export interface UserQuestion {
   secret: boolean
 }
 
+// Work held until a plan's limit resets. The key is the chat, or the thread it belongs to.
+export interface Wait {
+  kind: 'send' | 'steer' | 'plan'
+  sessionId: string
+  planId?: string
+  messageId?: string
+  text: string
+  images?: string[]
+  files?: string[]
+  quote?: string | null
+  forceMode?: OrchestratorMode
+  // Where a message in a project was going.
+  to?: { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean; goal?: GoalDraft | null }
+  // Part of the reply was written before the limit.
+  partway?: boolean
+  engines: EngineId[]
+  until: number
+  // The provider did not say when, so this is a guess.
+  about: boolean
+}
+
+export interface GoalDraft { text: string; check?: string; cap: number }
+
+// A finish line for a chat or a thread. Spending is counted in percent of a 5-hour window.
+export interface Goal extends GoalDraft {
+  state: 'working' | 'checking' | 'paused' | 'done'
+  used: number
+  rounds: number
+  why?: string
+  capped?: boolean
+  left?: string
+  same?: number
+  since: number
+}
+
+export interface RewindFile { path: string; change: 'back' | 'changed' | 'removed'; added: number; removed: number }
+
+export interface RewindPreview {
+  files: RewindFile[]
+  now: string | null
+  // Why files cannot be put back at all.
+  reason: string | null
+  cannot: { path: string; why: string }[]
+  ran: boolean
+  messages: number
+}
+
+export interface Rewound { text: string; at: number; files: number; chat: boolean }
+
 // A message waiting for the reply before it to finish.
 export interface QueuedMessage {
   id: string
@@ -311,6 +361,8 @@ export interface Settings {
   codeFont: string
   codeFontSize: number
   failover: boolean
+  // When every plan is used up, hold the work and carry on after the reset.
+  waitForReset: boolean
   globalInstructions: string
   memorySearch: boolean
   memoryGenerate: boolean
@@ -352,6 +404,7 @@ export const DEFAULT_SETTINGS: Settings = {
   codeFont: '',
   codeFontSize: 13,
   failover: true,
+  waitForReset: true,
   globalInstructions: '',
   memorySearch: false,
   memoryGenerate: false,
