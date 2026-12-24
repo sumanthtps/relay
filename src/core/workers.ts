@@ -285,7 +285,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   const options = {
     model: req.model,
     cwd: req.cwd,
-    approvalPolicy: req.onlyWeb ? 'never' : req.noTools || req.ctx.permMode === 'manual' || (req.ctx.asks && req.ctx.permMode === 'auto') ? 'untrusted' : req.ctx.permMode === 'full' && !req.reach?.asks ? 'never' : 'on-request',
+    approvalPolicy: req.onlyWeb || req.noTools || req.ctx.permMode === 'manual' || (req.ctx.asks && req.ctx.permMode === 'auto') ? 'untrusted' : req.ctx.permMode === 'full' && !req.reach?.asks ? 'never' : 'on-request',
     sandbox: req.onlyWeb || req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'),
     developerInstructions: req.noTools ? [req.instructions, NO_TOOLS_NOTE].filter(Boolean).join('\n\n') : (req.instructions ?? null),
     config: codexConfig(req)

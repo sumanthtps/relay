@@ -4392,7 +4392,7 @@ export class Relay extends EventEmitter {
   }
 
   // The change a reply or a thread made, and the folder it was made in.
-  private changeOf(sessionId: string, key: string): { session: Session; home: string; folder: string; asked: string; plan?: Plan; from?: ChatMessage; next?: ChatMessage } | null {
+  private changeOf(sessionId: string, key: string): { session: Session; home: string; folder: string; asked: string; plan?: Plan; from?: ChatMessage; next?: ChatMessage; unsure?: boolean } | null {
     const session = this.db.getSession(sessionId)
     if (!session || session.parentId) return null
     const home = this.cwdFor(session)
@@ -4407,17 +4407,26 @@ export class Relay extends EventEmitter {
     const from = at < 0 ? undefined : all.slice(0, at).findLast((m) => m.role === 'user' && !m.meta?.steered)
     if (!from) return null
     const next = all.slice(at).find((m) => m.role === 'user')
-    const edited = this.db.listEvents(sessionId, 5000).some((e) => e.at >= from.createdAt && (!next || e.at < next.createdAt) && (e.kind === 'diff' || e.kind === 'tool_call' && /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(String(e.payload.tool))))
-    return edited ? { session, home, folder: home, from, next, asked: from.content } : null
+    // Some models edit through the command line, so only the files themselves can say if a command changed anything.
+    const did = this.db.listEvents(sessionId, 5000).filter((e) => e.at >= from.createdAt && (!next || e.at < next.createdAt))
+    const edited = did.some((e) => e.kind === 'diff' || e.kind === 'tool_call' && /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(String(e.payload.tool)))
+    const ran = did.some((e) => e.kind === 'tool_call' && e.payload.tool === 'Bash' && !isSafeCommand(String((e.payload.input as { command?: string })?.command ?? '')))
+    return edited || ran ? { session, home, folder: home, from, next, asked: from.content, unsure: !edited } : null
+  }
+
+  private async treeAfter(folder: string, sessionId: string, next?: ChatMessage): Promise<string> {
+    return next && await this.rewinder.find(folder, sessionId, next.id) || (await this.rewinder.now(folder)).tree
   }
 
   // Whether a change can be shown, and how its app would start. Null when it does not open in a browser.
   async showOffer(sessionId: string, key: string): Promise<ShowOffer | null> {
     const c = this.changeOf(sessionId, key)
-    if (!c || !this.webHost || c.from && !await this.rewinder.find(c.folder, sessionId, c.from.id)) return null
-    const own = this.db.kvGet<{ command: string; every: boolean }>(`showhow:${c.home}`)
-    const command = own?.command ?? findStart(c.folder)?.command
-    return command ? { command, every: !!own?.every, known: !!own } : null
+    const own = c && this.db.kvGet<{ command: string; every: boolean }>(`showhow:${c.home}`)
+    const command = own?.command ?? (c && findStart(c.folder)?.command)
+    if (!c || !this.webHost || !command) return null
+    const was = c.from && await this.rewinder.find(c.folder, sessionId, c.from.id)
+    if (c.from && (!was || c.unsure && was === await this.treeAfter(c.folder, sessionId, c.next))) return null
+    return { command, every: !!own?.every, known: !!own }
   }
 
   setShowEvery(sessionId: string, every: boolean): void {
@@ -4483,7 +4492,7 @@ export class Relay extends EventEmitter {
         for (const [tree, to] of [[plan.tree.base, was], [head, is]] as const) await copyTree(plan.tree.root, tree, to, this.trees)
       } else {
         const before = await this.rewinder.find(folder, session.id, c.from!.id)
-        const after = c.next && await this.rewinder.find(folder, session.id, c.next.id) || (await this.rewinder.now(folder)).tree
+        const after = await this.treeAfter(folder, session.id, c.next)
         if (!before) throw new Error('No copy of the files was kept for this message.')
         diff = await this.rewinder.diff(folder, before, after)
         for (const [tree, to] of [[before, was], [after, is]] as const) await this.rewinder.copy(folder, tree, to)
@@ -4726,7 +4735,9 @@ export class Relay extends EventEmitter {
 
   private async onCodexServerRequest(method: string, params: any): Promise<unknown> {
     const threadId = params?.threadId ?? params?.conversationId
-    const ctx = threadId ? this.codexThreads.get(threadId) : undefined
+    const own = threadId ? this.codexThreads.get(threadId) : undefined
+    // A run that only shows a change gets Thunder's browser and nothing else.
+    const ctx = own && this.showWeb.has(own) && !(method === 'mcpServer/elicitation/request' && params.serverName === 'thunder') ? undefined : own
     switch (method) {
       case 'item/commandExecution/requestApproval': {
         if (!ctx) return { decision: 'decline' }
