@@ -140,9 +140,9 @@ export function Sidebar() {
   const rest = (r: Row, el: Element) => {
     clearTimeout(timer.current)
     if (need || menu || renaming || drag.current) return
-    timer.current = setTimeout(() => setPeek({ key: r.key, at: topOf(el) }), peek ? 160 : 550)
+    timer.current = setTimeout(() => setPeek({ key: r.key, at: topOf(el) }), peek ? 320 : 550)
   }
-  const leave = () => { clearTimeout(timer.current); timer.current = setTimeout(() => setPeek(null), 260) }
+  const leave = () => { clearTimeout(timer.current); timer.current = setTimeout(() => setPeek(null), 420) }
   useEffect(() => () => clearTimeout(timer.current), [])
   useEffect(() => {
     if (!need && !peek) return
