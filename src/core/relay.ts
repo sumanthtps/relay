@@ -382,6 +382,25 @@ export class Relay extends EventEmitter {
     return s
   }
 
+  // The chat Home writes into. It is used again until its first message, so opening Home leaves nothing behind.
+  homeChat(): { session: Session; changed: boolean; dropped?: string } {
+    const kept = this.db.kvGet<{ id: string; as: string; defaults: string }>('home:chat')
+    const st = this.settings
+    const defaults = JSON.stringify([st.defaultEngine, st.defaultModel, st.defaultEffort, st.defaultMode, st.defaultPermMode])
+    const as = (s: Session) => JSON.stringify([s.model, s.effort, s.mode, s.permMode])
+    const old = kept && this.db.getSession(kept.id)
+    let dropped: string | undefined
+    if (old && !old.projectId && !old.archived && old.title === 'New chat' && !this.isBusy(old.id) && !this.db.listMessages(old.id).length) {
+      const changed = as(old) !== kept.as
+      if (changed || kept.defaults === defaults) return { session: old, changed }
+      this.db.deleteSession(old.id)
+      dropped = old.id
+    }
+    const session = this.createSession({ projectId: null })
+    this.db.kvSet('home:chat', { id: session.id, as: as(session), defaults })
+    return { session, changed: false, dropped }
+  }
+
   async externalSessions(projectId: string | null): Promise<import('./history').ExternalSession[]> {
     const { listClaudeSessions, listCodexSessions } = await import('./history')
     const path = this.db.getProject(projectId)?.path ?? null

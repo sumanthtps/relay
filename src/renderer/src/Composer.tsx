@@ -226,7 +226,8 @@ function FolderRecovery({ session, onReady }: { session: Session; onReady: () =>
   </section>
 }
 
-export interface Destination { chip: React.ReactNode; race: React.ReactNode; placeholder: string; mode: () => OrchestratorMode | undefined; extra: () => { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean }; text: (value: string) => string; onText: (value: string) => void; sent: () => void }
+export interface Delivery { text: string; images: string[]; files: string[]; goal: GoalDraft | null }
+export interface Destination { deliver?: (m: Delivery) => Promise<'here' | 'done' | 'kept'>; under?: React.ReactNode; chip: React.ReactNode; race: React.ReactNode; placeholder: string; mode: () => OrchestratorMode | undefined; extra: () => { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean }; text: (value: string) => string; onText: (value: string) => void; sent: () => void }
 
 type LocalReady = 'ready' | 'waiting' | 'loading' | 'off'
 // Loads the chat's local model once you start to write, unless it is set to load only on a press.
@@ -407,9 +408,11 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     if (ready === 'off') return loadButton.current?.focus()
     sending.current = true
     try {
-      const how = await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), joinQuotes(quotes), files, { ...to?.extra(), ...(goal ? { goal } : {}), ...(isProject || local ? {} : { when }) })
+      const place = to?.deliver ? await to.deliver({ text: message, images, files, goal }) : 'here'
+      if (place === 'kept') return
+      const how = place === 'done' ? 'sent' : await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), joinQuotes(quotes), files, { ...to?.extra(), ...(goal ? { goal } : {}), ...(isProject || local ? {} : { when }) })
       if (how === 'lined' && when === 'now') toast('It goes next, right after this step.')
-      to?.sent()
+      if (place === 'here') to?.sent()
       if (goal) set((s) => ({ goalDrafts: { ...s.goalDrafts, [session.id]: null } }))
       setBlocked(false)
     } catch (error) {
@@ -485,6 +488,8 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             </div>
           )}
           <label htmlFor={composerId} style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Message</label>
+          <div className={to?.under ? 'under' : undefined}>
+          {to?.under}
           <textarea
             id={composerId}
             ref={ta}
@@ -526,6 +531,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             }}
             style={{ width: '100%', resize: 'none', border: 0, outline: 'none', background: 'none', fontSize: 14.5, lineHeight: 1.5, minHeight: 24, maxHeight: 220, padding: '2px 0' }}
           />
+          </div>
           <div className="ctl-row">
             <span ref={plusRef as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
               <button type="button" className="ib" title="Add" aria-label="Add images" aria-haspopup="menu" aria-expanded={plus} onClick={() => setPlus(!plus)}><I n="plus" s={16} /></button>
@@ -543,7 +549,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             {to?.chip}
             {to?.race}
             {!local && session.permMode !== 'plan' && !session.title.startsWith('Dia · ') && <GoalButton value={goal} onSet={setGoal} />}
-            {!compact && !local && !to && <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Orchestrator">
+            {!compact && !local && (!to || to.deliver) && <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Orchestrator">
               {(['off', 'auto', 'on'] as OrchestratorMode[]).map((m) => (
                 <button key={m} type="button" role="radio" aria-checked={session.mode === m} tabIndex={session.mode === m ? 0 : -1} className={session.mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'off' ? 'Direct: one model answers, no plan' : m === 'auto' ? 'Auto: plans only when splitting the work saves usage' : 'Plan: always split into steps and route each to the lightest model'}>
                   {m === 'off' ? 'Off' : m === 'auto' ? 'Auto' : 'On'}
@@ -557,7 +563,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             </span>
             <div style={{ flexGrow: 1 }} />
             {windowLimit && <UsageMenu projectId={session.projectId} sessionId={session.id} label={ringTip}><Ring used={used} danger={est[1] > left || st?.state === 'exhausted'} /></UsageMenu>}
-            {canAside && !message && !busy && <Speak onText={(t) => { setText(t); ta.current?.focus() }} />}
+            {(canAside || to?.deliver && !local) && !message && !busy && <Speak onText={(t) => { setText(t); ta.current?.focus() }} />}
             {canAside && message && <button type="button" className="ib" title="Ask in the background ⌘↵" aria-label="Ask in the background" onClick={() => void aside()}><I n="threads" s={16} /></button>}
             {busy && message && !local && <button type="button" className="btn gh later" title="Send when this is done ⌥↵" onClick={() => void send('after')}>After</button>}
             {busy && <button type="button" className="ib" style={{ width: 32, height: 32, ...(message ? {} : { background: 'var(--sendb)', color: 'var(--sendf)' }), borderRadius: 9 }} title="Stop" aria-label="Stop" onClick={() => void safe(api.call('stop', session.id))}><I n="stop" s={13} /></button>}

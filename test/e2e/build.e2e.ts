@@ -44,7 +44,7 @@ try {
   await w.screenshot({ path: join(home, 'done.png') })
   await w.getByTitle('New chat ⌘N').click()
   await w.getByRole('radio', { name: 'On' }).click()
-  const chat = w.getByPlaceholder('Ask Thunder a question or start a task…')
+  const chat = w.getByRole('textbox', { name: 'Message', exact: true })
   await chat.fill('WAVE_TEST')
   await chat.press('Enter')
   await click('Fix the code')

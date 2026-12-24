@@ -233,6 +233,7 @@ export function buildApi(relay: Relay, host: Host) {
     },
     sessions: (opts: { projectId?: string | null; archived?: boolean; search?: string }) => relay.db.listSessions(opts),
     createSession: (o: { projectId: string | null; mode?: OrchestratorMode; model?: string; effort?: Effort }) => relay.createSession(o),
+    homeChat: () => relay.homeChat(),
     updateSession: (id: string, patch: Record<string, unknown>) => relay.updateSession(id, patch as any),
     deleteSession: (id: string) => {
       relay.stop(id)

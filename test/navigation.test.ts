@@ -31,7 +31,7 @@ beforeEach(() => {
     return null
   })
   vi.stubGlobal('window', { relay: { call } })
-  vi.stubGlobal('localStorage', { setItem: vi.fn() })
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn() })
 })
 afterEach(() => vi.unstubAllGlobals())
 

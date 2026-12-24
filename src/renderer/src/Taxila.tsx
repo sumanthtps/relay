@@ -125,6 +125,13 @@ export function TaxilaPage({ tab }: { tab: TaxilaTab }) {
   const [space, setSpace] = useState('')
   const [queries, setQueries] = useState<Record<LibraryTab, string>>({ recents: '', artifacts: '', code: '' })
   const [sort, setSort] = useState<LibrarySort>('newest')
+  const asked = useStore((s) => s.taxilaQuery)
+  useEffect(() => {
+    if (asked === undefined) return
+    setQueries((q) => ({ ...q, artifacts: asked }))
+    setFilter('All')
+    set({ taxilaQuery: undefined })
+  }, [asked])
   const [progress, setProgress] = useState('')
   const [status, setStatus] = useState('')
   const [warning, setWarning] = useState('')
@@ -163,12 +170,13 @@ export function TaxilaPage({ tab }: { tab: TaxilaTab }) {
 
   const entries = useMemo(() => {
     const rows: Entry[] = []
-    const q = query.trim().toLowerCase()
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    const has = (parts: (string | null | undefined)[]) => { const all = parts.join(' ').toLowerCase(); return words.every((w) => all.includes(w)) }
     if (tab === 'recents' || tab === 'code') {
       for (const s of sessions) {
         if (s.archived || s.parentId || (tab === 'code' && !s.projectId)) continue
         const project = projects.find((p) => p.id === s.projectId)?.name
-        if (q && ![s.title, project, s.engine].join(' ').toLowerCase().includes(q)) continue
+        if (!has([s.title, project, s.engine])) continue
         rows.push({ id: s.id, title: s.title, type: project ? 'Code session' : 'Chat', engine: s.engine, at: s.updatedAt, project })
       }
     }
@@ -182,7 +190,7 @@ export function TaxilaPage({ tab }: { tab: TaxilaTab }) {
       }
       const project = artifactProject(file, projects)
       if (tab === 'artifacts' && space && space !== (project?.id ?? 'none')) continue
-      if (q && ![file.path, file.sessionTitle, file.engine, project?.name].join(' ').toLowerCase().includes(q)) continue
+      if (!has([file.path, file.sessionTitle, file.engine, project?.name])) continue
       rows.push({ id: file.id, title: file.path.split('/').pop()!, type: labels[kind], engine: file.engine, at: file.at, project: project?.name ?? (file.imported ? 'Imported' : shortDir(file.path).split('/').pop()), file })
     }
     return rows.sort((a, b) => {

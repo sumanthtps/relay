@@ -24,7 +24,7 @@ await win.setViewportSize({ width: 1440, height: 900 })
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 await win.getByRole('button', { name: /^New/ }).first().click()
 await win.getByRole('radio', { name: 'Off' }).click()
-const box = win.getByPlaceholder('Ask Thunder a question or start a task…')
+const box = win.getByRole('textbox', { name: 'Message', exact: true })
 const targets = [`http://127.0.0.1:${port}/page`, join(files, 'sample.md'), `file://${join(files, 'sample.pdf')}`, `~/files/sample.tsv`, `file://${encodeURI(join(files, 'sample.csv'))}#L3`]
 await box.fill('LINKS: ' + targets.join(' '))
 await box.press('Enter')

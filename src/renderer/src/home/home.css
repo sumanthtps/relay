@@ -1,0 +1,31 @@
+.home{--bolt:light-dark(#b97800,#ffe27a);--halo:light-dark(#ffd23e,#ffc93a);--mark:light-dark(#ffe07a,#6b5512);position:relative;isolation:isolate;flex:1;min-height:0;overflow:hidden auto;display:flex;flex-direction:column;container-type:inline-size}
+body:has(.home-places) .toast{top:46px;bottom:auto}
+.home>canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.home-sky{z-index:-2}.home-ink{z-index:1}
+.home-top{flex:0 0 38px}.home-air{flex:1 1 40px;max-height:15vh}
+.home-head{text-align:center;padding:0 24px 24px}
+.home-head h1{margin:0;font-size:clamp(28px,5cqw,46px);font-weight:650;line-height:1.08;letter-spacing:-.035em}
+.home-head p,.home-waits{margin:12px 0 0;min-height:32px;font-size:15px;color:var(--tx2)}
+.home-waits{display:inline-flex;align-items:center;gap:6px;padding:0 13px;border:0;border-radius:16px;background:none;cursor:pointer;color:var(--wn);font-weight:600}.home-waits:hover{background:var(--hv2)}
+.home-box{position:relative;z-index:3}.home-box[hidden]{display:none}
+.home-box .composer-card{border-radius:20px!important;transition:box-shadow .3s}.home-box.aim .composer-card{box-shadow:0 0 0 1.5px var(--bolt),0 20px 60px -26px color-mix(in srgb,var(--halo) 60%,transparent)!important}
+.home-box.aim .composer-card::after{background:var(--bolt) border-box!important;animation:none!important;opacity:.85}
+.home-box .under{position:relative}.home-box .under textarea{position:relative;display:block}
+.home-box :is(.home-ghost,#composer){font-size:17px!important;line-height:1.5!important;letter-spacing:-.005em}
+.home-ghost{position:absolute;inset:0;padding:2px 0;white-space:pre-wrap;overflow-wrap:break-word;color:transparent;pointer-events:none;overflow:hidden}.home-ghost mark{color:transparent;background:var(--mark);border-radius:4px;box-shadow:0 0 0 2px var(--mark)}.home-ghost.long{visibility:hidden}
+.home-to{margin-left:auto;font-size:13px;color:var(--tx2);padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;order:8}.home-box .ib[aria-label="Send"]{order:9}.home-to b{color:var(--tx);font-weight:600}
+.home-ask{position:relative;z-index:3;width:min(560px,calc(100% - 48px));margin:0 auto;border-radius:18px;background:var(--rs);box-shadow:var(--sh);animation:home-up .35s cubic-bezier(.2,.9,.3,1)}.home-ask .sb-card-in{max-height:46vh;overflow:auto}
+.home-gap{flex:1 0 120px}
+.home-places{position:relative;z-index:2;display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:4px;padding:0 18px 22px}
+.home-places::before{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:linear-gradient(90deg,transparent,var(--ln2) 15% 85%,transparent)}
+.home-place{display:grid;justify-items:center;align-content:start;gap:2px;min-width:0;padding:18px 6px 10px;border:0;border-radius:0 0 16px 16px;background:none;cursor:pointer;text-align:center;transition:opacity .3s,background .3s}.home-place:hover{background:var(--hv)}
+.home-place>:first-child{height:26px;display:grid;place-items:center;margin-bottom:5px}.home-place b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14.5px;font-weight:620}
+.home-place small{max-width:100%;min-height:36px;font-size:13px;line-height:18px;color:var(--tx2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;text-wrap:balance}
+.home-place.need small{color:var(--wn)}.home-place:is(.work,.new) small{color:var(--ac)}.home-place:is(.ready,.done) small{color:var(--ok)}
+.home-place.hit{background:radial-gradient(60% 90% at 50% 0,color-mix(in srgb,var(--halo) 26%,transparent),transparent)}.home-place.hit small{color:var(--tx)}.home-place.hit>:first-child svg{color:var(--bolt)}
+.home-places.aim .home-place:not(.hit)>*{opacity:.62}.home-places.aim .home-place:not(.hit):is(:hover,:focus-visible)>*{opacity:1}
+.home-place.land{animation:home-land .7s cubic-bezier(.2,1.3,.4,1) both}
+.home.over::after{content:"";position:absolute;inset:8px;border:2px dashed var(--ac);border-radius:14px;pointer-events:none}
+@keyframes home-land{from{opacity:0;transform:translateY(-140px) scale(.8)}}@keyframes home-up{from{opacity:0;transform:translateY(16px)}}
+@container (max-width:640px){.home-places{grid-template-columns:repeat(3,minmax(0,1fr))}.home-place{padding:12px 4px 4px}}
+.hc .home-places.aim .home-place:not(.hit)>*{opacity:1}
+.reduce-motion .home :is(.home-ask,.home-place){animation:none;transition:none}
