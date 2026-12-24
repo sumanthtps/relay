@@ -381,6 +381,7 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
 
   /* This Mac */
   add({ p: 'mac', id: 'awake', t: 'Keep it awake while Thunder works', d: 'The screen can still turn off. Closing the lid still sleeps it.', w: 'sleep night lid battery awake', back: base('keepAwake'), c: <Pick label="Keep it awake while Thunder works" value={s.keepAwake} options={[['never', 'Never'], ['power', 'When plugged in'], ['always', 'Always']]} save={(keepAwake) => void save({ keepAwake })} /> })
+  add({ p: 'mac', id: 'bar', t: 'Thunder in the menu bar', d: 'The bolt empties as your plan is used. Press it for limits, running work and questions.', w: 'tray status icon top limits percent', back: base('menuBar'), c: <Pick label="Thunder in the menu bar" value={s.menuBar} options={[['off', 'Off'], ['icon', 'Icon'], ['number', 'Icon and % left']]} save={(menuBar) => void save({ menuBar })} /> })
   if (dia) add({ p: 'mac', id: 'login', t: 'Open Thunder at login', w: 'start startup launch', back: diaBase('login'), c: <Toggle label="Open Thunder at login" on={dia.login} onChange={(v) => void saveDia({ login: v })} /> })
   add(
     { p: 'mac', id: 'done', h: 'Tell me when', t: 'Work is finished', w: 'notification alert done task', back: base('notifyDone'), c: <Toggle label="Work is finished" on={s.notifyDone} onChange={(notifyDone) => void save({ notifyDone })} /> },

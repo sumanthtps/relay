@@ -1,4 +1,6 @@
 import { copiedFiles } from './copied'
+import { barState, hideBar, sizeBar, stopDiaInBar } from './menubar'
+import type { BarPlace } from '../shared/menuBar'
 import type { GoalDraft } from '../shared/types'
 import { addSpend, noSpend, type Spend } from '../shared/prices'
 import { diaApi } from './dia'
@@ -68,6 +70,7 @@ export interface Host {
   openThreadWindow: (planId: string) => void
   openChatWindow: (sessionId: string) => void
   openProviderSettings: () => void
+  openPlace: (place: BarPlace) => void
   setMenuState: (st: Record<string, boolean>) => void
   openPathDefault: (p: string) => void
   saveFile: (name: string) => Promise<string | null>
@@ -184,6 +187,11 @@ export function buildApi(relay: Relay, host: Host) {
     },
     saveSettings: (patch: Partial<Settings>) => relay.saveSettings(patch),
     limitPace: () => relay.limitPace(),
+    menuBarState: barState,
+    menuBarStopDia: stopDiaInBar,
+    menuBarHide: hideBar,
+    menuBarSize: (width: number, height: number, sender?: number) => sizeBar(sender!, z.number().min(1).max(2000).parse(width), z.number().min(1).max(4000).parse(height)),
+    menuBarOpen: (place: BarPlace) => { hideBar(); host.openPlace(place) },
     jobModels: () => relay.jobModels(),
     learned: () => relay.learned(),
     answerLearned: (group: LearnGroup, model: string, yes: boolean) => relay.answerLearned(group, z.string().max(100).parse(model), z.boolean().parse(yes)),

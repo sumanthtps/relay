@@ -399,7 +399,7 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'session': {
       const was = state.sessions.find((x) => x.id === d.id)?.status
       const seen = state.currentSessionId === d.id && ['chat', 'projects'].includes(state.page)
-      if (d.status === 'idle' && (was === 'running' || was === 'planning') && !d.parentId && !seen && !(d.projectId && state.plans[d.id]?.some((x) => !x.resolvedAt)) && !location.hash.startsWith('#thread=')) setUnread(d.id, true)
+      if (d.status === 'idle' && (was === 'running' || was === 'planning') && !d.parentId && !seen && !(d.projectId && state.plans[d.id]?.some((x) => !x.resolvedAt)) && !/^#(thread=|menubar)/.test(location.hash)) setUnread(d.id, true)
       set((s) => ({ sessions: upsert(s.sessions, d as Session, !(d as Session).parentId).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt) }))
       break
     }
@@ -522,6 +522,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'open-session':
       if (quietSessions.has(d) && getState().page !== 'chat') break
       void openSession(d)
+      break
+    case 'open-review':
+      set({ page: 'review', reviewId: d })
       break
     case 'open-thread':
       if (quietSessions.has(d.sessionId) && getState().page !== 'chat') break

@@ -5,6 +5,7 @@ import { FilesPane } from './FilesPane'
 import { BrowserPane } from './Browser'
 import { openPage, PAGES, Sidebar } from './Sidebar'
 import { useNeeds } from './needs'
+import { MenuBarPanel } from './MenuBar'
 import { ProjectSettings } from './ProjectSettings'
 import { DiaPage } from './Dia'
 import { CodeReviewPage } from './CodeReview'
@@ -113,7 +114,14 @@ function ThreadWindow({ planId }: { planId: string }) {
   )
 }
 
+function MenuBarWindow() {
+  const settings = useStore((s) => s.settings)
+  const { cls, style } = appearance(settings, useSystem('(prefers-color-scheme: dark)'), useSystem('(prefers-reduced-motion: reduce)'), useSystem('(prefers-contrast: more)'))
+  return <div className={`app mb-app ${cls}`} style={style}><MenuBarPanel /></div>
+}
+
 export function App() {
+  if (window.location.hash === '#menubar') return <MenuBarWindow />
   const threadHash = /^#thread=([\w-]+)/.exec(window.location.hash)?.[1]
   if (threadHash) return <ThreadWindow planId={threadHash} />
   const chatId = /^#chat=([\w-]+)$/.exec(window.location.hash)?.[1]

@@ -1,4 +1,5 @@
-import { app, systemPreferences, shell, globalShortcut, Tray, Menu, nativeImage, BrowserWindow, dialog, powerMonitor, Notification } from 'electron'
+import { app, systemPreferences, shell, globalShortcut, BrowserWindow, dialog, powerMonitor, Notification } from 'electron'
+import { diaInBar } from './menubar'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -80,7 +81,7 @@ export function wireDia(relay: Relay, open: (job: string, id: string) => void) {
 export function diaApi(relay: Relay, send: (type: string, data: unknown) => void, sendTo: (owner: number, type: string, data: unknown) => void, panels: { trust: (id: number) => void; untrust: (id: number) => void }) {
   const dia = relay.dia,
     store = dia.store
-  let tray: Tray | undefined, child: ChildProcessWithoutNullStreams | undefined
+  let child: ChildProcessWithoutNullStreams | undefined
   let voiceInput: { token: string; owner: number; submit: boolean; text: string } | undefined
   let live: { id: string; owner: number; call: DiaCall } | undefined
   function addTask(input: TaskCapture) {
@@ -153,8 +154,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     if (!live) return
     live.call.stop()
     live = undefined
-    tray?.destroy()
-    tray = undefined
+    diaInBar(null)
   }
   function pause() {
     hangUp()
@@ -166,8 +166,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     child = undefined
     voiceInput = undefined
     dia.recording = ''
-    tray?.destroy()
-    tray = undefined
+    diaInBar(null)
   }
   app.on('before-quit', cleanup)
   app.on('browser-window-created', (_event, w) => {
@@ -411,14 +410,14 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       let greetingUntil = 0
       dia.recording = id
       dia.changed()
-      tray = new Tray(nativeImage.createEmpty())
-      tray.setTitle(id === 'wake' ? '◉ Dia' : '🔴 Dia')
-      tray.setToolTip(id === 'wake' ? 'Listening for "Hey Dia" on this Mac' : 'Dia is listening')
-      tray.setContextMenu(Menu.buildFromTemplate([{ label: id === 'wake' ? 'Stop listening for Hey Dia' : 'Stop listening', click: () => {
-        if (id === 'wake') api.diaSetPrefs({ wake: false })
-        if (voice) stopVoice(false)
-        else stopAudio()
-      } }]))
+      diaInBar({
+        ...(id === 'wake' ? { mark: '◉ Dia', text: 'Listening for “Hey Dia” on this Mac', stop: 'Stop listening for Hey Dia' } : { mark: '🔴 Dia', text: 'Dia is listening', stop: 'Stop listening' }),
+        click: () => {
+          if (id === 'wake') api.diaSetPrefs({ wake: false })
+          if (voice) stopVoice(false)
+          else stopAudio()
+        }
+      })
       let error = '',
         received = false
       p.on('error', (e) => (error = e.message))
@@ -455,8 +454,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       })
       p.on('close', (code) => {
         if (child !== p) return
-        tray?.destroy()
-        tray = undefined
+        diaInBar(null)
         child = undefined
         if (voiceInput === voice) voiceInput = undefined
         wakeReady = false
@@ -528,9 +526,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
         })
       }
       live = active
-      tray = new Tray(nativeImage.createEmpty())
-      tray.setTitle('🔴 Dia')
-      tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Stop talking', click: pause }]))
+      diaInBar({ mark: '🔴 Dia', text: 'Talking with Dia', stop: 'Stop talking', click: pause })
       try {
         return await active.call.answer(cwd, offer)
       } catch (err) {
