@@ -1,4 +1,5 @@
-import { dateKey, period, planGoals, taskPriority, type DiaItem, type DiaState, type DigestItem, type Meeting, type Ref } from './dia'
+import { slots, type Slot } from './dia-plan'
+import { dateKey, period, planGoals, taskPriority, type Repeat, type DiaItem, type DiaState, type DigestItem, type Meeting, type Ref } from './dia'
 
 // Everything the day page and the spoken summary work out from Dia's data, with no window and no model.
 const minute = 60000
@@ -55,7 +56,8 @@ export const finishedToday = (i: DiaItem, now: number) => i.status === 'done' &&
 export function floating(items: DiaItem[], now: number): DiaItem[] {
   const today = dateKey(new Date(now))
   const picked = items.filter((i) => i.day === today && (i.status === 'open' || finishedToday(i, now))).sort((a, b) => a.first - b.first || a.id.localeCompare(b.id)).slice(0, 3)
-  const rest = ranked(items).filter((i) => !picked.includes(i))
+  // Work with a time on a later day waits for that day.
+  const rest = ranked(items).filter((i) => !picked.includes(i) && !(i.start && i.start > endOfDay(now)))
   const pressing = rest.filter((i) => i.pinned || weight[taskPriority(i)] > 1 || (i.due !== undefined && i.due <= endOfDay(now)))
   return [...picked, ...(picked.length ? pressing : [...pressing, ...rest.filter((i) => !pressing.includes(i))])].slice(0, 3)
 }
@@ -65,14 +67,15 @@ export const meetingsOn = (state: Pick<Day, 'meetings'>, t: number) =>
 
 export type View = 'brief' | 'read' | 'prep' | 'live' | 'recap' | 'free' | 'close' | 'night'
 export interface Stop { id: string; at: number; label: string }
-export interface Timeline { from: number; to: number; stops: Stop[]; meetings: Meeting[]; brief: number; read?: number; close: number }
+export interface Timeline { from: number; to: number; stops: Stop[]; meetings: Meeting[]; planned: Slot[]; brief: number; read?: number; close: number }
 
-export function freeAfter(meetings: Meeting[], t: number, end: number) {
+type Taken = { start: number; end: number }
+export function freeAfter(meetings: Taken[], t: number, end: number) {
   let from = t
   for (const m of meetings) if (m.end > from) { if (m.start - from >= hour) return { from, to: m.start }; from = Math.max(from, m.end) }
   return end - from >= hour ? { from, to: end } : undefined
 }
-function longestFree(meetings: Meeting[], from: number, end: number) {
+function longestFree(meetings: Taken[], from: number, end: number) {
   let best: { from: number; to: number } | undefined
   for (let gap = freeAfter(meetings, from, end); gap; gap = gap.to < end ? freeAfter(meetings, gap.to, end) : undefined) if (!best || gap.to - gap.from > best.to - best.from) best = gap
   return best
@@ -83,7 +86,9 @@ export function timeline(state: Day, now: number): Timeline {
   const stops: Stop[] = [{ id: 'brief', at: brief, label: 'Brief' }]
   if (read) stops.push({ id: 'read', at: read, label: 'Read' })
   for (const m of meetings) stops.push({ id: m.id, at: m.start + Math.min(m.end - m.start, hour) / 2, label: m.title })
-  const free = longestFree(meetings, Math.max(at(now, '10:00'), (read ?? brief) + 30 * minute), close)
+  const planned = slots(state, now).filter((x) => x.item?.status === 'open')
+  for (const p of planned) stops.push({ id: p.id, at: p.start, label: p.title })
+  const free = longestFree(slots(state, now), Math.max(at(now, '10:00'), (read ?? brief) + 30 * minute), close)
   if (free) stops.push({ id: 'free', at: Math.min(free.from + 20 * minute + (free.to - free.from) / 4, free.to - 20 * minute), label: free.to === close ? 'Free' : 'Free until ' + clock(free.to) })
   stops.push({ id: 'close', at: close, label: 'Close' })
   const edge = (t: number, h: number, way: -1 | 1) => way < 0 ? Math.min(at(now, String(h) + ':00'), t - 30 * minute) : Math.max(at(now, String(h) + ':00'), t + 60 * minute)
@@ -91,7 +96,7 @@ export function timeline(state: Day, now: number): Timeline {
   return {
     from: Math.max(midnight, edge(Math.min(brief, meetings[0]?.start ?? brief), 7, -1)),
     to: Math.min(midnight + 24 * hour - minute, edge(Math.max(close, ...meetings.map((m) => m.end)), 20, 1)),
-    stops: stops.sort((a, b) => a.at - b.at), meetings, brief, read, close
+    stops: stops.sort((a, b) => a.at - b.at), meetings, planned, brief, read, close
   }
 }
 export const hasNotes = (m: Meeting) => !!(m.recap || m.recapData || m.transcript || m.notes.trim())
@@ -160,11 +165,32 @@ export const asksForDay = (text: string) => /^\s*(?:(?:hey |ok |okay )?dia[,. ]+
 
 const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
 // "Design sync tomorrow 3-4pm" gives a title, a day, and times when there are any.
-export function parseEntry(input: string, now: number): { title: string; due?: number; start?: number; end?: number } {
-  let title = input.trim().replace(/\s+/g, ' '), day: number | undefined, start: number | undefined, end: number | undefined
+// "every weekday", "#home" and "for 45 min" are read too, and "by 4pm" is a deadline without a place in the day.
+export interface Entered { title: string; due?: number; start?: number; end?: number; by?: boolean; repeat?: Repeat; tags?: string[]; minutes?: number }
+const every: [RegExp, Repeat][] = [[/\s(?:every\s?day|daily$)(?=\s|$)/i, 'day'], [/\s(?:every (?:week|work)day|on weekdays)(?=\s|$)/i, 'weekday'], [/\s(?:every week|weekly$)(?=\s|$)/i, 'week'], [/\s(?:every month|monthly$)(?=\s|$)/i, 'month'], [/\s(?:every year|yearly$)(?=\s|$)/i, 'year']]
+const monthNames = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?'
+const exact = new RegExp(`\\s(?:(?:on|by|due)\\s)?(?:(\\d{1,2})(?:st|nd|rd|th)?\\s(${monthNames})|(${monthNames})\\s(\\d{1,2})(?:st|nd|rd|th)?)(?=\\s|$)`, 'i')
+export function parseEntry(input: string, now: number): Entered {
+  let title = input.trim().replace(/\s+/g, ' '), repeat: Repeat | undefined, minutes: number | undefined, by = false
+  const cut = (found: RegExpExecArray | null) => { if (found) title = title.replace(found[0], ''); return found }
+  const tags = [...title.matchAll(/\s#([\p{L}\p{N}_-]{1,40})(?=\s|$)/gu)].map((m) => m[1])
+  if (tags.length) title = title.replace(/\s#[\p{L}\p{N}_-]{1,40}(?=\s|$)/gu, '')
+  const long = cut(/\sfor (\d{1,3}) ?(m|min|mins|minutes|h|hr|hrs|hours?)(?=\s|$)/i.exec(title))
+  if (long) minutes = Math.min(1440, Math.max(1, Number(long[1]) * (/^h/i.test(long[2]) ? 60 : 1)))
+  for (const [words, kind] of every) if (!repeat && cut(words.exec(title))) repeat = kind
+  const weekly = /\severy (?=(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?(?:\s|$))/i.exec(title)
+  if (weekly) { repeat = 'week'; title = title.replace(weekly[0], ' on ') }
+  let day: number | undefined, start: number | undefined, end: number | undefined
   const time = /\s(?:(?:at|from|by)\s)?(\d{1,2})(?::(\d{2}))?\s?(am|pm)?(?:\s?(?:-|–|to)\s?(\d{1,2})(?::(\d{2}))?\s?(am|pm)?)?(?=\s|$)/gi
   const date = /\s(?:(?:on|by|due)\s)?(today|tonight|tomorrow|(?:next\s)?(?:sun|mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?)(?:day)?)(?=\s|$)/i
-  const d = date.exec(title)
+  const fixed = cut(exact.exec(title))
+  if (fixed) {
+    const today = new Date(now), month = monthNames.split('|').findIndex((m) => (fixed[2] ?? fixed[3]).toLowerCase().startsWith(m.slice(0, 3))), n = Number(fixed[1] ?? fixed[4])
+    const on = (year: number) => new Date(year, month, n)
+    if (on(today.getFullYear()).getMonth() === month) day = +(+on(today.getFullYear()) < new Date(now).setHours(0, 0, 0, 0) ? on(today.getFullYear() + 1) : on(today.getFullYear()))
+    else title = input.trim().replace(/\s+/g, ' ')
+  }
+  const d = day === undefined ? date.exec(title) : null
   if (d) {
     const word = d[1].toLowerCase(), base = new Date(now)
     base.setHours(0, 0, 0, 0)
@@ -184,11 +210,18 @@ export function parseEntry(input: string, now: number): { title: string; due?: n
     start = new Date(base).setHours(h, Number(m[2] ?? 0), 0, 0)
     if (day === undefined && start < now) start += 86400000
     if (m[4]) { const stop = new Date(start).setHours(to24(m[4], m[6]), Number(m[5] ?? 0), 0, 0); if (stop > start) end = stop }
+    by = /\sby\s/i.test(m[0])
     title = title.replace(m[0], '')
     break
   }
   if (d) title = title.replace(d[0], '')
   title = title.trim() || input.trim()
-  return { title: title.replace(/^./, (c) => c.toUpperCase()), due: start ?? (day === undefined ? undefined : endOfDay(day)), start, end: start && (end ?? start + 30 * minute) }
+  // Something that repeats starts today, or on the next working day.
+  if (repeat && day === undefined && start === undefined) { const d = new Date(now); while (repeat === 'weekday' && (d.getDay() === 0 || d.getDay() === 6)) d.setDate(d.getDate() + 1); day = +d }
+  return { title: title.replace(/^./, (c) => c.toUpperCase()), due: start ?? (day === undefined ? undefined : endOfDay(day)), start, end: start && (end ?? start + (minutes ?? 30) * minute),
+    ...(by && start ? { by } : {}), ...(repeat ? { repeat } : {}), ...(tags.length ? { tags } : {}), ...(minutes || end ? { minutes: minutes ?? Math.round((end! - start!) / minute) } : {}) }
 }
+// What a to-do made from those words keeps.
+export const captured = (e: Entered) => ({ title: e.title.slice(0, 500), due: e.due, start: e.by ? undefined : e.start, repeat: e.repeat, tags: e.tags, estimate: e.minutes })
+export const asksSomething = (text: string) => /\?\s*$/.test(text) || /^\s*(?:what|when|which|who|why|how|where|am i|do i|did i|can you|could you|should i|help me|suggest|plan (?:(?:my|the|this|next) (?:day|week|month|quarter|morning|afternoon|evening)|today|tomorrow|out)|prioriti[sz]e my|move (?:all|everything)|clear my)\b/i.test(text)
 export const refItem = (items: DiaItem[], ref?: Ref) => ref && items.find((i) => i.id === ref.item)

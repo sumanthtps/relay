@@ -1,29 +1,27 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { ArrowUpRight, AudioLines, CalendarDays, Check, Copy, Download, Plus, Settings2, Square, X } from 'lucide-react'
-import { dateKey, period, planGoals, sources, type DiaItem, type DiaRun, type DiaState, type Job, type Level, type Meeting, type RunData, type Source } from '../../shared/dia'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowUpRight, AudioLines, CalendarClock, Check, Copy, Download, Pencil, Plus, Settings2, Sparkles, Square, X } from 'lucide-react'
+import { dateKey, period, sources, type DiaItem, type DiaRun, type Job, type Meeting, type RunData, type Source } from '../../shared/dia'
 import {
-  Count, clock, count, dayWord, dueLabel, endOfDay, finishedToday, floating, freeAfter, glanceParts, meetingsOn, parseEntry, plain, ranked, refItem, spoken, spokenPlan, timeline, todaysBrief, todaysStories, viewAt,
-  type Line, type Timeline
+  asksSomething, captured, Count, clock, count, dayWord, dueLabel, endOfDay, finishedToday, floating, freeAfter, glanceParts, meetingsOn, parseEntry, plain, ranked, refItem, spoken, spokenPlan, timeline, todaysBrief, todaysStories, viewAt,
+  type Entered, type Line, type Timeline
 } from '../../shared/dia-day'
 import { Scene, type Zoom } from './day/scene'
 import { read, type Reading } from './day/voice'
 import { copyText, openLink, recapText, reportText, saveText, sourceName } from './day/text'
-import { api, safe, set, toast, useStore } from './store'
+import { Due, Icon, Row, Two, Words, type PageProps, type State } from './day/bits'
+import { about, Answer, Period, Plan, Todo, type Asked } from './day/plan'
+import { openRun as runJob } from './day/run'
+import { slots, things } from '../../shared/dia-plan'
+import { api, safe, set, toast, useAssistant, useStore } from './store'
 import './dia-day.css'
 
-type State = DiaState & { recording: string }
 const settings = () => set({ settingsOpen: true, settingsTab: 'dia-ai' })
 const zooms: Zoom[] = ['day', 'week', 'month', 'quarter']
 const minute = 60000
 const working: Record<Job, string> = {
   morning: 'Writing your brief', pending: 'Checking your apps', daily: 'Summing up the day', weekly: 'Summing up the week', quarter: 'Drafting the quarter', month: 'Drafting the month',
-  week: 'Drafting the week', day: 'Planning the day', calendar: 'Reading your calendar', prep: 'Preparing your meeting', after: 'Writing the recap', digest: 'Choosing your stories'
+  week: 'Drafting the week', day: 'Planning the day', calendar: 'Reading your calendar', prep: 'Preparing your meeting', after: 'Writing the recap', digest: 'Choosing your stories', ask: 'Looking that up'
 }
-const runJob = async (job: Job, id?: string) => {
-  const run = await safe(api.call('diaRun', job, id))
-  if (run?.status === 'failed') toast(run.text)
-}
-
 export function useDia() {
   const [state, update] = useState<State>()
   useEffect(() => {
@@ -38,32 +36,9 @@ export function useDia() {
 
 export function DiaDay() {
   const state = useDia()
-  if (!state) return <div className="day" role="status" aria-label="Loading Dia daily" />
+  if (!state) return <div className="day" role="status" aria-label="Loading your day" />
   return <Day state={state} />
 }
-
-type Pointed = (id: string) => void
-// Words arrive one after another. Some of them are things to act on.
-function Words({ text, items, picked, onPick }: { text: string; items?: (DiaItem | undefined)[]; picked?: string; onPick?: Pointed }) {
-  let i = 0
-  const step = () => ({ '--i': Math.min(i++, 40) }) as CSSProperties
-  return (
-    <h2 key={text}>
-      {glanceParts(text).map((part, n) => {
-        const item = part.pick === undefined ? undefined : items?.[part.pick]
-        if (item) return <button key={n} className={(picked === item.id ? 'on' : '') + (item.status === 'done' ? ' gone' : '')} style={step()} onClick={() => onPick?.(item.id)}>{part.text}</button>
-        return part.text.split(/(\s+)/).map((w, k) => (w.trim() ? <span className="w" key={n + '.' + k} style={step()}>{w}</span> : w))
-      })}
-    </h2>
-  )
-}
-const Row = ({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) => <div className="day-li"><div>{title}{sub && <small>{sub}</small>}</div>{children}</div>
-function Due({ item }: { item: DiaItem }) {
-  const input = useRef<HTMLInputElement>(null)
-  return <span className="day-due"><Icon label={item.due ? 'Change the due date' : 'Set a due date'} onClick={() => input.current?.showPicker()}><CalendarDays size={16} /></Icon>
-    <input ref={input} type="date" tabIndex={-1} aria-label="Due" value={item.due ? dateKey(new Date(item.due)) : ''} onChange={(e) => void safe(api.call('diaEditTask', item.id, { due: e.target.value ? endOfDay(+new Date(e.target.value + 'T12:00')) : null }))} /></span>
-}
-const Icon = ({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) => <button type="button" className="ib" title={label} aria-label={label} onClick={onClick}>{children}</button>
 
 function Day({ state }: { state: State }) {
   const [now, setNow] = useState(Date.now)
@@ -74,6 +49,13 @@ function Day({ state }: { state: State }) {
   const [pick, setPick] = useState('')
   const [query, setQuery] = useState('')
   const [sheet, setSheet] = useState(false)
+  // Which week, month or quarter is shown when it is not this one.
+  const [span, setSpan] = useState<number | null>(null)
+  const [planning, setPlanning] = useState(false)
+  const [editing, edit] = useState('')
+  const [asked, setAsked] = useState<Asked>()
+  const [focused, focus] = useState(false)
+  const assistant = useAssistant()
   const [undo, setUndo] = useState<{ text: string; back: () => void }>()
   const [voice, setVoice] = useState<{ lines: Line[]; line: number; char: number; quiet: boolean; mute: boolean }>()
   const [closed, setClosed] = useState(() => localStorage.getItem('dia.closed') === dateKey(new Date()))
@@ -91,9 +73,14 @@ function Day({ state }: { state: State }) {
   const done = state.items.filter((i) => finishedToday(i, now)).length
   const { view, meeting } = viewAt(day, time, now, s.lead)
   const shown = closed && view === 'close' && time >= now - 5 * minute ? 'night' : view
-  const running = state.runs.find((r) => r.status === 'running')
-  const failed = state.runs.find((r) => r.at > now - 12 * 3600000 && r.job !== 'after')
-  const data = { now, from: day.from, to: day.to, meetings: day.meetings, stops: day.stops, work: work.map((i) => ({ id: i.id, done: i.status === 'done' })), days: state.days, done }
+  const running = state.runs.find((r) => r.status === 'running' && r.job !== 'ask')
+  const failed = state.runs.find((r) => r.at > now - 12 * 3600000 && r.job !== 'after' && r.job !== 'ask')
+  const ahead = useMemo(() => {
+    const out: Record<string, number> = {}
+    if (zoom !== 'day') for (let i = -1; i < 100; i++) { const t = new Date(span ?? now); t.setDate(t.getDate() - 7 + i); const n = things(state, +t).length; if (n) out[dateKey(t)] = n }
+    return out
+  }, [state, zoom, span, dateKey(new Date(now))])
+  const data = { planned: day.planned, ahead, now, from: day.from, to: day.to, meetings: day.meetings, stops: day.stops, work: work.map((i) => ({ id: i.id, done: i.status === 'done' })), days: state.days, done }
 
   const latest = useRef({ day })
   latest.current = { day }
@@ -114,7 +101,7 @@ function Day({ state }: { state: State }) {
     const timer = window.setInterval(() => setNow(Date.now()), 15000)
     return () => { clearInterval(timer); reading.current?.stop(); made.close(); scene.current = null }
   }, [])
-  useEffect(() => { scene.current?.set(data) }, [state, now])
+  useEffect(() => { scene.current?.set(data) }, [state, now, ahead])
   useEffect(() => { if (following && !voice && zoom === 'day' && other === null) scene.current?.put(now) }, [now, following])
   // The first look of the day begins with the brief.
   useEffect(() => {
@@ -126,6 +113,7 @@ function Day({ state }: { state: State }) {
   useEffect(() => {
     if (!target) return
     set({ diaTarget: undefined })
+    if ((target.job as string) === 'todo') return edit(target.id)
     const m = state.meetings.find((x) => x.id === target.id), run = state.runs.find((r) => r.id === target.id)
     if (m) { if (dateKey(new Date(m.start)) === dateKey(new Date(now))) go(target.job === 'prep' ? m.start - 5 * minute : target.job === 'after' ? m.end + 5 * minute : m.start + minute); else visit(m.start) }
     else if (target.job === 'digest') go(day.read ?? day.brief)
@@ -139,7 +127,7 @@ function Day({ state }: { state: State }) {
     const keys = (e: KeyboardEvent) => {
       if (document.querySelector('dialog[open]')) return
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); refs.box2.current?.focus() }
-      if (e.key === 'Escape') { if (reading.current) hush(); else { setSheet(false); setQuery('') } }
+      if (e.key === 'Escape') { if (reading.current) hush(); else { setSheet(false); setQuery(''); edit('') } }
     }
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
@@ -154,11 +142,23 @@ function Day({ state }: { state: State }) {
     scene.current!.wander()
     setVoice(undefined)
   }
-  function go(t: number, still = false) { hush(); follow(still); setZoom('day'); setOther(null); scene.current?.go(t) }
-  function look(z: Zoom) { hush(); setZoom(z); setOther(null); scene.current?.show(z); if (z === 'day' && following) scene.current?.put(now) }
+  const clear = () => { hush(); setPlanning(false); setAsked(undefined); setSpan(null) }
+  function go(t: number, still = false) { clear(); follow(still); setZoom('day'); setOther(null); scene.current?.go(t) }
+  function look(z: Zoom) { clear(); setZoom(z); setOther(null); scene.current?.show(z); if (z === 'day' && following) scene.current?.put(now) }
   function visit(t: number) {
     if (dateKey(new Date(t)) === dateKey(new Date(now))) return look('day')
-    hush(); setZoom('day'); setOther(t); scene.current?.show('day', t)
+    clear(); setZoom('day'); setOther(t); scene.current?.show('day', t)
+  }
+  function turn(z: Exclude<Zoom, 'day'>, t?: number) {
+    clear(); setZoom(z); setOther(null)
+    const same = t === undefined || period(z, new Date(t)) === period(z, new Date(now))
+    setSpan(same ? null : t)
+    scene.current?.show(z, same ? null : t)
+  }
+  async function ask(text: string) {
+    hush(); setSheet(false); setQuery(''); setAsked({ text })
+    const run = await safe(api.call('diaAsk', text.slice(0, 2000)))
+    setAsked((a) => (a?.text !== text || a.run ? a : run ? { text, run } : undefined))
   }
   function listen() {
     if (reading.current) { hush(); scene.current?.go(following ? Date.now() : time, 700); return }
@@ -192,12 +192,17 @@ function Day({ state }: { state: State }) {
     done: (i: DiaItem) => change([i], 'done', i.title + ', done'),
     later: (i: DiaItem) => change([i], 'snoozed', 'Moved to tomorrow', tomorrow())
   }
-  async function add(entry: { title: string; due?: number; detail?: string; url?: string; key?: string }) {
-    const r = await safe(api.call('diaCaptureTask', { title: entry.title.slice(0, 500), due: entry.due, detail: entry.detail, url: entry.url, captureKey: entry.key }))
+  const place: PageProps['place'] = (rows, text) => {
+    const before = rows.flatMap(({ id }) => { const i = state.items.find((x) => x.id === id); return i ? [{ id, start: i.start ?? null, minutes: i.estimate ?? null }] : [] })
+    void safe(api.call('diaPlace', rows))
+    setUndo({ text, back: () => void safe(api.call('diaPlace', before)) })
+  }
+  async function add(entry: Entered & { detail?: string; url?: string; key?: string }) {
+    const r = await safe(api.call('diaCaptureTask', { ...captured(entry), detail: entry.detail, url: entry.url, captureKey: entry.key }))
     if (!r) return
     scene.current?.ripple(0.5, 1)
-    if (r.added) setUndo({ text: 'Added to your work', back: () => void safe(api.call('diaTaskStatuses', [{ id: r.id, status: 'archived' as const }])) })
-    else toast('Already in your work')
+    if (r.added) setUndo({ text: 'Added to your to-dos', back: () => void safe((entry.repeat ? api.call('diaEditTask', r.id, { repeat: null }) : Promise.resolve()).then(() => api.call('diaTaskStatuses', [{ id: r.id, status: 'archived' as const }]))) })
+    else toast('Already in your to-dos')
   }
 
   function closeDay(moves: Move[]) {
@@ -214,25 +219,28 @@ function Day({ state }: { state: State }) {
   }
 
   const chosen = [...work, ...open].find((i) => i.id === pick) ?? work.find((i) => i.status === 'open') ?? work[0]
-  const pane = chosen && <Work key={chosen.id} item={chosen} now={now} acts={acts} />
-  const page: PageProps = { state, now, day, work, chosen, pane, acts, change, add, go, setPick: (id) => setPick(id), pick: chosen?.id, ripple: (x, f) => scene.current?.ripple(x, f), look }
+  const pane = chosen && <Work key={chosen.id} item={chosen} now={now} acts={acts} edit={edit} />
+  const page: PageProps = { state, now, day, work, chosen, pane, acts, change, add, go, setPick: (id) => setPick(id), pick: chosen?.id, ripple: (x, f) => scene.current?.ripple(x, f), look, place, edit, ask: (text) => void ask(text), visit, said: (text, back) => setUndo({ text, back }) }
+  const todo = state.items.find((i) => i.id === editing), future = other !== null && other > now, asks = asksSomething(query)
+  const byHour = !asked && !voice && zoom === 'day' && (planning || future)
 
   return (
-    <div className="day" ref={refs.page}>
+    <div className={'day' + (byHour ? ' planning' : '')} ref={refs.page}>
       <section className="day-scene" ref={refs.box} aria-label="The day" data-view={zoom === 'day' && other === null ? shown : ''}
         onClick={(e) => { if (zoom === 'day' || (e.target as HTMLElement).closest('button,[role=slider]')) return; visit(scene.current!.dayAt(e.clientX)) }}>
         <canvas ref={refs.gl} aria-hidden="true" /><canvas ref={refs.arc} aria-hidden="true" />
         <div className="day-left">
           <button ref={refs.when} className="day-pill" title="Back to now" onClick={() => { go(Date.now(), true) }} />
           <button className="day-pill" aria-pressed={!!voice} onClick={listen}><AudioLines size={17} />{voice ? 'Stop' : 'Listen'}</button>
-          {running && <button className="day-pill busy" title="Stop" onClick={() => void safe(api.call('diaStop'))}>{working[running.job]}<Square size={11} fill="currentColor" /></button>}
+          {zoom === 'day' && other === null && <button className="day-pill" aria-pressed={planning} onClick={() => { const on = !planning; clear(); setPlanning(on) }}><CalendarClock size={16} />Plan</button>}
+          {running && <button className="day-pill busy" title="Stop" onClick={() => void safe(api.call('diaStop', running.job))}>{working[running.job]}<Square size={11} fill="currentColor" /></button>}
           {!running && failed?.status === 'failed' && failed.id !== failedAway && failed.text !== 'Run stopped.' && (
             <span className="day-pill warn" title={failed.text}><button onClick={() => void runJob(failed.job, failed.meeting)}>{working[failed.job]} did not work. Try again</button><button aria-label="Dismiss" onClick={() => dismiss(failed.id)}><X size={14} /></button></span>
           )}
         </div>
         <div className="day-zoom" role="group" aria-label="How much time to show">
           {zooms.map((z) => <button key={z} aria-pressed={zoom === z && other === null} onClick={() => look(z)}>{z[0].toUpperCase() + z.slice(1)}</button>)}
-          <button className="gear" title="Dia daily settings" aria-label="Dia daily settings" onClick={settings}><Settings2 size={16} /></button>
+          <button className="gear" title={assistant + ' settings'} aria-label={assistant + ' settings'} onClick={settings}><Settings2 size={16} /></button>
         </div>
         <div ref={refs.stops}>{!setup && day.stops.map((stop) => <button key={stop.id} data-id={stop.id} className="day-stop hide" onClick={() => go(stop.at)}>{stop.label}</button>)}</div>
         <div ref={refs.work}>{work.map((i) => (
@@ -252,9 +260,11 @@ function Day({ state }: { state: State }) {
       </section>
       <section className="day-read" aria-live={voice ? 'off' : 'polite'}>
         {voice ? <Spoken voice={voice} pane={voice.lines[voice.line]?.item ? pane : null} />
+          : asked ? <Answer key={asked.run?.id ?? asked.text} {...page} asked={asked} close={() => setAsked(undefined)} />
+          : byHour ? <Plan key={dateKey(new Date(other ?? now))} {...page} when={other ?? now} back={other === null ? undefined : () => look('day')} detail={(m) => <MeetingMore m={m} state={state} now={now} add={add} />} />
+          : other !== null ? <OtherDay {...page} when={other} back={() => look('day')} />
+          : zoom !== 'day' ? <Period key={zoom + (span ?? '')} {...page} level={zoom} at={span ?? now} turn={(t, z) => turn(z ?? zoom, t)} report={(run) => <Report run={run} />} />
           : setup ? <Setup />
-          : other !== null ? <OtherDay {...page} when={other} back={() => look('day')} visit={visit} />
-          : zoom !== 'day' ? <Goals key={zoom} {...page} level={zoom} visit={visit} />
           : shown === 'brief' ? <Brief {...page} />
           : shown === 'read' ? <Stories {...page} />
           : shown === 'prep' ? <Prep key={meeting!.id} {...page} meeting={meeting!} />
@@ -264,27 +274,22 @@ function Day({ state }: { state: State }) {
           : shown === 'night' ? <Night {...page} />
           : <Free {...page} time={time} />}
       </section>
-      <form className="day-ask" onSubmit={(e) => { e.preventDefault(); const entry = parseEntry(query, now); if (!query.trim()) return; void add(entry); setQuery('') }}>
-        <input ref={refs.box2} value={query} maxLength={500} placeholder="Add or find anything" aria-label="Add or find anything" autoComplete="off" onChange={(e) => setQuery(e.target.value)} />
-        {query.trim() && <button className="btn pr">Add</button>}
-        <button type="button" className="btn" aria-expanded={sheet} onClick={() => setSheet(!sheet)}>{open.length} open</button>
+      <form className="day-ask" onSubmit={(e) => { e.preventDefault(); if (!query.trim()) return; if (asks) return void ask(query.trim()); void add(parseEntry(query, now)); setQuery('') }}>
+        {focused && !query && !sheet && !asked && <div className="day-hints" role="group" aria-label="Things to ask">{hints.map((h) => <button key={h} type="button" className="btn" onMouseDown={(e) => e.preventDefault()} onClick={() => void ask(h)}><Sparkles size={13} />{h}</button>)}</div>}
+        <input ref={refs.box2} value={query} maxLength={500} placeholder="Add a to-do, find something, or ask" aria-label="Add, find or ask" autoComplete="off" onChange={(e) => setQuery(e.target.value)} onFocus={() => focus(true)} onBlur={() => focus(false)} />
+        {query.trim() && <><button type={asks ? 'button' : 'submit'} className={'btn' + (asks ? '' : ' pr')} onClick={asks ? () => { void add(parseEntry(query, now)); setQuery('') } : undefined}>Add</button>
+          <button type={asks ? 'submit' : 'button'} className={'btn' + (asks ? ' pr' : '')} onClick={asks ? undefined : () => void ask(query.trim())}>Ask</button></>}
+        <button type="button" className="btn" aria-expanded={sheet} onClick={() => setSheet(!sheet)}>{open.length} {open.length === 1 ? 'to-do' : 'to-dos'}</button>
       </form>
-      {(sheet || query.trim().length > 1) && <Sheet {...page} query={query} close={() => { setSheet(false); setQuery('') }} visit={visit} />}
+      {(sheet || query.trim().length > 1) && <Sheet {...page} query={query} close={() => { setSheet(false); setQuery('') }} reopen={(run) => { clear(); setAsked({ text: run.asked!, run }) }} />}
+      {todo && <Todo key={todo.id} item={todo} tags={[...new Set(state.items.flatMap((i) => i.tags ?? []))].sort()} close={() => edit('')} acts={acts} ask={(text) => void ask(text)} drop={() => change([todo], 'archived', todo.title + (todo.repeat ? ', skipped' : ', dropped'))} />}
       {undo && <div className="day-toast" role="status"><span>{undo.text}</span><button onClick={() => { undo.back(); setUndo(undefined) }}>Undo</button></div>}
     </div>
   )
 }
 
+const hints = ['What should I do next?', 'Plan the rest of today', 'What am I forgetting?', 'What did I finish this week?']
 type Move = { id: string; status: DiaItem['status']; until?: number }
-interface PageProps {
-  state: State; now: number; day: Timeline; work: DiaItem[]; chosen?: DiaItem; pane?: ReactNode; pick?: string
-  acts: { done: (i: DiaItem) => void; later: (i: DiaItem) => void }
-  change: (items: DiaItem[], status: DiaItem['status'], text: string, until?: number) => void
-  add: (entry: { title: string; due?: number; detail?: string; url?: string; key?: string }) => Promise<void>
-  go: (t: number) => void; setPick: Pointed; ripple: (x: number, force: number) => void; look: (z: Zoom) => void
-}
-const Two = ({ left, right }: { left: ReactNode; right?: ReactNode }) => <><div className="a">{left}</div><div className="b">{right}</div></>
-
 function Spoken({ voice, pane }: { voice: { lines: Line[]; line: number; char: number; quiet: boolean; mute: boolean }; pane: ReactNode }) {
   const at = useRef<HTMLSpanElement>(null)
   useEffect(() => { void at.current?.scrollIntoView({ block: 'nearest' }) }, [voice.line])
@@ -328,7 +333,7 @@ function Setup() {
   </>} />
 }
 
-function Work({ item, now, acts }: { item: DiaItem; now: number; acts: PageProps['acts'] }) {
+function Work({ item, now, acts, edit }: { item: DiaItem; now: number; acts: PageProps['acts']; edit: PageProps['edit'] }) {
   const [draft, setDraft] = useState(item.draft ?? '')
   const kept = useRef(item.draft)
   if (kept.current !== item.draft) { kept.current = item.draft; setDraft(item.draft ?? '') }
@@ -347,6 +352,7 @@ function Work({ item, now, acts }: { item: DiaItem; now: number; acts: PageProps
           {!proof && <button className={'btn' + (item.draft ? '' : ' pr')} onClick={() => acts.done(item)}>Done</button>}
           <button className="btn" onClick={() => acts.later(item)}>Tomorrow</button>
           <Due item={item} />
+          <Icon label="Notes, steps and more" onClick={() => edit(item.id)}><Pencil size={15} /></Icon>
           {item.draft && !proof && <Icon label="Copy reply" onClick={() => void copyText(draft, 'Reply')}><Copy size={15} /></Icon>}
         </>}
       </div>
@@ -373,8 +379,10 @@ function localBrief(state: State, day: Timeline, now: number) {
   const open = state.items.filter((i) => i.status === 'open').length, first = day.meetings.find((m) => m.end > now)
   return [first ? `${first.title} is ${day.meetings.length > 1 ? 'next' : 'your only meeting'}, at ${clock(first.start)}.` : 'No meetings ahead today.', open ? `${Count(open)} ${open > 1 ? 'things are' : 'thing is'} open.` : 'Nothing is open.'].join(' ')
 }
-function Free({ state, day, time, pane, work, pick, setPick }: PageProps & { time: number }) {
-  const free = freeAfter(day.meetings, time, day.close), next = day.meetings.find((m) => m.start > time), item = work.find((i) => i.status === 'open')
+function Free({ state, day, now, time, pane, work, pick, setPick, acts, edit }: PageProps & { time: number }) {
+  const mine = slots(state, now).find((s) => s.item?.status === 'open' && s.start <= time && s.end > time)
+  if (mine) return <Two left={<Words text={`${mine.title}, until ${clock(mine.end)}.`} />} right={<Work key={mine.id} item={mine.item!} now={now} acts={acts} edit={edit} />} />
+  const taken = slots(state, now).filter((s) => s.item?.status !== 'done'), free = freeAfter(taken, time, day.close), next = taken.find((m) => m.start > time), item = work.find((i) => i.status === 'open')
   const head = free && free.from <= time + minute ? (next && free.to === next.start ? `Free until ${clock(free.to)}, then ${next.title}.` : 'Nothing else is booked today.') : next ? `${next.title} is at ${clock(next.start)}.` : 'Nothing else is booked today.'
   const left = work.filter((i) => i.status === 'open').length
   return <Two left={<>
@@ -510,9 +518,9 @@ function NextDay({ state, now }: { state: State; now: number }) {
   const first = meetingsOn(state, now + 86400000)[0]
   return <><h3>Tomorrow</h3><p>{first ? `Starts at ${clock(first.start)} with ${first.title}.` : 'Nothing is booked yet.'}</p></>
 }
-function Night({ state, now }: PageProps) {
+function Night({ state, now, visit }: PageProps) {
   const back = state.items.filter((i) => i.status === 'snoozed' && i.until && dateKey(new Date(i.until)) === dateKey(new Date(now + 86400000)))
-  return <Two left={<><Words text={'The day is closed. ' + (meetingsOn(state, now + 86400000)[0] ? `Tomorrow starts at ${clock(meetingsOn(state, now + 86400000)[0].start)}.` : 'Tomorrow is open.')} /></>}
+  return <Two left={<><Words text={'The day is closed. ' + (meetingsOn(state, now + 86400000)[0] ? `Tomorrow starts at ${clock(meetingsOn(state, now + 86400000)[0].start)}.` : 'Tomorrow is open.')} /><div className="day-row"><button className="btn pr" onClick={() => visit(+new Date(new Date(now).setDate(new Date(now).getDate() + 1)))}>Plan tomorrow</button></div></>}
     right={<><h3>Kept for the morning</h3>{back.length ? back.slice(0, 5).map((i) => <Row key={i.id} title={i.title} />) : <p>Nothing. A clean start.</p>}</>} />
 }
 function Report({ run }: { run: DiaRun }) {
@@ -528,7 +536,13 @@ function pastLine(state: State, when: number, now: number) {
   if (when > now) return `${name}. ${met ? `${Count(met)} ${met > 1 ? 'meetings' : 'meeting'} so far.` : 'Nothing is booked yet.'}`
   return `${name}. ${n ? Count(n) : 'Nothing'} finished${met ? `, ${count(met)} ${met > 1 ? 'meetings' : 'meeting'}` : ''}.`
 }
-function OtherDay({ state, now, when, back, add }: PageProps & { when: number; back: () => void; visit: (t: number) => void }) {
+function MeetingMore({ m, state, now, add }: { m: Meeting } & Pick<PageProps, 'state' | 'now' | 'add'>) {
+  return <>{m.recapData?.glance ? <p>{plain(m.recapData.glance)}</p> : m.recap && <p>{m.recap.slice(0, 600)}</p>}<List title="Decided" rows={m.recapData?.decisions} /><MeetingActions m={m} state={state} now={now} add={add} />
+        <Notes meeting={m} /><div className="day-row">{m.url && <button className="day-link" onClick={() => openLink(m.url)}>Open the invite<ArrowUpRight size={13} /></button>}
+          <Icon label="Copy meeting" onClick={() => void copyText(recapText(m), 'Meeting')}><Copy size={15} /></Icon>
+          {m.source === 'Manual' && <button className="btn gh" onClick={() => void safe(api.call('diaDeleteMeeting', m.id))}>Remove</button>}</div></>
+}
+function OtherDay({ state, now, when, back, add }: PageProps & { when: number; back: () => void }) {
   const key = dateKey(new Date(when)), meetings = meetingsOn(state, when)
   const [open, setOpen] = useState('')
   const run = state.runs.find((r) => ['daily', 'weekly'].includes(r.job) && r.status === 'done' && dateKey(new Date(r.at)) === key)
@@ -539,68 +553,48 @@ function OtherDay({ state, now, when, back, add }: PageProps & { when: number; b
     {run && <Report run={run} />}
   </>} right={<>
     {meetings.map((m) => <div key={m.id}><Row title={m.title} sub={clock(m.start)}><button className="btn" aria-expanded={open === m.id} onClick={() => setOpen(open === m.id ? '' : m.id)}>{open === m.id ? 'Less' : 'More'}</button></Row>
-      {open === m.id && <div className="day-more">{m.recapData?.glance ? <p>{plain(m.recapData.glance)}</p> : m.recap && <p>{m.recap.slice(0, 600)}</p>}<List title="Decided" rows={m.recapData?.decisions} /><MeetingActions m={m} state={state} now={now} add={add} />
-        <Notes meeting={m} /><div className="day-row">{m.url && <button className="day-link" onClick={() => openLink(m.url)}>Open the invite<ArrowUpRight size={13} /></button>}
-          <Icon label="Copy meeting" onClick={() => void copyText(recapText(m), 'Meeting')}><Copy size={15} /></Icon>
-          {m.source === 'Manual' && <button className="btn gh" onClick={() => void safe(api.call('diaDeleteMeeting', m.id))}>Remove</button>}</div></div>}</div>)}
+      {open === m.id && <div className="day-more"><MeetingMore m={m} state={state} now={now} add={add} /></div>}</div>)}
     {items.length > 0 && <><h3>{when > now ? 'Due' : 'Finished'}</h3>{items.map((i) => <Row key={i.id} title={i.title} sub={sourceName(i.source)} />)}</>}
   </>} />
 }
 
-function Goals({ state, now, level, ripple, add }: PageProps & { level: Exclude<Zoom, 'day'>; visit: (t: number) => void }) {
-  const plan = state.plans.find((p) => p.level === level && p.period === period(level, new Date(now)))
-  const goals = planGoals(plan?.goals ?? ''), finished = goals.filter((g) => plan?.completedGoals?.includes(g)).length
-  const [text, edit] = useState<string>()
-  const [no, refuse] = useState(() => localStorage.getItem('dia.refused') ?? '')
-  const run = state.runs.find((r) => r.job === level && r.status === 'done' && !!r.data?.goals && r.at >= (plan?.at ?? 0) && r.id !== no)
-  const before = state.plans.filter((p) => p.level === level && p.period < period(level, new Date(now))).sort((a, b) => b.at - a.at)[0]
-  const over = planGoals(before?.goals ?? '').filter((g) => !before?.completedGoals?.includes(g) && !goals.includes(g))
-  const weekly = level === 'week' ? state.runs.find((r) => r.job === 'weekly' && r.status === 'done' && r.at > now - 8 * 86400000) : undefined
-  const save = (value: string, accepted = true) => { void safe(api.call('diaPlan', level as Level, planGoals(value).join('\n'), accepted, plan?.id)); ripple(0.5, 1); edit(undefined) }
-  const editor = <form onSubmit={(e) => { e.preventDefault(); if (text?.trim()) save(text) }}>
-    <textarea autoFocus aria-label={'Goals for the ' + level} placeholder="One goal on each line" value={text ?? ''} maxLength={10000} onChange={(e) => edit(e.target.value)} />
-    <div className="day-row"><button className="btn pr" disabled={!text?.trim()}>Save</button><button type="button" className="btn" onClick={() => edit(undefined)}>Cancel</button></div></form>
-  return <Two left={<>
-    <Words text={!goals.length ? `What should this ${level} be about?` : finished === goals.length ? `Every goal for this ${level} is done.` : plan!.accepted ? `${finished ? Count(finished) : 'None'} of ${count(goals.length)} done this ${level}.` : `Dia drafted ${goals.length > 1 ? `${count(goals.length)} goals` : 'one goal'} for this ${level}. Keep ${goals.length > 1 ? 'them' : 'it'}?`} />
-    {text === undefined && <div className="day-row">
-      {goals.length > 0 && !plan!.accepted && <button className="btn pr" onClick={() => save(plan!.goals)}>Keep {goals.length > 1 ? 'them' : 'it'}</button>}
-      <button className={'btn' + (goals.length ? '' : ' pr')} onClick={() => edit(plan?.goals ?? '')}>{goals.length ? 'Change' : 'Write goals'}</button>
-      <button className="btn" onClick={() => void runJob(level)}>{goals.length ? 'Ask Dia' : 'Draft with Dia'}</button></div>}
-    {over.length > 0 && text === undefined && <><h3>Left from last {level}</h3>{over.slice(0, 4).map((g) => <Row key={g} title={g}><button className="btn" onClick={() => save([...goals, g].join('\n'), plan?.accepted ?? true)}>Bring it</button></Row>)}</>}
-    {weekly && <Report run={weekly} />}
-  </>} right={text !== undefined ? editor : <>
-    {goals.map((g) => { const on = !!plan?.completedGoals?.includes(g); return <Row key={g} title={<button className={'day-goal' + (on ? ' on' : '')} role="checkbox" aria-checked={on} onClick={() => { void safe(api.call('diaCompleteGoal', plan!.id, g, !on)); if (!on) ripple(0.72, 1.2) }}><i>{on && <Check size={12} strokeWidth={3} />}</i>{g}</button>}>
-      {!on && <Icon label="Add to work" onClick={() => void add({ title: g, key: 'plan:' + plan!.id + ':' + g })}><Plus size={15} /></Icon>}</Row> })}
-    {goals.length > 0 && <div className="day-bar" role="img" aria-label={`${finished} of ${goals.length} done`}><i style={{ width: (finished / goals.length) * 100 + '%' }} /></div>}
-    {run && run.data!.goals!.join() !== goals.join() && <><h3>Dia suggests</h3>{run.data!.goals!.map((g) => <Row key={g} title={g} />)}
-      <div className="day-row"><button className="btn pr" onClick={() => save(run.data!.goals!.join('\n'))}>Use these</button><button className="btn" onClick={() => { localStorage.setItem('dia.refused', run.id); refuse(run.id) }}>No</button></div></>}
-  </>} />
+const soon = ['Late', 'Today', 'Tomorrow', 'This week', 'Later', 'No date'] as const
+function group(i: DiaItem, now: number): (typeof soon)[number] {
+  const t = i.due !== undefined && i.start !== undefined ? Math.min(i.due, i.start) : i.start ?? i.due
+  if (t === undefined) return 'No date'
+  const days = Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400000)
+  return days < 0 || (i.due !== undefined && i.due < now) ? 'Late' : days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : days < 7 ? 'This week' : 'Later'
 }
-
-function Sheet({ state, now, query, close, visit, acts, add, go, setPick, day }: PageProps & { query: string; close: () => void; visit: (t: number) => void }) {
+function Sheet({ state, now, query, close, visit, acts, add, go, edit, reopen }: PageProps & { query: string; close: () => void; reopen: (run: DiaRun) => void }) {
+  const [list, pickList] = useState('')
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const hit = (...text: (string | undefined)[]) => { const all = text.join(' ').toLowerCase(); return terms.every((t) => all.includes(t)) }
-  const entry = parseEntry(query, now)
-  const work = ranked(state.items).filter((i) => hit(i.title, i.detail, i.why, i.source)), later = state.items.filter((i) => i.status === 'snoozed' && hit(i.title, i.detail))
+  const mine = (i: DiaItem) => (terms.length || !list || i.tags?.includes(list)) && hit(i.title, i.detail, i.why, i.source, ...(i.tags ?? []).map((t) => '#' + t), ...(i.steps ?? []).map((s) => s.text))
+  const entry = parseEntry(query, now), lists = [...new Set(state.items.filter((i) => i.status === 'open' || i.status === 'snoozed').flatMap((i) => i.tags ?? []))].sort()
+  const work = ranked(state.items).filter(mine), later = state.items.filter((i) => i.status === 'snoozed' && mine(i)).sort((a, b) => (a.until ?? 0) - (b.until ?? 0))
   const done = terms.length ? state.items.filter((i) => ['done', 'archived'].includes(i.status) && hit(i.title, i.detail)).slice(0, 8) : []
   const meetings = terms.length ? state.meetings.filter((m) => hit(m.title, m.detail, m.notes, m.recap, m.recapData?.glance, ...(m.recapData?.decisions ?? []))).slice(0, 8) : []
-  const stories = terms.length ? state.digest.filter((d) => !d.dismissed && hit(d.title, d.detail, d.source, ...d.topics)).slice(0, 8) : state.digest.filter((d) => d.saved).slice(0, 20)
+  const stories = terms.length ? state.digest.filter((d) => !d.dismissed && hit(d.title, d.detail, d.source, ...d.topics)).slice(0, 8) : list ? [] : state.digest.filter((d) => d.saved).slice(0, 20)
   const reports = terms.length ? state.runs.filter((r) => r.status === 'done' && ['daily', 'weekly', 'morning'].includes(r.job) && hit(r.text, r.data?.glance, ...(r.data?.done ?? []), ...(r.data?.next ?? []))).slice(0, 8) : []
-  const none = !work.length && !later.length && !done.length && !meetings.length && !stories.length && !reports.length
+  const answers = terms.length ? state.runs.filter((r) => r.status === 'done' && r.asked && hit(r.asked, r.data?.glance)).slice(0, 5) : []
+  const none = !work.length && !later.length && !done.length && !meetings.length && !stories.length && !reports.length && !answers.length
   const back = (i: DiaItem) => <button className="btn" onClick={() => void safe(api.call('diaTaskStatuses', [{ id: i.id, status: 'open' }]))}>Bring back</button>
-  return <section className="day-sheet" aria-label={terms.length ? 'Found' : 'All work'}>
-    <header><h2>{terms.length ? 'Found' : 'All work'}</h2>
+  const line = (i: DiaItem) => <Row key={i.id} title={<div className="day-task"><button className="day-tick" role="checkbox" aria-checked={false} aria-label={'Done: ' + i.title} title="Done" onClick={() => acts.done(i)}><Check size={12} strokeWidth={3} /></button><button className="day-link plain" onClick={() => { edit(i.id); close() }}>{i.title}<small>{about(i, now)}</small></button></div>}>
+    <button className="btn" onClick={() => acts.later(i)}>Tomorrow</button></Row>
+  return <section className="day-sheet" aria-label={terms.length ? 'Found' : 'To-dos'}>
+    <header><h2>{terms.length ? 'Found' : 'To-dos'}</h2>
       {!terms.length && <button className="btn" onClick={() => void runJob('pending')}>Check my apps</button>}
       <Icon label="Close" onClick={close}><X size={17} /></Icon></header>
     {terms.length > 0 && <div className="day-row">
-      <button className="btn" onClick={() => { void add(entry); close() }}><Plus size={14} />{entry.title}{entry.due ? ', ' + (entry.start ? dayWord(entry.start, now) + ' at ' + clock(entry.start) : dayWord(entry.due, now)) : ''}</button>
-      {entry.start && <button className="btn" onClick={async () => { if (await safe(api.call('diaSaveMeeting', { title: entry.title, start: entry.start!, end: entry.end!, detail: '' }))) { toast('In your day'); close() } }}><Plus size={14} />Meeting, {clock(entry.start)} to {clock(entry.end!)}</button>}
+      <button className="btn" onClick={() => { void add(entry); close() }}><Plus size={14} />{[entry.title, entry.due && (entry.start ? dayWord(entry.start, now) + ' at ' + clock(entry.start) : dayWord(entry.due, now)), entry.repeat && 'repeats', ...(entry.tags ?? []).map((t) => '#' + t)].filter(Boolean).join(', ')}</button>
+      {entry.start && !entry.by && <button className="btn" onClick={async () => { if (await safe(api.call('diaSaveMeeting', { title: entry.title, start: entry.start!, end: entry.end!, detail: '' }))) { toast('In your day'); close() } }}><Plus size={14} />Meeting, {clock(entry.start)} to {clock(entry.end!)}</button>}
     </div>}
-    {none && <p>{terms.length ? 'Nothing matches.' : 'Nothing is open.'}</p>}
-    {work.map((i) => <Row key={i.id} title={<button className="day-link plain" onClick={() => { setPick(i.id); go(day.brief); close() }}>{i.title}</button>} sub={i.proof && !i.proof.refused ? 'Looks done. ' + i.proof.text : dueLabel(i, now, sourceName(i.source))}>
-      <div className="day-row"><button className="btn" onClick={() => acts.done(i)}>Done</button><button className="btn" onClick={() => acts.later(i)}>Tomorrow</button></div></Row>)}
-    {later.length > 0 && <><h3>Later</h3>{later.map((i) => <Row key={i.id} title={i.title} sub={dueLabel(i, now)}>{back(i)}</Row>)}</>}
+    {!terms.length && lists.length > 0 && <div className="day-row" role="group" aria-label="Lists">{['', ...lists].map((t) => <button key={t} className="btn" aria-pressed={list === t} onClick={() => pickList(t)}>{t ? '#' + t : 'All'}</button>)}</div>}
+    {none && <p>{terms.length ? 'Nothing matches.' : 'Nothing to do. Add something below.'}</p>}
+    {terms.length ? work.map(line) : soon.map((g) => { const rows = work.filter((i) => group(i, now) === g); return rows.length > 0 && <div key={g}><h3>{g}</h3>{rows.map(line)}</div> })}
+    {later.length > 0 && <><h3>Put off</h3>{later.map((i) => <Row key={i.id} title={<button className="day-link plain" onClick={() => { edit(i.id); close() }}>{i.title}</button>} sub={[dueLabel(i, now), i.repeat && about({ ...i, status: 'open' }, now)].filter(Boolean).join(' · ')}>{back(i)}</Row>)}</>}
     {meetings.length > 0 && <><h3>Meetings</h3>{meetings.map((m) => <Row key={m.id} title={<button className="day-link plain" onClick={() => { close(); if (dateKey(new Date(m.start)) === dateKey(new Date(now))) go(m.start + minute); else visit(m.start) }}>{m.title}</button>} sub={dayWord(m.start, now) + ', ' + clock(m.start)} />)}</>}
+    {answers.length > 0 && <><h3>Asked before</h3>{answers.map((r) => <Row key={r.id} title={<button className="day-link plain" onClick={() => { close(); reopen(r) }}>{r.asked}</button>} sub={dayWord(r.at, now)} />)}</>}
     {reports.length > 0 && <><h3>Days</h3>{reports.map((r) => <Row key={r.id} title={<button className="day-link plain" onClick={() => { close(); visit(r.at) }}>{(r.data?.glance ? plain(r.data.glance) : r.text).slice(0, 120)}</button>} sub={dayWord(r.at, now)} />)}</>}
     {stories.length > 0 && <><h3>{terms.length ? 'Stories' : 'Kept to read'}</h3>{stories.map((d) => <Row key={d.id} title={<button className="day-link plain" onClick={() => openLink(d.url)}>{d.title}</button>} sub={d.source}>
       {d.saved && <Icon label="Finished with it" onClick={() => void safe(api.call('diaStoryStatus', d.id, { saved: false }))}><Check size={15} /></Icon>}</Row>)}</>}

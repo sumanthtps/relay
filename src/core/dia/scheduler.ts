@@ -10,8 +10,8 @@ export function quiet(s: DiaSettings, d: Date) {
     to = at(d, s.quietEnd)
   return from <= to ? +d >= from && +d < to : +d >= from || +d < to
 }
-// Meetings have their own lane, so a digest that is still running never holds up a prep.
-export const lane = (job: string): 'meeting' | 'day' => (['calendar', 'prep', 'after', 'invite'].includes(job) ? 'meeting' : 'day')
+// Meetings have their own lane, so a digest that is still running never holds up a prep. A question has one too.
+export const lane = (job: string): 'meeting' | 'day' | 'ask' => (job === 'ask' ? 'ask' : ['calendar', 'prep', 'after', 'invite'].includes(job) ? 'meeting' : 'day')
 export type Fire = { job: Job | 'invite'; time: number; key: string; meeting?: string }
 export function schedule(s: DiaSettings, now: Date, meetings: Meeting[]): Fire[] {
   const out: Fire[] = []

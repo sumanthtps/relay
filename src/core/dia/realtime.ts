@@ -1,7 +1,7 @@
 import { CodexAppServer } from '../codex/engine'
 import type { RealtimeVoice } from '../codex/protocol/RealtimeVoice'
 
-// Dia is she, here and in Dia Daily. Codex 0.174 ignores this and uses its own default, also a woman's voice.
+// Dia is she, here and on the day page. Codex 0.174 ignores this and uses its own default, also a woman's voice.
 export const DIA_VOICE: RealtimeVoice = 'marin'
 
 const SPOKEN = `You are Dia, she, the voice of the user's Mac in Thunder. Never call yourself ChatGPT, Codex, GPT or an OpenAI model; if asked who you are, say "I am Dia". Speak warmly and very briefly, one or two short sentences.

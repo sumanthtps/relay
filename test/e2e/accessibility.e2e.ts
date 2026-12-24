@@ -137,7 +137,7 @@ try {
   await scan('project-settings')
   await w.keyboard.press('Escape')
   await w.setViewportSize({width:960,height:620})
-  for (const page of ['Projects','Code review','Dia','Dia Daily','Taxila']) {
+  for (const page of ['Projects','Code review','Dia','My Assistant','Taxila']) {
     await click(page)
     await scan(page)
   }
@@ -176,11 +176,11 @@ try {
   await click('Toggle sidebar')
   await scan('zoom-no-sidebar')
   await w.getByRole('button',{name:/^Show sidebar/}).click()
-  for (const page of ['Projects','Code review','Dia','Dia Daily','Taxila']) {
+  for (const page of ['Projects','Code review','Dia','My Assistant','Taxila']) {
     await click(page)
     await scan('zoom-'+page)
   }
-  await click('Dia Daily')
+  await click('My Assistant')
   const sun = w.locator('.day-sun')
   for (const zoom of ['1.5', '1']) {
     await w.evaluate((z) => { document.body.style.setProperty('zoom', z) }, zoom)

@@ -40,7 +40,7 @@ await w.addInitScript(() => {
 await w.reload()
 try {
   await w.setViewportSize({ width: 1240, height: 860 })
-  await button('Dia Daily').click()
+  await button('My Assistant').click()
   await w.locator('.day-scene').waitFor()
   await w.evaluate(async () => { const call = (window as any).relay.call; await call('diaRun', 'calendar'); await call('diaRun', 'morning'); await call('diaRun', 'pending') })
   await w.locator('.day-drop').first().waitFor({ state: 'attached' })
@@ -92,7 +92,7 @@ try {
   await button('No').click()
   await w.getByRole('heading', { name: 'Dia suggests' }).waitFor({ state: 'detached' })
 
-  await button('Dia daily settings').click()
+  await button('My Assistant settings').click()
   await w.getByRole('group', { name: 'Apps, topics and feeds' }).getByRole('button', { name: 'Choose' }).click()
   await w.getByPlaceholder('Add a topic').fill('Local inference')
   await w.locator('.dia-interests form').getByRole('button', { name: 'Add' }).click()

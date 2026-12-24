@@ -86,7 +86,7 @@ try {
   await main('Weekend in Lisbon').click()
   await away()
   await step('every page and group is a word, every state is named', async () => {
-    for (const n of ['Dia', 'Dia Daily', 'Projects', 'Code review', 'Taxila']) await side.getByRole('navigation').getByRole('button', { name: n, exact: true }).waitFor()
+    for (const n of ['Dia', 'My Assistant', 'Projects', 'Code review', 'Taxila']) await side.getByRole('navigation').getByRole('button', { name: n, exact: true }).waitFor()
     for (const n of ['Needs you', 'Projects', 'Chats']) await side.getByRole('heading', { name: n, exact: true }).waitFor()
     await row('Merge “Retry failed payments”?').waitFor(); await row('Start “Send receipts by email”?').waitFor(); await row('Send 2 comments on #214?').waitFor()
     assert.equal(await row('Payments').locator('.sb-state').innerText(), 'Needs you')
@@ -303,7 +303,7 @@ try {
     await w.keyboard.press('Escape')
   })
   await step('⌘1 to ⌘5 open the pages', async () => {
-    for (const [i, n] of ['Dia', 'Dia Daily', 'Projects', 'Code review', 'Taxila'].entries()) {
+    for (const [i, n] of ['Dia', 'My Assistant', 'Projects', 'Code review', 'Taxila'].entries()) {
       await w.keyboard.press(`Meta+${i + 1}`)
       assert.equal(await side.getByRole('button', { name: n, exact: true }).first().getAttribute('aria-current'), 'page', n)
     }

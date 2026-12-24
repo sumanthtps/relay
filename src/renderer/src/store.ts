@@ -1,3 +1,4 @@
+import { assistantTitle } from '../../shared/assistant'
 import { useSyncExternalStore } from 'react'
 import { localModelInfo, localModelName, type ChatModelInfo, type InstalledModel } from '../../shared/localModels'
 import type { LearnAsk } from '../../shared/learn'
@@ -290,6 +291,10 @@ export async function safe<T>(p: Promise<T>): Promise<T | null> {
     return null
   }
 }
+
+// The name the day page goes by: "Sumanth’s Assistant".
+export const titleOf = (s: Pick<State, 'settings' | 'profile'>) => assistantTitle(s.settings?.assistantName, s.profile)
+export const useAssistant = () => useStore(titleOf)
 
 export function laneKey(sessionId: string, subtaskId: string | null): string {
   return `${sessionId}:${subtaskId ?? 'main'}`

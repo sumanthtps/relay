@@ -7,13 +7,14 @@ import { ProjectIcon } from './ProjectSettings'
 import { Resizer, usePanelWidth } from './resize'
 import { useNeeds, useNow } from './needs'
 import { isOlder, rows as listRows, STATE_WORDS, strongest, type Need, type Row, type RowState } from '../../shared/sidebar'
-import { api, getState, isTaxilaTab, newChat, openProject, openProjectChat, openSession, openRiverThread, safe, set, useStore, type Page } from './store'
+import { api, getState, isTaxilaTab, newChat, openProject, openProjectChat, openSession, openRiverThread, safe, set, useAssistant, useStore, type Page } from './store'
 import type { Project } from '../../shared/types'
 import './sidebar.css'
 
+// The day page has no fixed label: it is named after whoever it works for.
 export const PAGES: { id: Page; label: string; icon: string }[] = [
   { id: 'dia', label: 'Dia', icon: 'brain' },
-  { id: 'dia-ai', label: 'Dia Daily', icon: 'sun' },
+  { id: 'dia-ai', label: '', icon: 'sun' },
   { id: 'projects', label: 'Projects', icon: 'river' },
   { id: 'review', label: 'Code review', icon: 'pr' },
   { id: 'recents', label: 'Taxila', icon: 'library' }
@@ -78,6 +79,7 @@ export function Sidebar() {
   const planId = useStore((s) => s.openPlanId)
   const engines = useStore((s) => s.engines)
   const profile = useStore((s) => s.profile)
+  const assistant = useAssistant()
   const now = useNow()
   const box = useRef<HTMLDivElement>(null)
   const mark = useRef<HTMLDivElement>(null)
@@ -256,7 +258,7 @@ export function Sidebar() {
         <div ref={mark} className="sb-mark" aria-hidden="true" />
         <nav aria-label="Pages">
           {PAGES.map((p, i) => <div key={p.id} data-k={`p:${p.id}`} className={`si${at === `p:${p.id}` ? ' on' : ''}`}>
-            <button type="button" className="row-main" title={`${p.label} ⌘${i + 1}`} aria-current={at === `p:${p.id}` ? 'page' : undefined} onClick={() => { shut(); openPage(p.id) }}><I n={p.icon} s={16} /><span className="tx">{p.label}</span></button>
+            <button type="button" className="row-main" title={`${p.label || assistant} ⌘${i + 1}`} aria-current={at === `p:${p.id}` ? 'page' : undefined} onClick={() => { shut(); openPage(p.id) }}><I n={p.icon} s={16} /><span className="tx">{p.label || assistant}</span></button>
           </div>)}
         </nav>
         {waiting.length > 0 && <><Heading id="need" warm>Needs you</Heading>{waiting.map(askRow)}</>}

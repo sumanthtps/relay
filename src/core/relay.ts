@@ -1,3 +1,4 @@
+import { assistantTitle } from '../shared/assistant'
 import { Rewinder, CannotKeep } from './rewind'
 import { GOAL_OVER, JUDGE_SCHEMA, MAX_ROUNDS, goalAsk, goalNext, judgeAsk, runCheck, takeClaim, type Claim } from './goals'
 import type { Goal, GoalDraft, RewindPreview, Rewound, Wait } from '../shared/types'
@@ -533,6 +534,10 @@ export class Relay extends EventEmitter {
 
   profile(): Profile {
     return { name: '', callName: '', greeting: true, work: '', photo: null, ...(this.db.kvGet<Profile>('profile') ?? {}) }
+  }
+
+  assistantTitle(): string {
+    return assistantTitle(this.settings.assistantName, this.profile())
   }
 
   saveProfile(p: Partial<Profile>): Profile {

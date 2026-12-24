@@ -49,7 +49,7 @@ function say(page: Page, d: SettingsData, job: JobId | null, letGo: () => void):
       const now = d.setup?.now, picked = d.catalog.find((m) => m.id === dia?.model)?.label
       if (now && !now.label) return { title: 'Dia is waiting', sub: now.why }
       if (now?.why) return { title: `Dia thinks with ${now.label} for now`, sub: now.why }
-      return { title: `Dia thinks with ${picked ?? now?.label ?? '…'}`, sub: dia?.risk === false ? 'She doesn’t ask before risky steps.' : dia && !dia.enabled ? 'Dia Daily is off, so the times below wait.' : 'Drag her times. She stays silent in quiet hours.' }
+      return { title: `Dia thinks with ${picked ?? now?.label ?? '…'}`, sub: dia?.risk === false ? 'She doesn’t ask before risky steps.' : dia && !dia.enabled ? 'Your day is not being planned, so the times below wait.' : 'Drag her times. She stays silent in quiet hours.' }
     }
     case 'models': return job
       ? { title: `Which model for ${JOBS.find((j) => j.id === job)!.name.toLowerCase()}?`, sub: 'Pick one on the right.', button: d.jobs.find((j) => j.id === job)?.yours ? <button type="button" className="btn" onClick={letGo}>Let Thunder choose</button> : undefined }

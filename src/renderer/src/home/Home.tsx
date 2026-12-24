@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { habits, reminder, route, searchWords, type Job } from '../../../shared/bolt'
-import { clock, dayWord, endOfDay, parseEntry } from '../../../shared/dia-day'
+import { captured, clock, dayWord, endOfDay, parseEntry } from '../../../shared/dia-day'
 import { reviewLinks } from '../../../shared/reviewDiff'
 import { rows, STATE_WORDS, strongest } from '../../../shared/sidebar'
 import type { Project, Session } from '../../../shared/types'
@@ -10,7 +10,7 @@ import { useNeeds } from '../needs'
 import { ProjectIcon } from '../ProjectSettings'
 import { openPage } from '../Sidebar'
 import { NeedInside } from '../SidebarCards'
-import { api, getState, newChat, openProjectChat, openRiver, safe, set, toast, useStore } from '../store'
+import { api, getState, newChat, openProjectChat, openRiver, safe, set, toast, useAssistant, useStore } from '../store'
 import { BoltScene, type Shot } from './scene'
 import './home.css'
 
@@ -18,10 +18,10 @@ interface Place { id: string; name: string; icon: string; line: string; state?: 
 type Undo = () => Promise<unknown>
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
-function verb(job: Job): string {
+function verb(job: Job, assistant: string): string {
   if (job.kind === 'chat') return 'Start a chat'
   if (job.kind === 'project') return 'Start a new thread'
-  if (job.kind === 'task') return 'Add to Dia Daily'
+  if (job.kind === 'task') return `Add to ${assistant}`
   if (job.kind === 'mac') return 'Do it on this Mac'
   if (job.kind === 'find') return 'Search your files'
   const numbers = reviewLinks(job.text).urls.map((u) => `#${u.split('/').pop()}`)
@@ -37,6 +37,7 @@ export function Home({ session }: { session: Session }) {
   const unread = useStore((s) => s.unread)
   const text = useStore((s) => s.drafts[session.id] ?? '')
   const waiting = useNeeds()
+  const assistant = useAssistant()
   const root = useRef<HTMLDivElement>(null)
   const sky = useRef<HTMLCanvasElement>(null)
   const ink = useRef<HTMLCanvasElement>(null)
@@ -184,11 +185,11 @@ export function Home({ session }: { session: Session }) {
   const start = async (job: Job, m: Delivery): Promise<{ undo?: Undo; go?: () => unknown; said: string } | null> => {
     if (job.kind === 'task') {
       const entry = parseEntry(reminder(job.text), Date.now())
-      const made = await safe(api.call('diaCaptureTask', { title: entry.title.slice(0, 500), due: entry.due }))
+      const made = await safe(api.call('diaCaptureTask', captured(entry)))
       if (!made) return null
       const due = entry.due ? `, ${dayWord(entry.due, Date.now())}${entry.due === endOfDay(entry.due) ? '' : ` at ${clock(entry.due)}`}` : ''
-      setNotes((n) => ({ ...n, dia: 'Added to Dia Daily' }))
-      return { said: `Added to Dia Daily${due}`, undo: async () => { setNotes({}); return api.call('diaTaskStatuses', [{ id: made.id, status: 'archived' }]) } }
+      setNotes((n) => ({ ...n, dia: `Added to ${assistant}` }))
+      return { said: `Added to ${assistant}${due}`, undo: async () => { setNotes({}); if (entry.repeat) await api.call('diaEditTask', made.id, { repeat: null }); return api.call('diaTaskStatuses', [{ id: made.id, status: 'archived' }]) } }
     }
     if (job.kind === 'mac') {
       if (await safe(api.call('diaLightFrom', job.text).then(() => true)) === null) return null
@@ -324,7 +325,7 @@ export function Home({ session }: { session: Session }) {
             <button key={p.id} type="button" data-place={p.id} className={`home-place ${job ? 'hit' : p.state ?? ''}${landed === p.id ? ' land' : ''}`} aria-pressed={jobs.length ? !!job : undefined} onClick={() => void point(p.id)}>
               <span>{p.icon ? <I n={p.icon} s={22} /> : <ProjectIcon projectId={p.id} size={26} />}</span>
               <b title={p.name}>{p.name}</b>
-              <small>{job ? verb(job) : p.line}</small>
+              <small>{job ? verb(job, assistant) : p.line}</small>
             </button>
           )
         })}

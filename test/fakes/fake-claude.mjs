@@ -122,12 +122,15 @@ rl.on('line', async (line) => {
     const start = Date.now() + 600000
     const rows = [{id:'demo',title:event?'Engineering sync':'Review launch checklist',url:'https://example.org/'+source,detail:'Review open milestones and agree on owners.',...(event ? {start:new Date(start),end:new Date(start+1800000)} : {})}]
     const report = {text:'## Engineering sync\nReview open milestones and agree on owners.',goals:['Review the launch checklist','Confirm owners','Share the release notes'],actions:[{title:'Review the launch checklist',index:0,urgent:true}],picks:[{index:0,reason:'A new approach to retrieval.'}]}
-    const job = /Brief the day/.test(text) ? 'morning' : /Prepare an agenda/.test(text) ? 'prep' : /Summarize decisions/.test(text) ? 'after' : /Summarize today/.test(text) ? 'daily' : /Score progress/.test(text) ? 'weekly' : ''
+    const input = /\n(\[.*\])<\/data>/s.exec(text), known = input ? JSON.parse(input[1]).findIndex((r) => r.title === 'Pick a date for the retro') : -1
+    const at = (h, add) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + add, h).toISOString() }
+    const job = /You are my assistant/.test(text) ? 'ask' : /Brief the day/.test(text) ? 'morning' : /Prepare an agenda/.test(text) ? 'prep' : /Summarize decisions/.test(text) ? 'after' : /Summarize today/.test(text) ? 'daily' : /Score progress/.test(text) ? 'weekly' : ''
     const data = {
       morning: {glance:'One meeting at 10:00 and a launch review due today; the afternoon is free for the checklist.',top:[{title:'Review the launch checklist',why:'Due today and blocks the release',goal:'Ship 2.0 this week',index:0},{title:'Confirm owners',why:'Needed before the sync',goal:'Ship 2.0 this week',index:null},{title:'Share the release notes',why:'Promised to support on Monday',goal:null,index:null}],urgent:[{title:'Reply about the launch date',why:'Asked twice in Slack',index:0}]},
       prep: {agenda:['Open milestones','Owners for each','Risks before launch'],context:[{title:'Review launch checklist',why:'Still open',index:0}],questions:['Who owns the migration?']},
       after: {decisions:['Launch moves to Thursday'],actions:[{title:'Update the release notes',owner:'Sumanth',due:null}],questions:['Do we need a beta?']},
       daily: {done:['Reviewed the launch checklist'],slipped:['Release notes'],next:['Share the release notes']},
+      ask: /request: "Plan/.test(text) ? {glance:'Tomorrow is light, so the retro and the agenda both fit before lunch.',changes:[{kind:'move',title:'Pick a date for the retro',index:known,start:at(12,1),minutes:30},{kind:'todo',title:'Write the retro agenda',due:at(17,1),start:at(13,1),minutes:45},{kind:'goal',title:'Agree how we run retros',level:'month',when:at(12,0)}]} : {glance:'Start with the lease reply. It is the only thing that lapses today.'},
       weekly: {done:['Checklist reviewed'],slipped:['Beta plan'],next:['Decide on the beta']}
     }[job]
     const output = text.startsWith('Read only ') ? rows : text.startsWith('Today ') ? (data ? {...report, data} : report) : {kind:'ask',explanation:'Choose a destination.'}
