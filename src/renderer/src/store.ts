@@ -46,6 +46,7 @@ export interface State {
   contextVersion: number
   quote: Record<string, string[]>
   drafts: Record<string, string>
+  kept: Record<string, unknown>
   sideChat: Record<string, string | null>
   settingsOpen: boolean
   projectSettings: string | null
@@ -150,6 +151,7 @@ let state: State = {
   pane: window.innerWidth < 1180 ? null : 'panel',
   contextVersion: 0,
   drafts: {},
+  kept: {},
   quote: {},
   sideChat: {},
   settingsOpen: false,
@@ -237,6 +239,17 @@ function go(from: View[], to: View[]): void {
 
 export const goBack = () => go(back, fwd)
 export const goForward = () => go(fwd, back)
+
+// Like useState, for what is typed and not sent yet. It is still there after a visit to another page. Setting undefined forgets it.
+export function useKept<T>(key: string, initial: T): [T, (next: T | undefined | ((now: T) => T | undefined)) => void] {
+  const read = (s: State) => key in s.kept ? s.kept[key] as T : initial
+  const value = useStore(read)
+  return [value, (next) => set((s) => {
+    const to = typeof next === 'function' ? (next as (now: T) => T | undefined)(read(s)) : next, kept = { ...s.kept, [key]: to }
+    if (to === undefined) delete kept[key]
+    return { kept }
+  })]
+}
 
 export function useStore<T>(sel: (s: State) => T): T {
   return useSyncExternalStore(

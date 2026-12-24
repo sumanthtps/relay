@@ -1,7 +1,7 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { EffortPicker } from '../Composer'
 import { I } from '../icons'
-import { api, safe, set, toast, useStore } from '../store'
+import { api, safe, set, toast, useStore, useKept } from '../store'
 import { modelName } from '../ReviewSettings'
 import { localModelInfo, localModelName, modelFit, type LocalStatus } from '../../../shared/localModels'
 import type { Effort } from '../../../shared/types'
@@ -28,7 +28,7 @@ export function CheckRows({ rows }: { rows: CheckAnswer[] }) {
 
 function MyChecks({ repo }: { repo: string | null }) {
   const { cfg, setCfg, isle, isles } = useRoom()
-  const [text, setText] = useState('')
+  const [text, setText] = useKept(`check:${repo ?? ''}`, '')
   const [scope, setScope] = useState(repo ?? '')
   const rows = cfg.checks.filter((c) => !repo || !c.scope || c.scope === repo), answers = isle?.review?.checks ?? []
   const repos = repo ? [repo] : [...new Set([...isles.map((i) => i.repo), ...Object.keys(cfg.apps)])].filter((x) => x.includes('/')).sort()

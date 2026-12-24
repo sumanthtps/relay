@@ -8,7 +8,8 @@ import { I } from './icons'
 import { ProviderCard } from './Providers'
 import { Dropdown } from './Dropdown'
 import { modelOptions, EFFORT_OPTIONS } from './Settings'
-import { api, getState, newChat, openProject, openSession, safe, set, useStore } from './store'
+import { useOpener } from './useOpener'
+import { api, getState, newChat, openProject, openSession, safe, set, useStore, useKept } from './store'
 import type { Effort, OrchestratorMode, Session } from '../../shared/types'
 
 function Page({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
@@ -240,12 +241,13 @@ export function ScheduledTasks() {
   const projects = useStore((s) => s.projects)
   const catalog = useStore((s) => s.catalog)
   const blank = { title: '', prompt: '', projectId: null as string | null, model: catalog.find((m) => m.tier === 'light')?.id ?? 'haiku', effort: 'low' as Effort, every: 'daily' as const, time: '09:00', mode: 'auto' as OrchestratorMode }
-  const [draft, setDraft] = useState<(Omit<typeof blank, 'every'> & { every: 'daily' | 'weekdays' | 'hourly'; id?: string }) | null>(null)
+  const [draft, setDraft] = useKept<(Omit<typeof blank, 'every'> & { every: 'daily' | 'weekdays' | 'hourly'; id?: string }) | null>('schedule', null)
+  const { first, opened, back } = useOpener()
   return (
     <>
       <div className="taxila-tools">
         <span>Scheduled tasks run while Thunder is open.</span>
-        <button type="button" className="btn" onClick={() => setDraft(blank)}><I n="plus" />New task</button>
+        <button type="button" ref={first} className="btn" onClick={(e) => { opened(e); setDraft(blank) }}><I n="plus" />New task</button>
       </div>
       {draft && (
         <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -258,8 +260,8 @@ export function ScheduledTasks() {
             <Dropdown label="Model" value={draft.model} onChange={(model) => setDraft({ ...draft, model })} options={modelOptions(catalog)} />
             <Dropdown label="Effort" value={draft.effort} onChange={(effort) => setDraft({ ...draft, effort })} options={EFFORT_OPTIONS} />
             <div style={{ flexGrow: 1 }} />
-            <button type="button" className="btn gh" onClick={() => setDraft(null)}>Cancel</button>
-            <button type="button" className="btn pr" disabled={!draft.prompt.trim() || !draft.time} onClick={() => void safe(api.call('saveSchedule', { ...draft, title: draft.title || undefined })).then((r) => { if (r) setDraft(null) })}>Save</button>
+            <button type="button" className="btn gh" onClick={() => { setDraft(null); back() }}>Cancel</button>
+            <button type="button" className="btn pr" disabled={!draft.prompt.trim() || !draft.time} onClick={() => void safe(api.call('saveSchedule', { ...draft, title: draft.title || undefined })).then((r) => { if (r) { setDraft(null); back() } })}>Save</button>
           </div>
         </div>
       )}
@@ -271,7 +273,7 @@ export function ScheduledTasks() {
             <div style={{ fontSize: 13.5 }}>{t.title}</div>
             <div style={{ fontSize: 12, color: 'var(--tx3)' }}>{t.every === 'hourly' ? `Hourly at :${t.time.split(':')[1]}` : `${t.every === 'weekdays' ? 'Weekdays' : 'Daily'} at ${t.time}`} · {catalog.find((m) => m.id === t.model)?.label ?? t.model}{t.nextRun ? ` · next ${new Date(t.nextRun).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : ''}{t.lastRun ? ` · last ${new Date(t.lastRun).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}{t.lastOutcome === 'failed' || t.lastOutcome === 'skipped' ? <span style={{ color: t.lastOutcome === 'failed' ? 'var(--bd)' : 'var(--wn)' }} title={t.lastError ?? ''}> · {t.lastOutcome === 'failed' ? 'last run failed' : 'last run skipped'}</span> : null}{t.pausedReason ? <span style={{ color: 'var(--wn)' }}> · paused: {t.pausedReason}</span> : null}</div>
           </div>
-          <button className="ib" title="Edit task" aria-label="Edit task" onClick={() => setDraft(t)}><I n="edit" /></button>
+          <button className="ib" title="Edit task" aria-label="Edit task" onClick={(e) => { opened(e); setDraft(t) }}><I n="edit" /></button>
           <label className="sw" aria-label={`Enable ${t.title}`}><input type="checkbox" checked={t.enabled} onChange={(e) => void safe(api.call('saveSchedule', { ...t, enabled: e.target.checked }))} /><span className="tr"><span className="kn" /></span></label>
           <button type="button" className="ib" title="Run now" aria-label="Run now" onClick={() => void safe(api.call('runSchedule', t.id))}><I n="play" s={16} /></button>
           {t.sessionId && <button type="button" className="ib" title="Open chat" aria-label="Open chat" onClick={() => void openSession(t.sessionId)}><I n="chevr" s={16} /></button>}

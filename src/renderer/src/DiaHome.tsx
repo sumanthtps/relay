@@ -3,7 +3,7 @@ import { ArrowUp, ChevronRight, CornerDownRight, Mic, RotateCcw, Search, Setting
 import type { Api } from '../../preload/api'
 import type { DiaRun } from '../../shared/dia-light'
 import { DROPS, fragment, vertex } from './light/shader'
-import { api, openSession, safe, set, useStore } from './store'
+import { api, openSession, safe, set, useStore, useKept } from './store'
 import './dia-home.css'
 
 type Setup = Awaited<ReturnType<Api['diaSetup']>>
@@ -107,17 +107,19 @@ export function DiaHome() {
   const { runs, prefs, setup, tasks } = useDiaData()
   const sessions = useStore((s) => s.sessions)
   const approvals = useStore((s) => s.approvals)
-  const [text, setText] = useState('')
-  const [after, setAfter] = useState<DiaRun>()
+  const [text, setText] = useKept('dia', '')
+  const [after, setAfter] = useKept<DiaRun | undefined>('dia:after', undefined)
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
   const ask = (task: string, from?: string) => {
     if (!task.trim()) return
     void safe(api.call('diaLightFrom', task.trim(), from))
+    if (task !== text) return
     setText('')
     setAfter(undefined)
   }
+  useEffect(() => box.current?.focus(), [])
   const missing = setup ? access.filter((a) => a.key !== 'microphone' && !allowed(setup, a.key)) : []
   const signedOut = setup && setup.codex !== 'ready' && setup.claude !== 'ready'
   const rows = tasks.flatMap((id) => sessions.find((s) => s.id === id) ?? []).map((s) => ({

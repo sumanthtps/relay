@@ -10,7 +10,7 @@ import { Preflight } from './ReviewPanels'
 import type { ReviewMode } from '../../core/codereview'
 import { matchPath } from '../../shared/reviewDiff'
 import { engineColor } from './Composer'
-import { api, safe, set, toast, useStore } from './store'
+import { api, safe, set, toast, useStore, useKept } from './store'
 import type { Session } from '../../shared/types'
 
 type Git = Awaited<ReturnType<typeof api.call<'gitState'>>>
@@ -39,7 +39,7 @@ function BranchMenu({ session, git, reload }: { session: Session; git: Git; relo
 
 function CommitMenu({ session, git, reload }: { session: Session; git: Git; reload: () => void }) {
   const [open, setOpen] = useState(false)
-  const [msg, setMsg] = useState('')
+  const [msg, setMsg] = useKept(`commit:${session.id}`, '')
   const [busy, setBusy] = useState<string | null>(null)
   const ref = usePopover(open, setOpen)
   const commit = async () => {

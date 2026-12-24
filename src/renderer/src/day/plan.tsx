@@ -5,6 +5,7 @@ import { Count, clock, count, dayWord, dueLabel, endOfDay, parseEntry, ranked } 
 import { daysOf, fit, hours, moved, repeatWords, slots, things, timed, usual, waiting, type Slot } from '../../../shared/dia-plan'
 import { api, openRun, safe } from './run'
 import { openLink, sourceName } from './text'
+import { useKept } from '../store'
 import { Icon, Row, setTask, Two, Words, type PageProps } from './bits'
 
 const minute = 60000
@@ -125,9 +126,9 @@ export function Period({ state, now, level, at, turn, report, ripple, add, visit
   const key = period(level, new Date(at)), current = key === period(level, new Date(now)), name = spanName(level, at, now)
   const plan = state.plans.find((p) => p.level === level && p.period === key)
   const goals = planGoals(plan?.goals ?? ''), finished = goals.filter((g) => plan?.completedGoals?.includes(g)).length
-  const [text, change] = useState<string>()
-  const [adding, setAdding] = useState('')
-  const [day, setDay] = useState('')
+  const [text, change] = useKept<string | undefined>(`goals:${level}${key}`, undefined)
+  const [adding, setAdding] = useKept(`goal:${level}${key}`, '')
+  const [day, setDay] = useKept(`goal-day:${level}${key}`, '')
   const [no, refuse] = useState(() => localStorage.getItem('dia.refused') ?? '')
   const run = current ? state.runs.find((r) => r.job === level && r.status === 'done' && !!r.data?.goals && r.at >= (plan?.at ?? 0) && r.id !== no) : undefined
   const before = state.plans.filter((p) => p.level === level && p.period < key).sort((a, b) => b.period.localeCompare(a.period))[0]
@@ -198,7 +199,7 @@ const forInput = (t: number) => `${dateKey(new Date(t))}T${String(new Date(t).ge
 export function Todo({ item, tags, close, acts, drop, ask }: { item: DiaItem; tags: string[]; close: () => void; acts: PageProps['acts']; drop: () => void; ask: (text: string) => void }) {
   const [title, setTitle] = useState(item.title)
   const [detail, setDetail] = useState(item.detail)
-  const [step, setStep] = useState('')
+  const [step, setStep] = useKept(`step:${item.id}`, '')
   const box = useRef<HTMLElement>(null)
   const put = (patch: TaskEdit) => setTask(item.id, patch)
   useEffect(() => { box.current?.focus() }, [])

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { I } from '../icons'
-import { api, openSession, safe, toast, useStore } from '../store'
+import { api, openSession, safe, toast, useStore, useKept } from '../store'
 import type { ReviewComment } from '../../../core/codereview'
 import type { QueueReviewer } from '../../../core/pullQueues'
 import { Care } from './Care'
@@ -112,7 +112,8 @@ export function SendPane({ sent }: { sent: () => void }) {
   const [off, setOff] = useState<string[]>(() => list.filter((c) => c.aside).map((c) => c.id))
   const chosen = list.filter((c) => !off.includes(c.id))
   const [event, setEvent] = useState<(typeof EVENTS)[number][0]>(isle!.mine ? 'COMMENT' : chosen.some((c) => c.severity === 'high') ? 'REQUEST_CHANGES' : chosen.length ? 'COMMENT' : 'APPROVE')
-  const [text, setText] = useState(chosen.length || r.quick ? r.quick ? '' : r.summary : 'Looks good.')
+  const [first] = useState(chosen.length || r.quick ? r.quick ? '' : r.summary : 'Looks good.')
+  const [text, setText] = useKept(`summary:${r.id}`, first)
   const [share, setShare] = useState(false)
   const unread = leaves.filter((l) => l.kind !== 'quiet' && seen(l.path) < 1).length
   const send = async () => {
@@ -120,6 +121,7 @@ export function SendPane({ sent }: { sent: () => void }) {
     sent()
     toast(event === 'APPROVE' && !chosen.length ? 'Approving as you' : 'Sending your review', () => void takeBack(r.id))
     const done = await safe(wait)
+    if (done) setText(undefined)
     if (done) toast(done.left.length ? `Sent. ${done.left.length === 1 ? 'One comment stays' : `${done.left.length} comments stay`} here because its lines changed.` : 'On GitHub')
   }
   return <><Head title="Send review" />

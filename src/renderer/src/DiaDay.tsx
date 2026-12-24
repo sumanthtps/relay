@@ -12,7 +12,7 @@ import { Due, Icon, Row, Two, Words, type PageProps, type State } from './day/bi
 import { about, Answer, Period, Plan, Todo, type Asked } from './day/plan'
 import { openRun as runJob } from './day/run'
 import { slots, things } from '../../shared/dia-plan'
-import { api, safe, set, toast, useAssistant, useStore } from './store'
+import { api, safe, set, toast, useAssistant, useStore, useKept } from './store'
 import './dia-day.css'
 
 const settings = () => set({ settingsOpen: true, settingsTab: 'dia-ai' })
@@ -47,7 +47,7 @@ function Day({ state }: { state: State }) {
   const [other, setOther] = useState<number | null>(null)
   const [following, follow] = useState(true)
   const [pick, setPick] = useState('')
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useKept('dia-daily', '')
   const [sheet, setSheet] = useState(false)
   // Which week, month or quarter is shown when it is not this one.
   const [span, setSpan] = useState<number | null>(null)
@@ -334,9 +334,7 @@ function Setup() {
 }
 
 function Work({ item, now, acts, edit }: { item: DiaItem; now: number; acts: PageProps['acts']; edit: PageProps['edit'] }) {
-  const [draft, setDraft] = useState(item.draft ?? '')
-  const kept = useRef(item.draft)
-  if (kept.current !== item.draft) { kept.current = item.draft; setDraft(item.draft ?? '') }
+  const [draft, setDraft] = useKept(`answer:${item.id}:${item.draft}`, item.draft ?? '')
   const done = item.status === 'done', proof = !done && item.proof && !item.proof.refused ? item.proof : undefined
   return (
     <div className="day-work">
