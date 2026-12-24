@@ -91,6 +91,7 @@ try {
   assert.equal(readFileSync(join(work, 'money.ts'), 'utf8'), 'export const total = 0\n')
   ok('see changes, merge and undo on screen')
 
+  await w.getByRole('button', { name: 'Hide changes' }).click()
   await w.locator('.river-cross').click()
   await shot('4-shared-file')
   await w.getByRole('button', { name: 'Refund emails first' }).click()

@@ -82,6 +82,9 @@ export interface State {
   tidies: Record<string, TidyPlan | null>
   waits: Record<string, import('../../shared/types').Wait>
   goals: Record<string, import('../../shared/types').Goal>
+  // A thread's changes are on screen, so the river gives them room.
+  readingChanges: boolean
+  notes: Record<string, import('../../shared/threadNotes').ThreadNote[]>
   goalDrafts: Record<string, import('../../shared/types').GoalDraft | null>
   rewound: Record<string, import('../../shared/types').Rewound | null>
   repeats: Record<string, Repeat | null>
@@ -111,6 +114,8 @@ let state: State = {
   tidies: {},
   waits: {},
   goals: {},
+  readingChanges: false,
+  notes: {},
   goalDrafts: {},
   rewound: {},
   repeats: {},

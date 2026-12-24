@@ -1,3 +1,4 @@
+import type { ThreadChecks } from './checks'
 import type { WorkStep } from './steps'
 export type EngineId = 'claude' | 'codex'
 export type Tier = 'light' | 'mid' | 'heavy'
@@ -170,6 +171,7 @@ export interface Plan {
   waitUntil?: number
   tree?: ThreadTree
   diff?: Omit<ThreadDiff, 'files'> & { files: Omit<ThreadDiff['files'][number], 'diff'>[] }
+  checks?: ThreadChecks
   mergedAt?: number | null
   startedAt?: number
   finishedAt?: number

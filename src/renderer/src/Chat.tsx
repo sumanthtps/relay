@@ -395,6 +395,8 @@ function MessageView({ m, session, plans, until, links, before }: { m: ChatMessa
         <Reactions m={m} session={session} align="end" />
       </div>
     )
+  // Told in the thread itself.
+  if (m.role === 'system' && meta.kind === 'checks') return null
   if (m.role === 'system' && meta.kind === 'routed') {
     const target = plans.find((p) => p.id === meta.planId)
     return (

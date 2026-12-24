@@ -38,12 +38,13 @@ export function judgeAsk(g: Goal, reply: string, events: RelayEvent[]): string {
 }
 
 // Runs the person's own check. Uses none of either plan.
-export function runCheck(command: string, cwd: string, signal: AbortSignal, ms = 10 * 60_000): Promise<{ ok: boolean; tail: string }> {
+export function runCheck(command: string, cwd: string, signal: AbortSignal, ms = 10 * 60_000, env: Record<string, string> = {}): Promise<{ ok: boolean; tail: string }> {
   return new Promise((resolve) => {
-    const proc = spawn('/bin/zsh', ['-lc', command], { cwd, env: cleanEnv(), detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const proc = spawn('/bin/zsh', ['-lc', command], { cwd, env: { ...cleanEnv(), ...env }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
     const add = (b: Buffer) => { out = (out + b).slice(-6000) }
     const kill = () => { try { process.kill(-proc.pid!, 'SIGKILL') } catch { /* It has already ended. */ } }
+    if (signal.aborted) kill()
     const timer = setTimeout(() => { out += '\nStopped: it took more than 10 minutes.'; kill() }, ms)
     signal.addEventListener('abort', kill, { once: true })
     proc.stdout.on('data', add)

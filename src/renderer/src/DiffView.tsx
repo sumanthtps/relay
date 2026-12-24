@@ -54,13 +54,15 @@ export const Code = memo(function Code({ text, language }: { text: string; langu
   return <span dangerouslySetInnerHTML={{ __html: hljs.highlight(text, { language, ignoreIllegals: true }).value }} />
 })
 
-export function FileDiffCard({ path, diff, review, comments, opts, open, toggle, added, removed, status, loadFile, selected, onSelect, viewed, onViewed, actions, onAnchor, anchor, moved }: {
+export function FileDiffCard({ path, diff, review, comments, opts, open, toggle, added, removed, status, loadFile, selected, onSelect, viewed, onViewed, actions, onAnchor, anchor, moved, below }: {
   path: string; diff: string; review: Review | null; comments: C[]; opts: DiffOptions; open: boolean; toggle: () => void
   added: number; removed: number; status?: string; loadFile?: () => Promise<string[] | null>
   selected?: Set<string>; onSelect?: (id: string, v: boolean) => void
   viewed?: boolean; onViewed?: (v: boolean) => void; actions?: React.ReactNode
   onAnchor?: (side: DiffAnchor['side'], line: number, extend: boolean) => void
   anchor?: DiffAnchor; moved?: Set<string>
+  // Something of the caller's own under a line.
+  below?: (side: DiffAnchor['side'], line: number) => React.ReactNode
 }) {
   const ext = path.split('.').pop()?.toLowerCase() ?? ''
   const language = ext === 'tsx' ? 'typescript' : ext === 'jsx' ? 'javascript' : ext
@@ -129,8 +131,14 @@ export function FileDiffCard({ path, diff, review, comments, opts, open, toggle,
       {gutter('RIGHT', r.right?.n ?? null, r.right?.t === '+' ? 'add' : '', hi != null)}<td className={`sg ${r.right?.t === '+' ? 'add' : ''}`}>{r.right?.t === '+' ? '+' : ''}</td><td className={`cd half ${r.right ? (r.right.t === '+' ? 'add' : '') : 'empty'}`}><Code text={r.right?.text ?? ''} language={language} /></td>
     </tr>
   )
+  const under = (l: DLine | null, key: string) => {
+    const side = l?.t === '-' ? 'LEFT' as const : 'RIGHT' as const
+    const line = side === 'LEFT' ? l?.o : l?.n
+    const node = below && line != null ? below(side, line) : null
+    return node ? [<tr key={`b-${key}`} className="dv-crow"><td colSpan={span}>{node}</td></tr>] : []
+  }
   const rowsFor = (h: DLine[], hi: number) => {
-    if (opts.mode === 'unified') return h.flatMap((l, li) => [unifiedRow(l, `${hi}:${li}`, hi), ...commentsAt(l.n, l.o).map((c) => commentRow(c, span))])
+    if (opts.mode === 'unified') return h.flatMap((l, li) => [unifiedRow(l, `${hi}:${li}`, hi), ...under(l, `${hi}:${li}`), ...commentsAt(l.n, l.o).map((c) => commentRow(c, span))])
     return pairRows(h).flatMap((r, ri) => [splitRow(r, `${hi}:${ri}`, hi), ...commentsAt(r.right?.n ?? null, r.left?.o ?? null).map((c) => commentRow(c, span))])
   }
   const ctxRows = (lines: DLine[], key: string) => (opts.mode === 'unified' ? lines.map((l, i) => unifiedRow(l, `${key}:${i}`)) : lines.map((l, i) => splitRow({ left: l, right: l }, `${key}:${i}`)))
