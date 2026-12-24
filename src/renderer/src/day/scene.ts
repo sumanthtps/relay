@@ -328,9 +328,12 @@ export class Scene {
       const f = this.part(s.at), [x, y] = this.point(g, f), mid = f > 0.27 && f < 0.68, bw = b.offsetWidth, bh = b.offsetHeight
       const inside: Point = [f < 0.5 ? x + 20 : x - bw - 20, y - bh / 2 + 10], outside: Point = [f < 0.5 ? x - bw - 20 : x + 20, y - bh / 2]
       const under: Point = [x - bw / 2, y + 24]
+      // The stop the light is on keeps its name, just clear of the light.
+      const beside: Point[] = [[sx - size - bw - 14, y - bh / 2], [sx + size + 14, y - bh / 2]]
+      b.classList.toggle('on', Math.abs(s.at - this.time) < 10 * 60000)
       const clash = ([l, top]: Point) => l < 6 || l + bw > W - 6 || top < (W < 760 ? 100 : 54) || top + bh > home - R - 10 && l + bw > W * 0.2 && l < W * 0.8 ||
         taken.some((k) => l < k.r + 4 && l + bw > k.l - 4 && top < k.b + 3 && top + bh > k.t - 3)
-      const spot = (mid ? [under, [under[0] + 36, under[1]] as Point, [under[0] - 36, under[1]] as Point, inside, outside] : [outside, inside, under]).find((p) => !clash(p)), hit = !spot, [l, top] = spot ?? outside
+      const spot = (mid ? [under, [under[0] + 36, under[1]] as Point, [under[0] - 36, under[1]] as Point, inside, outside, ...beside] : [outside, inside, under, ...beside]).find((p) => !clash(p)), hit = !spot, [l, top] = spot ?? outside
       this.place(b, l, top)
       b.classList.toggle('hide', !day || near < 0.9 || hit || night)
       if (!hit) taken.push({ l, r: l + bw, t: top, b: top + bh })

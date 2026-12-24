@@ -225,7 +225,7 @@ function Day({ state }: { state: State }) {
   const byHour = !asked && !voice && zoom === 'day' && (planning || future)
 
   return (
-    <div className={'day' + (byHour ? ' planning' : '')} ref={refs.page}>
+    <div className={'day' + (byHour || (!asked && !voice && (zoom === 'week' || zoom === 'month')) ? ' planning' : '')} ref={refs.page}>
       <section className="day-scene" ref={refs.box} aria-label="The day" data-view={zoom === 'day' && other === null ? shown : ''}
         onClick={(e) => { if (zoom === 'day' || (e.target as HTMLElement).closest('button,[role=slider]')) return; visit(scene.current!.dayAt(e.clientX)) }}>
         <canvas ref={refs.gl} aria-hidden="true" /><canvas ref={refs.arc} aria-hidden="true" />

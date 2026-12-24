@@ -18,7 +18,7 @@ const today = dateKey(new Date())
 function seed(dir: string, full: boolean) {
   mkdirSync(dir, { recursive: true })
   const db = new RelayDb(join(dir, 'relay.db'))
-  db.saveSettings({ onboarded: true, theme: 'dark', claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
+  db.saveSettings({ onboarded: true, theme: (process.env.THEME as 'light') || 'dark', claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
   if (!full) db.kvSet('dia:settings', { ...defaults, model: 'haiku' })
   if (full) {
     db.kvSet('dia:fire:digest:' + today, Date.now())

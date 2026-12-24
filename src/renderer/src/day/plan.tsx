@@ -151,7 +151,7 @@ export function Period({ state, now, level, at, turn, report, ripple, add, visit
   }
   return <Two left={<>
     <div className="day-turn"><Icon label={'The ' + level + ' before'} onClick={() => turn(moved(level, at, -1))}><ChevronLeft size={17} /></Icon>
-      <Words text={!goals.length ? `What should ${name} be about?` : finished === goals.length ? `Every goal for ${name} is done.` : plan!.accepted ? `${finished ? Count(finished) : 'None'} of ${count(goals.length)} done ${current ? name : 'for ' + name}.` : `Dia drafted ${goals.length > 1 ? `${count(goals.length)} goals` : 'one goal'} for ${name}. Keep ${goals.length > 1 ? 'them' : 'it'}?`} />
+      <Words text={!goals.length ? `What should ${name} be about?` : finished === goals.length ? `Every goal for ${name} is done.` : plan!.accepted ? goals.length === 1 ? `One goal for ${name}, still open.` : `${finished ? Count(finished) : 'None'} of ${count(goals.length)} done ${current ? name : 'for ' + name}.` : `Dia drafted ${goals.length > 1 ? `${count(goals.length)} goals` : 'one goal'} for ${name}. Keep ${goals.length > 1 ? 'them' : 'it'}?`} />
       <Icon label={'The ' + level + ' after'} onClick={() => turn(moved(level, at, 1))}><ChevronRight size={17} /></Icon></div>
     {text !== undefined ? <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) write(text) }}>
       <textarea autoFocus aria-label={'Goals for ' + name} placeholder="One goal on each line" value={text} maxLength={10000} onChange={(e) => change(e.target.value)} />
