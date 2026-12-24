@@ -288,4 +288,4 @@
 .cr-original-note>div{margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere}
 .cr-error .linkish{margin-left:8px;font-weight:600;color:var(--tx)}
 .secret-rows{list-style:none;margin:8px 0 0;padding:0;max-height:30vh;overflow:auto}.secret-rows li{display:grid;gap:1px;padding:7px 0;border-top:1px solid var(--ln)}.secret-rows b{font-weight:550}.secret-rows .mono{font-size:12px;color:var(--tx2);overflow-wrap:anywhere}
-.secret-modal{width:min(440px,calc(100vw - 32px));padding:20px;background:var(--bg);color:var(--tx);border-radius:16px}.secret-modal h2{margin:0;font-size:16px;font-weight:600}.secret-modal p{margin:8px 0 0;color:var(--tx2)}.secret-modal>div{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.secret-modal{align-self:center;width:min(440px,calc(100vw - 32px));padding:20px;background:var(--bg);color:var(--tx);border-radius:16px}.secret-modal h2{margin:0;font-size:16px;font-weight:600}.secret-modal p{margin:8px 0 0;color:var(--tx2)}.secret-modal>div{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}

@@ -3412,7 +3412,7 @@ export class Relay extends EventEmitter {
     let secrets: SecretFinding[] = []
     let unchecked = false
     if (sideEffect === 'exec') try { secrets = await secretsInCommand(String(input?.command ?? ''), String(input?.cwd ?? ctx.cwd)) ?? [] } catch { unchecked = true }
-    const holdPush = secrets.length > 0 || unchecked
+    const holdPush = secrets.length > 0 || (unchecked && ctx.permMode !== 'full')
     if (ctx.permMode === 'full' && !holdPush) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: 'full mode' })
       return { allow: true, decidedBy: 'full mode' }

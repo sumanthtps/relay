@@ -3,6 +3,7 @@ import { I } from '../icons'
 import { api, openSession, safe, toast, useStore } from '../store'
 import type { ReviewComment } from '../../../core/codereview'
 import type { QueueReviewer } from '../../../core/pullQueues'
+import { Care } from './Care'
 import { useRoom } from './ctx'
 import { ago, commentsOf, fileName, level, openComment, says, stateOf, toLookAt, together, type Isle } from './model'
 import { Dot, openLink, takeBack, Words } from './Notes'
@@ -58,7 +59,7 @@ export function MainPane({ read }: { read: () => void }) {
   const [sure, setSure] = useState(false)
   useEffect(() => setSure(false), [r?.id])
   const i = isle!
-  if (!r) return <><h3>{i.title}</h3><p role="status">Opening the pull request</p><People isle={i} /></>
+  if (!r) return <><h3>{i.title}</h3><p role="status">Opening the pull request</p><People isle={i} />{i.mine && i.url && <Care url={i.url} />}</>
   const comments = commentsOf(i), found = comments.filter((c) => !c.aside).sort((a, b) => +!openComment(a) - +!openComment(b) || level(a) - level(b)), aside = comments.filter((c) => c.aside && openComment(c)), count = toLookAt(i).length
   const unread = leaves.filter((l) => l.kind !== 'quiet' && seen(l.path) < 1).length, all = leaves.filter((l) => l.kind !== 'quiet').length
   const row = (c: ReviewComment) => <button key={c.id} type="button" className={`isle-li${c.disposition === 'false-positive' ? ' x' : ''}`} onClick={() => go({ file: c.file, line: c.line, id: c.id })}><span className="lead"><Dot tone={level(c)} /></span><span><Words text={c.title} /></span><span className="end">{c.sending ? 'Sending' : c.resolved ? 'Resolved' : c.published ? 'On GitHub' : c.disposition === 'false-positive' ? 'Dropped' : fileName(c.file)}</span></button>
@@ -95,7 +96,7 @@ export function MainPane({ read }: { read: () => void }) {
     {found.length > 0 && <><h4>Found</h4>{found.map(row)}</>}
     {aside.length > 0 && <><h4>Only {localOnly.join(' and ') || 'a local model'} said this</h4>{aside.map(row)}</>}
     {room.threads.some((t) => !t.resolved) && <><h4>Open on GitHub</h4>{room.threads.filter((t) => !t.resolved && t.comments.length && !comments.some((c) => t.comments.some((x) => x.id === c.githubId))).map((t) => <button key={t.id} type="button" className="isle-li" onClick={() => go({ file: i.tag + t.path, line: t.line, id: t.id })}><span className="lead"><Dot tone="no" /></span><span>{t.comments[0]!.body.slice(0, 160)}<small>{t.comments[0]!.author}</small></span><span className="end">{fileName(t.path)}</span></button>)}</>}
-    {asked()}{linked()}<People isle={i} />
+    {asked()}{linked()}<People isle={i} />{i.mine && i.url && <Care key={i.url} url={i.url} />}
     {names.length > 0 && <><h4>Checks</h4>{names.map((name) => { const rows = r.checks!.filter((c) => c.group === name), told = rows.filter((c) => c.state !== 'none'), bad = told.filter((c) => c.state === 'no').length; return rows.some((c) => c.custom) ? <CheckRows key={name} rows={rows} /> : <details key={name} className="isle-checks"><summary className="isle-li"><span className={`lead ${bad ? 'no' : told.length ? 'yes' : ''}`}><I n={bad ? 'x' : told.length ? 'check' : 'none'} s={16} /></span><span>{name}</span><span className="end">{told.length ? `${told.filter((c) => c.state === 'yes').length} of ${told.length} hold` : 'Does not apply'}</span></summary><CheckRows rows={rows} /></details> })}</>}
     {!r.local && <div className="isle-more"><button type="button" className="btn sm" onClick={() => pane('setup')}><I n="plus" s={13} />Add a check</button></div>}
     <Builds id={r.id} />

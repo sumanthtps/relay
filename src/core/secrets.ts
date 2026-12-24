@@ -147,6 +147,7 @@ export async function secretsInCommand(command: string, cwd: string): Promise<Se
   }
   if (!existsSync(folder)) throw new Error('The folder of this push could not be found.')
   const git = (args: string[]) => run('git', args, { cwd: folder, env: cleanEnv(), timeout: 10_000 }).then((r) => r.stdout.trim(), () => '')
+  if (!await git(['rev-parse', '--verify', '--quiet', 'HEAD'])) return []
   const words = (push[2]!.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(bare)
   const names = words.filter((w) => !w.startsWith('-') && !/^\d?>/.test(w))
   const remotes = (await git(['remote'])).split('\n')
