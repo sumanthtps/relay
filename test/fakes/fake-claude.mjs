@@ -12,6 +12,13 @@ const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 
 if (args[0] === '--version') { console.log('2.1.345 (Claude Code)'); process.exit(0) }
 if (args[0] === 'auth' && args[1] === 'status') { console.log(JSON.stringify(process.env.FAKE_SIGNED_OUT ? { loggedIn: false } : { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: 'test@example.com', subscriptionType: 'max' })); process.exit(0) }
 if (args[0] === 'auth') process.exit(0)
+// What each app says once Claude is running. "list" can call an app connected that still needs a sign-in.
+const live = () => [['claude.ai Linear', 'connected'],
+  ...(process.env.FAKE_CONNECTORS ? [['docs-server', 'needs-auth']] : []),
+  ...(process.env.FAKE_DIA || process.env.FAKE_CONNECTORS ? ['Google Calendar', 'Gmail', 'Slack', 'Notion'].map((n) => ['claude.ai ' + n, 'connected']) : []),
+  ...(process.cwd().endsWith('/has-slack') ? [['slack', 'connected']] : [])]
+  .map(([name, status]) => ({ name, status: (process.env.FAKE_SIGNED_OUT ?? '').split(',').includes(name) ? 'needs-auth' : Date.now() - started < Number(process.env.FAKE_SLOW_APPS ?? 0) ? 'pending' : status, config: { url: name === 'docs-server' ? 'https://docs.example.org/mcp' : name === 'slack' ? 'https://mcp.slack.com/mcp' : name === 'claude.ai Linear' ? 'https://mcp.linear.app/mcp' : 'https://example.org' } }))
+const started = Date.now()
 if (args[0] === 'mcp') {
   if (process.env.FAKE_MCP_LOG && args[1] !== 'list') appendFileSync(process.env.FAKE_MCP_LOG, JSON.stringify(['claude', ...args]) + '\n')
   if (args[1] === 'list' && process.env.FAKE_CONNECTORS) console.log('docs-server: https://docs.example.org/mcp (HTTP) - ! Needs authentication')
@@ -104,6 +111,11 @@ let running = false
 const added = []
 rl.on('line', async (line) => {
   const msg = JSON.parse(line)
+  if (msg.type === 'control_request') {
+    out({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: { mcpServers: live() } } })
+    return
+  }
+  if (process.env.FAKE_READY_LOG) appendFileSync(process.env.FAKE_READY_LOG, JSON.stringify(live().filter((s) => s.status === 'pending').map((s) => s.name)) + '\n')
   const content = msg.message.content
   const text = Array.isArray(content) ? content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : String(content)
   // Like the real one: a message that arrives mid-reply is taken in, then echoed back with its id.

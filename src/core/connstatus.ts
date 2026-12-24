@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify, stripVTControlCharacters } from 'node:util'
 import { cleanEnv } from './env'
+import { ClaudeProcess, type ClaudeServer } from './claude/engine'
 import type { AppsListResponse } from './codex/protocol/v2/AppsListResponse'
 import type { ListMcpServerStatusResponse } from './codex/protocol/v2/ListMcpServerStatusResponse'
 import type { EngineId } from '../shared/types'
@@ -200,6 +201,9 @@ export function connectorRoute(rows: ConnectorRow[]): { engine: EngineId; model?
   if (!rows.length) return null
   const label = rows.map((r) => r.label).join(', ')
   const eligible = CONNECTOR_ENGINES.filter((engine) => rows.every((row) => row[engine].state === 'connected' && (!row.preference || row.preference.engine === engine)))
+  const stuck = rows.filter((row) => CONNECTOR_ENGINES.every((engine) => row[engine].state !== 'connected'))
+  const signIn = stuck.filter((row) => CONNECTOR_ENGINES.some((engine) => row[engine].state === 'needs_auth'))
+  if (signIn.length) throw new Error(`${signIn.map((r) => r.label).join(' and ')} need${signIn.length === 1 ? 's' : ''} you to sign in. Open Connectors in Settings and press Sign in.`)
   if (!eligible.length) throw new Error(`No single connected provider can run ${label} with the current connector settings. Refresh Connectors or use separate steps.`)
   const models = new Set(rows.flatMap((r) => r.preference ? [r.preference.model] : []))
   if (models.size > 1) throw new Error(`Use separate steps for ${label} because their connector models differ.`)
@@ -213,7 +217,7 @@ export function connectorRowsMentioned(rows: ConnectorRow[], prompt: string): Co
     const aliases = SERVICES.find((service) => service.id === row.id)
     const names = [row.label, ...(aliases && 'aliases' in aliases ? aliases.aliases : [])]
       .map((name) => name.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&')).join('|')
-    return new RegExp(`\\b(?:use|using|via|in|on|from|check|search|read|list|post to|send to|publish to|look up)\\s+(?:the\\s+)?(?:${names})\\b|\\b(?:${names})\\s+connector\\b`, 'i').test(prompt)
+    return new RegExp(`\\b(?:use|using|via|in|on|from|check|search|read|list|post to|send to|publish to|look up)\\s+(?:(?:the|my|our)\\s+)?(?:${names})\\b|\\b(?:${names})\\s+connector\\b`, 'i').test(prompt)
   })
 }
 
@@ -222,8 +226,27 @@ export function connectorRowsForTools(rows: ConnectorRow[], tools: string[]): Co
   return rows.filter((row) => ids.has(row.id) || CONNECTOR_ENGINES.some((e) => row[e].aliases.some((name) => ids.has(connectorIdentity(name)))))
 }
 
+const LIVE: Record<string, ConnectorServer['state']> = { connected: 'connected', 'needs-auth': 'needs_auth', failed: 'failed', disabled: 'disabled' }
+const fromAccount = (name: string) => /^claude\.ai\s/i.test(name)
+
+export function fromClaudeStatus(list: ClaudeServer[]): ConnectorServer[] {
+  return list.map((s) => ({ name: s.name, state: LIVE[s.status] ?? 'unverified', account: fromAccount(s.name), ...(s.config?.url ? { target: s.config.url } : {}) }))
+}
+
+// `claude mcp list` calls an app connected when its address answers, even if a chat would still have to sign in.
+// So ask a started Claude, which is what a chat uses. No message is sent.
+async function askClaude(bin: string, cwd: string): Promise<ClaudeServer[] | null> {
+  const proc = new ClaudeProcess({ bin, cwd, model: 'haiku', persistSession: false, partialMessages: false })
+  try {
+    // Account apps join the list a moment later than the rest.
+    return await proc.waitForServers((list, waited) => !list.some((s) => s.status === 'pending') && (waited > 6000 || list.some((s) => fromAccount(s.name))), 12_000)
+  } finally { proc.kill() }
+}
+
 export async function readClaudeList(bin: string | null, cwd: string): Promise<Discovery> {
   if (!bin) return { servers: [], failed: false }
+  const live = await askClaude(bin, cwd).catch(() => null)
+  if (live) return { servers: fromClaudeStatus(live), failed: false }
   try {
     const { stdout } = await run(bin, ['mcp', 'list'], { env: cleanEnv(), cwd, timeout: 12000, maxBuffer: 4e6 })
     return { servers: parseClaudeList(stdout), failed: false }

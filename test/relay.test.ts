@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { folderFailure, isFolderError } from '../src/shared/folder'
@@ -526,6 +526,23 @@ describe('coordinator and chat regressions', () => {
     await relay.send(s.id, 'ASK_INPUT')
     expect(relay.db.listMessages(s.id).at(-1)!.content).toContain('answer=Blue')
     expect(relay.pendingApprovals()).toEqual([])
+  })
+
+  it('starts a message about an app only once Claude can use it, and other messages at once', async () => {
+    const ready = join(dir, 'ready.log')
+    vi.stubEnv('FAKE_DIA', '1')
+    vi.stubEnv('FAKE_READY_LOG', ready)
+    vi.stubEnv('FAKE_SLOW_APPS', '1500')
+    try {
+      await relay.connectorStatus(null, true)
+      const s = relay.createSession({ projectId: null, mode: 'off', model: 'haiku', effort: 'low' })
+      await relay.connectorStatus(relay['cwdFor'](s), true)
+      await relay.send(s.id, 'What is on my calendar today?')
+      await relay.send(s.id, 'hello there')
+      const logs = readFileSync(ready, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+      expect(logs[0]).toEqual([])
+      expect(logs.at(-1).length).toBeGreaterThan(0)
+    } finally { vi.unstubAllEnvs() }
   })
 
   it('isolates concurrent connector discovery and cached results by project', async () => {

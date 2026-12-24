@@ -1,5 +1,5 @@
 import { it, expect, describe, vi, afterEach } from 'vitest'
-import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Relay } from '../src/core/relay'
@@ -129,6 +129,28 @@ it('reads sources through isolated fake Claude and shares the calendar cache', a
   expect((await relay.dia.run('calendar')).tokens).toBe(0)
   expect(relay.dia.store.all('meetings')).toHaveLength(2)
   expect(relay.dia.store.get('meetings', 'local-meeting')?.source).toBe('Manual')
+  relay.db.close()
+}, 45_000)
+
+it('waits for an app to be ready before reading it, and says when it needs a sign-in', async () => {
+  vi.stubEnv('FAKE_DIA', '1')
+  vi.stubEnv('FAKE_SLOW_APPS', '1500')
+  const dir = mkdtempSync(join(tmpdir(), 'dia-'))
+  const ready = join(dir, 'ready.log')
+  vi.stubEnv('FAKE_READY_LOG', ready)
+  const relay = new Relay(dir)
+  relay.engines.claudeCli.path = resolve('test/fakes/fake-claude.mjs')
+  relay.dia.configure({ sources: ['google-calendar'] })
+  expect((await relay.dia.run('calendar')).status).toBe('done')
+  expect(readFileSync(ready, 'utf8').trim()).toBe('[]')
+  vi.stubEnv('FAKE_SLOW_APPS', '')
+  vi.stubEnv('FAKE_SIGNED_OUT', 'claude.ai Google Calendar')
+  // The page may still say connected from its last look. The read itself has to notice.
+  const none = () => {}
+  await expect(collect(relay, 'google-calendar', 0, new AbortController().signal, none)).rejects.toThrow('Google Calendar needs you to sign in. Open Connectors in Settings and press Sign in.')
+  await relay.connectorStatus(null, true)
+  await expect(collect(relay, 'google-calendar', 0, new AbortController().signal, none)).rejects.toThrow('Google Calendar needs you to sign in')
+  vi.unstubAllEnvs()
   relay.db.close()
 }, 45_000)
 

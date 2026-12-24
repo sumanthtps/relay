@@ -32,7 +32,7 @@ const instructions = {
   youtube: 'Recent trending youtube.com/watch videos matching these interests'
 }
 const reads = {
-  'google-calendar': ['gcal_list_events', 'gcal_get_event', 'list_events', 'get_event', 'list_calendars', 'gcal_list_calendars'],
+  'google-calendar': ['gcal_list_events', 'gcal_get_event', 'list_events', 'get_event', 'list_calendars', 'gcal_list_calendars', 'search_events'],
   gmail: [
     'gmail_search_messages',
     'gmail_read_message',
@@ -40,7 +40,8 @@ const reads = {
     'list_messages',
     'get_message',
     'get_thread',
-    'search_messages'
+    'search_messages',
+    'search_threads'
   ],
   slack: [
     'slack_search_public_and_private',
@@ -63,6 +64,9 @@ const item = z.object({
   start: z.string().nullish(),
   end: z.string().nullish()
 })
+/** Why an app couldn't be read, in words the person can act on. */
+export class SourceError extends Error {}
+
 export function parseItems(source: string, text: string): Entry[] {
   return z
     .array(z.unknown())
@@ -81,6 +85,8 @@ export function parseItems(source: string, text: string): Entry[] {
       return [meeting]
     })
 }
+const signIn = (label: string) => new SourceError(`${label} needs you to sign in. Open Connectors in Settings and press Sign in.`)
+
 export async function collect(
   relay: Relay,
   source: Source | 'youtube',
@@ -121,10 +127,14 @@ export async function collect(
   mkdirSync(cwd, { recursive: true })
   let tools = ['WebSearch']
   let model = 'haiku'
+  let server: { name: string; label: string; account: boolean } | null = null
   if (source !== 'youtube') {
     const connector = (await relay.connectorStatus(null)).find((x) => x.id === source)
     const row = connector?.claude
-    if (!row?.name || row.state !== 'connected') throw Error('Not connected')
+    const label = connector?.label ?? 'This app'
+    if (row?.state === 'needs_auth') throw signIn(label)
+    if (!row?.name || row.state !== 'connected') throw new SourceError(connector ? `${label} isn’t connected to Claude. Open Connectors in Settings.` : 'It isn’t connected to Claude. Open Connectors in Settings.')
+    server = { name: row.name, label, account: row.account }
     const name = row.name.replace(/[^a-zA-Z0-9_-]/g, '_')
     tools = reads[source].map((t) => 'mcp__' + name + '__' + t)
     if (connector?.preference?.engine === 'claude') model = connector.preference.model
@@ -139,7 +149,8 @@ export async function collect(
     allowedTools: tools,
     permissionMode: 'dontAsk',
     strictMcpConfig: source === 'youtube',
-    settingSources: '',
+    // An app added on this Mac is in the person's own settings, so those are needed to reach it.
+    settingSources: server && !server.account ? 'user' : '',
     persistSession: false,
     disableSlashCommands: true,
     extraArgs: ['--max-turns', '6']
@@ -148,6 +159,14 @@ export async function collect(
   signal.addEventListener('abort', stop, { once: true })
   const timeout = setTimeout(stop, 75000)
   try {
+    if (server) {
+      const { name, label } = server
+      const list = await proc.waitForServers((l) => l.some((s) => s.name === name && s.status !== 'pending'), 20_000)
+      signal.throwIfAborted()
+      const now = list?.find((s) => s.name === name)?.status
+      if (now === 'needs-auth') throw signIn(label)
+      if (list && now !== 'connected') throw new SourceError(`${label} didn’t answer. Dia tries again next time.`)
+    }
     const result = proc.waitForResult()
     proc.send(
       'Read only ' +
