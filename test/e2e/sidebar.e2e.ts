@@ -58,6 +58,8 @@ const env = { ...process.env, RELAY_DATA_DIR: dataDir, RELAY_USER_DATA: join(dat
 const app = await electron.launch({ args: ['-r', resolve('test/e2e/helpers/quiet.cjs'), '.'], env })
 const w = await app.firstWindow()
 await w.setViewportSize({ width: 1360, height: 900 })
+// Off the screen, or the real pointer passing over this Mac's screen closes the card.
+await app.evaluate(({ BrowserWindow }) => { for (const x of BrowserWindow.getAllWindows()) { x.setPosition(-6000, 60); x.webContents.setBackgroundThrottling(false) } })
 const errors: string[] = []
 w.on('pageerror', (e) => errors.push(e.message))
 const side = w.getByRole('complementary', { name: 'Navigation and chats' })
