@@ -8,7 +8,7 @@ import { MergeBar, mergePlan, ThreadChanges } from '../ThreadChanges'
 import { Limits, SpendList, useSpend } from '../UsagePopover'
 import { threadColor } from '../Thread'
 import { api, approveDraft, modelInfo, safe, set, toast, useStore } from '../store'
-import { hideBrief, relativeTo, type BriefEntry } from '../../../shared/brief'
+import { hideBrief, mergedFile, projectFile, type BriefEntry } from '../../../shared/brief'
 import { canMerge, lastTouched, threadApprovals, threadState } from '../../../shared/threadState'
 import type { ApprovalRequest, Plan, Session } from '../../../shared/types'
 import { activeRow, words } from './model'
@@ -65,7 +65,7 @@ export function HomeView({ plans, approvals, now, hot, onQuiet }: { plans: Plan[
       </p>
       {need.filter((p, i) => !p.race || need.findIndex((x) => x.race === p.race) === i).slice(0, 3).map((p) => <NeedCard key={p.id} plan={p} approvals={approvals} hot={hot} />)}
       {quiet.length > 0 && <button type="button" className="rv2-li" onClick={onQuiet}><span className="river-dot quiet" /><span>{words(quiet.length)} quiet thread{quiet.length === 1 ? '' : 's'}</span><I n="chevr" s={14} /></button>}
-      {made.length > 0 && <><h3>Made here</h3>{made.map(({ p, path }) => <button key={p.id + path} type="button" className="rv2-li" title={path} onPointerEnter={() => hot([p.id])} onPointerLeave={() => hot([])} onClick={() => p.mergedAt || !p.tree ? openFile(`${p.workspace}/${path}`) : openPlan(p.id)}>{fileIcon(path, false, 16)}<span>{path.split('/').pop()}</span><small>{p.title}</small></button>)}</>}
+      {made.length > 0 && <><h3>Made here</h3>{made.map(({ p, path }) => <button key={p.id + path} type="button" className="rv2-li" title={path} onPointerEnter={() => hot([p.id])} onPointerLeave={() => hot([])} onClick={() => p.mergedAt || !p.tree ? openFile(mergedFile(p, path)) : openPlan(p.id)}>{fileIcon(path, false, 16)}<span>{path.split('/').pop()}</span><small>{p.title}</small></button>)}</>}
     </div>
   )
 }
@@ -133,7 +133,7 @@ export function SourceView({ session, plans, back, hot }: { session: Session; pl
   const brief = useStore((s) => s.briefs[projectId])
   const reads = new Map<string, Set<string>>()
   for (const p of plans) for (const f of p.rows.flatMap((r) => r.evidence?.reads ?? [])) {
-    const path = relativeTo(f, p.tree?.path) ?? relativeTo(f, p.workspace)
+    const path = projectFile(p, f)
     if (path) reads.set(path, (reads.get(path) ?? new Set()).add(p.id))
   }
   const most = [...reads].sort((a, b) => b[1].size - a[1].size).slice(0, 6)

@@ -20,10 +20,11 @@ export function CheckStrip({ plan, quiet }: { plan: Plan; quiet?: boolean }) {
   useEffect(() => { if (projectId && !meta) void api.call('projectMeta', projectId).then((m) => set((s) => ({ projectMeta: { ...s.projectMeta, [projectId]: m } }))) }, [projectId, meta])
   useEffect(() => { if (undecided) void api.call('findChecks', projectId!).then(setFound).catch(() => {}) }, [undecided, projectId])
   useEffect(() => setShown(null), [checks?.state, plan.id, quiet])
+  const list = found.map((c) => `${c.repo ? `${c.repo}: ` : ''}${c.command}`).join('\n')
   if (undecided && found.length) return (
     <div className="check-strip" role="group" aria-label="Checks">
-      <span title={found.map((c) => c.command).join('\n')}>Check edits with {found.map((c) => CHECK_NAMES[c.kind].toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' and $1')}?</span>
-      <button type="button" className="btn sm" title={`Runs on this Mac after every edit here, without asking and without using a plan:\n${found.map((c) => c.command).join('\n')}`} onClick={() => void safe(api.call('setChecks', projectId!, true, found)).then((m) => { if (m) void safe(api.call('checkThread', plan.id)) })}>Turn on</button>
+      <span title={list}>Check edits with {[...new Set(found.map((c) => CHECK_NAMES[c.kind].toLowerCase()))].join(', ').replace(/, ([^,]*)$/, ' and $1')}?</span>
+      <button type="button" className="btn sm" title={`Runs on this Mac after every edit here, without asking and without using a plan:\n${list}`} onClick={() => void safe(api.call('setChecks', projectId!, true, found)).then((m) => { if (m) void safe(api.call('checkThread', plan.id)) })}>Turn on</button>
       <button type="button" className="ib sm" title="Not in this project" aria-label="Do not check in this project" onClick={() => void safe(api.call('setChecks', projectId!, false, found))}><I n="x" s={13} /></button>
     </div>
   )

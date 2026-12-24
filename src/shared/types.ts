@@ -159,7 +159,10 @@ export interface StepEdit {
 }
 
 // A thread's own copy of a Git project. Its changes stay there until the user merges them.
-export interface ThreadTree { root: string; sub: string; path: string; base: string }
+// Another repository a project works in, beside its own folder.
+export interface ProjectRepo { name: string; path: string }
+// The name is only there for a project's other repositories. Their files are shown as name/path.
+export interface ThreadTree { root: string; sub: string; path: string; base: string; name?: string }
 export interface ThreadDiff {
   files: { path: string; added: number; removed: number; status: string; diff: string }[]
   added: number
@@ -170,6 +173,8 @@ export interface Plan {
   // Held for a limit, and when it carries on.
   waitUntil?: number
   tree?: ThreadTree
+  // One more copy for each other repository of the project.
+  trees?: ThreadTree[]
   diff?: Omit<ThreadDiff, 'files'> & { files: Omit<ThreadDiff['files'][number], 'diff'>[] }
   checks?: ThreadChecks
   mergedAt?: number | null

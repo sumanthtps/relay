@@ -268,7 +268,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
   }, [cls, settings?.zoom])
 
   const toast = toastMsg && (
-    <div className="toast rise" role="status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+    <div key={toastMsg} ref={(el) => { if (el && !el.matches(':popover-open')) el.showPopover() }} popover="manual" className="toast rise" role="status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
       <span style={{ flexGrow: 1 }}>{toastMsg}</span>
       {undo && <button type="button" className="btn gh" style={{ height: 24, padding: '0 6px', color: 'var(--ac)' }} onClick={() => { set({ toast: null, undo: undefined }); undo() }}>Undo</button>}
       {settings?.popups === 'keep' && <button type="button" className="ib" style={{ minWidth: 24, height: 24 }} aria-label="Dismiss" onClick={() => set({ toast: null })}><I n="x" s={14} /></button>}

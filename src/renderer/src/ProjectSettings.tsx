@@ -1,6 +1,6 @@
 import { Modal } from './Modal'
 import './project-settings.css'
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { ConnectorIcon, I } from './icons'
 import { Dropdown } from './Dropdown'
 import { H, Row, Seg, Toggle, modelOptions } from './Settings'
@@ -65,6 +65,10 @@ export function ProjectSettings() {
     const m = await safe(api.call('setProjectMeta', projectId, patch))
     if (m) { setMeta(m); set((s) => ({ projectMeta: { ...s.projectMeta, [projectId]: m } })) }
   }
+  const repos = async (change: Promise<Meta | null>) => {
+    const m = await safe(change)
+    if (m) { setMeta(m); set((s) => ({ projectMeta: { ...s.projectMeta, [projectId]: m } })) }
+  }
   const close = () => set({ projectSettings: null })
   const d = meta.defaults
   const on = conns.filter((c) => c.claude.state === 'connected' || c.codex.state === 'connected')
@@ -92,6 +96,8 @@ export function ProjectSettings() {
             {tab === 'folders' && <>
               <H>Folders and output</H>
               <Row label="Working folder" hint={project.path.replace(/^\/Users\/[^/]+/, '~')}><button type="button" className="btn sm" onClick={() => void api.call('revealPath', project.path)}>Show in Finder</button></Row>
+              {(meta.repos ?? []).map((r) => <Row key={r.name} label={r.name} hint={`Repository · ${r.path.replace(/^\/Users\/[^/]+/, '~')}`}><button type="button" className="ib sm" title="Remove from this project" aria-label={`Remove repository ${r.name}`} onClick={() => void repos(api.call('removeRepo', projectId, r.name))}><I n="x" s={13} /></button></Row>)}
+              <Row label="Another repository" hint="One thread can then change it together with this one, and merge both at once"><button type="button" className="btn sm" onClick={() => void repos(api.call('addRepo', projectId))}>Add…</button></Row>
               {items.map((i) => <Row key={i.id} label={i.path.split('/').pop() ?? i.path} hint={`${i.kind === 'folder' ? 'Linked folder' : 'File'} · ${i.path.replace(/^\/Users\/[^/]+/, '~')}`}><button type="button" className="ib sm" aria-label={`Remove ${i.path}`} onClick={() => void safe(api.call('unpin', i.id)).then(() => setItems(items.filter((x) => x.id !== i.id)))}><I n="x" s={13} /></button></Row>)}
               <Row label="Link folders or files" hint="Added to the context of every chat and thread in this project"><button type="button" className="btn sm" onClick={() => void safe(api.call('addContext', projectId)).then((r) => r && setItems(r))}>Add…</button></Row>
               {out && session && <Row label="Output folder" hint={`${out.path.replace(/^\/Users\/[^/]+/, '~')}${out.isDefault ? ' (default)' : ''}`}>
@@ -107,7 +113,7 @@ export function ProjectSettings() {
               <Row label="Routing" hint="Direct answers in one session, Auto plans when it helps, Plan always plans"><Seg<OrchestratorMode> value={(d.mode ?? session?.mode ?? 'auto') as OrchestratorMode} options={[{ v: 'off', l: 'Direct' }, { v: 'auto', l: 'Auto' }, { v: 'on', l: 'Plan' }]} onChange={(v) => void save({ defaults: { ...d, mode: v } })} /></Row>
               <Row label="Permissions"><Seg<PermMode> value={(d.permMode ?? session?.permMode ?? 'auto') as PermMode} options={[{ v: 'manual', l: 'Ask' }, { v: 'auto', l: 'Auto-run' }, { v: 'plan', l: 'Read-only' }, { v: 'full', l: 'Full access' }]} onChange={(v) => void save({ defaults: { ...d, permMode: v } })} /></Row>
             </>}
-            {tab === 'checks' && <ChecksPage projectId={projectId} meta={meta} setMeta={setMeta} />}
+            {tab === 'checks' && <ChecksPage projectId={projectId} own={project.path.split('/').pop()!} meta={meta} setMeta={setMeta} />}
             {tab === 'connectors' && <>
               <H>Connectors</H>
               <div className="srow-d" style={{ marginBottom: 4 }}>Turn a connector off to keep it out of this project. Connect new ones in Settings, under Connectors.</div>
@@ -132,21 +138,27 @@ export function ProjectSettings() {
   )
 }
 
-function ChecksPage({ projectId, meta, setMeta }: { projectId: string; meta: Meta; setMeta: (m: Meta) => void }) {
+function ChecksPage({ projectId, own, meta, setMeta }: { projectId: string; own: string; meta: Meta; setMeta: (m: Meta) => void }) {
   const [found, setFound] = useState<CheckCommand[]>([])
-  const [text, setText] = useState<Partial<Record<CheckCommand['kind'], string>>>(() => Object.fromEntries((meta.checks?.steps ?? []).map((s) => [s.kind, s.command])))
+  const key = (c: { kind: string; repo?: string }) => `${c.repo ?? ''}/${c.kind}`
+  const fill = (list: CheckCommand[]) => Object.fromEntries(list.map((s) => [key(s), s.command]))
+  const [text, setText] = useState<Record<string, string>>(() => fill(meta.checks?.steps ?? []))
   useEffect(() => {
     void safe(api.call('findChecks', projectId)).then((list) => {
       if (!list) return
       setFound(list)
-      if (!meta.checks) setText(Object.fromEntries(list.map((s) => [s.kind, s.command])))
+      if (!meta.checks) setText(fill(list))
     })
   }, [projectId])
-  const steps = CHECK_KINDS.flatMap((kind) => text[kind]?.trim() ? [{ kind, command: text[kind]!.trim() }] : [])
+  const all = [undefined, ...(meta.repos ?? []).map((r) => r.name)].map((repo) => ({ repo, rows: CHECK_KINDS.map((kind) => ({ kind, ...(repo ? { repo } : {}) })) }))
+  const steps = all.flatMap((g) => g.rows).flatMap((c) => text[key(c)]?.trim() ? [{ ...c, command: text[key(c)]!.trim() }] : [])
   const save = async (on: boolean) => { const m = await safe(api.call('setChecks', projectId, on, steps)); if (m) setMeta(m) }
   return <>
     <H>Checks</H>
     <Row label="Check after every edit" hint="These run on this Mac without asking, in the thread's own copy. They use none of your plans. Only what fails goes back to the thread, at most twice."><Toggle label="Check after every edit" on={!!meta.checks?.on} onChange={(v) => void save(v)} /></Row>
-    {CHECK_KINDS.map((kind) => <Row key={kind} label={CHECK_NAMES[kind]}><input className="inp mono" style={{ width: 300 }} spellCheck={false} aria-label={`${CHECK_NAMES[kind]} command`} placeholder={found.find((f) => f.kind === kind)?.command ?? 'None'} value={text[kind] ?? ''} onChange={(e) => setText({ ...text, [kind]: e.target.value })} onBlur={() => { if (meta.checks) void save(meta.checks.on) }} /></Row>)}
+    {all.map((g) => <Fragment key={g.repo ?? ''}>
+      {all.length > 1 && <h3 className="proj-repo"><I n="folder" s={14} />{g.repo ?? own}</h3>}
+      {g.rows.map((c) => { const label = `${g.repo ? `${g.repo} ` : ''}${CHECK_NAMES[c.kind]}`; return <Row key={c.kind} label={CHECK_NAMES[c.kind]}><input className="inp mono" style={{ width: 300 }} spellCheck={false} aria-label={`${label} command`} placeholder={found.find((f) => key(f) === key(c))?.command ?? 'None'} value={text[key(c)] ?? ''} onChange={(e) => setText({ ...text, [key(c)]: e.target.value })} onBlur={() => { if (meta.checks) void save(meta.checks.on) }} /></Row> })}
+    </Fragment>)}
   </>
 }
