@@ -13,6 +13,7 @@ import { about, Answer, Period, Plan, Todo, type Asked } from './day/plan'
 import { openRun as runJob } from './day/run'
 import { slots, things } from '../../shared/dia-plan'
 import { api, safe, set, toast, useAssistant, useStore, useKept } from './store'
+import { useAway } from './popover'
 import './dia-day.css'
 
 const settings = () => set({ settingsOpen: true, settingsTab: 'dia-ai' })
@@ -63,6 +64,7 @@ function Day({ state }: { state: State }) {
   const target = useStore((s) => s.diaTarget)
   const refs = { box: useRef<HTMLElement>(null), gl: useRef<HTMLCanvasElement>(null), arc: useRef<HTMLCanvasElement>(null), sun: useRef<HTMLDivElement>(null), stops: useRef<HTMLDivElement>(null), work: useRef<HTMLDivElement>(null), page: useRef<HTMLDivElement>(null), when: useRef<HTMLButtonElement>(null), box2: useRef<HTMLInputElement>(null) }
   const scene = useRef<Scene>(null)
+  useAway(focused && !query && !sheet && !asked, { el: () => refs.box2.current, holds: (n) => !!n.closest('.day-ask'), close: () => focus(false) })
   const reading = useRef<Reading>(null)
   const { settings: s } = state
 

@@ -18,7 +18,7 @@ body{font-family:Inter,-apple-system,BlinkMacSystemFont,system-ui,sans-serif;ove
 .mono{font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
 button,input,textarea,select{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--ac);outline-offset:1px}
-.drag{-webkit-app-region:drag}.nodrag{-webkit-app-region:no-drag}
+.drag{-webkit-app-region:drag}.layered .drag{-webkit-app-region:no-drag}.nodrag{-webkit-app-region:no-drag}
 .ib{white-space:nowrap;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:30px;height:30px;padding:0 7px;border:0;border-radius:8px;background:none;color:var(--tx2);cursor:pointer;transition:background-color .15s,color .15s}
 .ib:hover{background:var(--hv);color:var(--tx)}.ib.on{background:var(--hv2);color:var(--tx)}.ib:disabled{opacity:.4;cursor:default}
 .btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 14px;border-radius:9px;border:0;background:var(--hv2);color:var(--tx);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap}

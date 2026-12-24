@@ -14,7 +14,7 @@ import { navigateGroup } from './navigation'
 import { useEffect, useId, useRef, useState } from 'react'
 import { folderFailure, isFolderError } from '../../shared/folder'
 import { I, ProviderLogo } from './icons'
-import { usePopover } from './popover'
+import { useAway, usePopover } from './popover'
 import { openFile } from './files'
 import { api, getState, modelInfo, refreshLocalModels, safe, set, takeWindow, toast, useKept, useStore } from './store'
 import { usePromptHistory } from './usePromptHistory'
@@ -343,6 +343,8 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
   const chores = useStore((s) => s.chores)
   const slashQ = recalling ? undefined : /^[/$]([\w:.-]*)$/.exec(text)?.[1]
   const slashList = slashQ !== undefined && dismissedSlash !== text ? [...(isProject ? [] : chores.filter((c) => c.kind === 'steps' && `/${c.name}` !== text).map((c): (typeof exts)[number] => ({ id: c.id, kind: 'command', engine: session.engine, name: c.name, description: 'Repeats what you showed in the browser', invoke: `/${c.name}`, source: 'Thunder', plugin: null } as unknown as (typeof exts)[number]))), ...exts].filter((e) => e.kind !== 'plugin' && (e.invoke.startsWith(text[0]!) || text[0] === '/') && (e.name.toLowerCase().includes(slashQ.toLowerCase()) || e.description.toLowerCase().includes(slashQ.toLowerCase()))).slice(0, 40) : []
+  const slashPop = useRef<HTMLDivElement>(null)
+  useAway(slashList.length > 0, { el: () => slashPop.current, holds: (n) => !!slashPop.current?.contains(n) || !!ta.current?.contains(n), close: () => setDismissedSlash(text) })
   const activeSlash = Math.min(slashIdx, slashList.length - 1)
   const activeSlashId = activeSlash >= 0 ? `${slashId}-${activeSlash}` : undefined
   const pickSlash = (i: number) => { const e = slashList[i]; if (!e) return; setText(e.invoke.endsWith(' ') ? e.invoke : `${e.invoke} `); setSlashIdx(0); ta.current?.focus() }
@@ -534,7 +536,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
         >
           {asks.length > 0 && <div className="asks">{asks.map((a) => <ApprovalCard key={a.id} a={a} />)}</div>}
           {slashList.length > 0 && (
-            <div id={slashId} className="slash-pop" role="listbox" aria-label="Skills and commands">
+            <div ref={slashPop} id={slashId} className="slash-pop" role="listbox" aria-label="Skills and commands">
               {slashList.map((e, i) => (
                 <button key={`${e.engine}:${e.kind}:${e.name}`} id={`${slashId}-${i}`} type="button" role="option" tabIndex={-1} aria-selected={i === activeSlash} className={i === activeSlash ? 'on' : ''} onMouseEnter={() => setSlashIdx(i)} onMouseDown={(ev) => ev.preventDefault()} onClick={() => pickSlash(i)}>
                   <span className="dot" style={{ background: engineColor(e.engine), width: 7, height: 7 }} title={e.engine === 'claude' ? 'Claude Code' : 'Codex'} />
@@ -570,7 +572,6 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
                   return
                 }
                 if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) { e.preventDefault(); pickSlash(activeSlash); return }
-                if (e.key === 'Escape') { e.preventDefault(); setDismissedSlash(text); return }
               }
               if (navigateHistory(e)) return
               if (e.key.toLowerCase() === 'p' && e.shiftKey && e.metaKey && !e.repeat) {

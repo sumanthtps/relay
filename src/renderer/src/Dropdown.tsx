@@ -76,12 +76,7 @@ export function Dropdown<T extends string | number>({
       }
       return
     }
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      e.stopPropagation()
-      setOpen(false)
-      btn.current?.focus()
-    } else if (e.key === 'Enter' || (!filterable && e.key === ' ')) {
+    if (e.key === 'Enter' || (!filterable && e.key === ' ')) {
       e.preventDefault()
       if (shown[activeIndex]) pick(shown[activeIndex])
     } else if (e.key === 'Tab') {

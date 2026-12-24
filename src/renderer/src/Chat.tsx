@@ -26,7 +26,7 @@ import './chat-look.css'
 import { Composer, EFFORT_LABEL, EffortIcon, engineColor, type Destination } from './Composer'
 import { threadColor } from './Thread'
 import { ProjectIcon } from './ProjectSettings'
-import { usePopover } from './popover'
+import { useAway, usePopover } from './popover'
 import { addQuote, api, approveDraft, askInSideChat, getState, laneKey, loadSessionData, modelInfo, newChat, openRiver, openSession, safe, set, toast, useStore } from './store'
 
 import { folderFailure } from '../../shared/folder'
@@ -512,19 +512,10 @@ function SelectionPopover({ session, container }: { session: Session; container:
         }
         setPos({ range: sel.getRangeAt(0).cloneRange(), text: text.slice(0, 4000) })
       }, 0)
-    const onDown = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement).closest?.('.selpop')) setPos(null)
-    }
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setPos(null)
     el.addEventListener('mouseup', onUp)
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      el.removeEventListener('mouseup', onUp)
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
+    return () => el.removeEventListener('mouseup', onUp)
   }, [container])
+  useAway(!!pos, { el: () => toolbar.current, holds: (n) => !!toolbar.current?.contains(n), close: () => setPos(null) })
   if (!pos) return null
   const done = () => {
     window.getSelection()?.removeAllRanges()

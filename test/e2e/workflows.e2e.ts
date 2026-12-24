@@ -186,6 +186,9 @@ try {
   assert(await btn('Copy page address').isDisabled())
   allowRetry = true
   await btn('Retry page').click()
+  // Pressing Retry closed the panel, so open it again.
+  await w.locator('.web-sheet').waitFor({ state: 'detached' })
+  await btn('More browser actions').click()
   await w.waitForFunction(() => !(document.querySelector('[aria-label="Copy page address"]') as HTMLButtonElement)?.disabled)
   assert.equal(await address.inputValue(), retryUrl)
   await btn('Copy page address').click()

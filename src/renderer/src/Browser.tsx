@@ -2,6 +2,7 @@ import { Resizer, usePanelWidth } from './resize'
 import { useEffect, useRef, useState } from 'react'
 import { addQuote, api, getState, safe, set, toast, useStore } from './store'
 import { navigateGroup } from './navigation'
+import { useAway } from './popover'
 import { I } from './icons'
 import type { BrowserAction, Chore, WebAccess, WebStep, WebSite, WebState } from '../../shared/types'
 
@@ -40,6 +41,14 @@ export function BrowserPane() {
   const loading = !!tab?.loading
   const pageUrl = tab && /^https?:\/\//i.test(tab.url) ? tab.url : ''
   const host = siteOf(pageUrl || tab?.failedUrl || '')
+  const pane = useRef<HTMLElement>(null)
+  useAway(sheet === 'more' || sheet === 'site' && !!host, {
+    el: () => pane.current,
+    holds: (n) => !!n.closest('.web-sheet, .web-pane [aria-expanded]'),
+    close: () => setSheet(null),
+    back: () => pane.current?.querySelector<HTMLElement>('[aria-expanded=true]'),
+    late: true
+  })
   const site = sites[host] ?? { access: 'use' as WebAccess, signIn: false }
   const canShare = !!pageUrl && !loading && !tab?.error && !submitted
   const address = draft ?? submitted ?? (tab?.failedUrl || pageUrl)
@@ -93,7 +102,7 @@ export function BrowserPane() {
   }
   const setSite = (patch: Partial<WebSite>) => void safe(api.call('setWebSite', host, patch))
   const row = (icon: string, name: string, go: () => void, o: { off?: boolean; label?: string } = {}) => <button type="button" className="web-row" aria-label={o.label} disabled={o.off} onClick={() => { setSheet(null); go() }}><I n={icon} s={15} /><span>{name}</span></button>
-  return <aside className="web-pane" aria-label="Browser" style={{ width: bww, maxWidth: '92vw' }}>
+  return <aside ref={pane} className="web-pane" aria-label="Browser" style={{ width: bww, maxWidth: '92vw' }}>
     <Resizer side="left" label="Resize browser" width={bww} setWidth={setBww} min={365} max={() => Math.min(1400, window.innerWidth * 0.92 - (window.innerWidth >= 1180 ? 420 : 0))} def={Math.round(window.innerWidth * 0.42)} />
     <form className="drag" onSubmit={(e) => { e.preventDefault(); if (address.trim()) void navigate(address) }}>
       <button type="button" className="ib nodrag" title="Back" aria-label="Browser back" disabled={!tab?.back} onClick={() => void act({ kind: 'back' })}><I n="back" /></button>
@@ -181,8 +190,10 @@ export function TabPicker() {
     if (!open) return setTabs(null)
     void safe(api.call('outsideTabs')).then((t) => t ? setTabs(t) : set({ tabPicker: false }))
   }, [open])
+  const card = useRef<HTMLElement>(null)
+  useAway(open, { el: () => card.current, holds: (n) => !!card.current?.contains(n), close: () => set({ tabPicker: false }), back: () => document.getElementById('composer'), late: true })
   if (!open) return null
-  return <section className="tab-picker rise" aria-label="Tabs from Chrome and Safari">
+  return <section ref={card} className="tab-picker rise" aria-label="Tabs from Chrome and Safari">
     <header><strong>{tabs ? tabs.length ? 'Bring in a tab' : 'No tabs open in Chrome or Safari' : 'Looking at your tabs…'}</strong><button type="button" className="ib sm" aria-label="Close" onClick={() => set({ tabPicker: false })}><I n="x" s={14} /></button></header>
     {!!tabs?.length && <ul>{tabs.map((t, i) => <li key={i}><button type="button" className="web-row" title={t.url} onClick={() => { set({ tabPicker: false }); openBrowser(t.url) }}><I n="browser" s={15} /><span>{t.title || t.url}</span><small>{siteOf(t.url)}</small></button></li>)}</ul>}
   </section>

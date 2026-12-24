@@ -169,6 +169,8 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
     })
     // Touching the page while it is being used takes it over.
     wc.on('input-event', (_e, input) => {
+      // A press here is outside every menu that is open around the page.
+      if (input.type === 'mouseUp' && t.mine <= Date.now()) deps.send('web-press', null)
       const cc = chat(sid)
       if (t.mine > Date.now() || !t.working || !cc.busy || cc.held || !['mouseDown', 'rawKeyDown', 'keyDown'].includes(input.type)) return
       cc.held = true
