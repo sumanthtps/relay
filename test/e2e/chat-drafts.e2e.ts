@@ -161,6 +161,17 @@ try {
     assert.deepEqual(sent[6], [join(home, 'trip.csv')])
     await away(); await open('Chat two'); await shown([])
   })
+  await check('files on Home wait there too', async () => {
+    const files = home, start = async () => { await side.getByRole('button', { name: /^New chat/ }).click(); await w.locator('.home-box').waitFor() }
+    await away(); await start(); await w.waitForTimeout(500); await composer.fill('Plan this trip')
+    writeFileSync(join(files, 'map.png'), png)
+    await app.evaluate(({ ipcMain }, p) => { ipcMain.removeHandler('relay:pickImages'); ipcMain.handle('relay:pickImages', () => ({ ok: true, value: [p] })) }, join(files, 'map.png'))
+    await main.locator('.home-box').getByRole('button', { name: /^(Add|Add images|More)/ }).first().click()
+    await w.getByRole('menuitem', { name: 'Images', exact: true }).click()
+    await main.getByRole('button', { name: 'Open map.png' }).waitFor()
+    await away(); await start(); await shown(['Open map.png']); assert.equal(await composer.inputValue(), 'Plan this trip')
+    await w.screenshot({ path: join(shots, 'drafts-home.png') })
+  })
   assert.deepEqual(errors, []); assert.deepEqual(failed, [])
   console.log('chat drafts e2e passed')
 } finally { await app.close() }
