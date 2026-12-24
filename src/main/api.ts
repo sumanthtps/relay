@@ -484,6 +484,7 @@ export function buildApi(relay: Relay, host: Host) {
       writeFileSync(file, body)
       return true
     },
+    gonePaths: (paths: string[]) => paths.filter((p) => !existsSync(p)),
     savePastedImage: (base64: string, mime: string) => {
       const ext = mime === 'image/jpeg' ? 'jpg' : mime === 'image/gif' ? 'gif' : mime === 'image/webp' ? 'webp' : 'png'
       const dir = join(app.getPath('userData'), 'pastes')

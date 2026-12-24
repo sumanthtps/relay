@@ -16,7 +16,7 @@ import { folderFailure, isFolderError } from '../../shared/folder'
 import { I, ProviderLogo } from './icons'
 import { usePopover } from './popover'
 import { openFile } from './files'
-import { api, getState, modelInfo, refreshLocalModels, safe, set, takeWindow, toast, useStore } from './store'
+import { api, getState, modelInfo, refreshLocalModels, safe, set, takeWindow, toast, useKept, useStore } from './store'
 import { usePromptHistory } from './usePromptHistory'
 import { localModelInfo, localModelName, type ChatModelInfo } from '../../shared/localModels'
 import type { Effort, EngineId, OrchestratorMode, PermMode, Session } from '../../shared/types'
@@ -255,6 +255,8 @@ function FolderRecovery({ session, onReady }: { session: Session; onReady: () =>
   </section>
 }
 
+const NONE: string[] = []
+
 export interface Delivery { text: string; images: string[]; files: string[]; goal: GoalDraft | null }
 export interface Destination { home?: boolean; deliver?: (m: Delivery) => Promise<'here' | 'done' | 'kept'>; under?: React.ReactNode; chip: React.ReactNode; race: React.ReactNode; placeholder: string; mode: () => OrchestratorMode | undefined; extra: () => { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean }; text: (value: string) => string; onText: (value: string) => void; sent: () => void }
 
@@ -311,8 +313,20 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
   const [ready, loadNow] = useLocalReady(localName, !!text.trim())
   const composerId = compact ? 'side-composer' : 'composer'
   const sending = useRef(false)
-  const [images, setImages] = useState<string[]>([])
-  const [files, setFiles] = useState<string[]>([])
+  const [images, setImages] = useKept(`images:${session.id}`, NONE)
+  const [files, setFiles] = useKept(`files:${session.id}`, NONE)
+  const [gone, setGone] = useKept(`gone:${session.id}`, NONE)
+  // Files can be moved or deleted while a message waits. They come off, and the box says which.
+  const dropGone = async (): Promise<boolean> => {
+    const paths = [...images, ...files]
+    const lost = paths.length ? await api.call('gonePaths', paths).catch(() => NONE) : NONE
+    if (!lost.length) return false
+    setImages((now) => now.filter((p) => !lost.includes(p)))
+    setFiles((now) => now.filter((p) => !lost.includes(p)))
+    setGone((now) => [...new Set([...now, ...lost])])
+    return true
+  }
+  useEffect(() => void dropGone(), [])
   const [exts, setExts] = useState<Awaited<ReturnType<typeof api.call<'extensions'>>>>([])
   const [slashIdx, setSlashIdx] = useState(0)
   const [dismissedSlash, setDismissedSlash] = useState<string | null>(null)
@@ -438,6 +452,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     if (ready === 'off') return loadButton.current?.focus()
     sending.current = true
     try {
+      if (await dropGone()) return
       const place = to?.deliver ? await to.deliver({ text: message, images, files, goal }) : 'here'
       if (place === 'kept') return
       const how = place === 'done' ? 'sent' : await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), joinQuotes(quotes), files, { ...to?.extra(), ...(goal ? { goal } : {}), ...(isProject || local ? {} : { when }) })
@@ -453,19 +468,21 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     } finally { sending.current = false }
     if (recalling) finishRecall()
     else if (getState().drafts[session.id] === draft) setText('')
-    setImages([])
-    setFiles([])
+    setImages(undefined)
+    setFiles(undefined)
+    setGone(undefined)
     if (getState().quote[session.id] === quotes) set((s) => ({ quote: { ...s.quote, [session.id]: [] } }))
   }
 
   const canAside = !isProject && !local && !compact && !to && !session.parentId && !session.title.startsWith('Dia · ')
   const aside = async () => {
-    if (!message) return
+    if (!message || await dropGone()) return
     const sent = await safe(api.call('askBehind', session.id, message, { images, files, quote: joinQuotes(quotes) }).then(() => true))
     if (!sent) return
     setText('')
-    setImages([])
-    setFiles([])
+    setImages(undefined)
+    setFiles(undefined)
+    setGone(undefined)
     if (getState().quote[session.id] === quotes) set((s) => ({ quote: { ...s.quote, [session.id]: [] } }))
   }
 
@@ -493,6 +510,10 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
         <Behind session={session} />
         <QueueList session={session} busy={busy} />
         <QuoteList session={session} onDone={() => ta.current?.focus()} />
+        {gone.length > 0 && <div className="gone-line" role="status">
+          <I n="warn" s={14} /><span title={gone.join('\n')}>{gone.map((p) => p.split('/').pop()).join(', ')} {gone.length === 1 ? 'was' : 'were'} moved or deleted, so {gone.length === 1 ? 'it is' : 'they are'} no longer attached.</span>
+          <button type="button" className="ib sm" title="Close" aria-label="Close" onClick={() => setGone(undefined)}><I n="x" s={13} /></button>
+        </div>}
         {(images.length > 0 || files.length > 0) && (
           <div className="attachments" aria-label="Attachments">
             {images.map((p) => <AttachmentChip key={p} path={p} image onRemove={() => setImages(images.filter((x) => x !== p))} />)}
