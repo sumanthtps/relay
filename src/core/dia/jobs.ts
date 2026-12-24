@@ -53,7 +53,7 @@ export const caps: Record<Job, number> = {
 }
 const tasks: Record<Job, string> = {
   calendar: '',
-  morning: 'Brief the day, meetings, risks and replies. Put today’s three most important commitments from the week and due work in goals.',
+  morning: 'Brief the day, meetings, risks and replies. Calendar events with alone true are my own time, not meetings: plan around them. Put today’s three most important commitments from the week and due work in goals.',
   pending: 'Extract outstanding actions, failed jobs, unanswered requests and decisions. Include only tasks needing my attention. Mark urgent only what clearly needs me today, such as a conflict, a deadline or someone waiting. If tellMeAbout is given, mark items that match it as urgent and leave out items it excludes. If openWork is given, list in done only the ones a source shows are finished, such as a sent reply or a merged pull request, with that source’s index. When unsure leave it out.',
   prep: 'Prepare an agenda, relevant background and questions for this meeting.',
   after:
@@ -191,7 +191,7 @@ export class Dia {
     if (this.running) this.timer = setTimeout(() => void this.tick().catch(() => this.wake(minute)), delay)
   }
   private inMeeting(now = Date.now()) {
-    return this.store.all('meetings').some((m) => m.start <= now && m.end > now)
+    return this.store.all('meetings').some((m) => !m.alone && m.start <= now && m.end > now)
   }
   private notify(next?: Notice) {
     const db = this.relay.db,
@@ -514,7 +514,7 @@ export class Dia {
         rows = await read('google-calendar')
         signal.throwIfAborted()
         if (missed.length) throw Error(unread[0]?.why ?? 'Google Calendar couldn’t be read this time.')
-        r.text = rows.length + ' meetings'
+        r.text = rows.length + (rows.length === 1 ? ' event' : ' events')
       } else {
         const selected = job === 'prep' ? connected.filter((x) => x !== 'google-calendar').slice(0, 2) : job === 'after' || job === 'ask' ? [] : connected
         if (job === 'morning')
@@ -557,7 +557,7 @@ export class Dia {
             signal.throwIfAborted()
             for (const c of this.cache.values()) rows.push(...c.rows.filter((x) => x.source !== 'google-calendar' && !rows.some((y) => y.id === x.id)))
             for (const m of state.meetings) if (m.end > r.at - 30 * day && m.start < r.at + 100 * day)
-              rows.push({ id: m.id, title: m.title, source: 'Meeting', url: m.url, at: m.start, detail: JSON.stringify({ start: new Date(m.start), end: new Date(m.end), notes: m.notes.slice(0, 600) || undefined, settled: m.recapData?.glance, decisions: m.recapData?.decisions, actions: m.recapData?.actions?.map((a) => a.title) }) })
+              rows.push({ id: m.id, title: m.title, source: 'Meeting', url: m.url, at: m.start, detail: JSON.stringify({ start: new Date(m.start), end: new Date(m.end), alone: m.alone || undefined, notes: m.notes.slice(0, 600) || undefined, settled: m.recapData?.glance, decisions: m.recapData?.decisions, actions: m.recapData?.actions?.map((a) => a.title) }) })
             for (const i of state.items) if (i.status === 'snoozed') rows.push({ id: i.id, title: i.title, source: i.source, url: i.url, at: i.at, detail: 'Put off until ' + new Date(i.until ?? r.at).toString(), due: i.due })
               else if (i.status === 'done') rows.push({ id: i.id, title: i.title, source: i.source, url: '', at: i.completedAt ?? i.at, detail: 'Finished ' + new Date(i.completedAt ?? i.at).toString() })
           }

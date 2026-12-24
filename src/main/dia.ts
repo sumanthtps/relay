@@ -331,7 +331,7 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
         live ||
         !/^\d+$/.test(pid) ||
         (!m && id !== 'voice' && id !== 'wake') ||
-        (m && !store.settings.transcribe)
+        (m && (m.alone || !store.settings.transcribe))
       )
         throw Error('Audio unavailable')
       if (m) {

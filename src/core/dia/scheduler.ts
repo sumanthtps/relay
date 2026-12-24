@@ -40,6 +40,7 @@ export function schedule(s: DiaSettings, now: Date, meetings: Meeting[]): Fire[]
       for (const t of [time, time + n * minute]) out.push({ job, time: t, key: job + ':' + t })
     }
     for (const m of meetings) {
+      if (m.alone) continue
       const add = (job: Fire['job'], time: number) => out.push({ job, time, meeting: m.id, key: job + ':' + m.id })
       if (+now < m.start && !m.prep) add('prep', m.start - s.lead * minute)
       if (s.transcribe && +now < m.end && !m.consent) add('invite', m.start)

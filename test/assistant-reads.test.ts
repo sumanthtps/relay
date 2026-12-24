@@ -5,7 +5,9 @@ import { join, resolve } from 'node:path'
 import { Relay } from '../src/core/relay'
 import { aboutApps, parseItems } from '../src/core/dia/sources'
 import { asksSomething } from '../src/shared/dia-day'
-import type { DiaRun, Source } from '../src/shared/dia'
+import { schedule } from '../src/core/dia/scheduler'
+import { booked, freeAfter, timeline, viewAt } from '../src/shared/dia-day'
+import { defaults, type DiaRun, type Meeting, type Source } from '../src/shared/dia'
 
 const make = () => {
   const relay = new Relay(mkdtempSync(join(tmpdir(), 'reads-')))
@@ -83,4 +85,29 @@ it('looks once more after a check that could not open an app, but not when you n
   expect(d.again(fire, run({}), now)).toBe(true)
   expect(d.again(fire, run({}), now)).toBe(false)
   relay.db.close()
+})
+
+describe('your own time in the calendar', () => {
+  const day = (h: number, m = 0) => +new Date(2026, 11, 23, h, m), iso = (h: number) => new Date(day(h)).toISOString()
+  const event = (id: string, from: number, to: number, more = {}) => ({ id, title: id, url: 'https://example.org/' + id, start: iso(from), end: iso(to), ...more })
+  const rows = parseItems('google-calendar', JSON.stringify([
+    event('focus', 9, 11, { others: 0, declined: false }), event('review', 10, 11, { others: 3 }), event('no', 12, 13, { others: 2, declined: true }), event('unsure', 15, 16)])) as Meeting[]
+  const state = { settings: { ...defaults, enabled: true, transcribe: true, morning: '08:00', summary: '18:00' }, items: [], meetings: rows, plans: [], digest: [], runs: [], days: {} }
+  it('is kept, and declined events are not', () => {
+    expect(rows.map((m) => [m.title, m.alone])).toEqual([['focus', true], ['review', false], ['unsure', false]])
+  })
+  it('is never prepared, transcribed or recapped', () => {
+    const jobs = schedule(state.settings, new Date(day(8, 30)), rows.map((m) => ({ ...m, notes: 'mine' }))).filter((f) => f.meeting)
+    expect(jobs.some((f) => f.meeting === rows[0]!.id)).toBe(false)
+    expect(new Set(jobs.map((f) => f.meeting)).size).toBe(2)
+  })
+  it('takes up time on the page, but gives way to a meeting', () => {
+    const at = timeline(state, day(8, 30))
+    expect(at.meetings).toHaveLength(3)
+    expect(freeAfter(at.meetings, day(9), day(18))!.from).toBe(day(11))
+    expect(viewAt(at, day(8, 45), day(8, 45), 10).view).not.toBe('prep')
+    expect(viewAt(at, day(9, 15), day(9, 15), 10)).toMatchObject({ view: 'live', meeting: { title: 'focus' } })
+    expect(viewAt(at, day(10, 15), day(10, 15), 10).meeting!.title).toBe('review')
+    expect([booked(rows), booked([rows[1]!]), booked(rows, 1)]).toEqual(['events', 'meeting', 'event'])
+  })
 })

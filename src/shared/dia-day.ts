@@ -101,12 +101,13 @@ export function timeline(state: Day, now: number): Timeline {
 }
 export const hasNotes = (m: Meeting) => !!(m.recap || m.recapData || m.transcript || m.notes.trim())
 export function viewAt(day: Timeline, t: number, now: number, lead: number): { view: View; meeting?: Meeting } {
-  const live = day.meetings.findLast((m) => m.start <= t && m.end > t)
+  // Time with other people comes before your own when the two overlap.
+  const on = day.meetings.filter((m) => m.start <= t && m.end > t), live = on.findLast((m) => !m.alone) ?? on.at(-1)
   if (live) return { view: 'live', meeting: live }
-  const next = day.meetings.find((m) => m.start > t && m.start - Math.max(lead, 30) * minute <= t)
+  const next = day.meetings.find((m) => !m.alone && m.start > t && m.start - Math.max(lead, 30) * minute <= t)
   if (next) return { view: 'prep', meeting: next }
   if (t >= day.close - 20 * minute) return { view: t > Math.max(day.close + 75 * minute, day.to - 30 * minute) ? 'night' : 'close' }
-  const last = day.meetings.findLast((m) => m.end <= t && t < m.end + hour && m.end <= now)
+  const last = day.meetings.findLast((m) => !m.alone && m.end <= t && t < m.end + hour && m.end <= now)
   if (last && hasNotes(last)) return { view: 'recap', meeting: last }
   if (t < day.brief + 30 * minute) return { view: 'brief' }
   if (day.read && t >= day.read - 15 * minute && t < day.read + 30 * minute) return { view: 'read' }
@@ -119,6 +120,9 @@ export function todaysStories(state: Pick<Day, 'digest' | 'settings' | 'runs'>):
   const from = run ? run.at - 60 : (state.digest[0]?.at ?? 0) - 60
   return state.digest.filter((d) => d.at >= from && !d.dismissed && !d.topics.some((t) => state.settings.topics[t] < 0)).slice(0, state.settings.count)
 }
+
+// What to call them together: meetings, unless some are your own time.
+export const booked = (rows: Meeting[], n = rows.length) => (rows.some((m) => m.alone) ? 'event' : 'meeting') + (n === 1 ? '' : 's')
 
 export interface Line { text: string; at?: number; item?: string }
 const sentence = (t: string) => { const s = t.trim().replace(/^./, (c) => c.toUpperCase()); return /[.!?]$/.test(s) ? s : s + '.' }
@@ -144,7 +148,7 @@ export function spoken(state: Day, now: number): Line[] {
   out.push(...left.map((i) => itemLine(i, now)))
   const ahead = day.meetings.filter((m) => m.end > now)
   for (const m of ahead.slice(0, 2)) out.push({ text: m.start <= now ? `${sentence(m.title)} It runs until ${spokenClock(m.end)}.` : `${sentence(m.title)} That is at ${spokenClock(m.start)}.`, at: Math.max(m.start, now) })
-  if (ahead.length > 2) out.push({ text: `Then ${count(ahead.length - 2)} more ${ahead.length > 3 ? 'meetings' : 'meeting'}.` })
+  if (ahead.length > 2) out.push({ text: `Then ${count(ahead.length - 2)} more ${booked(ahead, ahead.length - 2)}.` })
   const free = freeAfter(day.meetings, now, day.close)
   if (free) out.push(free.from <= now + minute
     ? { text: ahead.length ? `You are free until ${spokenClock(free.to)}.` : 'The rest of the day is yours.', at: free.from + hour }

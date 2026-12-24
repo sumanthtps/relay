@@ -189,6 +189,8 @@ export interface Meeting extends Entry {
   start: number
   end: number
   notes: string
+  // Your own time, such as a focus block or an appointment: nobody else is invited, so it is not prepared or transcribed.
+  alone?: boolean
   consent?: number
   transcript?: string
   recap?: string

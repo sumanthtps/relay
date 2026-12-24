@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight, AudioLines, CalendarClock, Check, CircleAlert, Copy, Download, Inbox, Pencil, Plus, Settings2, Sparkles, Square, X } from 'lucide-react'
 import { dateKey, period, sources, type DiaItem, type DiaRun, type Job, type Meeting, type RunData, type Source } from '../../shared/dia'
 import {
-  asksSomething, captured, Count, clock, count, dayWord, dueLabel, endOfDay, finishedToday, floating, freeAfter, glanceParts, meetingsOn, parseEntry, plain, ranked, refItem, spoken, spokenPlan, timeline, todaysBrief, todaysStories, viewAt,
+  asksSomething, booked, captured, Count, clock, count, dayWord, dueLabel, endOfDay, finishedToday, floating, freeAfter, glanceParts, meetingsOn, parseEntry, plain, ranked, refItem, spoken, spokenPlan, timeline, todaysBrief, todaysStories, viewAt,
   type Entered, type Line, type Timeline
 } from '../../shared/dia-day'
 import { Scene, type Zoom } from './day/scene'
@@ -164,7 +164,7 @@ function Day({ state }: { state: State }) {
   }
   function listen() {
     if (reading.current) { hush(); scene.current?.go(following ? Date.now() : time, 700); return }
-    const at = scene.current!, home = at.time, quiet = !!state.recording && state.recording !== 'wake' && state.recording !== 'voice' || day.meetings.some((m) => m.start <= now && m.end > now)
+    const at = scene.current!, home = at.time, quiet = !!state.recording && state.recording !== 'wake' && state.recording !== 'voice' || day.meetings.some((m) => !m.alone && m.start <= now && m.end > now)
     at.stop()
     const lines: Line[] = setup ? [{ text: 'Choose what I may read, and I will start your mornings.' }]
       : other !== null ? [{ text: pastLine(state, other, now) }] : zoom === 'day' ? spoken(state, now) : spokenPlan(state, zoom, now)
@@ -380,7 +380,7 @@ function Brief({ state, now, day, work, pane, pick, setPick }: PageProps) {
 }
 function localBrief(state: State, day: Timeline, now: number) {
   const open = state.items.filter((i) => i.status === 'open').length, first = day.meetings.find((m) => m.end > now)
-  return [first ? `${first.title} is ${day.meetings.length > 1 ? 'next' : 'your only meeting'}, at ${clock(first.start)}.` : 'No meetings ahead today.', open ? `${Count(open)} ${open > 1 ? 'things are' : 'thing is'} open.` : 'Nothing is open.'].join(' ')
+  return [first ? `${first.title} is ${day.meetings.length > 1 || first.alone ? 'next' : 'your only meeting'}, at ${clock(first.start)}.` : 'Nothing else is booked today.', open ? `${Count(open)} ${open > 1 ? 'things are' : 'thing is'} open.` : 'Nothing is open.'].join(' ')
 }
 function Free({ state, day, now, time, pane, work, pick, setPick, acts, edit }: PageProps & { time: number }) {
   const mine = slots(state, now).find((s) => s.item?.status === 'open' && s.start <= time && s.end > time)
@@ -438,7 +438,7 @@ function Prep({ state, now, meeting: m }: PageProps & { meeting: Meeting }) {
   return <Two left={<>
     <Words text={`${m.title} ${away > 0 ? 'is' : 'was'} ${soon}. ${d?.glance ? plain(d.glance) : ''}`} />
     <div className="day-row">
-      {m.url && <button className="btn pr" onClick={() => openLink(m.url)}>Open the invite</button>}
+      {m.url && <button className="btn pr" onClick={() => openLink(m.url)}>{m.alone ? 'Open in Calendar' : 'Open the invite'}</button>}
       {!d && !m.prep && <button className="btn" onClick={() => void runJob('prep', m.id)}>Prepare now</button>}
       {m.source === 'Manual' && !sure && <button className="btn gh" onClick={() => ask(true)}>Remove</button>}
       {sure && <><button className="btn dn" onClick={() => void safe(api.call('diaDeleteMeeting', m.id))}>Remove it and its notes</button><button className="btn gh" onClick={() => ask(false)}>Keep</button></>}
@@ -476,9 +476,9 @@ function Live({ state, now, meeting: m, ripple }: PageProps & { meeting: Meeting
       : <Words text={early ? `${m.title} starts at ${clock(m.start)}.` : ended ? `${m.title} ended at ${clock(m.end)}.` : `${m.title}, until ${clock(m.end)}.`} />}
     <div className="day-row">
       {listening ? <button className="btn pr" onClick={() => { void safe(api.call('diaStopAudio')); setApps(undefined) }}>Stop taking notes</button>
-        : !ended && !early && <>{apps && <select aria-label="Listen to" className="btn" value={pid} onChange={(e) => choose(e.target.value)}><option value="0">Microphone only</option>{apps.map((a) => <option key={a.pid} value={a.pid}>{a.name} and microphone</option>)}</select>}
+        : !m.alone && !ended && !early && <>{apps && <select aria-label="Listen to" className="btn" value={pid} onChange={(e) => choose(e.target.value)}><option value="0">Microphone only</option>{apps.map((a) => <option key={a.pid} value={a.pid}>{a.name} and microphone</option>)}</select>}
           <button className="btn pr" disabled={!!state.recording && state.recording !== 'wake'} onClick={() => void begin()}>{apps ? 'Start' : 'Take notes'}</button></>}
-      {m.url && !ended && <button className="btn" onClick={() => openLink(m.url)}>Open the invite</button>}
+      {m.url && !ended && <button className="btn" onClick={() => openLink(m.url)}>{m.alone ? 'Open in Calendar' : 'Open the invite'}</button>}
     </div>
     <p>{listening ? 'Written on this Mac. No audio is kept.' : apps ? 'Tell everyone first. Dia asks you to confirm.' : ''}</p>
     {!listening && <Notes meeting={m} />}
@@ -535,13 +535,13 @@ function Report({ run }: { run: DiaRun }) {
 }
 
 function pastLine(state: State, when: number, now: number) {
-  const name = new Date(when).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }), n = state.days[dateKey(new Date(when))] ?? 0, met = meetingsOn(state, when).length
-  if (when > now) return `${name}. ${met ? `${Count(met)} ${met > 1 ? 'meetings' : 'meeting'} so far.` : 'Nothing is booked yet.'}`
-  return `${name}. ${n ? Count(n) : 'Nothing'} finished${met ? `, ${count(met)} ${met > 1 ? 'meetings' : 'meeting'}` : ''}.`
+  const name = new Date(when).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }), n = state.days[dateKey(new Date(when))] ?? 0, events = meetingsOn(state, when), met = events.length
+  if (when > now) return `${name}. ${met ? `${Count(met)} ${booked(events)} so far.` : 'Nothing is booked yet.'}`
+  return `${name}. ${n ? Count(n) : 'Nothing'} finished${met ? `, ${count(met)} ${booked(events)}` : ''}.`
 }
 function MeetingMore({ m, state, now, add }: { m: Meeting } & Pick<PageProps, 'state' | 'now' | 'add'>) {
   return <>{m.recapData?.glance ? <p>{plain(m.recapData.glance)}</p> : m.recap && <p>{m.recap.slice(0, 600)}</p>}<List title="Decided" rows={m.recapData?.decisions} /><MeetingActions m={m} state={state} now={now} add={add} />
-        <Notes meeting={m} /><div className="day-row">{m.url && <button className="day-link" onClick={() => openLink(m.url)}>Open the invite<ArrowUpRight size={13} /></button>}
+        <Notes meeting={m} /><div className="day-row">{m.url && <button className="day-link" onClick={() => openLink(m.url)}>{m.alone ? 'Open in Calendar' : 'Open the invite'}<ArrowUpRight size={13} /></button>}
           <Icon label="Copy meeting" onClick={() => void copyText(recapText(m), 'Meeting')}><Copy size={15} /></Icon>
           {m.source === 'Manual' && <button className="btn gh" onClick={() => void safe(api.call('diaDeleteMeeting', m.id))}>Remove</button>}</div></>
 }
