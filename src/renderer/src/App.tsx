@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { FilesPane } from './FilesPane'
 import { TermPane } from './TermPane'
 import { BrowserPane } from './Browser'
+import { Contain } from './Contain'
 import { openPage, PAGES, Sidebar } from './Sidebar'
 import { useNeeds } from './needs'
 import { MenuBarPanel } from './MenuBar'
@@ -122,6 +123,7 @@ function MenuBarWindow() {
   return <div className={`app mb-app ${cls}`} style={style}><MenuBarPanel /></div>
 }
 
+const lost = () => toastFn('Part of the window could not be shown.')
 export function App() {
   if (window.location.hash === '#menubar') return <MenuBarWindow />
   const threadHash = /^#thread=([\w-]+)/.exec(window.location.hash)?.[1]
@@ -260,6 +262,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
   }, [])
 
   const curId = useStore((s) => s.currentSessionId)
+  const settingsOpen = useStore((s) => s.settingsOpen)
   const planIdNow = useStore((s) => s.openPlanId)
   const cb = useStore((s) => s.canBack)
   const cf = useStore((s) => s.canForward)
@@ -283,9 +286,10 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
 
   return (
     <div className={`app ${cls}`} style={style}>
-      {!sidebarHidden && <Sidebar />}
+      {!sidebarHidden && <Contain name="The sidebar" at={`${page}:${curId}`}><Sidebar /></Contain>}
       <main className={sidebarHidden ? 'without-sidebar' : ''} style={{ flexGrow: 1, minWidth: 0, display: 'flex', borderLeft: '1px solid var(--ln)' }}>
         <div style={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+          <Contain name="This page" at={`${page}:${curId}`}>
           {page === 'extensions' && <ConnectorsPage />}
           {page === 'usage' && <UsagePage />}
           {page === 'projects' && <RiverPage />}
@@ -295,16 +299,17 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
           {page === 'chat' && (session ? isHome ? <Home key={session.id} session={session} /> : <ChatView key={session.id} session={session} /> : (
             <ToHome />
           ))}
+          </Contain>
         </div>
-        {viewer ? <FileViewer /> : page === 'chat' && (terming && session && !isHome ? <TermPane key={session.id} session={session} /> : filing && session && !session.projectId ? <FilesPane key={session.id} session={session} /> : browsing ? <BrowserPane /> : session && !isHome && <Pane key={session.id} session={session} />)}
+        <Contain name="This panel" at={`${page}:${curId}:${!!viewer}:${terming}:${filing}:${browsing}`}>{viewer ? <FileViewer /> : page === 'chat' && (terming && session && !isHome ? <TermPane key={session.id} session={session} /> : filing && session && !session.projectId ? <FilesPane key={session.id} session={session} /> : browsing ? <BrowserPane /> : session && !isHome && <Pane key={session.id} session={session} />)}</Contain>
       </main>
-      <SharedMemory />
-      <SkillCreator />
-      <Palette />
-      <SettingsModal />
-      <ProjectSettings />
-      <TitleNav />
-      <Toast />
+      <Contain name="" at={page} quiet={lost}><SharedMemory /></Contain>
+      <Contain name="" at={page} quiet={lost}><SkillCreator /></Contain>
+      <Contain name="" at={page} quiet={lost}><Palette /></Contain>
+      <Contain name="" at={settingsOpen} quiet={() => { lost(); set({ settingsOpen: false }) }}><SettingsModal /></Contain>
+      <Contain name="" at={page} quiet={lost}><ProjectSettings /></Contain>
+      <Contain name="" at={page} quiet={lost}><TitleNav /></Contain>
+      <Contain name="" at={page} quiet={lost}><Toast /></Contain>
     </div>
   )
 }
