@@ -10,4 +10,4 @@
 .pop .cal-days button{width:32px;height:30px;justify-content:center;padding:0;border-radius:8px}.pop .cal-days .out{color:var(--tx3)}
 .pop .cal-days [aria-current=date]{font-weight:700;color:var(--ac)}.pop .cal-days [aria-pressed=true]{background:var(--sendb);color:var(--sendf)}
 .cal-end{display:flex;justify-content:space-between}.pop .cal-end button{color:var(--tx2)}
-.pop:focus-visible,.dd-menu [role=listbox]:focus-visible{outline:none}
+.app :is(.pop,.dd-menu [role=listbox]):focus-visible{outline:none!important}
