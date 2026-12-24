@@ -57,7 +57,7 @@ try {
   await set.getByRole('tab', { name: 'Checkup' }).waitFor()
   await page('Permissions')
   await row('Work started by GitHub always asks').getByRole('button', { name: 'Rules' }).click()
-  await w.getByRole('button', { name: 'New GitHub rule' }).waitFor()
+  await w.getByRole('button', { name: 'Open a project first' }).waitFor()
   await w.screenshot({ path: join(process.env.SHOTS ?? tmpdir(), 'rules.png') })
   await w.keyboard.press('Meta+,'); await set.waitFor()
   await page('Permissions')

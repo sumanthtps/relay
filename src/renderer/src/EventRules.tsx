@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { EventRule } from '../../shared/types'
 import { Dropdown } from './Dropdown'
 import { I } from './icons'
-import { api, openSession, safe, toast, useStore } from './store'
+import { api, openProject, openSession, safe, toast, useStore } from './store'
 
 type Draft = Pick<EventRule, 'repo' | 'on' | 'label' | 'projectId' | 'prompt' | 'anyone' | 'perDay'> & { id?: string }
 const WHEN = [{ value: 'opened', label: 'An issue is opened' }, { value: 'labeled', label: 'An issue gets a label' }, { value: 'assigned', label: 'An issue is given to me' }]
@@ -27,7 +27,7 @@ export function EventRules() {
     <section className="event-rules" aria-label="From GitHub">
       <div className="taxila-tools">
         <span>Start work when something happens on GitHub. Thunder looks every five minutes while it is open.</span>
-        <button type="button" className="btn" disabled={!projects.length} title={projects.length ? undefined : 'Open a project folder first'} onClick={fresh}><I n="plus" />New GitHub rule</button>
+        {projects.length ? <button type="button" className="btn" onClick={fresh}><I n="plus" />New GitHub rule</button> : <button type="button" className="btn" title="A rule works in one of your projects" onClick={() => void openProject()}><I n="folder" />Open a project first</button>}
       </div>
       {draft && <form className="card event-form" onSubmit={(e) => { e.preventDefault(); void save() }}>
         <div>
@@ -52,7 +52,7 @@ export function EventRules() {
           <div className="row">
             <I n="pr" s={18} style={{ color: r.enabled ? 'var(--ac)' : 'var(--tx3)' }} />
             <div className="event-what"><span>{r.prompt}</span><small>{says(r)} in {r.repo} · {project ? project.name : 'Its project was removed'} · at most {r.perDay} a day{r.anyone ? ' · from anyone' : ''}{r.enabled && r.lookedAt ? ` · looked ${when(r.lookedAt)}` : ''}</small>{r.error && <small role="alert">{r.error}</small>}</div>
-            <button type="button" className="ib" title="Edit rule" aria-label="Edit rule" onClick={() => setDraft({ id: r.id, repo: r.repo, on: r.on, label: r.label, projectId: r.projectId, prompt: r.prompt, anyone: r.anyone, perDay: r.perDay })}><I n="edit" /></button>
+            <button type="button" className="ib" title="Edit rule" aria-label="Edit rule" onClick={() => setDraft({ id: r.id, repo: r.repo, on: r.on, label: r.label, projectId: project ? r.projectId : '', prompt: r.prompt, anyone: r.anyone, perDay: r.perDay })}><I n="edit" /></button>
             <label className="sw" aria-label={`Use this rule for ${r.repo}`}><input type="checkbox" checked={r.enabled} onChange={(e) => void safe(api.call('saveEventRule', { ...r, enabled: e.target.checked }))} /><span className="tr"><span className="kn" /></span></label>
             <button type="button" className="ib" title="Delete rule" aria-label="Delete rule" onClick={() => { if (confirm('Delete this rule? Work it started stays.')) void safe(api.call('deleteEventRule', r.id)) }}><I n="trash" s={16} /></button>
           </div>

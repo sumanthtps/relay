@@ -53,7 +53,7 @@ export function ProjectSettings() {
     if (!projectId) return
     setTab((getState().projectSettingsTab as any) ?? 'general')
     set({ projectSettingsTab: undefined })
-    void api.call('projectMeta', projectId).then(setMeta)
+    void safe(api.call('projectMeta', projectId)).then((m) => { if (m) setMeta(m); else if (getState().projectSettings === projectId) set({ projectSettings: null }) })
     void api.call('instructions', projectId).then(setInstr)
     void api.call('contextItems', projectId).then(setItems)
     void api.call('connectorStatus', projectId, false).then(setConns).catch(() => {})
@@ -117,7 +117,7 @@ export function ProjectSettings() {
             {tab === 'connectors' && <>
               <H>Connectors</H>
               <div className="srow-d" style={{ marginBottom: 4 }}>Turn a connector off to keep it out of this project. Connect new ones in Settings, under Connectors.</div>
-              {on.length === 0 && <div className="srow-d">No connectors are connected yet.</div>}
+              {on.length === 0 && <Row label="No connectors are connected yet"><button type="button" className="btn sm" onClick={() => set({ projectSettings: null, settingsOpen: true, settingsTab: 'connectors' })}>Connect one</button></Row>}
               {on.map((c) => <Row key={c.id} label={c.label}><ConnectorIcon name={c.id} size={18} /><Toggle label={`Use ${c.label} in this project`} on={!meta.disabledConnectors.includes(c.id)} onChange={(v) => void save({ disabledConnectors: v ? meta.disabledConnectors.filter((x) => x !== c.id) : [...meta.disabledConnectors, c.id] })} /></Row>)}
             </>}
             {tab === 'memory' && <>
@@ -129,7 +129,7 @@ export function ProjectSettings() {
             {tab === 'danger' && <>
               <H>Archive and delete</H>
               <Row label={meta.archived ? 'Unarchive project' : 'Archive project'} hint="Archived projects leave the sidebar. Find them in Projects."><button type="button" className="btn sm" onClick={() => void save({ archived: !meta.archived }).then(() => { if (!meta.archived) close() })}>{meta.archived ? 'Unarchive' : 'Archive'}</button></Row>
-              <Row label="Remove project" hint="Removes it from Thunder. Its chats stay as plain chats, and no files are deleted."><button type="button" className="btn dn sm" onClick={() => { if (confirm(`Remove ${project.name} from Thunder? No files are deleted.`)) void safe(api.call('removeProject', projectId)).then(() => { close(); set((s) => ({ projects: s.projects.filter((p) => p.id !== projectId), currentProjectId: s.currentProjectId === projectId ? null : s.currentProjectId })); getState() }) }}>Remove</button></Row>
+              <Row label="Remove project" hint="Removes it from Thunder. Its chats stay as plain chats, and no files are deleted."><button type="button" className="btn dn sm" onClick={() => { if (confirm(`Remove ${project.name} from Thunder? No files are deleted.`)) void safe(api.call('removeProject', projectId)).then((gone) => { if (gone === null) return; close(); set((s) => ({ river: s.river === projectId ? undefined : s.river, projects: s.projects.filter((p) => p.id !== projectId), currentProjectId: s.currentProjectId === projectId ? null : s.currentProjectId })) }) }}>Remove</button></Row>
             </>}
           </div>
         </div>

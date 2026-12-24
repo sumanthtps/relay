@@ -58,7 +58,7 @@ export function ThreadMenu({ plan, plans, onRename, inWindow }: { plan: Plan; pl
   const del = async () => {
     close()
     if (!confirm(`Delete “${plan.title}”? Its messages and logs are removed. This can't be undone.`)) return
-    await safe(api.call('deleteThread', plan.id))
+    if (await safe(api.call('deleteThread', plan.id)) === null) return
     if (inWindow) window.close()
     else set({ openPlanId: null })
   }

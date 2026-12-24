@@ -8,7 +8,7 @@ import { fileIcon, openFile, shortDir } from './files'
 import { I } from './icons'
 import { Markdown } from './md'
 import { usePopover } from './popover'
-import { api, openSession, safe, set, taxilaTabs, toast, useStore, type TaxilaTab } from './store'
+import { api, newChat, openSession, safe, set, taxilaTabs, toast, useStore, type TaxilaTab } from './store'
 import './taxila.css'
 
 const tabs = Object.keys(taxilaTabs) as TaxilaTab[]
@@ -64,8 +64,8 @@ function FileActions({ file, refresh, toggleDiff }: { file: ArtifactItem; refres
       {open && <div className="pop" style={{ [up ? 'bottom' : 'top']: '100%', right: 0 }} onClick={() => setOpen(false)}>
         {file.diff && <button onClick={toggleDiff}><I n="edit" />Show changes</button>}
         {!file.native && <button onClick={() => void openSession(file.sessionId)}><I n="chevr" />Open chat</button>}
-        <button onClick={() => void api.call('reveal', file.path)}><I n="folder" />Reveal in Finder</button>
-        <button onClick={() => { void api.call('copyText', file.path); toast('Path copied') }}><I n="copy" />Copy path</button>
+        <button onClick={() => void safe(api.call('reveal', file.path))}><I n="folder" />Reveal in Finder</button>
+        <button onClick={() => void safe(api.call('copyText', file.path)).then((r) => { if (r !== null) toast('Path copied') })}><I n="copy" />Copy path</button>
         {file.imported && <button title="Keep the original file on disk" onClick={() => void safe(api.call('removeClaudeImport', file.path)).then((ok) => { if (ok) refresh() })}><I n="x" />Remove import</button>}
       </div>}
     </div>
@@ -262,7 +262,7 @@ export function TaxilaPage({ tab }: { tab: TaxilaTab }) {
     <div ref={scroll} className="scroll txl-scroll" key={tab} role="tabpanel" id="taxila-content" aria-labelledby={'taxila-' + tab}>
       {library ? <>
         <Timeline entries={entries} refresh={refresh} groupByDay={sort !== 'name'} />
-        {!progress && !scanError && !entries.length && <div className="empty">No matching {tab === 'artifacts' ? 'files' : 'items'}.{tab === 'artifacts' && !hasFilters && <button className="btn gh" onClick={() => setFilter('All')}>Show all types</button>}</div>}
+        {!progress && !scanError && !entries.length && <div className="empty">{query ? 'Nothing matches.' : tab === 'artifacts' ? 'No matching files.' : tab === 'code' ? 'No code here yet.' : 'Nothing here yet.'}{hasFilters ? <button className="btn" onClick={resetFilters}>Reset filters</button> : tab === 'artifacts' ? <button className="btn gh" onClick={() => setFilter('All')}>Show all types</button> : <button className="btn" onClick={() => void newChat(null)}>New chat</button>}</div>}
       </> : <><ScheduledTasks /><EventRules /></>}
     </div>
   </div>

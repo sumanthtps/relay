@@ -39,7 +39,9 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 
 export function UsagePage() {
   const [r, setR] = useState<Awaited<ReturnType<typeof api.call<'usage'>>> | null>(null)
-  useEffect(() => void api.call('usage').then(setR), [])
+  const [failed, setFailed] = useState(false)
+  const load = () => { setFailed(false); void api.call('usage').then(setR, () => setFailed(true)) }
+  useEffect(load, [])
   const total = Object.values(r?.spend ?? {}).reduce((a, x) => a + x.usd, 0)
   const catalog = useStore((s) => s.catalog)
   return (
@@ -52,7 +54,7 @@ export function UsagePage() {
         </div>
       )}
       <Section title="By model" hint="At public API prices, not a bill">
-        {!r?.rows.length && <div style={{ color: 'var(--tx3)', fontSize: 13 }}>No runs yet.</div>}
+        {!r?.rows.length && <div role="status" style={{ color: 'var(--tx3)', fontSize: 13 }}>{failed ? <>Could not read your usage. <button type="button" className="btn sm" onClick={load}>Try again</button></> : r ? <>No runs yet. <button type="button" className="btn sm" onClick={() => void newChat(null)}>Start a chat</button></> : 'Adding it up…'}</div>}
         {r?.rows.map((x) => (
           <div key={`${x.engine}-${x.model}`} className="row">
             <span className="dot" style={{ background: x.engine === 'claude' ? 'var(--cl)' : 'var(--cx)' }} />
@@ -178,9 +180,9 @@ export function Onboarding() {
             }}>{project ? 'Change folder' : 'Choose folder'}</button>
           </div>
           <footer className="welcome-footer">
-            <p role="status">{anyReady ? 'Ready to start your first chat.' : 'No subscription is required for local models.'}</p>
+            <p role="status">{anyReady ? 'Ready to start your first chat.' : 'Sign in above to start, or use local models without an account.'}</p>
             <button type="button" className="btn" disabled={!!pending} onClick={() => void safe(start(true))}>Use Local Models</button>
-            <button type="button" className="btn pr" disabled={!anyReady || !!pending} onClick={() => void start()}>{pending === 'start' ? 'Starting…' : 'Start'}<I n="chevr" s={16} /></button>
+            <button type="button" className="btn pr" disabled={!anyReady || !!pending} title={anyReady ? undefined : 'Sign in to Claude or ChatGPT first, or use local models'} onClick={() => void start()}>{pending === 'start' ? 'Starting…' : 'Start'}<I n="chevr" s={16} /></button>
           </footer>
         </div>
       </div>
@@ -206,6 +208,7 @@ function ChatSearch() {
   const list = useRef<HTMLDivElement>(null)
   const query = q.trim()
   const outline = !!current && /^(outline|conversation outline)$/i.test(query)
+  const archive = !outline && /^archived( chats)?$/i.test(query)
   const prompts = messages?.filter((m) => m.role === 'user' && !(current?.projectId && (m.meta?.steer || m.meta?.planId))) ?? []
   const updateQuery = (value: string) => {
     if (value.trim() !== query) setResult(null)
@@ -216,7 +219,8 @@ function ChatSearch() {
     if (!query || outline) return
     let stale = false
     const t = setTimeout(() => {
-      void api.call('sessions', { search: query }).then(
+      const words = archive ? {} : { search: query }
+      void Promise.all([archive ? [] : api.call('sessions', words), api.call('sessions', { ...words, archived: true })]).then((both) => both.flat()).then(
         (matches) => { if (!stale) setResult(matches) },
         () => { if (!stale) setResult('error') }
       )
@@ -224,7 +228,7 @@ function ChatSearch() {
     return () => { stale = true; clearTimeout(t) }
   }, [query, outline, attempt])
 
-  const hits = query ? Array.isArray(result) ? result.slice(0, 30) : [] : sessions.filter((s) => !s.parentId && (s.id !== getState().homeId || s.title !== 'New chat')).slice(0, 20)
+  const hits = query ? Array.isArray(result) ? result.slice(0, 30) : [] : sessions.filter((s) => !s.parentId && !s.archived && (s.id !== getState().homeId || s.title !== 'New chat')).slice(0, 20)
   const close = () => set({ palette: false })
   const link = /pull\/\d+/.test(query) ? reviewLinks(query).urls : []
   const review = async () => {
@@ -255,7 +259,7 @@ function ChatSearch() {
     : !query ? (hits.length ? 'Recent chats' : 'No recent chats yet.')
     : result === null ? 'Searching chats…'
     : result === 'error' ? 'Couldn’t search chats.'
-    : hits.length === 0 ? 'No chats match your search.'
+    : hits.length === 0 ? archive ? 'No archived chats.' : 'No chats match your search.'
     : `${result.length > hits.length ? `First ${hits.length} of ${result.length}` : hits.length} ${result.length === 1 ? 'result' : 'results'}`
 
   return (
@@ -268,8 +272,10 @@ function ChatSearch() {
         </div>
         <div ref={list} className="scroll chat-search-results">
           {!query && current && <button type="button" className="si" data-search-result onClick={() => { updateQuery('outline'); input.current?.focus() }}><I n="threads" /><span className="tx">Conversation outline</span><I n="chevr" s={14} /></button>}
+          {!query && <button type="button" className="si" data-search-result onClick={() => { updateQuery('archived'); input.current?.focus() }}><I n="archive" /><span className="tx">Archived chats</span><I n="chevr" s={14} /></button>}
           {link.length > 0 && <button type="button" className="si" data-search-result data-chat-result onClick={() => void review()}><I n="pr" /><span className="tx">Review {link.length === 1 ? 'this pull request' : `these ${link.length} pull requests`}</span><span className="chat-search-project">{link.map((u) => u.split('/').slice(4).join(' ').replace(' pull ', ' #')).join(', ')}</span></button>}
           {!link.length && <div className="chat-search-status" role="status">{status}</div>}
+          {Array.isArray(result) && !hits.length && !link.length && !archive && !outline && query && <button type="button" className="si" data-search-result onClick={() => { close(); void newChat(null).then(() => { const id = getState().currentSessionId; if (id) set((s) => ({ drafts: { ...s.drafts, [id]: q.trim() } })) }) }}><I n="plus" /><span className="tx">Ask “{query}” in a new chat</span></button>}
           {result === 'error' && !outline && <button type="button" className="btn gh" onClick={() => { setResult(null); setAttempt(attempt + 1); input.current?.focus() }}>Retry search</button>}
           {outline ? prompts.map((m) => (
             <button key={m.id} type="button" className="si" data-search-result onClick={() => set({ palette: false, messageJump: m.id })}>
@@ -278,7 +284,7 @@ function ChatSearch() {
           )) : hits.map((s) => {
             const project = projects.find((p) => p.id === s.projectId)
             return <button key={s.id} type="button" className="si" data-search-result data-chat-result onClick={() => { void openSession(s.id); close() }}>
-              <I n={project ? 'folder' : 'threads'} /><span className="tx">{s.title}</span>{project && <span className="chat-search-project" title={project.name}>{project.name}</span>}
+              <I n={s.archived ? 'archive' : project ? 'folder' : 'threads'} /><span className="tx">{s.title}</span>{s.archived && <span className="chat-search-project">Archived</span>}{project && <span className="chat-search-project" title={project.name}>{project.name}</span>}
             </button>
           })}
         </div>

@@ -77,6 +77,8 @@ export interface State {
   taxilaQuery?: string
   // True once Thunder has chosen what to show first.
   landed?: boolean
+  startError?: string
+  chatError?: { id: string; message: string }
   fill?: { sessionId: string; text: string }
   filing: boolean
   terming: boolean
@@ -218,13 +220,17 @@ export function set(patch: Partial<State> | ((s: State) => Partial<State>)): voi
     if (back.length > 100) back.shift()
     fwd.length = 0
   }
-  state = { ...state, canBack: back.length > 0, canForward: fwd.length > 0 }
+  state = { ...state, canBack: usable(back), canForward: usable(fwd) }
   for (const l of listeners) l()
 }
 
+// A chat or project that has gone since is skipped, so Back always lands somewhere.
+const alive = (v: View) => (!v.sessionId || state.sessions.some((x) => x.id === v.sessionId)) && (!v.river || state.projects.some((p) => p.id === v.river))
+const usable = (list: View[]) => list.findLast(alive) !== undefined
+
 function go(from: View[], to: View[]): void {
   let v = from.pop()
-  while (v?.sessionId && !state.sessions.some((x) => x.id === v?.sessionId)) v = from.pop()
+  while (v && (!alive(v) || same(v, viewOf(state)))) v = from.pop()
   if (!v) { set({}); return }
   to.push(viewOf(state))
   navigating = true
@@ -232,7 +238,7 @@ function go(from: View[], to: View[]): void {
   set({ page: v.page, river: v.river, reviewId: v.reviewId, currentSessionId: sid, currentProjectId: state.sessions.find((x) => x.id === sid)?.projectId ?? null, openPlanId: v.planId })
   navigating = false
   if (v.sessionId) setUnread(v.sessionId, false)
-  if (v.sessionId && !state.messages[v.sessionId]) void loadSessionData(v.sessionId)
+  if (v.sessionId && !state.messages[v.sessionId]) void loadChat(v.sessionId)
 }
 
 export const goBack = () => go(back, fwd)
@@ -338,7 +344,13 @@ export async function loadState(initialChatId?: string, restore = true): Promise
   void refreshLocalModels()
   if (!restore) return
   refreshReviewAsks()
-  if (initialChatId && s.sessions.some((session) => session.id === initialChatId)) {
+  try { await restoreChat(s.sessions, initialChatId) } catch (e) { toast((e as Error).message) }
+  set({ landed: true })
+  for (const msg of early.splice(0)) handleEvent(msg)
+}
+
+async function restoreChat(sessions: Session[], initialChatId?: string): Promise<void> {
+  if (initialChatId && (sessions.some((session) => session.id === initialChatId) || !state.landed)) {
     await openSession(initialChatId)
   } else if (!state.currentSessionId) {
     const away = !state.landed && longAway()
@@ -348,7 +360,6 @@ export async function loadState(initialChatId?: string, restore = true): Promise
       await openSession(v.sessionId, { planId: v.planId, remember: false })
     }
   }
-  set({ landed: true })
 }
 
 export async function loadDetachedThread(planId: string): Promise<Plan | null> {
@@ -360,8 +371,15 @@ export async function loadDetachedThread(planId: string): Promise<Plan | null> {
   return state.plans[plan.sessionId]?.find((x) => x.id === planId) ?? null
 }
 
-export async function openSession(id: string | null, options: { planId?: string | null; remember?: boolean } = {}): Promise<void> {
-  const sess = state.sessions.find((x) => x.id === id)
+export async function openSession(id: string | null, options: { planId?: string | null; remember?: boolean } = {}): Promise<boolean> {
+  let sess = state.sessions.find((x) => x.id === id)
+  // An archived chat is not in the list, and a deleted one is nowhere.
+  if (id && !sess) {
+    try { sess = (await api.call('sessionDetail', id)).session ?? undefined } catch (e) { toast((e as Error).message); return false }
+    if (!sess) { toast('That chat was deleted.'); return false }
+    const found = sess
+    set((s) => ({ sessions: upsert(s.sessions, found) }))
+  }
   if (id) setUnread(id, false)
   set({ currentSessionId: id, page: 'chat', openPlanId: options.planId ?? null, currentProjectId: sess?.projectId ?? null,
     ...(options.planId ? { pane: 'panel' as const } : {}) })
@@ -370,7 +388,14 @@ export async function openSession(id: string | null, options: { planId?: string 
     localStorage.setItem('relay.lastAny', id)
     void safe(api.call('setLastView', { sessionId: id, planId: options.planId ?? null }))
   }
-  if (id) await loadSessionData(id)
+  if (id) await loadChat(id)
+  return true
+}
+
+// A chat that cannot be read says so under its messages, with a way to try again.
+export async function loadChat(id: string): Promise<void> {
+  if (state.chatError) set({ chatError: undefined })
+  try { await loadSessionData(id) } catch (e) { set({ chatError: { id, message: (e as Error).message } }) }
 }
 
 export async function loadSessionData(id: string): Promise<void> {
@@ -413,8 +438,13 @@ function upsert<T extends { id: string }>(list: T[], item: T, front = false): T[
   return front ? [item, ...list] : [...list, item]
 }
 
+// Links, notifications and the menu can arrive before there is a chat list to act on.
+const WAITS = new Set(['open-session', 'open-thread', 'open-review', 'open-dia', 'open-file', 'ask-files', 'front-window', 'menu'])
+const early: { type: string; data: any }[] = []
+
 export function handleEvent(msg: { type: string; data: any }): void {
   const d = msg.data
+  if (!state.landed && WAITS.has(msg.type) && !/^#(thread=|menubar)/.test(location.hash)) { early.push(msg); return }
   switch (msg.type) {
     case 'session': {
       const was = state.sessions.find((x) => x.id === d.id)?.status
@@ -603,15 +633,17 @@ export function handleEvent(msg: { type: string; data: any }): void {
       toast(d.message)
       break
     case 'fatal':
-      toast(`Thunder could not start: ${d}`)
+      if (state.ready) toast(`Part of Thunder did not start: ${d}`)
+      else set({ startError: String(d) })
       break
     case 'ready':
-      void loadState()
+      void loadState().catch((e) => { if (!state.ready) set({ startError: (e as Error).message }) })
       break
     case 'open-file':
       set((s) => ({ viewer: d, fileTabs: s.fileTabs.includes(d) ? s.fileTabs : [...s.fileTabs, d] }))
       break
     case 'menu':
+      if (!state.settings?.onboarded && !['settings', 'provider-settings', 'shortcuts', 'close-all'].includes(d)) { toast('Sign in or choose local models first.'); break }
       void menuAction(d)
       if (d === 'new-chat') void newChat(null)
       if (d === 'open-project') void openProject()
@@ -674,7 +706,7 @@ export function modelInfo(id: string | undefined): ChatModelInfo | undefined {
 // A project opens on its river, with its latest chat underneath.
 export async function openRiver(projectId: string, planId: string | null = null): Promise<void> {
   const last = localStorage.getItem(`relay.last.${projectId}`)
-  const chats = state.sessions.filter((x) => !x.parentId && x.projectId === projectId)
+  const chats = state.sessions.filter((x) => !x.parentId && !x.archived && x.projectId === projectId)
   let chat = chats.find((x) => x.id === last) ?? chats[0]
   if (!chat) {
     const made = await safe(api.call('createSession', { projectId }))
@@ -692,14 +724,14 @@ export async function openRiver(projectId: string, planId: string | null = null)
     return { plans }
   }))
   void api.call('brief', projectId).then((entries) => set((st) => ({ briefs: { ...st.briefs, [projectId]: entries } })))
-  await loadSessionData(chat.id)
+  await loadChat(chat.id)
   if (!planId) set({ openPlanId: null })
 }
 
 export async function openProjectChat(projectId: string | null): Promise<void> {
   if (projectId) return openRiver(projectId)
   const last = localStorage.getItem(`relay.last.${projectId ?? 'none'}`)
-  const candidates = state.sessions.filter((x) => !x.parentId && x.projectId === projectId)
+  const candidates = state.sessions.filter((x) => !x.parentId && !x.archived && x.projectId === projectId)
   const pick = candidates.find((x) => x.id === last) ?? candidates[0]
   set({ currentProjectId: projectId })
   if (pick) await openSession(pick.id)
@@ -752,8 +784,8 @@ export async function menuAction(d: string): Promise<void> {
   const plans = sess ? st.plans[sess.id] ?? [] : []
   const plan = plans.find((p) => p.id === st.openPlanId)
   if (d === 'reopen') {
-    const id = closedStack.pop()
-    if (id) await openSession(id)
+    for (let id = closedStack.pop(); id; id = closedStack.pop()) if (id !== st.currentSessionId && await openSession(id)) break
+    syncMenuState()
     return
   }
   if (d === 'side-chat' && sess) {

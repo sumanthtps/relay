@@ -19,12 +19,14 @@ export function FilesPane({ session }: { session: Session }) {
   const [here, setHere] = useState<{ root: string; dir: string; rows: FileRow[] } | null>(null)
   const [places, setPlaces] = useState<{ name: string; path: string }[]>([])
   const [find, setFind] = useState('')
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const [found, setFound] = useState<FileRow[] | null>(null)
   useEffect(() => {
     let live = true
-    void safe(api.call('files', session.id, dir)).then((h) => { if (!live) return; if (h) setHere(h); else if (dir) setDir(undefined) })
+    void safe(api.call('files', session.id, dir)).then((h) => { if (!live) return; setFailed(!h && !dir); if (h) setHere(h); else if (dir) setDir(undefined) })
     return () => { live = false }
-  }, [session.id, dir, plan, reads])
+  }, [session.id, dir, plan, reads, attempt])
   useEffect(() => {
     void safe(api.call('filePlaces')).then((p) => p && setPlaces(p))
     void safe(api.call('tidy', session.id)).then((p) => set((s) => ({ tidies: { ...s.tidies, [session.id]: p ?? null } })))
@@ -63,6 +65,7 @@ export function FilesPane({ session }: { session: Session }) {
           </button>
           {!r.dir && <button type="button" className="ib sm" title="Ask about it" aria-label={`Ask about ${r.name}`} onClick={() => { set({ attach: { sessionId: session.id, paths: [r.path] } }); document.getElementById('composer')?.focus() }}><I n="plus" s={14} /></button>}
         </li>)}
+        {failed && !here && <li className="files-none" role="alert">Could not read this folder. <button type="button" className="btn sm" onClick={() => setAttempt(attempt + 1)}>Try again</button></li>}
         {here && !rows.length && <li className="files-none">{found ? 'No file has that name' : 'Nothing here yet'}</li>}
       </ul>
     </>}

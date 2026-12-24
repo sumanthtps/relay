@@ -114,8 +114,10 @@ export function useSettingsData(saved: Settings) {
     const timer = setInterval(() => { if (!document.hidden) void api.call('limitPace').then(setPace).catch(() => undefined) }, 60_000)
     return () => clearInterval(timer)
   }, [])
+  const [githubTry, setGithubTry] = useState(0)
+  const checkGithub = () => { setGithub(null); setGithubTry((n) => n + 1) }
   const githubDone = login?.engine === 'github' && login.done
-  useEffect(() => void api.call('githubStatus').then(setGithub).catch(() => undefined), [githubDone])
+  useEffect(() => void api.call('githubStatus').then(setGithub).catch(() => setGithub({ installed: true, signedIn: false } as Awaited<ReturnType<typeof api.call<'githubStatus'>>>)), [githubDone, githubTry])
 
   const live = (p: Shown) => { Object.assign(held.current, p); setDraft((d) => ({ ...d, ...p })) }
   const save = async (p: Shown) => {
@@ -134,7 +136,7 @@ export function useSettingsData(saved: Settings) {
   return {
     s: { ...saved, ...draft } as Settings, live, save, done: (k: keyof Settings) => { if (k in held.current) void save({ [k]: held.current[k] }) },
     dia: dia ? ({ ...dia.settings, ...diaDraft } as DiaSettings) : null, liveDia, saveDia, doneDia: (k: keyof DiaSettings) => { if (k in diaHeld.current) void saveDia({ [k]: diaHeld.current[k] }) },
-    prefs, setup, runs, engines, catalog, projects, profile, memories, locals, login, allow, loadAllow, rules, loadRules, jobs, setJobs, learned, setLearned, pace, github, connected, setConnected, ask, setAsk, dialog, setDialog
+    prefs, setup, runs, engines, catalog, projects, profile, memories, locals, login, allow, loadAllow, rules, loadRules, jobs, setJobs, learned, setLearned, pace, github, checkGithub, connected, setConnected, ask, setAsk, dialog, setDialog
   }
 }
 
@@ -145,10 +147,11 @@ function ConnectorRule({ d }: { d: SettingsData }) {
     const m = d.catalog.find((x) => x.id === model)!
     void safe(api.call('saveRule', { id: crypto.randomUUID(), match: { connector: app }, engine: m.engine, modelId: m.id, tier: m.tier, priority: 20 })).then(() => { setApp(''); setModel(''); d.loadRules() })
   }
+  if (d.connected && !known.length) return <button type="button" className="btn" onClick={() => set({ settingsTab: 'connectors' })}>Connect an app first</button>
   return <div className="st-form">
     <Dropdown label="Connector" value={app} onChange={setApp} options={[{ value: '', label: 'Connector' }, ...known.map((r) => ({ value: r.id, label: r.label }))]} />
     <Dropdown label="Model for it" value={model} onChange={setModel} options={[{ value: '', label: 'Model' }, ...modelOptions(d.catalog)]} />
-    <button type="button" className="btn" disabled={!app || !model} onClick={add}>Add</button>
+    <button type="button" className="btn" disabled={!app || !model} title={!app || !model ? 'Choose a connector and a model' : undefined} onClick={add}>Add</button>
   </div>
 }
 
@@ -156,7 +159,7 @@ function GitHubSignIn({ d }: { d: SettingsData }) {
   const mine = d.login?.engine === 'github' ? (d.login as { done?: boolean; ok?: boolean; code?: string; url?: string; error?: string }) : null
   if (!d.github) return <span>Checking…</span>
   if (d.github.signedIn) return <span className="st-ok">Signed in</span>
-  if (!d.github.installed) return null
+  if (!d.github.installed) return <><button type="button" className="btn" onClick={() => void safe(api.call('copyText', 'brew install gh')).then((r) => { if (r !== null) toast('Copied. Paste it in Terminal.') })}>Copy command</button><button type="button" className="btn" onClick={d.checkGithub}>Check again</button></>
   return <>
     {mine && !mine.done && mine.code ? <>
       <span>Enter this code on GitHub’s page: <b className="mono" style={{ fontSize: 17, letterSpacing: 2, userSelect: 'all' }}>{mine.code}</b></span>
@@ -267,7 +270,7 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
       c: allowed(setup, a.key) ? <span className="st-ok">Allowed</span> : <button type="button" className="btn" onClick={() => void safe(Promise.resolve(a.open()))}>Allow</button> }))
     add(
       { p: 'dia', id: 'run-now', h: 'Now, and before', t: 'Make one now', w: 'run brief summary digest', full: true, c: <DiaRunNow /> },
-      { p: 'dia', id: 'history', t: `${d.runs?.length ?? 0} tasks on this Mac`, d: 'Dia keeps the last 200.', w: 'history clear', c: sure('history', 'Clear all', () => void safe(api.call('diaForgetRun')), <button type="button" className="btn" disabled={!d.runs?.length} onClick={() => setAsk('history')}>Clear</button>) },
+      { p: 'dia', id: 'history', t: `${d.runs?.length ?? 0} tasks on this Mac`, d: 'Dia keeps the last 200.', w: 'history clear', c: sure('history', 'Clear all', () => void safe(api.call('diaForgetRun')), <button type="button" className="btn" disabled={!d.runs?.length} title={d.runs?.length ? undefined : 'Nothing to clear yet'} onClick={() => setAsk('history')}>Clear</button>) },
       { p: 'dia', id: 'dia-clear', t: ask === 'dia-clear' ? 'Delete all Dia data?' : 'Delete Dia’s data', d: 'Her briefs, tasks, settings and meeting notes.', w: 'remove reset erase', c: sure('dia-clear', 'Delete all Dia data', () => void safe(api.call('diaClear')), <button type="button" className="btn dn" onClick={() => setAsk('dia-clear')}>Delete</button>) }
     )
   }

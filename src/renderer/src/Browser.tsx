@@ -146,7 +146,7 @@ export function BrowserPane() {
         <button type="button" className="ib sm" title="Delete" aria-label={`Delete ${c.name}`} onClick={() => void safe(api.call('deleteChore', c.id))}><I n="trash" s={13} /></button>
       </li>)}</ul>}
     </div>}
-    {web.taught && <div className="web-held rec" role="status"><i className="lamp need" /><span>{web.taught.length ? `${web.taught.length} step${web.taught.length === 1 ? '' : 's'}` : 'Do it once, and it learns'}</span><button type="button" className="btn gh" onClick={() => void act({ kind: 'teach', on: false })}>Cancel</button><button type="button" className="btn pr" disabled={!web.taught.length} onClick={async () => { const steps = await act({ kind: 'teach', on: false }) as WebStep[] | null; if (steps?.length) setShown({ url: from.current, steps }) }}>Done</button></div>}
+    {web.taught && <div className="web-held rec" role="status"><i className="lamp need" /><span>{web.taught.length ? `${web.taught.length} step${web.taught.length === 1 ? '' : 's'}` : 'Do it once, and it learns'}</span><button type="button" className="btn gh" onClick={() => void act({ kind: 'teach', on: false })}>Cancel</button><button type="button" className="btn pr" disabled={!web.taught.length} title={web.taught.length ? undefined : 'Press or fill in something on the page first'} onClick={async () => { const steps = await act({ kind: 'teach', on: false }) as WebStep[] | null; if (steps?.length) setShown({ url: from.current, steps }) }}>Done</button></div>}
     {formError && <div id="web-address-error" className="web-address-error" role="alert">{formError}</div>}
     {loading && !tab?.lamp && <div className="web-loading" role="status">Loading page…</div>}
     {web.held && <div className="web-held" role="status"><span>{web.why || 'You have the page'}</span>{!web.why && <button type="button" className="btn pr" onClick={() => void act({ kind: 'give' })}>Give it back</button>}</div>}
@@ -170,7 +170,7 @@ function SaveChore({ url, steps: first, session, onClose }: { url: string; steps
     <input className="inp" autoFocus aria-label="Name" placeholder="Name it, like latest bill" value={name} onChange={(e) => setName(e.target.value)} />
     <ol>{steps.map((s, i) => <li key={i}><span>{s.do === 'press' ? `Press “${s.label}”` : `Fill in “${s.label}”${s.secret ? ', by you each time' : s.text ? ` with “${s.text}”` : ''}`}</span><button type="button" className="ib sm" title="Leave this out" aria-label={`Leave out step ${i + 1}`} onClick={() => setSteps(steps.filter((_, j) => j !== i))}><I n="x" s={12} /></button></li>)}</ol>
     <div className="seg" role="radiogroup" aria-label="When it runs" onKeyDown={navigateGroup}>{([[null, 'When I ask'], ['daily', 'Every day'], ['monthly', 'Every month']] as const).map(([v, t]) => <button type="button" key={t} role="radio" aria-checked={every === v} tabIndex={every === v ? 0 : -1} className={every === v ? 'on' : ''} onClick={() => setEvery(v)}>{t}</button>)}</div>
-    <div><button type="button" className="btn gh" onClick={onClose}>Discard</button><button className="btn pr" disabled={!name.trim() || !steps.length}>Save</button></div>
+    <div><button type="button" className="btn gh" onClick={onClose}>Discard</button><button className="btn pr" disabled={!name.trim() || !steps.length} title={!steps.length ? 'No steps are left to save' : !name.trim() ? 'Give it a name first' : undefined}>Save</button></div>
   </form>
 }
 

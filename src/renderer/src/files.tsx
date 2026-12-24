@@ -109,8 +109,8 @@ function Fallback({ path, why, retry }: { path: string; why: string; retry?: () 
       <div role={retry ? 'alert' : undefined}>{why}</div>
       <div className="file-fallback-actions">
         {retry && <button type="button" className="btn" onClick={retry}><RefreshCw size={14} /> Retry preview</button>}
-        <button type="button" className="btn pr" onClick={() => void api.call('openInApp', path)}><ExternalLink size={14} /> Open in default app</button>
-        <button type="button" className="btn" onClick={() => void api.call('reveal', path)}><FolderOpen size={14} /> Show in Finder</button>
+        <button type="button" className="btn pr" onClick={() => void safe(api.call('openInApp', path))}><ExternalLink size={14} /> Open in default app</button>
+        <button type="button" className="btn" onClick={() => void safe(api.call('reveal', path))}><FolderOpen size={14} /> Show in Finder</button>
       </div>
     </div>
   )
@@ -129,7 +129,7 @@ function DirectoryPreview({ path, entries }: { path: string; entries: string[] }
   </div>
 }
 
-function ImagePreview({ url, name }: { url: string; name: string }) {
+function ImagePreview({ url, name, path }: { url: string; name: string; path: string }) {
   const [mode, setMode] = useState<'fit' | 'actual'>('fit')
   const [dimensions, setDimensions] = useState('')
   const [failed, setFailed] = useState(false)
@@ -140,7 +140,7 @@ function ImagePreview({ url, name }: { url: string; name: string }) {
       </div>
       <span>{dimensions}</span>
     </div>
-    <div className="scroll image-preview-scroll">{failed ? <div className="empty" role="alert">Couldn’t display this image.</div> : <div className={`fimg${mode === 'actual' ? ' actual' : ''}`}>
+    <div className="scroll image-preview-scroll">{failed ? <Fallback path={path} why="Couldn’t display this image." /> : <div className={`fimg${mode === 'actual' ? ' actual' : ''}`}>
       <img src={url} alt={name} onLoad={(e) => setDimensions(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight} px`)} onError={() => setFailed(true)} />
     </div>}</div>
   </div>
@@ -148,7 +148,7 @@ function ImagePreview({ url, name }: { url: string; name: string }) {
 
 function Body({ data, path, name, view }: { data: FileData; path: string; name: string; view: 'preview' | 'source' }) {
   if (data.kind === 'dir') return <DirectoryPreview path={path} entries={data.entries} />
-  if (data.kind === 'image') return <ImagePreview url={data.url} name={name} />
+  if (data.kind === 'image') return <ImagePreview key={path} url={data.url} name={name} path={path} />
   if (data.kind === 'pdf') return <iframe title={name} src={data.url} style={{ width: '100%', height: '100%', border: 0, display: 'block' }} />
   if (data.kind === 'office') return <iframe title={name} src={data.url} sandbox="allow-scripts" style={{ width: '100%', height: '100%', border: 0, display: 'block', background: '#fff' }} />
   if (data.kind === 'media') return <div className="fmedia">{data.media === 'video' ? <video src={data.url} controls preload="metadata" aria-label={name} /> : <><div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--tx2)' }}>{fileIcon(path, false, 28)}<span>{name}</span></div><audio src={data.url} controls preload="metadata" aria-label={name} /></>}</div>
@@ -244,8 +244,8 @@ export function FileViewer() {
           <span className="nodrag" style={{ display: 'inline-flex', gap: 2 }}>
           <button ref={refreshButton} type="button" className="ib" title="Reload preview" aria-label="Reload preview" aria-disabled={pending} onClick={() => { if (!pending) refresh() }}><RefreshCw size={16} /></button>
           <button type="button" className="ib" title="Copy path" aria-label="Copy path" onClick={async () => { if (await safe(api.call('copyText', path)) !== null) toast('Path copied') }}><Copy size={16} /></button>
-          <button type="button" className="ib" title="Open in default app" aria-label="Open in default app" onClick={() => void api.call('openInApp', path)}><ExternalLink size={16} /></button>
-          <button type="button" className="ib" title="Show in Finder" aria-label="Show in Finder" onClick={() => void api.call('reveal', path)}><FolderOpen size={16} /></button>
+          <button type="button" className="ib" title="Open in default app" aria-label="Open in default app" onClick={() => void safe(api.call('openInApp', path))}><ExternalLink size={16} /></button>
+          <button type="button" className="ib" title="Show in Finder" aria-label="Show in Finder" onClick={() => void safe(api.call('reveal', path))}><FolderOpen size={16} /></button>
           <button ref={closeButton} type="button" className="ib" title="Close (Esc)" aria-label="Close" onClick={() => tabs.length > 1 ? closeTab(path) : close()}><X size={18} /></button>
           </span>
         </div>

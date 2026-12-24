@@ -36,15 +36,18 @@ export function TermPane({ session }: { session: Session }) {
   const terms = useStore((s) => s.terms[session.id]) ?? NONE
   const [on, setOn] = useState<string | null>(null)
   const ready = useRef(false)
+  const [failed, setFailed] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const open = async () => {
     const id = await safe(api.call('openTerm', session.id, Math.floor((box.current!.clientWidth - 34) / 7.6), Math.floor((box.current!.clientHeight - 64) / 18)))
     if (id) setOn(id)
+    setFailed(!id)
   }
   useEffect(() => {
     let live = true
     void safe(api.call('terms', session.id)).then((list) => {
-      if (!live || !list) return
+      if (!live) return
+      if (!list) { setFailed(true); return }
       set((s) => ({ terms: { ...s.terms, [session.id]: list } }))
       ready.current = true
       if (list.length) setOn(list.at(-1)!.id)
@@ -78,6 +81,7 @@ export function TermPane({ session }: { session: Session }) {
       <button type="button" className="ib nodrag" title="Hide ⌃`" aria-label="Hide terminal" onClick={() => set({ terming: false })}><I n="x" /></button>
     </header>
     {on && terms.some((t) => t.id === on) && <Screen key={on} id={on} session={session} />}
+    {failed && !terms.length && <div className="empty" role="alert">The terminal did not start.<div className="empty-acts"><button type="button" className="btn" onClick={() => { ready.current = true; void open() }}>Try again</button></div></div>}
   </aside>
 }
 

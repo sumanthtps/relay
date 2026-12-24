@@ -127,7 +127,7 @@ export function PlanCard({ plan, session }: { plan: Plan; session: Session }) {
   const counting = plan.status === 'draft' && plan.autoApprove && plan.withinBudget && !!autoAt && autoAt > now
   const running = plan.status === 'running'
   const { groups, wave, error } = previewWaves(plan.rows)
-  if (error) return <div className="thread-err">Cannot run this plan · {error}</div>
+  if (error) return <div className="thread-err">Cannot run this plan · {error} <button type="button" className="btn sm" onClick={() => { set((s) => ({ drafts: { ...s.drafts, [session.id]: `Make a new plan for “${plan.title}”. The last one could not run: ${error}` } })); document.getElementById('composer')?.focus() }}>Ask for a new one</button></div>
   const pending = plan.rows.some((r) => r.status === 'pending')
   const auto = !plan.reviewWaves && !plan.revision && pending
   const done = plan.rows.filter((r) => r.status === 'done').length
@@ -163,7 +163,7 @@ export function PlanCard({ plan, session }: { plan: Plan; session: Session }) {
         {plan.status === 'draft' && (
           <>
             {auto && <label className="sw" title="Start plans within budget without asking. Writes still ask.">
-              <input type="checkbox" aria-label="Auto-approve this plan" disabled={!plan.withinBudget} checked={!!counting} onChange={(e) => void safe(api.call('setAutoApprove', plan.id, e.target.checked))} />
+              <input type="checkbox" aria-label="Auto-approve this plan" disabled={!plan.withinBudget} title={plan.withinBudget ? undefined : 'Over the budget you set, so it waits for you to press Run'} checked={!!counting} onChange={(e) => void safe(api.call('setAutoApprove', plan.id, e.target.checked))} />
               <span className="tr"><span className="kn" /></span><span style={{ whiteSpace: 'nowrap' }}>Start automatically</span>
             </label>}
             {counting && <span style={{ fontSize: 12.5, color: 'var(--ac)', whiteSpace: 'nowrap' }}>in {Math.ceil((autoAt - now) / 1000)}s</span>}
@@ -174,7 +174,7 @@ export function PlanCard({ plan, session }: { plan: Plan; session: Session }) {
             ) : (
               <button type="button" className="btn gh" title="Save your model changes as routing rules" onClick={() => void safe(api.call('rememberPlan', plan.id)).then((r) => r && set({ toast: r.length ? `Saved ${r.length} rule${r.length > 1 ? 's' : ''}` : 'No changes to remember' }))}>Remember</button>
             )}
-            <button type="button" className="btn pr" title="⌘↵" disabled={!pending} onClick={() => approveDraft(plan.id)}>{pending && plan.reviewWaves ? `Run wave ${wave}` : 'Run'}</button>
+            <button type="button" className="btn pr" title={pending ? '⌘↵' : 'Every step is skipped. Include one to run it.'} disabled={!pending} onClick={() => approveDraft(plan.id)}>{pending && plan.reviewWaves ? `Run wave ${wave}` : 'Run'}</button>
           </>
         )}
         {running && (

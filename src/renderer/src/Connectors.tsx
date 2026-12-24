@@ -271,7 +271,7 @@ export function ConnectorsBody({ onCount }: { onCount?: (on: number) => void }) 
   const [title, sub] = view === 'check'
     ? waste.length ? [`About ${num(waste.reduce((a, t) => a + weight(t), 0))} words are read for nothing`, `Every new chat reads this first. The striped parts were ${use?.full ? 'not used in 30 days' : 'not used yet'}.`] : ['Your chats start light', `Claude reads about ${num(total('claude'))} words before you type, and Codex ${num(total('codex'))}.`]
     : view === 'skills' ? [list ? !ready.length ? 'No skills yet' : `${ready.length} ${ready.length === 1 ? 'is' : 'are'} ready` : 'Reading your skills…', skills.some((t) => t.copies) ? 'Some have two different copies.' : 'In the middle, both can use it.']
-    : [inventory ? `${connected.length} app${connected.length === 1 ? '' : 's'} connected${calling.length ? `, ${calling.length === 1 ? `${calling[0]!.label} needs` : `${calling.length} need`} you` : ''}` : 'Checking your apps…', 'In the middle, both can use it. Drag an app across to change that.']
+    : [inventory ? `${connected.length} app${connected.length === 1 ? '' : 's'} connected${calling.length ? `, ${calling.length === 1 ? `${calling[0]!.label} needs` : `${calling.length} need`} you` : ''}` : failed ? 'Could not check your apps' : 'Checking your apps…', 'In the middle, both can use it. Drag an app across to change that.']
 
   const rows = (l: Thing[]) => l.map((t) => <Row key={t.key} t={t} ctx={ctx} />)
   const mine = apps.filter((t) => t.claude !== 'no' || t.codex !== 'no')

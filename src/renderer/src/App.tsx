@@ -5,6 +5,7 @@ import { FilesPane } from './FilesPane'
 import { TermPane } from './TermPane'
 import { BrowserPane } from './Browser'
 import { openPage, PAGES, Sidebar } from './Sidebar'
+import { ChatNotice } from './ChatNotice'
 import { useNeeds } from './needs'
 import { MenuBarPanel } from './MenuBar'
 import { ProjectSettings } from './ProjectSettings'
@@ -21,7 +22,7 @@ import { RiverPage } from './river/RiverPage'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
 import { FileViewer } from './files'
-import { api, approveDraft, getState, goBack, goForward, handleEvent, isTaxilaTab, loadDetachedThread, loadSessionData, loadState, newChat, noteSeen, orderedThreads, readStored, set, toast as toastFn, useStore, syncMenuState } from './store'
+import { api, approveDraft, getState, goBack, goForward, handleEvent, isTaxilaTab, loadDetachedThread, loadState, newChat, noteSeen, orderedThreads, readStored, safe, set, toast as toastFn, useStore, syncMenuState } from './store'
 import type { Settings } from '../../shared/types'
 
 function useSystem(query: string): boolean {
@@ -72,11 +73,35 @@ function TitleNav() {
   )
 }
 
+function Toast() {
+  const text = useStore((s) => s.toast)
+  const undo = useStore((s) => s.undo)
+  const keep = useStore((s) => s.settings?.popups === 'keep')
+  return text ? (
+    <div key={text} ref={(el) => { if (el && !el.matches(':popover-open')) el.showPopover() }} popover="manual" className="toast rise" role="status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+      <span style={{ flexGrow: 1 }}>{text}</span>
+      {undo && <button type="button" className="btn gh" style={{ height: 24, padding: '0 6px', color: 'var(--ac)' }} onClick={() => { set({ toast: null, undo: undefined }); undo() }}>Undo</button>}
+      {keep && <button type="button" className="ib" style={{ minWidth: 24, height: 24 }} aria-label="Dismiss" onClick={() => set({ toast: null })}><I n="x" s={14} /></button>}
+    </div>
+  ) : null
+}
+
+// A press that fails anywhere says why, even where the button itself does not wait for an answer.
+function useFailures() {
+  useEffect(() => {
+    const said = (e: PromiseRejectionEvent) => { if (navigator.userActivation.isActive && e.reason instanceof Error) toastFn(e.reason.message) }
+    window.addEventListener('unhandledrejection', said)
+    return () => window.removeEventListener('unhandledrejection', said)
+  }, [])
+}
+
 function ThreadWindow({ planId }: { planId: string }) {
   const ready = useStore((s) => s.ready)
   const settings = useStore((s) => s.settings)
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [threadError, setThreadError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  useFailures()
   const plan = useStore((s) => (sessionId ? (s.plans[sessionId] ?? []).find((p) => p.id === planId) : undefined))
   const session = useStore((s) => s.sessions.find((x) => x.id === sessionId))
   const sysDark = useSystem('(prefers-color-scheme: dark)')
@@ -102,15 +127,19 @@ function ThreadWindow({ planId }: { planId: string }) {
         setSessionId(p.sessionId)
         document.title = p.title
       } catch {
-        if (!cancelled) setThreadError('Could not open this thread. Close this window and try again.')
+        if (!cancelled) setThreadError('Could not open this thread.')
       }
     })()
     return () => { cancelled = true; off() }
-  }, [planId])
+  }, [planId, attempt])
   return (
     <div className={`app ${cls}`} style={{ ...style, flexDirection: 'column' }}>
       <div className="drag" style={{ height: 30, flexShrink: 0 }} />
-      {ready && session && plan ? <ThreadView session={session} plan={plan} inWindow /> : <div className="empty" role="status" style={{ margin: 'auto' }}>{threadError || (sessionId ? 'This thread is no longer available.' : 'Loading…')}</div>}
+      {ready && session && plan ? <ThreadView session={session} plan={plan} inWindow /> : <div className="empty" role="status" style={{ margin: 'auto' }}>
+        {threadError || (sessionId ? 'This thread is no longer available.' : 'Loading…')}
+        {(threadError || sessionId) && <div className="empty-acts"><button type="button" className="btn" onClick={() => setAttempt(attempt + 1)}>Try again</button><button type="button" className="btn pr" onClick={() => void safe(api.call('menuBarOpen', { to: 'app' })).then(() => window.close())}>Open Thunder</button></div>}
+      </div>}
+      <Toast />
     </div>
   )
 }
@@ -132,8 +161,10 @@ export function App() {
 // With no chat to show, Home opens as soon as Thunder has looked for the last one.
 function ToHome() {
   const landed = useStore((s) => s.landed)
-  useEffect(() => { if (landed) void newChat(null) }, [landed])
-  return <div className="welcome-titlebar drag" />
+  const [stuck, setStuck] = useState(false)
+  const open = () => { setStuck(false); void newChat(null).then(() => setStuck(!getState().currentSessionId)) }
+  useEffect(() => { if (landed) open() }, [landed])
+  return <><div className="welcome-titlebar drag" />{stuck && <div className="empty" role="alert" style={{ margin: 'auto' }}>Could not open a new chat.<div className="empty-acts"><button type="button" className="btn pr" onClick={open}>Try again</button></div></div>}</>
 }
 
 function MainApp({ initialChatId }: { initialChatId?: string }) {
@@ -145,8 +176,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
   const settings = useStore((s) => s.settings)
   const page = useStore((s) => s.page)
   const sidebarHidden = useStore((s) => s.sidebarHidden)
-  const toastMsg = useStore((s) => s.toast)
-  const undo = useStore((s) => s.undo)
+  const startError = useStore((s) => s.startError)
   const session = useStore((s) => s.sessions.find((x) => x.id === s.currentSessionId))
   const messages = useStore((s) => session ? s.messages[session.id] : undefined)
   const asked = useStore((s) => s.approvals.some((a) => a.sessionId === session?.id))
@@ -156,11 +186,13 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
   const sysContrast = useSystem('(prefers-contrast: more)')
   const { cls, style } = appearance(settings, sysDark, sysReduce, sysContrast)
 
+  useFailures()
   useEffect(() => {
     const off = window.relay.on(handleEvent)
-    void loadState(initialChatId)
+    void loadState(initialChatId).catch((e) => { if (!getState().ready) set({ startError: (e as Error).message }) })
     const onKey = (e: KeyboardEvent) => {
       const st = getState()
+      if (!st.settings?.onboarded && !(e.metaKey && e.key === ',')) return
       if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open], .pop') || st.settingsOpen || st.palette || st.projectSettings) return
       if (e.metaKey && st.openPlanId && st.currentSessionId) {
         const plans = st.plans[st.currentSessionId] ?? []
@@ -269,21 +301,18 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
     ;(document.body.style as any).zoom = settings ? String(settings.zoom / 100) : '1'
   }, [cls, settings?.zoom])
 
-  const toast = toastMsg && (
-    <div key={toastMsg} ref={(el) => { if (el && !el.matches(':popover-open')) el.showPopover() }} popover="manual" className="toast rise" role="status" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-      <span style={{ flexGrow: 1 }}>{toastMsg}</span>
-      {undo && <button type="button" className="btn gh" style={{ height: 24, padding: '0 6px', color: 'var(--ac)' }} onClick={() => { set({ toast: null, undo: undefined }); undo() }}>Undo</button>}
-      {settings?.popups === 'keep' && <button type="button" className="ib" style={{ minWidth: 24, height: 24 }} aria-label="Dismiss" onClick={() => set({ toast: null })}><I n="x" s={14} /></button>}
+  if (!ready || !settings) return (
+    <div className={`app ${cls}`} style={{ ...style, alignItems: 'center', justifyContent: 'center', color: 'var(--tx3)' }}>
+      {startError ? <div className="empty" role="alert">Thunder could not start. {startError}<div className="empty-acts"><button type="button" className="btn pr" onClick={() => location.reload()}>Try again</button></div></div> : 'Starting Thunder…'}
     </div>
   )
-
-  if (!ready || !settings) return <div className={`app ${cls}`} style={{ ...style, alignItems: 'center', justifyContent: 'center', color: 'var(--tx3)' }}>Starting Thunder…</div>
 
   if (!settings.onboarded)
     return (
       <div className={`app ${cls}`} style={style}>
         <Onboarding />
-        {toast}
+        <SettingsModal />
+        <Toast />
         <CheckupNote />
       </div>
     )
@@ -302,6 +331,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
           {page === 'chat' && (session ? isHome ? <Home key={session.id} session={session} /> : <ChatView key={session.id} session={session} /> : (
             <ToHome />
           ))}
+          {page === 'chat' && session && !isHome && <ChatNotice id={session.id} archived={session.archived} />}
         </div>
         {viewer ? <FileViewer /> : page === 'chat' && (terming && session && !isHome ? <TermPane key={session.id} session={session} /> : filing && session && !session.projectId ? <FilesPane key={session.id} session={session} /> : browsing ? <BrowserPane /> : session && !isHome && <Pane key={session.id} session={session} />)}
       </main>
@@ -311,7 +341,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
       <SettingsModal />
       <ProjectSettings />
       <TitleNav />
-      {toast}
+      <Toast />
     </div>
   )
 }
