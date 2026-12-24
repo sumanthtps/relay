@@ -1,6 +1,7 @@
 import { dollars, spendTip } from '../../shared/prices'
 import { navigateGroup } from './navigation'
 import { openMemory } from './SharedMemory'
+import { openBrowser } from './Browser'
 import { LogsPanel } from './Logs'
 import { ReviewPane } from './ReviewPane'
 import { ContextTab } from './ContextTab'
@@ -201,7 +202,7 @@ function EarlierSessions({ projectId }: { projectId: string | null }) {
   )
 }
 
-function ThreadDetail({ session }: { session: Session }) {
+function ThreadDetail({ session, bare }: { session: Session; bare?: boolean }) {
   const plans = useStore((s) => s.plans[session.id]) ?? []
   const openPlanId = useStore((s) => s.openPlanId)
   const open = plans.find((p) => p.id === openPlanId)
@@ -209,7 +210,7 @@ function ThreadDetail({ session }: { session: Session }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <button type="button" className="ib" title="Back" aria-label="Back" onClick={() => set({ openPlanId: null })}><I n="back" s={16} /></button>
+        {!bare && <button type="button" className="ib" title="Back" aria-label="Back" onClick={() => set({ openPlanId: null })}><I n="back" s={16} /></button>}
         <span style={{ fontWeight: 600, flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{open.title}</span>
         <span className="pill">v{open.version}</span>
       </div>
@@ -359,57 +360,42 @@ function Instructions({ session }: { session: Session }) {
   </>
 }
 
-function ChatEnvironment({ session }: { session: Session }) {
-  const [folder, setFolder] = useState<string>('')
+function ChatFolderRow({ session }: { session: Session }) {
+  const [folder, setFolder] = useState('')
   const version = useStore((s) => s.contextVersion)
   useEffect(() => {
     let current = true
     void safe(api.call('chatFolder', session.id)).then((path) => { if (current && path) setFolder(path) })
     return () => { current = false }
   }, [session.id, version])
-  const home = (p: string) => p.replace(/^\/Users\/[^/]+/, '~')
-  const name = folder.split('/').filter(Boolean).pop() ?? '~'
-  return (
-    <div className="sec" style={{ paddingTop: 8 }}>
-      <div className="sech" style={{ cursor: 'default' }}>Environment</div>
-      <div className="erow" title="Runs on this Mac with your signed-in Claude Code and Codex"><I n="laptop" s={17} /><span className="tx">Local</span><span className="erow-r">This Mac</span></div>
-      <button type="button" className="erow" title="Change the folder this chat works in" onClick={() => void safe(api.call('pickChatFolder', session.id)).then((p) => p && setFolder(p))}>
-        <I n="folder" s={17} /><span className="tx" title={home(folder)}>{name}</span><span className="erow-r">Change</span>
-      </button>
-      <OutputRow session={session} />
-      <ChatContextItems session={session} />
-      <Instructions key={session.id} session={session} />
-      <button type="button" className="erow" onClick={() => openMemory(session.id)}>
-        <I n="brain" s={17} /><span className="tx">Memory</span><span className="erow-r">Shared</span>
-      </button>
-      <RemoteRow session={session} />
-    </div>
-  )
+  return <button type="button" className="erow" title={`${folder.replace(/^\/Users\/[^/]+/, '~')}\nOn this Mac. Press to change it.`} onClick={() => void safe(api.call('pickChatFolder', session.id)).then((p) => p && setFolder(p))}>
+    <I n="folder" s={17} /><span className="tx">{folder.split('/').filter(Boolean).pop() ?? '~'}</span><span className="erow-r">Change</span>
+  </button>
 }
 
-function ConnectorsRow({ session }: { session: Session }) {
+function ConnectorsRow({ session, calm }: { session: Session; calm?: boolean }) {
   const [rows, setRows] = useState<Awaited<ReturnType<typeof api.call<'connectorStatus'>>> | null>(null)
   useEffect(() => void api.call('connectorStatus', session.projectId, false).then(setRows).catch(() => {}), [session.projectId])
   const on = (rows ?? []).filter((r) => r.claude.state === 'connected' || r.codex.state === 'connected')
   return (
-    <div className="sec">
-      <button type="button" className="erow" style={{ fontWeight: 600, color: 'var(--tx)' }} title={on.map((r) => r.label).join(', ')} onClick={() => set({ settingsOpen: true, settingsTab: 'connectors' })}>
-        <span className="tx">Connectors <I n="chevr" s={14} style={{ verticalAlign: -2 }} /></span>
+    <div className={calm ? undefined : 'sec'}>
+      <button type="button" className="erow" style={calm ? undefined : { fontWeight: 600, color: 'var(--tx)' }} title={on.map((r) => r.label).join(', ')} onClick={() => set({ settingsOpen: true, settingsTab: 'connectors' })}>
+        {calm && <I n="plug" s={17} />}<span className="tx">Connectors {!calm && <I n="chevr" s={14} style={{ verticalAlign: -2 }} />}</span>
         <span className="erow-r" style={{ fontWeight: 400, display: 'inline-flex', gap: 3, alignItems: 'center' }}>{rows ? (on.length ? <>{on.slice(0, 5).map((r) => <ConnectorIcon key={r.id} name={r.id} size={16} />)}{on.length > 5 ? ` +${on.length - 5}` : ''}</> : 'None') : '…'}</span>
       </button>
     </div>
   )
 }
 
-function Outputs({ session, tick }: { session: Session; tick: number }) {
+function Outputs({ session, tick, calm }: { session: Session; tick: number; calm?: boolean }) {
   const [items, setItems] = useState<Awaited<ReturnType<typeof api.call<'chatOutputs'>>>>([])
   const [more, setMore] = useState(false)
   useEffect(() => void api.call('chatOutputs', session.id).then(setItems), [session.id, tick])
   const shown = more ? items : items.slice(0, 4)
   return (
-    <div className="sec">
-      <div className="sech" style={{ cursor: 'default' }}>Outputs</div>
-      {items.length === 0 && <div style={{ fontSize: 12.5, color: 'var(--tx3)', padding: '0 4px 6px' }}>Files and pull requests from this chat show up here.</div>}
+    <div className={calm ? undefined : 'sec'}>
+      {calm ? <h3>Outputs</h3> : <div className="sech" style={{ cursor: 'default' }}>Outputs</div>}
+      {items.length === 0 && (calm ? <p className="calm-none">Files it makes land here</p> : <div style={{ fontSize: 12.5, color: 'var(--tx3)', padding: '0 4px 6px' }}>Files and pull requests from this chat show up here.</div>)}
       {shown.map((o) => (
         o.kind === 'file' ? (
           <PathLabel key={o.target} path={o.target} right={<span className="erow-r">File</span>} />
@@ -424,24 +410,76 @@ function Outputs({ session, tick }: { session: Session; tick: number }) {
   )
 }
 
-function Panel({ session }: { session: Session }) {
+type View = 'home' | 'side' | 'task' | 'review' | 'logs' | 'usage'
+const VIEW: Record<Exclude<View, 'home'>, string> = { side: 'Side chat', task: 'Task', review: 'Review', logs: 'Logs', usage: 'Usage' }
+
+// The side of a plain chat: what came out, what it can use, what it knows. Anything else opens in its place.
+function ChatPane({ session }: { session: Session }) {
+  const [width, setWidth] = usePanelWidth('chat-pane', 288)
+  const [sideWidth, setSideWidth] = usePanelWidth('chat-pane-open', 380)
+  const pane = useStore((s) => s.pane)
+  const sideId = useStore((s) => s.sideChat[session.id] ?? null)
+  const side = useStore((s) => s.sessions.find((x) => x.id === sideId))
+  const sideQuotes = useStore((s) => sideId ? s.quote[sideId] : undefined)
+  const openPlanId = useStore((s) => s.openPlanId)
   const plans = useStore((s) => s.plans[session.id]) ?? []
   const msgCount = useStore((s) => (s.messages[session.id] ?? []).length)
+  const [view, setView] = useState<View>('home')
+  const [wide, setWide] = useState(false)
+  useEffect(() => { if (sideId) setView('side') }, [sideId, sideQuotes])
+  useEffect(() => { setView((v) => openPlanId ? 'task' : v === 'task' ? 'home' : v) }, [openPlanId])
+  if (!pane) return null
+  const cur: View = view === 'side' && !side || view === 'task' && !plans.some((p) => p.id === openPlanId) ? 'home' : view
+  const back = () => { setView('home'); setWide(false); set({ openPlanId: null }) }
   const tick = msgCount + plans.filter((p) => p.status === 'done').length + (session.status === 'idle' ? 1 : 0)
-  const background = plans.filter((p) => ['running', 'draft', 'paused'].includes(p.status)).reverse()
-  const finished = plans.filter((p) => !(['running', 'draft', 'paused'].includes(p.status))).reverse()
+  const open = plans.filter((p) => ['running', 'draft', 'paused'].includes(p.status)).reverse()
+  const finished = plans.filter((p) => !open.includes(p)).reverse()
+  const home = cur === 'home'
+  const [w, setW] = home ? [width, setWidth] : [sideWidth, setSideWidth]
+  const row = (id: Exclude<View, 'home'>, icon: string, detail?: React.ReactNode) => <button type="button" className="erow" onClick={() => setView(id)}><I n={icon} s={17} /><span className="tx">{VIEW[id]}</span>{detail}</button>
   return (
-    <div>
-      <ChatEnvironment session={session} />
-      <ConnectorsRow session={session} />
-      <Outputs session={session} tick={tick} />
-      {background.length > 0 && <Sec title="Background tasks" count={background.length}>{background.map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
-      {finished.length > 0 && <Sec title="Finished tasks" count={finished.length} defaultOpen={false}>{finished.slice(0, 20).map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
-    </div>
+    <aside className="pane calm" aria-label="Chat panel" style={{ width: wide && !home ? Math.min(window.innerWidth * 0.62, 1100) : w }}>
+      {home ? <button type="button" className="ib calm-x nodrag" title="Close pane" aria-label="Close pane" onClick={() => set({ pane: null })}><I n="x" s={14} /></button> : <header className="drag">
+        <button type="button" className="ib nodrag" title="Back" aria-label="Back to the panel" onClick={back}><I n="back" s={17} /></button>
+        <b>{VIEW[cur]}</b>
+        {cur === 'side' && side && side.status !== 'idle' && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}
+        {cur === 'side' && <button type="button" className="ib nodrag" title="Close side chat" aria-label="Close side chat" onClick={() => { set((s) => ({ sideChat: { ...s.sideChat, [session.id]: null } })); back() }}><I n="x" s={14} /></button>}
+        <button type="button" className="ib nodrag" title={wide ? 'Collapse' : 'Expand'} aria-label={wide ? 'Collapse pane' : 'Expand pane'} aria-pressed={wide} onClick={() => setWide(!wide)}><I n={wide ? 'shrink' : 'expand'} s={15} /></button>
+      </header>}
+      {cur === 'side' && side ? <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}><ChatView key={side.id} session={side} compact /></div>
+        : cur === 'review' ? <ReviewPane key={session.id} session={session} />
+          : cur !== 'home' ? <div className="scroll calm-body">{cur === 'task' ? <ThreadDetail session={session} bare /> : cur === 'logs' ? <LogsPanel session={session} /> : <UsageDetails session={session} />}</div>
+            : <div className="scroll calm-body">
+              <Outputs session={session} tick={tick} calm />
+              <OutputRow session={session} />
+              {open.length > 0 && <Sec title="Tasks" count={open.length}>{open.map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
+              {finished.length > 0 && <Sec title="Finished tasks" count={finished.length} defaultOpen={false}>{finished.slice(0, 20).map((p) => <TaskRow key={p.id} p={p} />)}</Sec>}
+              <h3>Can use</h3>
+              <button type="button" className="erow" onClick={() => openBrowser()}><I n="browser" s={17} /><span className="tx">Browser</span></button>
+              <ChatFolderRow session={session} />
+              <ChatContextItems session={session} />
+              <ConnectorsRow session={session} calm />
+              {!session.title.startsWith('Dia · ') && <button type="button" className="erow" onClick={() => set({ terming: true })}><I n="terminal" s={17} /><span className="tx">Terminal</span><span className="erow-r" aria-hidden="true">⌃`</span></button>}
+              <RemoteRow session={session} />
+              <h3>Knows</h3>
+              <Instructions key={session.id} session={session} />
+              <button type="button" className="erow" title="Shared by every chat and both providers" onClick={() => openMemory(session.id)}><I n="brain" s={17} /><span className="tx">Memory</span><span className="erow-r" aria-hidden="true">Shared</span></button>
+              <h3>Look back</h3>
+              {side && row('side', 'threads')}
+              {row('review', 'pr')}
+              {row('logs', 'logs')}
+              {row('usage', 'gauge')}
+            </div>}
+      <Resizer side="left" label="Resize right panel" width={w} setWidth={setW} min={home ? 250 : 300} max={() => Math.min(760, window.innerWidth * 0.92 - (window.innerWidth >= 1180 ? 600 : 0))} def={home ? 288 : 380} />
+    </aside>
   )
 }
 
 export function Pane({ session }: { session: Session }) {
+  return session.projectId ? <ProjectPane session={session} /> : <ChatPane session={session} />
+}
+
+function ProjectPane({ session }: { session: Session }) {
   const [pnw, setPnw] = usePanelWidth('pane', 380)
   const pane = useStore((s) => s.pane)
   const sideId = useStore((s) => s.sideChat[session.id] ?? null)
@@ -449,28 +487,25 @@ export function Pane({ session }: { session: Session }) {
   const openPlanId = useStore((s) => s.openPlanId)
   const plans = useStore((s) => s.plans[session.id]) ?? []
   const needCount = useStore((s) => s.approvals.filter((a) => a.sessionId === session.id && a.subtaskId).length) + plans.filter((p) => ['draft', 'paused'].includes(p.status)).length
-  const isProject = !!session.projectId
   const sideQuotes = useStore((s) => sideId ? s.quote[sideId] : undefined)
-  const [tab, setTab] = useState<'threads' | 'context' | 'overview' | 'logs' | 'review' | 'side'>(isProject ? 'threads' : 'overview')
+  const [tab, setTab] = useState<'threads' | 'context' | 'logs' | 'review' | 'side'>('threads')
   useEffect(() => {
     if (sideId) setTab('side')
   }, [sideId, sideQuotes])
   useEffect(() => {
-    if (openPlanId) setTab(isProject ? 'threads' : 'overview')
+    if (openPlanId) setTab('threads')
   }, [openPlanId])
   useEffect(() => {
-    setTab(isProject ? 'threads' : 'overview')
+    setTab('threads')
   }, [session.id])
   const [wide, setWide] = useState(false)
   if (!pane) return null
-  const cur = tab === 'side' && !side ? (isProject ? 'threads' : 'overview') : tab
+  const cur = tab === 'side' && !side ? ('threads') : tab
   const usageSession = cur === 'side' && side ? side : session
   const activeCount = plans.filter((p) => !p.resolvedAt && (['running', 'draft', 'paused'].includes(p.status))).length
   const showDetail = !!openPlanId && plans.some((p) => p.id === openPlanId) && cur !== 'side'
   const openPlan = plans.find((p) => p.id === openPlanId)
-  const tabs: { id: typeof tab; label: string; icon: string; badge?: number; count?: number }[] = isProject
-    ? [{ id: 'threads', label: 'Threads', icon: 'threads', badge: needCount, count: activeCount }, { id: 'context', label: 'Context', icon: 'ctx' }, { id: 'review', label: 'Review', icon: 'pr' }, { id: 'logs', label: 'Logs', icon: 'logs' }]
-    : [{ id: 'overview', label: 'Overview', icon: 'ctx', badge: needCount }, { id: 'review', label: 'Review', icon: 'pr' }, { id: 'logs', label: 'Logs', icon: 'logs' }]
+  const tabs: { id: typeof tab; label: string; icon: string; badge?: number; count?: number }[] = [{ id: 'threads', label: 'Threads', icon: 'threads', badge: needCount, count: activeCount }, { id: 'context', label: 'Context', icon: 'ctx' }, { id: 'review', label: 'Review', icon: 'pr' }, { id: 'logs', label: 'Logs', icon: 'logs' }]
   return (
     <aside className="rise pane" style={{ width: wide ? Math.min(window.innerWidth * 0.62, 1100) : pnw, maxWidth: '92vw', flexShrink: 0, borderLeft: '1px solid var(--ln)', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
       <div className="drag" style={{ height: 48, display: 'flex', alignItems: 'center', gap: 2, padding: '0 8px', flexShrink: 0 }}>
@@ -484,8 +519,8 @@ export function Pane({ session }: { session: Session }) {
           <button type="button" title="Side chat" aria-label="Side chat" role="tab" aria-selected={cur === 'side'} tabIndex={cur === 'side' ? 0 : -1} className={`tabi ${cur === 'side' ? 'on' : ''}`} onClick={() => setTab('side')}><I n="quote" s={16} /><span>Side chat</span>{side.status !== 'idle' && <span className="dot pulse" style={{ background: 'var(--ac)' }} />}</button>
         )}
         </div>
-        {side && <button type="button" className="ib nodrag" style={{ minWidth: 28, height: 28 }} title="Close side chat" aria-label="Close side chat" onClick={() => { set((s) => ({ sideChat: { ...s.sideChat, [session.id]: null } })); setTab(isProject ? 'threads' : 'overview') }}><I n="x" s={14} /></button>}
-        {isProject && <button type="button" className="ib nodrag" style={{ minWidth: 28, height: 28 }} title="New thread" aria-label="New thread" onClick={() => { setTab('threads'); set((st) => ({ openPlanId: null, newThreadTick: (st.newThreadTick ?? 0) + 1 })) }}><I n="plus" s={16} /></button>}
+        {side && <button type="button" className="ib nodrag" style={{ minWidth: 28, height: 28 }} title="Close side chat" aria-label="Close side chat" onClick={() => { set((s) => ({ sideChat: { ...s.sideChat, [session.id]: null } })); setTab('threads') }}><I n="x" s={14} /></button>}
+        {<button type="button" className="ib nodrag" style={{ minWidth: 28, height: 28 }} title="New thread" aria-label="New thread" onClick={() => { setTab('threads'); set((st) => ({ openPlanId: null, newThreadTick: (st.newThreadTick ?? 0) + 1 })) }}><I n="plus" s={16} /></button>}
         <button type="button" className="ib nodrag" style={{ minWidth: 28, height: 28 }} title={wide ? 'Collapse' : 'Expand'} aria-label={wide ? 'Collapse pane' : 'Expand pane'} aria-pressed={wide} onClick={() => setWide(!wide)}><I n={wide ? 'shrink' : 'expand'} s={15} /></button>
         <button type="button" className="ib nodrag" style={{ minWidth: 28, height: 28 }} title="Close pane" aria-label="Close pane" onClick={() => set({ pane: null })}><I n="close" s={16} /></button>
       </div>
@@ -495,14 +530,14 @@ export function Pane({ session }: { session: Session }) {
         </div>
       ) : cur === 'review' ? (
         <ReviewPane key={session.id} session={session} />
-      ) : isProject && showDetail && cur === 'threads' && openPlan ? (
+      ) : showDetail && cur === 'threads' && openPlan ? (
         <ThreadView key={openPlan.id} session={session} plan={openPlan} />
       ) : (
         <div className="scroll" style={{ flexGrow: 1, minHeight: 0, padding: '0 12px 16px' }}>
-          {showDetail ? <ThreadDetail session={session} /> : cur === 'threads' ? <ProjectThreads session={session} /> : cur === 'logs' ? <LogsPanel session={session} /> : cur === 'context' ? <><ContextTab session={session} /><Sec title="Environment" defaultOpen={false}><Environment session={session} /><ContextSec session={session} tick={0} /></Sec></> : <Panel session={session} />}
+          {showDetail ? <ThreadDetail session={session} /> : cur === 'threads' ? <ProjectThreads session={session} /> : cur === 'logs' ? <LogsPanel session={session} /> : <><ContextTab session={session} /><Sec title="Environment" defaultOpen={false}><Environment session={session} /><ContextSec session={session} tick={0} /></Sec></>}
         </div>
       )}
-      {!(isProject && showDetail && cur === 'threads') && (
+      {!(showDetail && cur === 'threads') && (
         <footer className="usage-dock scroll">
           <Sec title="Usage" defaultOpen={false}>
             <UsageDetails key={usageSession.id} session={usageSession} />

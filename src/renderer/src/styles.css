@@ -37,6 +37,7 @@ button,input,textarea,select{font:inherit;color:inherit}
 .pop{position:absolute;z-index:40;padding:4px;border-radius:10px;background:var(--rs);box-shadow:0 6px 20px rgba(0,0,0,.28),0 0 0 1px var(--ln);display:flex;flex-direction:column;width:max-content;max-width:320px;max-height:360px;overflow:auto}
 .pop button{display:flex;align-items:center;gap:6px;min-height:26px;padding:3px 7px;border:0;border-radius:6px;background:none;color:var(--tx);font-size:13px;line-height:1.2;cursor:pointer;text-align:left;white-space:nowrap}
 .pop :is([role=option],[role=menuitemradio]){width:100%;min-width:0}
+.effort-row{border-top:1px solid var(--ln);margin-top:4px;padding-top:4px}.effort-row>div:last-child{display:flex;gap:2px}.effort-row button{width:auto!important;padding:3px 8px}
 .pop-check{display:inline-flex;flex:0 0 13px;justify-content:center;margin-inline-start:auto}
 .pop button:hover,.pop button.ck{background:var(--hv2)}
 .pop svg{flex-shrink:0}
@@ -673,14 +674,6 @@ button.cx-row{width:100%;gap:10px}
 .up-list button>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.up-list button>b{font-weight:400;color:var(--tx2);font-variant-numeric:tabular-nums;white-space:nowrap}
 .pop .up-all{justify-content:space-between;min-height:32px;border-top:1px solid var(--ln);border-radius:0;padding:9px 2px 0}.pop .up-all:hover{background:none;color:var(--ac)}.up-none{margin:0;padding-top:12px;border-top:1px solid var(--ln);font-size:12.5px;color:var(--tx3)}
 
-/* Chat: one strand of light beside the replies. Blue works, warm needs you, green is ready. */
-.strand .assistant-reply{position:relative}
-.strand .assistant-reply::before{content:"";position:absolute;left:-14px;top:4px;bottom:4px;width:2px;border-radius:2px;background:var(--ln)}
-.strand .assistant-reply.working::before{background:linear-gradient(var(--ac),transparent 40%,var(--ac)) 0 0/100% 200%;animation:strand 2.4s linear infinite}
-.strand.asks-you .assistant-reply.working::before{background:var(--wn);animation:none}
-@keyframes strand{to{background-position:0 -200%}}
-.reduce-motion .strand .assistant-reply.working::before{animation:none}
-@media(prefers-reduced-motion:reduce){.strand .assistant-reply.working::before{animation:none}}
 .timeline{max-height:300px;overflow-y:auto}
 .asks{display:flex;flex-direction:column;gap:8px;margin:-2px -4px 10px -8px}.asks>.card{background:none;border:0;border-bottom:1px solid var(--ln);border-radius:0;padding:4px 6px 12px!important}
 .composer-card.asking{border-color:color-mix(in srgb,var(--wn) 60%,transparent)}
@@ -733,9 +726,9 @@ button.cx-row{width:100%;gap:10px}
 .tidy-done{display:flex;align-items:center;gap:10px;margin:0 12px 10px;padding:8px 8px 8px 14px;border-radius:12px;background:var(--pn);border:1px solid var(--ln);font-size:13px}.tidy-done span{flex:1}.tidy-done>svg{color:var(--ok)}
 .skill-cards{list-style:none;margin:6px 0;padding:0;border:1px solid var(--ln);border-radius:14px;overflow:hidden;font-size:13px}.skill-cards li{padding:10px 12px 10px 16px}.skill-cards li+li{border-top:1px solid var(--ln)}.skill-cards li>div:first-child{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.skill-cards b{font-weight:600}.skill-cards span{color:var(--tx3);flex:1;min-width:120px}.skill-cards em{font-style:normal;display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--ok)}.skill-cards .warn{color:var(--wn)}.skill-cards .have{flex:0 0 auto;min-width:0;color:var(--ok)}
 .skill-cards pre{max-height:34vh;overflow:auto;margin:10px 0;padding:12px 14px;border-radius:10px;background:var(--hv);font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}.skill-cards p{margin:8px 0 0}.acts{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+@keyframes strand{from{stroke-dashoffset:90}to{stroke-dashoffset:0}}
 .repeat-card{display:flex;flex-direction:column;gap:10px;margin-bottom:6px;padding:14px 16px;border-radius:16px;background:var(--pn);border:1px solid var(--ln);font-size:13px;max-height:56vh;overflow-y:auto}.repeat-strand{display:flex;align-items:center;gap:10px}.repeat-strand>div{flex:1;min-width:0;display:grid;gap:6px}.repeat-strand>div span{height:22px;line-height:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--tx2);animation:rise .35s both}.repeat-strand svg{width:70px;height:84px;flex-shrink:0;fill:none;stroke:var(--ac);stroke-width:1.5;opacity:.8}.repeat-strand circle{fill:var(--ac)}.repeat-strand path{stroke-dasharray:90;animation:strand .9s .2s both}.repeat-strand b{width:34%;font-weight:600}.repeat-strand b small{display:block;font-weight:400;color:var(--tx3)}
 .repeat-card>p{margin:0;color:var(--tx2)}
-@keyframes strand{from{stroke-dashoffset:90}to{stroke-dashoffset:0}}
 .skill-directory{margin:26px 0}.skill-directory form{display:flex;gap:8px}.skill-directory form .inp{flex:1}.skill-directory h3{display:flex;align-items:center;justify-content:space-between;font-size:13px;margin:18px 0 4px}
 @media(max-width:1150px){.files-pane{position:fixed;top:0;right:0;bottom:0;box-shadow:var(--sh);z-index:50}}
 @media(prefers-reduced-motion:reduce){.repeat-strand path,.repeat-strand>div span{animation:none}}

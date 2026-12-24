@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
+import { homeMode } from './helpers/home'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -33,7 +34,7 @@ await shot('empty')
 await step('chat', async () => {
   await win.getByRole('button', { name: /^New/ }).first().click()
   await shot('new-chat')
-  await win.getByRole('radio', { name: 'Off' }).click()
+  await homeMode(win, 'off')
   await send('hello there'); await win.getByText('echo[').first().waitFor()
   await send('TABLE please'); await win.locator('table').first().waitFor()
   await shot('chat-table')
@@ -50,7 +51,7 @@ await step('approval', async () => {
   await win.getByRole('button', { name: 'Deny', exact: true }).click(); await win.getByText(/approval=deny/).first().waitFor()
 })
 await step('plan', async () => {
-  await win.getByRole('radio', { name: 'On' }).click()
+  await win.getByRole('button', { name: /^Steps:/ }).click(); await win.getByRole('menuitemradio', { name: 'Plan', exact: true }).click()
   await send('Fix REL-1 and then post in #eng'); await win.getByText(/Run the plan|Starting in/).first().waitFor(); await shot('plan-card')
   await win.getByText(/^Done$/).first().waitFor({ timeout: 60000 }); await shot('plan-done')
 })
@@ -61,7 +62,7 @@ await step('selection', async () => {
   await win.getByRole('toolbar', { name: 'Selection actions' }).getByRole('button', { name: 'Ask in side chat' }).click()
   await win.getByPlaceholder('Ask in this side chat…').fill('explain'); await win.getByPlaceholder('Ask in this side chat…').press('Enter')
   await win.locator('aside').last().locator('.md').first().waitFor(); await shot('side-chat')
-  await win.getByRole('tab', { name: /Overview/ }).click(); await shot('chat-overview-panel')
+  await win.getByRole('button', { name: 'Back to the panel' }).click(); await shot('chat-overview-panel')
 })
 await step('sidebar menu', async () => { await win.locator('.si').filter({ hasText: 'hello there' }).first().click({ button: 'right' }); await shot('session-menu'); await win.keyboard.press('Escape') })
 await step('project', async () => {

@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
+import { homeMode } from './helpers/home'
 import { mkdtempSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -24,7 +25,7 @@ const sees = (l: ReturnType<typeof win.locator>, m: string, ms = 8000) => l.firs
 try {
   await win.getByText('Max + Plus').first().waitFor()
   await win.getByRole('button', { name: /^New/ }).first().click()
-  await win.getByRole('radio', { name: 'Off' }).click()
+  await homeMode(win, 'off')
   const box = win.locator('#composer')
   await box.waitFor()
   await shot('01-start')
@@ -39,7 +40,7 @@ try {
   await shot('02-working')
   await box.press('Enter')
   await sees(win.locator('.user-bubble-wrap', { hasText: 'Use last month' }), 'message goes in now')
-  await sees(win.getByRole('button', { name: /7 steps/ }), 'steps fold to one line, all 7 counted')
+  await sees(win.getByTitle('7 steps'), 'steps fold to one line, all 7 counted')
   await win.waitForFunction(() => !document.querySelector('.queue') && document.querySelectorAll('.user-bubble-wrap').length === 3 && !document.querySelector('.assistant-reply.working'))
   check(true, 'lined-up message went by itself')
   check(await win.locator('.answer-header').count() === 1, 'model named once')

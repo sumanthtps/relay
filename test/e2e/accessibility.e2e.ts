@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
+import { homeMode } from './helpers/home'
 import axe from 'axe-core'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync } from 'node:fs'
@@ -68,9 +69,7 @@ try {
   await w.emulateMedia({ reducedMotion: 'no-preference' })
   await w.keyboard.press('Shift+Tab')
   assert(!await composer.evaluate(e => e === document.activeElement), 'Shift+Tab should leave the composer')
-  await w.getByRole('radio', { checked: true }).first().press('ArrowRight')
-  await w.getByRole('radio', { name: 'On', checked: true }).waitFor()
-  await w.getByRole('radio', { name: 'Off' }).click()
+  await homeMode(w, 'off')
   await composer.fill('TABLE')
   await composer.press('Enter')
   await w.locator('table').first().waitFor()
@@ -159,7 +158,8 @@ try {
   await w.getByRole('textbox', { name: 'Message', exact: true }).press('Enter')
   await w.getByText(/echo\[.*hello/).first().waitFor()
   await scan('light-chat')
-  await click('Shared memory')
+  if (!await w.locator('.pane').count()) await click('Toggle workspace panel')
+  await click('Memory')
   await scan('shared-memory')
   await click('Close memory')
   await w.keyboard.press('Meta+,')

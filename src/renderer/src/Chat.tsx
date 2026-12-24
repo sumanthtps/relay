@@ -18,7 +18,11 @@ import { Markdown } from './md'
 import { Countdown, EditBox, Folded, SecondOpinion, SideNote, VersionNav } from './ChatBits'
 import { middleTruncate, openFile, fileIcon } from './files'
 import { ShowWorks } from './ShowWorks'
-import { Composer, EffortIcon, engineColor, type Destination } from './Composer'
+import { Strand } from './Strand'
+import { PlanSteps } from './PlanSteps'
+import { stepsLine } from '../../shared/stepsLine'
+import './chat-look.css'
+import { Composer, EFFORT_LABEL, EffortIcon, engineColor, type Destination } from './Composer'
 import { threadColor } from './Thread'
 import { ProjectIcon } from './ProjectSettings'
 import { usePopover } from './popover'
@@ -26,7 +30,7 @@ import { addQuote, api, approveDraft, askInSideChat, getState, laneKey, loadSess
 
 import { folderFailure } from '../../shared/folder'
 import { stepKey } from '../../shared/types'
-import type { ApprovalRequest, ChatMessage, Plan, RelayEvent, Session, Usage } from '../../shared/types'
+import type { ApprovalRequest, ChatMessage, Effort, Plan, RelayEvent, Session, Usage } from '../../shared/types'
 
 const modelLabel = (id: string) => modelInfo(id)?.label ?? id
 
@@ -115,7 +119,7 @@ export function ApprovalCard({ a }: { a: ApprovalRequest }) {
   )
 }
 
-export function StepsRow({ events, title = 'Activity', live = false, answered = false }: { events: RelayEvent[]; title?: string; live?: boolean; answered?: boolean }) {
+export function StepsRow({ events, title = 'Activity', live = false, answered = false, look = false }: { events: RelayEvent[]; title?: string; live?: boolean; answered?: boolean; look?: boolean }) {
   const [chosen, setChosen] = useState<boolean | null>(null)
   const list = useRef<HTMLDivElement>(null)
   // Thunder's browser writes its own steps, in plain words.
@@ -134,8 +138,8 @@ export function StepsRow({ events, title = 'Activity', live = false, answered = 
   const bad = actions.filter((e) => e.kind === 'error' || events.some((r) => r.kind === 'tool_result' && r.payload.id === e.payload.id && r.payload.isError)).length
   return (
     <div className="activity-log">
-      <button className="steps-toggle" aria-expanded={open} onClick={() => setChosen(!open)}>
-        <span>{open ? title : `${actions.length} step${actions.length === 1 ? '' : 's'}${took > 0 ? ` · ${took < 60 ? `${took}s` : `${Math.floor(took / 60)}m ${took % 60}s`}` : ''}${bad ? ` · ${bad} failed` : ''}`}</span><I n="chev" s={14} style={{ transform: open ? 'none' : 'rotate(-90deg)' }} />
+      <button className="steps-toggle" aria-expanded={open} title={look ? `${actions.length} step${actions.length === 1 ? '' : 's'}` : undefined} onClick={() => setChosen(!open)}>
+        <span>{look && !working ? stepsLine(actions, took, bad) : open ? title : `${actions.length} step${actions.length === 1 ? '' : 's'}${took > 0 ? ` · ${took < 60 ? `${took}s` : `${Math.floor(took / 60)}m ${took % 60}s`}` : ''}${bad ? ` · ${bad} failed` : ''}`}</span><I n="chev" s={14} style={{ transform: open ? 'none' : 'rotate(-90deg)' }} />
       </button>
       {open && <div ref={list} className="timeline" aria-label="Latest activity" role="list">
         {actions.map((e) => {
@@ -155,7 +159,7 @@ export function StepsRow({ events, title = 'Activity', live = false, answered = 
               {ms >= 1000 && <small>in {Math.round(ms / 1000)}s</small>}
             </>
             const output = [detail, result?.payload.content].filter(Boolean).join('\n\n')
-            return <div role="listitem" key={e.id}>
+            return <div role="listitem" key={e.id} data-s={pending ? 'work' : undefined}>
               {output ? <details><summary title={fullLabel}>{row}</summary><pre>{output}</pre></details> : <div className="timeline-label">{row}</div>}
             </div>
           }
@@ -164,7 +168,7 @@ export function StepsRow({ events, title = 'Activity', live = false, answered = 
           const detail = command || (e.kind === 'diff' ? (p.files as { path: string }[]).map((f) => f.path).join(', ') :
             e.kind === 'tool_call' ? `${p.tool} ${summarizeInput(p.input)}` : String(p.message ?? p.reason ?? p.state))
           const verb = failed ? (command ? 'Command failed' : 'Failed') : pending ? 'Running' : command ? (result ? 'Ran' : 'Command') : e.kind === 'diff' ? 'Changed' : ''
-          return <div role="listitem" key={e.id}>
+          return <div role="listitem" key={e.id} data-s={pending ? 'work' : undefined}>
             <details>
               <summary title={detail}>
                 <I n={e.kind === 'diff' ? 'edit' : 'terminal'} s={15} color={failed ? 'var(--bd)' : pending ? 'var(--ac)' : undefined} />
@@ -199,7 +203,7 @@ export function ActivityLine({ events, engine }: { events: RelayEvent[]; engine?
   }
   const color = engine === 'codex' ? 'var(--cx)' : engine === 'claude' ? 'var(--cl)' : 'var(--ac)'
   return (
-    <div className="activity" role="status" aria-live="polite">
+    <div className="activity" data-idle={status === 'Working' || undefined} role="status" aria-live="polite">
       <span className="dots" style={{ color }}><i /><i /><i /></span>
       <span style={{ color: 'var(--tx2)' }}>{status}</span>
     </div>
@@ -251,19 +255,20 @@ function CopyMessage({ text, label = 'Copy' }: { text: string; label?: string })
   </>
 }
 
-function MsgActions({ text, session, m }: { text: string; session: Session; m?: ChatMessage }) {
+function MsgActions({ text, session, m, look }: { text: string; session: Session; m?: ChatMessage; look?: boolean }) {
   const engines = useStore((s) => s.engines)
   const other = m?.meta?.engine === 'claude' ? 'codex' : 'claude'
   const canCheck = m?.meta?.path === 'direct' && m.meta.engine !== 'ollama' && !m.meta.second && !m.meta.error && !session.projectId && engines.some((e) => e.engine === other && ['available', 'near_limit'].includes(e.state))
   const sm = { height: 28, minWidth: 28 }
   return (
     <div className="acts">
+      {look && <CopyMessage text={text} />}
       {m && session.projectId && <ReactButton m={m} session={session} />}
-      {canCheck && <button type="button" className="ib" style={sm} title={`Ask ${other === 'claude' ? 'Claude' : 'Codex'} for a second opinion`} aria-label="Second opinion" onClick={() => void safe(api.call('secondOpinion', session.id, m!.id))}><I n="checks" s={14} /></button>}
+      {canCheck && <button type="button" className="ib" style={sm} title={`Ask ${other === 'claude' ? 'Claude' : 'Codex'} for a second opinion`} aria-label="Second opinion" onClick={() => void safe(api.call('secondOpinion', session.id, m!.id))}>{look ? <><I n="eye" s={15} />Second opinion</> : <I n="checks" s={14} />}</button>}
       {m && session.parentId && <button type="button" className="ib" title="Put this in the main chat" style={{ height: 28, fontSize: 12.5 }} onClick={() => void safe(api.call('bringBack', session.id, m.id)).then(() => toast('Added to the main chat'))}><I n="merge" s={14} />Bring it back</button>}
       <button type="button" className="ib" style={sm} title="Quote and ask here" aria-label="Quote and ask here" onClick={() => addQuote(session.id, quoteSelection(text))}><I n="quote" s={14} /></button>
       {!session.parentId && <button type="button" className="ib" style={sm} title="Ask in a side chat" aria-label="Ask in a side chat" onClick={() => void askInSideChat(session, quoteSelection(text))}><I n="threads" s={14} /></button>}
-      <CopyMessage text={text} />
+      {!look && <CopyMessage text={text} />}
     </div>
   )
 }
@@ -370,7 +375,7 @@ function ReviewCard({ m, session }: { m: ChatMessage; session: Session }) {
   )
 }
 
-function MessageView({ m, session, plans, until, links, before }: { m: ChatMessage; session: Session; plans: Plan[]; until?: number; links?: boolean; before?: ChatMessage }) {
+function MessageView({ m, session, plans, until, links, before, look }: { m: ChatMessage; session: Session; plans: Plan[]; until?: number; links?: boolean; before?: ChatMessage; look?: boolean }) {
   const [editing, setEditing] = useState(false)
   const meta = (m.meta ?? {}) as Record<string, any>
   const isFinal = meta.kind === 'final'
@@ -390,7 +395,7 @@ function MessageView({ m, session, plans, until, links, before }: { m: ChatMessa
         </div>}
         {editing ? <EditBox m={m} session={session} onClose={() => setEditing(false)} /> : <div className="user-bubble-wrap" tabIndex={-1}>
           <UserTools m={m} session={session} onEdit={(!session.projectId || session.parentId) && !meta.planId ? () => setEditing(true) : undefined} />
-          <div style={{ background: 'var(--rs)', borderRadius: 16, padding: '9px 14px', maxWidth: '100%', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.content}</div>
+          <div className="user-bubble" style={{ background: 'var(--rs)', borderRadius: 16, padding: '9px 14px', maxWidth: '100%', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.content}</div>
         </div>}
         <VersionNav m={m} session={session} />
         <Reactions m={m} session={session} align="end" />
@@ -425,33 +430,33 @@ function MessageView({ m, session, plans, until, links, before }: { m: ChatMessa
     // The river already shows and starts this thread.
     if (links) return <ThreadLink plan={plan} />
     if (plan.status === 'draft' || plan.rows.length < 2) return <><PlanDecision plan={plan} /><PlanActivity plan={plan} /></>
-    return <ProgressCard plan={plan} />
+    return look ? <PlanSteps plan={plan} /> : <ProgressCard plan={plan} />
   }
   const streaming = meta.streaming === true
   const text = streaming ? hideBrief(lane?.text ?? '') : m.content
   const claude = meta.engine === 'claude'
   const local = meta.engine === 'ollama'
   const name = local ? 'Ollama' : claude ? 'Claude' : 'Codex'
-  const sameModel = !session.projectId && !!before && ['model', 'effort'].every((k) => before.meta?.[k] === meta[k])
+  const sameModel = !session.projectId && !!before && (look ? ['model'] : ['model', 'effort']).every((k) => before.meta?.[k] === meta[k])
   const threadPlan = session.projectId && isFinal && meta.planId ? plans.find((p) => p.id === meta.planId) : undefined
   return (
     <div className={`msg assistant-reply${streaming ? ' working' : ''}`}>
       {threadPlan && <ThreadLink plan={threadPlan} />}
-      {meta.model && !sameModel && <div className="answer-header" title={meta.reason}>
+      {meta.model && !sameModel && <div className="answer-header" title={look ? [meta.effort && `${EFFORT_LABEL[meta.effort as Effort] ?? meta.effort} effort`, meta.reason].filter(Boolean).join('\n') || undefined : meta.reason}>
         <span className="provider-symbol" style={{ color: engineColor(meta.engine) }}>
-          {local ? <I n="cpu" s={18} /> : <ProviderLogo engine={claude ? 'claude' : 'codex'} size={20} />}
+          {local ? <I n="cpu" s={18} /> : <ProviderLogo engine={claude ? 'claude' : 'codex'} size={look ? 16 : 20} />}
         </span>
-        <strong>{name}</strong>
+        {!look && <strong>{name}</strong>}
         <ReplyModel model={meta.model} usage={streaming ? undefined : meta.usage} />
-        {meta.effort && <EffortIcon effort={meta.effort} size={13} />}
+        {!look && meta.effort && <EffortIcon effort={meta.effort} size={13} />}
       </div>}
-      {!isFinal && lane && <StepsRow live={streaming} title={streaming ? 'Working on your request' : 'Activity'} events={lane.events.filter((e) => e.at >= m.createdAt && (!until || e.at < until) && (!meta.endedAt || e.at <= meta.endedAt))} answered={!!text} />}
+      {!isFinal && lane && <StepsRow look={look} live={streaming} title={streaming ? 'Working on your request' : 'Activity'} events={lane.events.filter((e) => e.at >= m.createdAt && (!until || e.at < until) && (!meta.endedAt || e.at <= meta.endedAt))} answered={!!text} />}
       {text ? <Markdown text={text} reply /> : streaming ? null : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
       {meta.error && meta.error !== text && !streaming && <div style={{ color: 'var(--bd)', fontSize: 12.5 }}>{String(meta.error).slice(0, 400)}</div>}
       {streaming && <ActivityLine events={(lane?.events ?? []).filter((e) => e.at >= m.createdAt)} engine={meta.engine} />}
       {!streaming && !!meta.leftOut && <p className="left-out">The first {meta.leftOut === 1 ? 'message' : `${meta.leftOut} messages`} of this chat did not fit, so this model has not read {meta.leftOut === 1 ? 'it' : 'them'}. <button type="button" onClick={() => set({ settingsOpen: true, settingsTab: 'local-models' })}>Let it read more</button></p>}
-      {!streaming && text && <MsgActions text={m.content} session={session} m={m} />}
-      <SecondOpinion m={m} />
+      {!streaming && text && <MsgActions text={m.content} session={session} m={m} look={look} />}
+      <SecondOpinion m={m} session={session} />
       <Reactions m={m} session={session} align="start" />
     </div>
   )
@@ -632,9 +637,14 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
     setAway(!stick.current)
   }
   const busy = session.status !== 'idle' && session.status !== 'awaiting_approval'
+  // A chat of its own, and its side chat. Projects and the river keep theirs.
+  const look = !project && !to
+  const strand = look && !compact && !showStart
+  const running = busy || plans.some((p) => p.status === 'running')
 
   return (
-    <div style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+    <div className={look ? `chat-look${compact ? ' side' : ''}` : undefined} style={{ flexGrow: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      {strand && <Strand session={session} busy={running} state={approvals.length ? 'need' : running ? 'work' : 'ready'} />}
       {!compact && !to && (
         <header className="drag" style={{ height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: `0 10px 0 ${sidebarHidden ? 284 : 20}px` }}>
           {project ? (
@@ -646,18 +656,17 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
             </>
           ) : (
             <>
-              {busy && <span className="dot pulse" style={{ background: 'var(--ac)' }} aria-label="Working" role="img" />}
               <span style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{session.title}</span>
             </>
           )}
           <div style={{ flexGrow: 1 }} />
           {project && <button type="button" className="ib nodrag" title="River" aria-label="Open the river" onClick={() => void openRiver(project.id, getState().openPlanId)}><I n="river" s={17} /></button>}
           {canFold && <button type="button" className={`ib nodrag ${folded ? 'on' : ''}`} title={folded ? 'Show everything ⌘E' : 'Show only my questions ⌘E'} aria-label="Fold to questions" aria-pressed={folded} onClick={() => setFolded(!folded)}><I n="lines" s={16} /></button>}
-          <button className="ib nodrag" title="Shared memory" aria-label="Shared memory" onClick={() => openMemory(session.id)}><I n="brain" s={17} /></button>
+          {project && <button className="ib nodrag" title="Shared memory" aria-label="Shared memory" onClick={() => openMemory(session.id)}><I n="brain" s={17} /></button>}
           {project && <button type="button" className="ib nodrag" title="Project settings" aria-label="Project settings" onClick={() => set({ projectSettings: project.id })}><I n="gear" s={16} /></button>}
-          {!project && !isDiaChat && <button type="button" className={`ib nodrag ${filing ? 'on' : ''}`} title="Files" aria-label="Files" aria-pressed={filing} onClick={() => set({ filing: !filing })}><I n="folder" s={16} /></button>}
-          {!isDiaChat && <button type="button" className={`ib nodrag ${terming ? 'on' : ''}`} title="Terminal ⌃`" aria-label="Terminal" aria-pressed={terming} onClick={() => set({ terming: !terming })}><I n="terminal" s={16} /></button>}
+          {(project || terming) && !isDiaChat && <button type="button" className={`ib nodrag ${terming ? 'on' : ''}`} title="Terminal ⌃`" aria-label="Terminal" aria-pressed={terming} onClick={() => set({ terming: !terming })}><I n="terminal" s={16} /></button>}
           <button className={`ib nodrag ${browsing && !filing && !terming ? 'on' : ''}`} title="Browser" aria-pressed={browsing && !filing && !terming} aria-label="Open browser" onClick={() => openBrowser()}><I n="browser" s={17} /></button>
+          {!project && !isDiaChat && <button type="button" className={`ib nodrag ${filing ? 'on' : ''}`} title="Files" aria-label="Files" aria-pressed={filing} onClick={() => set({ filing: !filing })}><I n="folder" s={16} /></button>}
           <button type="button" className={`ib nodrag ${pane && !beside ? 'on' : ''}`} title="Workspace panel ⌘\\" aria-expanded={!!pane && !beside} aria-label="Toggle workspace panel" onClick={() => set({ browsing: false, filing: false, terming: false, pane: beside ? 'panel' : pane ? null : 'panel' })}><I n="pane" s={16} /></button>
         </header>
       )}
@@ -666,7 +675,7 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
           <div ref={scroller} onScroll={onScroll} className="scroll transcript" tabIndex={showStart ? undefined : 0} role="region" aria-label={compact ? "Side chat messages" : "Chat messages"} style={{ position: 'relative', minHeight: 0, padding: compact ? '8px 14px 14px' : '8px 24px 24px', display: 'flex', justifyContent: 'center' }}>
             <div className="sr-only" role="status">{approvals.length ? 'Approval requested' : busy ? 'Working' : messages.length ? 'Conversation updated' : ''}</div>
             <SelectionPopover session={session} container={scroller} />
-            <div className={project ? undefined : `strand${approvals.length ? ' asks-you' : ''}`} style={{ width: '100%', maxWidth: 'var(--tw)', display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className={strand ? 'strand' : undefined} style={{ width: '100%', maxWidth: 'var(--tw)', display: 'flex', flexDirection: 'column', gap: 16 }}>
               {showStart && (
                 <div className="chat-welcome">
                   <I n="logo" s={60} />
@@ -678,7 +687,7 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
               {messages.length === 0 && compact && <div className="empty">Ask about the quoted text without adding to the main chat.</div>}
               {virtual && <button type="button" className="btn gh" style={{ alignSelf: 'center' }} onClick={() => setShowAll(true)}>Show {messages.length - 60} earlier messages</button>}
               {folded && <Folded messages={messages} onOpen={(id) => { setFolded(false); set({ messageJump: id }) }} />}
-              {!folded && shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} before={shown.slice(0, i).findLast((x) => x.role !== 'user' && x.meta?.model)} links={!!to} />{m.role === 'assistant' && !session.projectId && !session.parentId && !m.meta?.streaming && <ShowWorks session={session} id={m.id} fresh={!busy && !messages.slice(messages.indexOf(m) + 1).some((x) => x.role !== 'system')} />}</div>)}
+              {!folded && shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} before={shown.slice(0, i).findLast((x) => x.role !== 'user' && x.meta?.model)} links={!!to} look={look} />{m.role === 'assistant' && !session.projectId && !session.parentId && !m.meta?.streaming && <ShowWorks session={session} id={m.id} fresh={!busy && !messages.slice(messages.indexOf(m) + 1).some((x) => x.role !== 'system')} />}</div>)}
               {approvals.some((a) => a.subtaskId) && (
                 <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel', openPlanId: approvals.find((a) => a.subtaskId)?.subtaskId?.split('/')[0] ?? null })}><I n="shield" />A step needs your input</button>
               )}

@@ -299,6 +299,7 @@ export function Home({ session }: { session: Session }) {
     return [before, <mark key={i} data-job={i}>{j.word}</mark>]
   })
   const to: Destination = {
+    home: true,
     placeholder: 'Type anything. The bolt shows where it goes.',
     onText: () => {}, text: (value) => value, mode: () => undefined, extra: () => ({}), race: null,
     chip: <span className="home-to" role="status">{reading ? <>Reading <b>{reading}</b></> : names && <>Return: <b>{names}</b></>}</span>,

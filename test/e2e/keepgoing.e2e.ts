@@ -80,7 +80,8 @@ try {
   check(await win.locator('#composer').inputValue() === '', 'and clears the box')
 
   await open('Finish line')
-  await win.getByRole('button', { name: 'Work until it’s done' }).click()
+  await win.getByRole('button', { name: 'Add images' }).click()
+  await win.getByRole('menuitem', { name: 'Work until it’s done' }).click()
   await win.getByLabel('Done when').fill('All tests pass')
   await win.getByLabel('Check with a command').fill('sleep 1; test -f passed')
   await win.waitForTimeout(400)

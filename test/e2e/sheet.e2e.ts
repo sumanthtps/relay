@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
+import { homeMode } from './helpers/home'
 import { mkdtempSync, mkdirSync, copyFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -26,7 +27,7 @@ await win.setViewportSize({ width: 1440, height: 900 })
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 const check = (ok: boolean, m: string) => (ok ? console.log('ok', m) : fail(m))
 await win.getByRole('button', { name: /^New/ }).first().click()
-await win.getByRole('radio', { name: 'Off' }).click()
+await homeMode(win, 'off')
 const box = win.getByRole('textbox', { name: 'Message', exact: true })
 await box.fill(`FILES: ${join(files, 'orders.xlsx')} ${join(files, 'sample.csv')}`)
 await box.press('Enter')

@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { _electron as electron, type Frame } from 'playwright'
+import { homeMode } from './helpers/home'
 import { mkdtempSync, mkdirSync, readdirSync, copyFileSync, writeFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { tmpdir } from 'node:os'
@@ -27,7 +28,7 @@ const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 const extra = (process.env.EXTRA ?? '').split('|').filter(Boolean).map((src, i) => { const n = `real-${i}${src.slice(src.lastIndexOf('.'))}`; copyFileSync(src, join(files, n)); return n })
 const order = ['sample.pdf', 'chart.png', 'sample.svg', 'sample.md', 'sample.csv', 'sample.tsv', 'sample.xlsx', 'sample.docx', 'sample.pptx', 'sample.ts', 'sample.mp4', 'sample.mp3', 'sample.zip', ...extra]
 await win.getByRole('button', { name: /^New/ }).first().click()
-await win.getByRole('radio', { name: 'Off' }).click()
+await homeMode(win, 'off')
 const box = win.getByRole('textbox', { name: 'Message', exact: true })
 await box.fill('FILES: ' + order.map((f) => join(files, f)).join(' '))
 await box.press('Enter')

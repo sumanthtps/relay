@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { _electron as electron } from 'playwright'
+import { homeMode } from './helpers/home'
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -18,7 +19,7 @@ await win.setViewportSize({ width: 1440, height: 900 })
 const fail = (m: string) => { console.error('FAIL', m); process.exitCode = 1 }
 const check = (ok: boolean, m: string) => (ok ? console.log('ok', m) : fail(m))
 await win.getByRole('button', { name: /^New/ }).first().click()
-await win.getByRole('radio', { name: 'Off' }).click()
+await homeMode(win, 'off')
 const dir = join(data, 'outputs', 'Chats')
 const box = win.getByRole('textbox', { name: 'Message', exact: true })
 await box.fill('CHECK_CONTEXT where do files go')
@@ -34,9 +35,9 @@ writeFileSync(join(dir, 'another-chat.md'), '# Not from this chat')
 await box.fill('FILES: report.md')
 await box.press('Enter')
 await win.locator('.assistant-reply').nth(1).getByText('Here are the files').waitFor({ timeout: 15000 })
-await win.getByRole('tab', { name: 'Logs' }).click()
-await win.getByRole('tab', { name: 'Overview' }).click()
-await win.locator('.sec', { hasText: 'Outputs' }).getByText('report.md').first().waitFor({ timeout: 10000 }).then(() => check(true, 'new file in output folder shows under Outputs'), () => fail('Outputs list'))
+await win.locator('.pane').getByRole('button', { name: 'Logs', exact: true }).click()
+await win.getByRole('button', { name: 'Back to the panel' }).click()
+await win.locator('.calm-body').getByText('report.md').first().waitFor({ timeout: 10000 }).then(() => check(true, 'new file in output folder shows under Outputs'), () => fail('Outputs list'))
 check(await win.getByText('another-chat.md').count() === 0, 'a file from another chat stays out')
 await win.screenshot({ path: join(shots, 'output.png') })
 await app.close()
