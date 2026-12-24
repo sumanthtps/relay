@@ -147,7 +147,7 @@ export function RewindDialog({ m, session, close }: { m: ChatMessage; session: S
       <header><h2>Rewind to before this message</h2><button type="button" className="ib" title="Close" aria-label="Close" onClick={close}><I n="x" s={16} /></button></header>
       <blockquote>{m.content.slice(0, 240)}</blockquote>
       <div className="seg" role="group" aria-label="What to put back">
-        {(['both', 'files', 'chat'] as const).map((w) => <button key={w} type="button" className={what === w ? 'on' : ''} aria-pressed={what === w} disabled={w !== 'chat' && !files.length} onClick={() => setWhat(w)}>{w === 'both' ? 'Both' : w === 'files' ? 'Files' : 'Chat'}</button>)}
+        {(['both', 'files', 'chat'] as const).map((w) => <button key={w} type="button" className={what === w ? 'on' : ''} aria-pressed={what === w} disabled={w !== 'chat' && !files.length} title={w !== 'chat' && p && !files.length ? 'No files to put back' : undefined} onClick={() => setWhat(w)}>{w === 'both' ? 'Both' : w === 'files' ? 'Files' : 'Chat'}</button>)}
       </div>
       {!p && !error && <p role="status">Comparing files…</p>}
       {p && what !== 'files' && <p>{p.messages} message{p.messages === 1 ? '' : 's'} leave the chat. This one goes back in the message box.</p>}
@@ -172,7 +172,7 @@ export function RewindDialog({ m, session, close }: { m: ChatMessage; session: S
         </ul>
       </details>}
       {error && <p className="rewind-note" role="alert"><I n="warn" s={14} />{error}</p>}
-      <footer><small>You can undo this until your next message.</small><button type="button" className="btn gh" onClick={close}>Cancel</button><button type="button" className="btn pr" disabled={!p || going || !doFiles && what !== 'chat'} onClick={() => void go()}>Rewind</button></footer>
+      <footer><small>You can undo this until your next message.</small><button type="button" className="btn gh" onClick={close}>Cancel</button>{p && !going && !doFiles && what !== 'chat' && files.length > 0 && <span className="why-off">Pick a file, or choose Chat.</span>}<button type="button" className="btn pr" disabled={!p || going || !doFiles && what !== 'chat'} onClick={() => void go()}>Rewind</button></footer>
     </div>
   </Modal>
 }

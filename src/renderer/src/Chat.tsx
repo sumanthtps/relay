@@ -1,3 +1,4 @@
+import { AgainButton, SignInButton, authError } from './SignIn'
 import { RewindDialog } from './Keep'
 import { hideBrief } from '../../shared/brief'
 import { useSteps, WorkDots, working } from './StepCard'
@@ -83,6 +84,7 @@ function Questions({ a }: { a: ApprovalRequest }) {
     </div>)}
     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
       <button className="btn gh" onClick={() => submit([])}>Skip</button>
+      {answers.some((v) => !v.length) && <span className="why-off">{questions.length > 1 ? 'Answer each question to submit.' : 'Pick or type an answer to submit.'}</span>}
       <button className="btn pr" disabled={answers.some((v) => !v.length)} onClick={() => submit(answers)}>Submit answers</button>
     </div>
   </div>
@@ -284,7 +286,7 @@ function PlanDecision({ plan }: { plan: Plan }) {
   const counting = plan.status === 'draft' && plan.autoApprove && plan.withinBudget && autoAt && autoAt > now
   const statusText: Record<string, string> = { running: 'Running', done: 'Done', failed: 'Finished with problems', cancelled: 'Cancelled', paused: 'Paused' }
   const { groups, wave, error } = previewWaves(plan.rows)
-  if (error) return <div className="thread-err">Cannot run this plan · {error}</div>
+  if (error) return <div className="thread-err">Cannot run this plan · {error} <button type="button" className="btn sm" onClick={() => { set((s) => ({ drafts: { ...s.drafts, [plan.sessionId]: `Make a new plan for “${plan.title}”. The last one could not run: ${error}` } })); document.getElementById('composer')?.focus() }}>Ask for a new one</button></div>
   const doneCount = plan.rows.filter((r) => r.status === 'done').length
   return (
     <div className="card rise" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px 10px 14px' }}>
@@ -307,7 +309,7 @@ function PlanDecision({ plan }: { plan: Plan }) {
           ) : (
             <button type="button" className="btn gh" onClick={() => set({ openPlanId: plan.id, pane: 'panel' })}>Review</button>
           )}
-          <button type="button" className="btn pr" disabled={!wave} onClick={() => approveDraft(plan.id)}>{plan.reviewWaves ? `Run wave ${wave}` : 'Run'}</button>
+          <button type="button" className="btn pr" title={wave ? undefined : 'Every step is skipped. Include one to run it.'} disabled={!wave} onClick={() => approveDraft(plan.id)}>{plan.reviewWaves ? `Run wave ${wave}` : 'Run'}</button>
         </>
       )}
       {plan.status !== 'draft' && <I n="chevr" s={14} style={{ color: 'var(--tx3)' }} />}
@@ -315,11 +317,19 @@ function PlanDecision({ plan }: { plan: Plan }) {
   )
 }
 
+// Sign in first, then ask again.
+function SignInNext({ m, session, engine }: { m: ChatMessage; session: Session; engine: string }) {
+  const ready = useStore((s) => s.engines.find((e) => e.engine === engine)?.signedIn)
+  return ready ? <AgainButton m={m} session={session} /> : <SignInButton engine={engine} />
+}
+
 function ReviewCard({ m, session }: { m: ChatMessage; session: Session }) {
   const meta = (m.meta ?? {}) as Record<string, any>
   const findings: any[] = meta.findings ?? []
   const [sel, setSel] = useState<number[]>(() => findings.map((_, i) => i))
   const [posting, setPosting] = useState(false)
+  // Closing Thunder in the middle leaves the last stage behind.
+  const stopped = meta.stage === 'error' || meta.stage !== 'done' && !meta.streaming
   useEffect(() => setSel(findings.map((_, i) => i)), [findings.length])
   const sev: Record<string, string> = { high: 'var(--bd)', medium: 'var(--wn)', low: 'var(--tx3)' }
   const stageText: Record<string, string> = { fetching: 'Reading the pull request', history: `Checking related PRs · ${meta.count}/25 found`, first: 'First pass on a light model', verify: `Verifying on ${meta.verifyModel ?? 'a heavy model'}` }
@@ -333,10 +343,10 @@ function ReviewCard({ m, session }: { m: ChatMessage; session: Session }) {
           {meta.info && <span style={{ fontSize: 11.5, color: 'var(--tx3)' }}> · {meta.info.author} · +{meta.info.additions} −{meta.info.deletions} in {meta.info.changedFiles} files</span>}
         </div>
       </div>
-      {meta.stage !== 'done' && meta.stage !== 'error' && (
+      {meta.stage !== 'done' && !stopped && (
         <div style={{ padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 8, color: 'var(--tx2)', fontSize: 13 }}><span className="dot pulse" style={{ background: 'var(--ac)' }} />{stageText[meta.stage] ?? 'Working'}…</div>
       )}
-      {meta.stage === 'error' && <div style={{ padding: '12px 14px', color: 'var(--bd)', fontSize: 13 }}>{meta.error}</div>}
+      {stopped && <div className="err-line" style={{ padding: '12px 14px' }}><span>{meta.error ?? 'It stopped before it finished.'}</span>{authError(meta.error) && <SignInButton engine={session.engine} />}<AgainButton m={m} session={session} /></div>}
       {meta.stage === 'done' && (
         <div style={{ padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
           <Markdown text={meta.summary || ''} />
@@ -419,6 +429,7 @@ function MessageView({ m, session, plans, until, links, before, look }: { m: Cha
       <div style={{ fontSize: 12.5, color: meta.kind === 'error' ? 'var(--bd)' : meta.kind === 'goal' || meta.kind === 'short' ? 'var(--tx3)' : 'var(--wn)', display: 'flex', gap: 6, alignItems: 'center' }}>
         <I n={meta.kind === 'error' ? 'x' : meta.kind === 'goal' ? 'goal' : meta.kind === 'short' ? 'note' : 'refresh'} s={12} />
         {m.content}
+        {meta.signIn && <SignInNext m={m} session={session} engine={String(meta.signIn)} />}
       </div>
     )
   if (meta.kind === 'review') return <ReviewCard m={m} session={session} />
@@ -452,7 +463,8 @@ function MessageView({ m, session, plans, until, links, before, look }: { m: Cha
       </div>}
       {!isFinal && lane && <StepsRow look={look} live={streaming} title={streaming ? 'Working on your request' : 'Activity'} events={lane.events.filter((e) => e.at >= m.createdAt && (!until || e.at < until) && (!meta.endedAt || e.at <= meta.endedAt))} answered={!!text} />}
       {text ? <Markdown text={text} reply /> : streaming ? null : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
-      {meta.error && meta.error !== text && !streaming && <div style={{ color: 'var(--bd)', fontSize: 12.5 }}>{String(meta.error).slice(0, 400)}</div>}
+      {meta.error && meta.error !== text && !streaming && <div className="err-line"><span>{String(meta.error).slice(0, 400)}</span>{authError(meta.error) && <SignInButton engine={String(meta.engine ?? session.engine)} />}</div>}
+      {meta.error && meta.error === text && !streaming && authError(meta.error) && <div className="err-line"><SignInButton engine={String(meta.engine ?? session.engine)} /></div>}
       {streaming && <ActivityLine events={(lane?.events ?? []).filter((e) => e.at >= m.createdAt)} engine={meta.engine} />}
       {!streaming && !!meta.leftOut && <p className="left-out">The first {meta.leftOut === 1 ? 'message' : `${meta.leftOut} messages`} of this chat did not fit, so this model has not read {meta.leftOut === 1 ? 'it' : 'them'}. <button type="button" onClick={() => set({ settingsOpen: true, settingsTab: 'local-models' })}>Let it read more</button></p>}
       {!streaming && text && <MsgActions text={m.content} session={session} m={m} look={look} />}
@@ -538,14 +550,18 @@ const CHAT_STARTERS = [
 ]
 
 function ChatStarters({ sessionId, project }: { sessionId: string; project: boolean }) {
-  const draft = useStore((s) => s.drafts[sessionId] ?? '')
+  // What is already typed stays, after the starter.
+  const start = (text: string) => {
+    set((s) => {
+      const typed = (s.drafts[sessionId] ?? '').trim()
+      return typed.startsWith(text.trim()) ? {} : { drafts: { ...s.drafts, [sessionId]: !typed ? text : /\s$/.test(text) ? text + typed : `${text}\n\n${typed}` } }
+    })
+    document.getElementById('composer')?.focus()
+  }
   return (
     <div className="chat-starters">
       {(project ? PROJECT_STARTERS : CHAT_STARTERS).map((starter) => (
-        <button key={starter.label} type="button" className="btn" disabled={draft.length > 0} onClick={() => {
-          set((s) => ({ drafts: { ...s.drafts, [sessionId]: starter.draft } }))
-          document.getElementById('composer')?.focus()
-        }}><I n={starter.icon} s={15} />{starter.label}</button>
+        <button key={starter.label} type="button" className="btn" onClick={() => start(starter.draft)}><I n={starter.icon} s={15} />{starter.label}</button>
       ))}
     </div>
   )

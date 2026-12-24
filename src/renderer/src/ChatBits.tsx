@@ -1,3 +1,4 @@
+import { SignInButton, authError } from './SignIn'
 import { useEffect, useRef, useState } from 'react'
 import { I, ProviderLogo } from './icons'
 import { Markdown } from './md'
@@ -169,7 +170,7 @@ export function VersionNav({ m, session }: { m: ChatMessage; session: Session })
   if (!v || v.count < 2) return null
   const go = (n: number) => void safe(api.call('showVersion', session.id, m.id, n))
   const off = session.status !== 'idle'
-  return <div className="versions" role="group" aria-label="Versions of this message">
+  return <div className="versions" role="group" aria-label="Versions of this message" title={off ? 'Change version when the reply is done' : undefined}>
     <button type="button" className="ib sm" title="Earlier version" aria-label="Earlier version" disabled={off || v.n === 0} onClick={() => go(v.n - 1)}><I n="back" s={14} /></button>
     <span>{v.n + 1} of {v.count}</span>
     <button type="button" className="ib sm" title="Later version" aria-label="Later version" disabled={off || v.n === v.count - 1} onClick={() => go(v.n + 1)}><I n="chevr" s={14} /></button>
@@ -207,7 +208,7 @@ export function SecondOpinion({ m, session }: { m: ChatMessage; session: Session
       {s.state === 'working' && <span className="dots"><i /><i /><i /></span>}
       {s.state === 'done' && <I n="chev" s={12} style={{ transform: open ? 'none' : 'rotate(-90deg)' }} />}
     </button>
-    {s.state === 'failed' && <p>{s.error}</p>}
+    {s.state === 'failed' && <><p>{s.error}</p><div className="second-acts">{authError(s.error) && <SignInButton engine={s.engine} />}<button type="button" className="btn sm" onClick={() => void safe(api.call('secondOpinion', session.id, m.id))}>Try again</button></div></>}
     {s.state === 'done' && open && <>
       <p>{s.summary}</p>
       {!!s.differences?.length && <ul>{s.differences.map((d, i) => <li key={i}>{d}</li>)}</ul>}

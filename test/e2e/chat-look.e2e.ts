@@ -154,7 +154,7 @@ try {
   check(await win.getByRole('button', { name: 'Steps: Auto' }).isVisible(), 'the plan setting is one word')
   await win.getByRole('button', { name: 'Add images' }).click()
   await win.getByRole('menuitem', { name: 'Work until it’s done' }).click()
-  check(await win.getByRole('dialog', { name: 'Finish line' }).isVisible(), 'a goal starts from the + menu')
+  check(await win.getByRole('dialog', { name: 'Finish line' }).waitFor().then(() => true, () => false), 'a goal starts from the + menu')
   await win.keyboard.press('Escape')
   await box.fill('And another'); await box.press('Enter')
   await win.waitForTimeout(500)

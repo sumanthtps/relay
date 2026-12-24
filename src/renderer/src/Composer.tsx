@@ -5,6 +5,7 @@ import { HandoverCard, QueueList, Behind, Speak } from './ChatBits'
 import { ApprovalCard } from './Chat'
 import { joinQuotes, splitQuote } from '../../shared/quotes'
 import { QuoteList } from './ChatBits'
+import { SignedOut, SignInButton, useSignedOut } from './SignIn'
 import { TabPicker } from './Browser'
 import { FILE_DRAG } from './FilesPane'
 import { RepeatCard } from './Skills'
@@ -18,7 +19,7 @@ import { openFile } from './files'
 import { api, getState, modelInfo, refreshLocalModels, safe, set, takeWindow, toast, useStore } from './store'
 import { usePromptHistory } from './usePromptHistory'
 import { localModelInfo, localModelName, type ChatModelInfo } from '../../shared/localModels'
-import type { Effort, OrchestratorMode, PermMode, Session } from '../../shared/types'
+import type { Effort, EngineId, OrchestratorMode, PermMode, Session } from '../../shared/types'
 
 export const EFFORT_LABEL: Record<Effort, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
 export const EFFORT_COLOR: Record<Effort, string> = { low: 'var(--tx3)', medium: 'var(--ac)', high: '#E2A33B', xhigh: '#E0664F', max: '#A46BE0' }
@@ -102,7 +103,8 @@ export function ModelPicker({ session, onPick, label, includeLocal, look, effort
                 <div className="ph" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <span className="dot" style={{ background: engineColor(g.engine) }} />
                   {g.name}
-                  {g.engine !== 'ollama' && !ok && <span style={{ color: 'var(--wn)', fontWeight: 500 }}>· {st ? st.state.replace('_', ' ') : 'unknown'}</span>}
+                  {g.engine !== 'ollama' && !ok && <span style={{ color: 'var(--wn)', fontWeight: 500 }}>· {!st ? 'unknown' : st.state === 'missing' ? 'not installed' : st.state === 'exhausted' ? 'used up' : 'signed out'}</span>}
+                  {st && (st.state === 'signed_out' || st.state === 'missing') && <span className="ph-act"><SignInButton engine={g.engine} /></span>}
                 </div>
                 {models
                   .filter((m) => m.engine === g.engine)
@@ -305,6 +307,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
   )
   useEffect(() => { to?.onText(text) }, [text])
   const loadButton = useRef<HTMLButtonElement>(null)
+  const signedOut = useSignedOut(local ? null : session.engine as EngineId)
   const [ready, loadNow] = useLocalReady(localName, !!text.trim())
   const composerId = compact ? 'side-composer' : 'composer'
   const sending = useRef(false)
@@ -610,8 +613,8 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             {(!busy || message && !local) && <button type="button" className="ib" style={{ width: 32, height: 32, background: message ? 'var(--sendb)' : 'var(--hv2)', color: message ? 'var(--sendf)' : 'var(--tx3)', borderRadius: 9 }} title={busy ? 'Say it now ↵' : 'Send ↵'} aria-label={busy ? 'Say it now' : 'Send'} disabled={!message} onClick={() => void send('now')}><I n="send" s={16} w={2.2} /></button>}
           </div>
         </div>
-        <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--tx3)', marginTop: 6, minHeight: compact || to ? 0 : 16, display: compact && ready !== 'off' ? 'none' : 'block' }}>
-          {ready === 'off' ? <span className="lm-hint">{model?.label} is not loaded. <button type="button" ref={loadButton} onClick={() => { loadNow(); ta.current?.focus() }}>Load it</button></span> : ready === 'loading' ? <span role="status">Loading {model?.label}. You can send now, and it answers once it is ready.</span> : local ? `Runs on this Mac with ${model?.images ? 'text, images and' : 'text and'} attached source files.` : engines.every((e) => !e.signedIn) && !localModels.length ? 'Connect a provider or set up Ollama in Settings.' : session.status === 'planning' ? 'Planning…' : session.status === 'awaiting_approval' ? 'A plan is waiting for you.' : ''}
+        <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--tx3)', marginTop: 6, minHeight: compact || to ? 0 : 16, display: compact && ready !== 'off' && !signedOut ? 'none' : 'block' }}>
+          {ready === 'off' ? <span className="lm-hint">{model?.label} is not loaded. <button type="button" ref={loadButton} onClick={() => { loadNow(); ta.current?.focus() }}>Load it</button></span> : ready === 'loading' ? <span role="status">Loading {model?.label}. You can send now, and it answers once it is ready.</span> : local ? `Runs on this Mac with ${model?.images ? 'text, images and' : 'text and'} attached source files.` : signedOut ? <SignedOut engine={signedOut} /> : session.status === 'planning' ? 'Planning…' : session.status === 'awaiting_approval' ? 'A plan is waiting for you.' : ''}
         </div>
       </div>
     </div>
