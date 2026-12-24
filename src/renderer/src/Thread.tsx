@@ -1,3 +1,5 @@
+import { newsAt } from '../../shared/threadState'
+import { markRead } from './river/read'
 import { GoalButton, GoalCard, WaitCards } from './Keep'
 import type { GoalDraft } from '../../shared/types'
 import { PlanCard } from './PlanCard'
@@ -101,6 +103,8 @@ export function ThreadView({ session, plan, inWindow, river }: { session: Sessio
   const messages = useStore((s) => s.messages[session.id]) ?? []
   const plans = useStore((s) => s.plans[session.id]) ?? []
   const approvals = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id && a.subtaskId?.startsWith(`${plan.id}/`))
+  const news = newsAt(plan, approvals)
+  useEffect(() => markRead(plan.id), [plan.id, news])
   const row = plan.rows[plan.rows.length - 1]
   const lane = useStore((s) => (row ? s.lanes[laneKey(session.id, stepKey(plan, row))] : undefined))
   const items = useMemo(() => buildItems(plan, messages), [plan, messages])
