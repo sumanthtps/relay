@@ -41,9 +41,15 @@ await win.locator('#composer').press('Enter')
 await win.locator('.home').waitFor({ state: 'detached' })
 await win.locator('.assistant-reply').first().waitFor()
 await app.evaluate(({ dialog }, p) => { (dialog as any).showOpenDialog = async () => ({ canceled: false, filePaths: [p] }) }, repo)
-await win.getByTitle('Change the folder this chat works in').click()
-await win.waitForTimeout(800)
+// The pane is already open when the folder changes, so it has to catch up by itself.
 await win.getByRole('tab', { name: 'Review' }).click()
+await win.getByText("This folder isn't a git repository.").waitFor()
+// Thunder refuses to move a chat while its reply is still finishing.
+const move = () => win.evaluate(async () => {
+  const { relay } = window as any, [chat] = await relay.call('sessions', {})
+  return relay.call('pickChatFolder', chat.id).then(() => true, (e: Error) => { if (/Stop active tasks/.test(e.message)) return false; throw e })
+})
+for (let i = 0; !(await move()); i++) { if (i > 60) throw new Error('the chat never became free'); await win.waitForTimeout(300) }
 await win.locator('.rv-file').first().waitFor({ timeout: 20000 })
 const heads = await win.locator('.rv-fhead').allInnerTexts()
 check(heads.length === 2, `changed files listed (${heads.map((h) => h.replace(/\s+/g, ' ')).join(' | ')})`)

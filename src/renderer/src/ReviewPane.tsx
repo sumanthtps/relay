@@ -89,21 +89,25 @@ export function ReviewPane({ session }: { session: Session }) {
   const [open, setOpen] = useState<Set<string>>(new Set())
   const catalog = useStore((s) => s.catalog)
   const crTick = useStore((s) => s.crTick)
+  const folderTick = useStore((s) => s.contextVersion)
   const status = session.status
   const first = useRef(true)
+  const asked = useRef(0)
   const load = () => {
+    const n = ++asked.current
     void api.call('gitState', session.id).then((g) => {
+      if (n !== asked.current) return
       setGit(g)
       setErr(null)
       if (first.current) { first.current = false; setOpen(new Set(g.files.slice(0, 3).map((f) => f.path))) }
-    }).catch((e) => setErr((e as Error).message))
+    }).catch((e) => { if (n === asked.current) setErr((e as Error).message) })
   }
-  useEffect(load, [session.id, status])
+  useEffect(load, [session.id, status, folderTick])
   useEffect(() => {
     let current = true
     void api.call('crLatestLocal', session.id).then((r) => { if (current) setReview(r) }).catch(() => {})
     return () => { current = false }
-  }, [session.id, crTick])
+  }, [session.id, crTick, folderTick])
   const [scope, setScope] = useState<'all' | 'unstaged' | 'staged' | 'branch' | 'commit'>('all')
   useEffect(() => {
     if (!setup) return
