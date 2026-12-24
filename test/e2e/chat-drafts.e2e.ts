@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 // What is typed in a chat's side panel or a plan step, and not sent, waits there. Each box keeps only its own.
 import { strict as assert } from 'node:assert'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright'
@@ -123,6 +123,43 @@ try {
     await project('shop'); assert.equal(await box.inputValue(), 'Sort the orders')
     await box.press('Enter'); assert.equal(await box.inputValue(), ''); assert.equal(await calls('send'), 1)
     await project('trips'); assert.equal(await box.inputValue(), 'Book a train')
+  })
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  const main = w.locator('main'), chips = () => main.locator('.composer-card').locator('xpath=..').locator('.attach-card').evaluateAll((l) => l.map((x) => x.getAttribute('aria-label')))
+  const attach = async (...names: string[]) => {
+    const paths = names.map((n) => join(home, n))
+    names.forEach((n, i) => writeFileSync(paths[i]!, n.endsWith('.png') ? png : 'a,b'))
+    await app.evaluate(({ ipcMain }, p) => { ipcMain.removeHandler('relay:pickImages'); ipcMain.handle('relay:pickImages', () => ({ ok: true, value: p })) }, paths)
+    await main.getByRole('button', { name: 'Add images' }).last().click(); await w.getByRole('menuitem', { name: 'Images', exact: true }).click()
+    await main.getByRole('button', { name: `Open ${names.at(-1)}` }).waitFor()
+  }
+  const composer = w.locator('#composer'), shown = async (want: string[]) => { for (let i = 0; i < 40 && JSON.stringify(await chips()) !== JSON.stringify(want); i++) await w.waitForTimeout(100); assert.deepEqual(await chips(), want) }
+  await check('attachments wait with their own message', async () => {
+    await away(); await open('Chat one'); await attach('photo.png', 'bills.csv')
+    await away(); await open('Chat two'); await composer.waitFor(); await shown([]); await attach('trip.csv')
+    await away(); await side.getByRole('button', { name: /^New chat/ }).click(); await w.locator('.home-box').waitFor(); await shown([])
+    await away(); await open('Chat one'); await shown(['Open photo.png', 'Open bills.csv'])
+    await away(); await open('Chat two'); await shown(['Open trip.csv'])
+  })
+  await check('a file that has gone is named, and the rest stay', async () => {
+    await away(); rmSync(join(home, 'bills.csv')); await open('Chat one')
+    await main.getByText('bills.csv was moved or deleted, so it is no longer attached.').waitFor(); await shown(['Open photo.png'])
+    await w.screenshot({ path: join(shots, 'drafts-gone.png') })
+  })
+  await check('a file that goes just before sending stops the message, and says so', async () => {
+    const before = await calls('send')
+    rmSync(join(home, 'photo.png')); await composer.fill('What is this?'); await composer.press('Enter')
+    await main.getByText('bills.csv, photo.png were moved or deleted').waitFor()
+    assert.equal(await calls('send'), before); assert.equal(await composer.inputValue(), 'What is this?')
+    await composer.press('Enter'); await main.getByText('were moved or deleted').waitFor({ state: 'detached' })
+    assert.equal(await calls('send'), before + 1)
+  })
+  await check('sending takes its attachments, and only its own', async () => {
+    await away(); await open('Chat two'); await shown(['Open trip.csv'])
+    await composer.fill('Read it'); await composer.press('Enter'); await shown([])
+    const sent = await app.evaluate(() => (globalThis as any).calls.filter((c: unknown[]) => c[0] === 'send').at(-1))
+    assert.deepEqual(sent[6], [join(home, 'trip.csv')])
+    await away(); await open('Chat two'); await shown([])
   })
   assert.deepEqual(errors, []); assert.deepEqual(failed, [])
   console.log('chat drafts e2e passed')

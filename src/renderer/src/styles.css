@@ -761,3 +761,4 @@ button.cx-row{width:100%;gap:10px}
 .why-off{font-size:12px;color:var(--tx3);align-self:center}
 .err-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--bd);font-size:12.5px}
 .ph-act{margin-left:auto}.ph-act .btn{width:auto!important}
+.gone-line{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12.5px;color:var(--wn)}.gone-line span{min-width:0;overflow-wrap:anywhere}
