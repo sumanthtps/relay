@@ -12,9 +12,9 @@ vec3 cd=mix(vec3(.055,.105,.122),vec3(.33,.455,.49),rim*rim);cd+=vec3(1.,.80,.36
 vec3 cl=mix(vec3(.74,.745,.73),vec3(1.),smoothstep(.15,.75,rim));cl=mix(cl,vec3(1.,.84,.36),clamp(lit*1.1,0.,.75));
 float a=clamp(den*mix(.95,.9,d)+lit*.35,0.,1.)*smoothstep(.62,.3,y);gl_FragColor=vec4(mix(cl,cd,d),a);}`
 
-export interface Shot { x0: number; y0: number; x1: number; y1: number; tone?: 'warm' }
+export interface Shot { x0: number; y0: number; x1: number; y1: number; tone?: '--wn' | '--ok' }
 interface Bolt extends Shot { grow: number; seed: number; alpha: number }
-const TONES = ['--bolt', '--halo', '--wn', '--tx'] as const
+const TONES = ['--bolt', '--halo', '--wn', '--ok', '--tx'] as const
 const noise = (n: number) => { const s = Math.sin(n * 127.1 + 11.7) * 43758.5453; return (s - Math.floor(s)) * 2 - 1 }
 
 export class BoltScene {
@@ -175,7 +175,7 @@ export class BoltScene {
     g.clearRect(0, 0, this.width, this.height)
     g.lineJoin = g.lineCap = 'round'
     for (const b of this.bolts) {
-      const points = this.path(b, t), core = this.colours[b.tone ? '--wn' : '--bolt']!, halo = b.tone ? core : this.colours['--halo']!, swell = 1 + pulse * 0.9
+      const points = this.path(b, t), core = this.colours[b.tone ?? '--bolt']!, halo = b.tone ? core : this.colours['--halo']!, swell = 1 + pulse * 0.9
       if (b.grow >= 1) this.glow(b.x1, b.y1, 95 * swell, halo, (this.dark ? 0.3 : 0.5) * b.alpha)
       g.strokeStyle = halo
       for (const [w, a] of [[30, 0.035], [23, 0.04], [17, 0.05], [12, 0.07], [8, 0.11], [5, 0.2]] as const) {

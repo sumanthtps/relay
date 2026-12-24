@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isOlder, needs, rows, strongest, type Source } from '../src/shared/sidebar'
+import { isOlder, isReady, needs, rows, strongest, type Source } from '../src/shared/sidebar'
 
 const now = 1_800_000_000_000
 const day = 24 * 3600e3
@@ -14,6 +14,14 @@ describe('needs', () => {
     const list = needs(src({ plans: { s1: [plan('Pay', changed), plan('Plan it', { status: 'draft' }), plan('Half', { status: 'paused' }), plan('Broke', { status: 'failed' }), plan('Fine')] } }))
     expect(list.map((n) => n.ask).sort()).toEqual(['Go on with “Half”?', 'Merge “Pay”?', 'Start “Plan it”?', '“Broke” did not finish'])
     expect(list.every((n) => n.from === 'Shop' && n.source === 'projects')).toBe(true)
+  })
+  it('calls work ready only when merging is all that is left', () => {
+    const ready = (plans: any[], approvals: any[] = []) => needs(src({ plans: { s1: plans }, approvals })).map(isReady)
+    expect(ready([plan('a', changed)])).toEqual([true])
+    expect(ready([plan('a', { ...changed, status: 'failed' })])).toEqual([false])
+    expect(ready([plan('a', { status: 'draft' })])).toEqual([false])
+    expect(ready([plan('a', { ...changed, race: 'r' }), plan('b', { ...changed, race: 'r' })])).toEqual([false])
+    expect(ready([plan('a', changed)], [ask('q', { subtaskId: 'a/1' })])).toEqual([false])
   })
   it('puts permissions first and never lists their thread twice', () => {
     const list = needs(src({ plans: { s1: [plan('Old', { status: 'draft', createdAt: now - 1000 }), plan('t', { status: 'running' })] }, approvals: [ask('a', { subtaskId: 't/1' })] }))

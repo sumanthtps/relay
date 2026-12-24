@@ -3,7 +3,7 @@ import { habits, reminder, route, searchWords, type Job } from '../../../shared/
 import { captured, clock, dayWord, endOfDay, parseEntry } from '../../../shared/dia-day'
 import { reviewLinks } from '../../../shared/reviewDiff'
 import { teamProjects, ticketLink } from '../../../shared/tickets'
-import { rows, STATE_WORDS, strongest } from '../../../shared/sidebar'
+import { isReady, rows, STATE_WORDS, strongest } from '../../../shared/sidebar'
 import type { Project, Session } from '../../../shared/types'
 import { Composer, type Delivery, type Destination } from '../Composer'
 import { I } from '../icons'
@@ -17,7 +17,6 @@ import './home.css'
 
 interface Place { id: string; name: string; icon: string; line: string; state?: string }
 type Undo = () => Promise<unknown>
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 function verb(job: Job, assistant: string): string {
   if (job.kind === 'chat') return 'Start a chat'
@@ -86,9 +85,10 @@ export function Home({ session }: { session: Session }) {
     return [
       { id: 'chat', name: 'New chat', icon: 'chat', line: 'Ask anything' },
       ...shown.map((p): Place => {
-        const own = list.filter((r) => r.projectId === p.id), state = strongest(own)
+        const own = list.filter((r) => r.projectId === p.id), state = strongest(own), asks = waiting.filter((n) => n.projectId === p.id)
         // Put off for an hour: say so quietly, as the line above does.
-        if (state === 'need' && !waiting.some((n) => n.projectId === p.id)) return { id: p.id, name: p.name, icon: '', line: 'Asking again later' }
+        if (state === 'need' && !asks.length) return { id: p.id, name: p.name, icon: '', line: 'Asking again later' }
+        if (state === 'need' && asks.every(isReady)) return { id: p.id, name: p.name, icon: '', line: 'Ready to merge', state: 'ready' }
         return { id: p.id, name: p.name, icon: '', line: STATE_WORDS[state] ?? own[0]?.title ?? 'Nothing here yet', state }
       }),
       ...(open.length ? [] : [{ id: 'open', name: 'Open a folder', icon: 'folder', line: 'Work on a project' }]),
@@ -100,6 +100,7 @@ export function Home({ session }: { session: Session }) {
   const nameOf = (id: string) => places.find((p) => p.id === id)?.name ?? ''
   const fresh = !projects.length && !sessions.some((s) => s.id !== session.id && !s.parentId)
 
+  const ready = waiting.filter(isReady).length, asks = waiting.length - ready
   const need = asking ? waiting[0] : undefined
   useEffect(() => {
     if (!asking || waiting.length) return
@@ -125,7 +126,7 @@ export function Home({ session }: { session: Session }) {
     const end = (id: string) => base.querySelector(`[data-place="${CSS.escape(id)}"]`)?.getBoundingClientRect()
     if (need) {
       const to = end(need.review ? 'review' : need.source === 'dia' ? 'dia' : need.projectId ?? 'chat')
-      return to ? [{ x0: x(box.left + box.width / 2), y0: y(box.bottom), x1: x(to.left + to.width / 2), y1: y(to.top), tone: 'warm' }] : []
+      return to ? [{ x0: x(box.left + box.width / 2), y0: y(box.bottom), x1: x(to.left + to.width / 2), y1: y(to.top), tone: isReady(need) ? '--ok' : '--wn' }] : []
     }
     const marks = ghost.current?.classList.contains('long') ? [] : [...ghost.current?.querySelectorAll<HTMLElement>('mark') ?? []]
     return jobs.flatMap((job, i): Shot[] => {
@@ -333,7 +334,7 @@ export function Home({ session }: { session: Session }) {
       <header className="home-head">
         <h1>What should we work on?</h1>
         {waiting.length > 0
-          ? <button type="button" className="home-waits" aria-expanded={asking} onClick={() => { total.current = waiting.length; setAsking(!asking) }}>{asking ? 'Back to typing' : <>{plural(waiting.length, 'thing')} {waiting.length === 1 ? 'needs' : 'need'} you<I n="chevr" s={15} /></>}</button>
+          ? <button type="button" className="home-waits" aria-expanded={asking} onClick={() => { total.current = waiting.length; setAsking(!asking) }}>{asking ? 'Back to typing' : <>{asks > 0 && <b>{asks} {asks === 1 ? 'needs' : 'need'} you</b>}{asks > 0 && ready > 0 && ' '}{ready > 0 && <em>{ready} {ready === 1 ? 'is' : 'are'} ready</em>}<I n="chevr" s={15} /></>}</button>
           : <p>{fresh ? 'Your first message can go to any of these places.' : cleared ? 'Nothing is waiting for you.' : ''}</p>}
       </header>
       {need && <section key={need.key} className="home-ask" aria-label={need.ask}><NeedInside n={need} close={() => {}} count={total.current > 1 ? `${Math.max(1, total.current - waiting.length + 1)} of ${Math.max(total.current, waiting.length)}` : undefined} /></section>}

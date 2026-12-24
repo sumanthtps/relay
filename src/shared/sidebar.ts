@@ -122,6 +122,9 @@ export function needs({ projects, sessions, plans, approvals, reviews = [], tick
   return out.filter((n) => !((later[n.key] ?? 0) > now)).sort((a, b) => Number(!!b.approvals.length) - Number(!!a.approvals.length) || a.at - b.at)
 }
 
+// Finished work with nothing left to do but merge it. Everything else waits for an answer first.
+export const isReady = (n: Need): boolean => !n.approvals.length && !n.review && !n.ticket && n.plans.length === 1 && n.plans[0]!.status === 'done' && canMerge(n.plans[0]!)
+
 // The chats and threads to list. A chat with open threads is reached through them, so a task is never listed twice.
 export function rows({ sessions, plans, approvals, unread = [], now = Date.now() }: Source): Row[] {
   const waiting = new Set(approvals.map((a) => a.sessionId))

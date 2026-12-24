@@ -21,7 +21,10 @@ git(shop, 'init', '-q'); git(shop, 'add', '.'); git(shop, 'commit', '-qm', 'firs
 const db = new RelayDb(join(dataDir, 'relay.db'))
 db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true, theme: 'dark' } as any)
 const site = db.addProject(shop, 'shop-site')
-db.addProject(mkdtempSync(join(dataDir, 'trip-')), 'travel-notes')
+const trip = join(dataDir, 'trip')
+mkdirSync(trip); writeFileSync(join(trip, 'search.ts'), 'export const find = 1\n')
+git(trip, 'init', '-q'); git(trip, 'add', '.'); git(trip, 'commit', '-qm', 'first')
+const notes = db.addProject(trip, 'travel-notes')
 const chat = (title: string, projectId: string | null) => {
   const s = db.createSession({ title, projectId, engine: 'claude', model: 'sonnet', effort: 'medium', mode: 'auto' } as any)
   db.addMessage({ sessionId: s.id, role: 'user', content: 'Can you help?', meta: {} })
@@ -33,6 +36,10 @@ const work = chat('Shop work', site.id)
 const last = chat('Weekend in Lisbon', null)
 db.savePlan({ id: 'coupons', sessionId: work.id, version: 1, title: 'Add coupons', status: 'draft', planningUsage: null, withinBudget: true, autoApprove: false, createdAt: now - 60000,
   rows: [{ id: 'r1', title: 'Read the cart code', status: 'pending', dependsOn: [], attempts: 0, resultSummary: null, assignment: { engine: 'claude', model: 'sonnet', effort: 'medium' }, estimate: { claude: { low: 0, high: 1, confidence: 'high' }, codex: { low: 0, high: 0, confidence: 'high' } } }] } as any)
+const done = chat('Notes work', notes.id)
+db.savePlan({ id: 'search', sessionId: done.id, version: 1, title: 'Faster search', status: 'done', planningUsage: null, withinBudget: true, autoApprove: false, createdAt: now - 50000, finishedAt: now - 30000,
+  tree: { root: trip, sub: '', path: trip, base: git(trip, 'rev-parse', 'HEAD') }, diff: { files: [{ path: 'search.ts', added: 5, removed: 2, status: 'modified' }], added: 5, removed: 2 },
+  rows: [{ id: 'r1', title: 'Faster search', status: 'done', dependsOn: [], attempts: 1, resultSummary: 'Search now answers as you type.', assignment: { engine: 'claude', model: 'sonnet', effort: 'medium' }, estimate: { claude: { low: 0, high: 1, confidence: 'high' }, codex: { low: 0, high: 0, confidence: 'high' } } }] } as any)
 db.kvSet('ui:last', { sessionId: last.id, planId: null })
 db.close()
 
@@ -131,13 +138,19 @@ try {
     await w.waitForFunction(() => [...document.querySelectorAll('input')].some((i) => i.value === 'budget'))
   })
   await step('what needs you is answered here', async () => {
+    for (let i = 0; i < 100 && !(await call('projectPlans', site.id)).every((p: any) => p.id === 'coupons' || p.status === 'done'); i++) await w.waitForTimeout(200)
     await newChat(); await box().fill('')
-    await home().getByRole('button', { name: /2 things need you/ }).click()
+    assert.match(await place(notes.id).innerText(), /Ready to merge/)
+    assert(await place(notes.id).evaluate((e) => e.classList.contains('ready')))
+    await shot('dark-ready'); await scan('ready')
+    await home().getByRole('button', { name: '1 needs you 1 is ready' }).click()
     await home().getByRole('heading', { name: /Start/ }).waitFor()
     await shot('dark-needs'); await scan('needs')
     await home().getByText('1 of 2').waitFor()
     await home().getByRole('button', { name: 'Not now, ask in an hour' }).click()
     await home().getByText('2 of 2').waitFor()
+    await home().getByRole('heading', { name: 'Merge “Faster search”?' }).waitFor()
+    await shot('dark-merge')
     await home().getByRole('button', { name: 'Not now, ask in an hour' }).click()
     await home().getByText('Nothing is waiting for you.').waitFor()
     await shot('dark-clear')
@@ -145,6 +158,9 @@ try {
   await step('light, narrow, large and calm all hold', async () => {
     await call('saveSettings', { theme: 'light' })
     await w.locator('.app.lt').waitFor()
+    await w.evaluate(() => localStorage.removeItem('thunder:later')); await w.reload()
+    await newChat()
+    await home().getByRole('button', { name: '1 needs you 1 is ready' }).waitFor()
     await shot('light'); await scan('light')
     await box().fill('Add a size guide to shop-site')
     await shot('light-bolt'); await scan('light-bolt')
