@@ -77,7 +77,7 @@ export interface Host {
   openProviderSettings: () => void
   openPlace: (place: BarPlace) => void
   setMenuState: (st: Record<string, boolean>) => void
-  openPathDefault: (p: string) => void
+  openPathDefault: (p: string) => Promise<void>
   saveFile: (name: string) => Promise<string | null>
   pickFolder: () => Promise<string | null>
   pickContext: () => Promise<string[]>
@@ -260,7 +260,7 @@ export function buildApi(relay: Relay, host: Host) {
       if (!existsSync(f)) writeFileSync(f, `# ${p.name}\n\n`)
       return f
     },
-    sessions: (opts: { projectId?: string | null; archived?: boolean; search?: string }) => relay.db.listSessions(opts),
+    sessions: (opts: { projectId?: string | null; archived?: boolean; search?: string }) => relay.db.listSessions(opts).filter((s) => !opts.archived || s.id !== relay.db.kvGet<string>('service:session')),
     createSession: (o: { projectId: string | null; mode?: OrchestratorMode; model?: string; effort?: Effort }) => relay.createSession(o),
     homeChat: () => relay.homeChat(),
     updateSession: (id: string, patch: Record<string, unknown>) => relay.updateSession(id, patch as any),

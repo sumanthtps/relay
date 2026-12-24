@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell, webContents, nativeTheme, Menu, Notification, screen } from 'electron'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { wireDia } from './dia'
@@ -29,6 +29,10 @@ function send(type: string, data: unknown): void {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('relay:event', { type, data })
 }
 
+function stillThere(path: string): void {
+  if (!existsSync(path)) throw new Error(`${basename(path)} is no longer there.`)
+}
+
 function openThreadWindow(planId: string): void {
   const w = new BrowserWindow({
     width: 760,
@@ -54,23 +58,33 @@ function openThreadWindow(planId: string): void {
   else void w.loadFile(join(import.meta.dirname, '../renderer/index.html'), { hash: `thread=${planId}` })
 }
 
-function openThreadLink(url: string): void {
-  const chat = /^(?:thunder|relay):\/\/chat\/([\w-]+)/.exec(url)
-  if (chat && relay?.db.getSession(chat[1]!)) {
-    if (!win || win.isDestroyed()) createWindow()
-    win?.show()
-    win?.focus()
-    send('open-session', chat[1])
-    return
-  }
-  const m = /^(?:thunder|relay):\/\/thread\/([\w-]+)/.exec(url)
-  if (!m || !relay) return
-  const plan = relay.db.getPlan(m[1]!)
-  if (!plan) return
+// Every way in goes through here, because the main window may be hidden, closed or still loading.
+function showMain(): BrowserWindow {
   if (!win || win.isDestroyed()) createWindow()
-  win?.show()
-  win?.focus()
-  send('open-thread', { planId: plan.id, sessionId: plan.sessionId })
+  const w = win!
+  if (w.isMinimized()) w.restore()
+  w.show()
+  app.focus({ steal: true })
+  w.focus()
+  return w
+}
+
+function tell(w: BrowserWindow, type: string, data: unknown): void {
+  const go = () => { if (!w.isDestroyed()) w.webContents.send('relay:event', { type, data }) }
+  if (w.webContents.isLoading()) w.webContents.once('did-finish-load', () => setTimeout(go, 600))
+  else go()
+}
+
+const tellMain = (type: string, data: unknown): void => tell(showMain(), type, data)
+
+function openThreadLink(url: string): void {
+  if (!relay) return
+  const m = /^(?:thunder|relay):\/\/(chat|thread)\/([\w-]+)/.exec(url)
+  if (!m) return tellMain('error', { message: 'Thunder cannot open that link.' })
+  if (m[1] === 'chat') return tellMain('open-session', m[2])
+  const plan = relay.db.getPlan(m[2]!)
+  if (plan) tellMain('open-thread', { planId: plan.id, sessionId: plan.sessionId })
+  else tellMain('error', { message: 'That thread was deleted.' })
 }
 
 const trusted = new Set<number>()
@@ -92,32 +106,17 @@ app.on('open-file', (e, path) => {
 function askAboutFiles(): void {
   clearTimeout(askTimer)
   askTimer = setTimeout(() => {
-    if (!win || win.isDestroyed()) createWindow()
-    win?.show()
-    win?.focus()
-    const go = () => { const paths = pendingFiles; pendingFiles = []; if (paths.length) send('ask-files', paths) }
-    if (win?.webContents.isLoading()) win.webContents.once('did-finish-load', () => setTimeout(go, 600))
-    else go()
+    const paths = pendingFiles
+    pendingFiles = []
+    if (paths.length) tellMain('ask-files', paths)
   }, 150)
 }
 
-// From the menu bar, where the main window may be hidden, closed or not there yet.
 function openPlace(place: BarPlace): void {
-  if (!win || win.isDestroyed()) createWindow()
-  const w = win!
-  if (w.isMinimized()) w.restore()
-  w.show()
-  app.focus({ steal: true })
-  w.focus()
-  const tell = (type: string, data: unknown) => w.webContents.send('relay:event', { type, data })
-  const go = () => {
-    if (w.isDestroyed()) return
-    if (place.to === 'chat') place.planId ? tell('open-thread', { sessionId: place.sessionId, planId: place.planId }) : tell('open-session', place.sessionId)
-    else if (place.to === 'review') tell('open-review', place.id)
-    else if (place.to !== 'app') tell('menu', place.to)
-  }
-  if (w.webContents.isLoading()) w.webContents.once('did-finish-load', () => setTimeout(go, 600))
-  else go()
+  if (place.to === 'chat') place.planId ? tellMain('open-thread', { sessionId: place.sessionId, planId: place.planId }) : tellMain('open-session', place.sessionId)
+  else if (place.to === 'review') tellMain('open-review', place.id)
+  else if (place.to === 'app') showMain()
+  else tellMain('menu', place.to)
 }
 
 function createWindow(): void {
@@ -140,6 +139,9 @@ function createWindow(): void {
   })
   trusted.add(win.webContents.id)
   const mainWindow = win
+  const wid = win.webContents.id
+  pages.add(mainWindow)
+  mainWindow.on('closed', () => { trusted.delete(wid); pages.delete(mainWindow); if (win === mainWindow) win = null })
   const syncTitleBar = () => mainWindow.webContents.send('relay:event', { type: 'fullscreen', data: mainWindow.isFullScreen() })
   mainWindow.on('enter-full-screen', syncTitleBar)
   mainWindow.on('leave-full-screen', syncTitleBar)
@@ -159,10 +161,28 @@ function createWindow(): void {
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 }
 
+// The windows with the whole app in them, which is where the menu acts.
+const pages = new Set<BrowserWindow>()
+
+function fromMenu(id: string): void {
+  const front = BrowserWindow.getFocusedWindow()
+  if (front && pages.has(front)) return tell(front, 'menu', id)
+  // With no window left there is nothing to show or hide, so opening one is the answer.
+  if (!win && id.startsWith('toggle-')) { showMain(); return }
+  tellMain('menu', id)
+}
+
+function dialogParent(): BrowserWindow[] {
+  const front = BrowserWindow.getFocusedWindow()
+  const w = front && !ownsBar(front) ? front : win
+  return w ? [w] : []
+}
+const askOpen = (o: Electron.OpenDialogOptions) => dialog.showOpenDialog(...dialogParent() as [BrowserWindow], o)
+
 let menuState = { session: false, thread: false, canBack: false, canForward: false, closed: false, project: false }
 
 function buildMenu(): void {
-  const m = (id: string) => () => send('menu', id)
+  const m = (id: string) => () => fromMenu(id)
   const template: Electron.MenuItemConstructorOptions[] = [
     {
       label: 'Thunder',
@@ -190,8 +210,10 @@ function buildMenu(): void {
         { label: 'New Thread', enabled: menuState.project, click: m('new-thread') },
         { type: 'separator' },
         { label: 'Open File…', accelerator: 'CmdOrCtrl+O', click: async () => {
-          const r = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow() ?? win!, { properties: ['openFile'] })
-          if (!r.canceled && r.filePaths[0]) send('open-file', r.filePaths[0])
+          const r = await askOpen({ properties: ['openFile'] })
+          if (r.canceled || !r.filePaths[0]) return
+          const front = BrowserWindow.getFocusedWindow()
+          tell(front && pages.has(front) ? front : showMain(), 'open-file', r.filePaths[0])
         } },
         { label: 'Open Folder…', accelerator: 'Shift+CmdOrCtrl+O', click: m('open-project') },
         { label: 'Reopen Closed Session', accelerator: 'Shift+CmdOrCtrl+T', enabled: menuState.closed, click: m('reopen') },
@@ -250,7 +272,8 @@ function newMainWindow(sessionId?: string): void {
   })
   trusted.add(w.webContents.id)
   const wid = w.webContents.id
-  w.on('closed', () => trusted.delete(wid))
+  pages.add(w)
+  w.on('closed', () => { trusted.delete(wid); pages.delete(w) })
   w.once('ready-to-show', () => w.show())
   const hash = sessionId ? `chat=${encodeURIComponent(sessionId)}` : 'window'
   w.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) void shell.openExternal(url); return { action: 'deny' } })
@@ -266,26 +289,24 @@ registerScheme()
 if (!app.requestSingleInstanceLock()) app.quit()
 else app.whenReady().then(async () => {
   app.on('second-instance', () => {
-    if (!win || win.isDestroyed()) return createWindow()
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
+    if (relay) showMain()
   })
   buildMenu()
   if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(join(import.meta.dirname, '../../build/icon.png'))
   setPreviewCache(join(app.getPath('temp'), 'relay-previews'))
   handleScheme()
-  relay = new Relay(dataDir)
+  try { relay = new Relay(dataDir) } catch (e) {
+    const { response } = await dialog.showMessageBox({ type: 'error', message: 'Thunder could not open its data', detail: `${(e as Error).message}\n\n${dataDir}`, buttons: ['Try again', 'Show the folder', 'Quit'], defaultId: 0, cancelId: 2 })
+    if (response === 0) app.relaunch()
+    if (response === 1) shell.showItemInFolder(dataDir)
+    return app.exit(response === 0 ? 0 : 1)
+  }
   setTimeout(() => void relay?.connectorStatus(null).catch(() => {}), 4000)
   relay.remote.on('state', (st: unknown) => send('remote', st))
   const notify = (title: string, body: string, sessionId: string) => {
     if (!Notification.isSupported() || (win && win.isFocused())) return
     const n = new Notification({ title, body, silent: false })
-    n.on('click', () => {
-      win?.show()
-      win?.focus()
-      send('open-session', sessionId)
-    })
+    n.on('click', () => tellMain('open-session', sessionId))
     n.show()
   }
   const lastPlan = new Map<string, string>()
@@ -318,7 +339,7 @@ else app.whenReady().then(async () => {
   relay.on('reminder', (r: any) => {
     if (Notification.isSupported()) {
       const n = new Notification({ title: 'Thread reminder', body: r.title })
-      n.on('click', () => { win?.show(); win?.focus(); send('open-thread', { planId: r.planId, sessionId: r.sessionId }) })
+      n.on('click', () => tellMain('open-thread', { planId: r.planId, sessionId: r.sessionId }))
       n.show()
     }
     send('open-thread', { planId: r.planId, sessionId: r.sessionId, reminder: true })
@@ -352,13 +373,7 @@ else app.whenReady().then(async () => {
   relay.trash = (path) => shell.trashItem(path)
   const sendWindow = async () => {
     const shot = await frontWindow()
-    if (!win || win.isDestroyed()) createWindow()
-    if (win!.isMinimized()) win!.restore()
-    win!.show()
-    win!.focus()
-    const tell = () => win?.webContents.send('relay:event', { type: 'front-window', data: shot })
-    if (win!.webContents.isLoading()) win!.webContents.once('did-finish-load', () => setTimeout(tell, 800))
-    else tell()
+    tellMain('front-window', shot)
   }
   const windowKey = (on: boolean) => {
     if (process.platform !== 'darwin') return
@@ -374,30 +389,34 @@ else app.whenReady().then(async () => {
     windowKey,
     browser: async (action) => browser?.act(action),
     pickFolder: async () => {
-      const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'] })
+      const r = await askOpen({ properties: ['openDirectory', 'createDirectory'] })
       return r.canceled ? null : r.filePaths[0]
     },
     saveFile: async (name: string) => {
-      const r = await dialog.showSaveDialog(win!, { defaultPath: join(app.getPath('downloads'), name) })
+      const r = await dialog.showSaveDialog(...dialogParent() as [BrowserWindow], { defaultPath: join(app.getPath('downloads'), name) })
       return r.canceled || !r.filePath ? null : r.filePath
     },
     pickContext: async () => {
-      const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'openDirectory', 'multiSelections'] })
+      const r = await askOpen({ properties: ['openFile', 'openDirectory', 'multiSelections'] })
       return r.canceled ? [] : r.filePaths
     },
     pickFiles: async () => {
-      const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }] })
+      const r = await askOpen({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }] })
       return r.canceled ? [] : r.filePaths
     },
     pickAnyFiles: async () => {
-      const r = await dialog.showOpenDialog(win!, { properties: ['openFile', 'multiSelections'] })
+      const r = await askOpen({ properties: ['openFile', 'multiSelections'] })
       return r.canceled ? [] : r.filePaths
     },
     openExternal: (url: string) => {
       if (/^https:\/\//.test(url)) void shell.openExternal(url)
     },
-    reveal: (path: string) => shell.showItemInFolder(path),
-    openPathDefault: (path: string) => void shell.openPath(path),
+    reveal: (path: string) => { stillThere(path); shell.showItemInFolder(path) },
+    openPathDefault: async (path: string) => {
+      stillThere(path)
+      const why = await shell.openPath(path)
+      if (why) throw new Error(why)
+    },
     openTerminal: (dir: string) => { execFile('/usr/bin/open', ['-a', 'Terminal', dir]) },
     trust: (id) => trusted.add(id),
     untrust: (id) => trusted.delete(id),
@@ -407,14 +426,7 @@ else app.whenReady().then(async () => {
       newMainWindow(sessionId)
     },
     openPlace,
-    openProviderSettings: () => {
-      if (!win || win.isDestroyed()) createWindow()
-      const open = () => win?.webContents.send('relay:event', { type: 'menu', data: 'provider-settings' })
-      win?.show()
-      win?.focus()
-      if (win?.webContents.isLoading()) win.webContents.once('did-finish-load', open)
-      else open()
-    },
+    openProviderSettings: () => tellMain('menu', 'provider-settings'),
     setMenuState: (st) => { const next = { ...menuState, ...st }; if (JSON.stringify(next) !== JSON.stringify(menuState)) { menuState = next; buildMenu() } },
     emit: send,
     emitTo: (sender, type, data) => {
@@ -448,7 +460,7 @@ else app.whenReady().then(async () => {
   relay.on('notify', (n: { title: string; body: string; sessionId?: string }) => {
     if (!Notification.isSupported()) return
     const note = new Notification({ title: n.title, body: n.body })
-    note.on('click', () => { win?.show(); win?.focus(); if (n.sessionId) openThreadLink('thunder://chat/' + n.sessionId); else send('open-review', null) })
+    note.on('click', () => n.sessionId ? tellMain('open-session', n.sessionId) : tellMain('open-review', null))
     note.show()
   })
   if (!process.env.RELAY_DATA_DIR) {
@@ -456,17 +468,12 @@ else app.whenReady().then(async () => {
     setInterval(() => void relay?.prCare.tick(), 5 * 60 * 1000).unref()
     setInterval(() => void relay?.githubEvents.tick(), 5 * 60 * 1000).unref()
   }
-  createWindow()
-  await relay.init().catch((e) => send('fatal', String(e)))
+  if (!win) createWindow()
+  await relay.init().catch((e) => { if (win) tell(win, 'fatal', (e as Error).message ?? String(e)) })
   relay.tickets.resume()
   wireDia(relay, (job, id) => {
     if (job === 'desktop') return relay!.emit('dia-light')
-    if (!win || win.isDestroyed()) createWindow()
-    const open = () => win?.webContents.send('relay:event', { type: 'open-dia', data: { job, id } })
-    win?.show()
-    win?.focus()
-    if (win?.webContents.isLoading()) win.webContents.once('did-finish-load', open)
-    else open()
+    tellMain('open-dia', { job, id })
   })
   startMenuBar(relay, { trust: (id) => trusted.add(id), untrust: (id) => trusted.delete(id), open: openPlace })
   send('ready', true)

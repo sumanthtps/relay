@@ -25,8 +25,9 @@ function Notes({ sessionId, text }: { sessionId: string; text?: string }) {
   const close = () => set({ noteDialog: undefined })
   useEffect(() => {
     dialog.current?.showModal()
-    void api.call('sharedNotes', sessionId).then(({ folder, notes }) => { setFolder(folder); setNotes(notes) }).catch((e) => setError(e.message))
+    load()
   }, [sessionId])
+  const load = () => { setError(''); void api.call('sharedNotes', sessionId).then(({ folder, notes }) => { setFolder(folder); setNotes(notes) }).catch((e) => setError(e.message)) }
   const save = async () => {
     if (!draft) return
     try {
@@ -47,7 +48,7 @@ function Notes({ sessionId, text }: { sessionId: string; text?: string }) {
   return <dialog ref={dialog} className="instructions-dialog shared-memory" aria-label="Memory" onClose={close} onKeyDown={(e) => e.stopPropagation()}>
     <div className="memory-head"><strong>Memory</strong><button className="ib" aria-label="Close memory" onClick={close}><I n="x" s={18} /></button></div>
     <div className="memory-meta">Shared with Claude Code and Codex in Thunder for {folder ? 'this folder' : 'this chat and its side chats'}.</div>
-    {error && <div role="alert" style={{ color: 'var(--bd)' }}>{error}</div>}
+    {error && <div role="alert" style={{ color: 'var(--bd)' }}>{error} {folder === undefined && <button type="button" className="btn sm" onClick={load}>Try again</button>}</div>}
     <div className="memory-layout">
       <div className="memory-index">
         <button className="si" disabled={!!draft || folder === undefined} onClick={() => { setDeleting(false); edit({ id: null, title: '', text: '' }) }}><I n="plus" />New memory</button>

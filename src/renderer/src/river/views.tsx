@@ -178,10 +178,16 @@ export function RaceView({ tries, back, hot, solo }: { tries: Plan[]; back: () =
     setBusy(false)
     solo(win.id)
   }
+  const drop = async () => {
+    setBusy(true)
+    for (const p of tries) if (await safe(api.call('updateThread', p.id, { resolved: true })) === null) break
+    setBusy(false)
+    back()
+  }
   if (shown) return <div className="rv2-fill"><Head title={modelInfo(activeRow(shown)?.assignment.model)?.label ?? 'Changes'} back={() => setChanges(null)} /><ThreadChanges plan={shown} close={() => setChanges(null)} /></div>
   return (
     <div className="rv2-view scroll" tabIndex={0} role="region" aria-label="Race">
-      <Head title={tries[0].title} back={back}>{tries.some((p) => p.status === 'draft') && <button type="button" className="btn pr" onClick={() => { for (const p of tries) if (p.status === 'draft') approveDraft(p.id) }}>Start both</button>}</Head>
+      <Head title={tries[0].title} back={back}>{tries.some((p) => p.status === 'draft') && <button type="button" className="btn pr" onClick={() => { for (const p of tries) if (p.status === 'draft') approveDraft(p.id) }}>Start both</button>}{tries.every((p) => p.status === 'failed') && <button type="button" className="btn pr" disabled={busy} title="Neither finished. Open one to try it again." onClick={() => void drop()}>Put both away</button>}</Head>
       <div className="rv2-duo">{tries.map((p) => {
         const row = activeRow(p)
         const done = p.status !== 'running' && p.status !== 'approved' && p.status !== 'draft'
@@ -196,7 +202,7 @@ export function RaceView({ tries, back, hot, solo }: { tries: Plan[]; back: () =
             </dl>
             {done && p.status !== 'failed' ? <div className="rv2-clip"><Markdown text={summaryOf(p)} reply /></div> : <small>{done ? 'Did not finish' : p.status === 'draft' ? 'Not started' : 'Working'}</small>}
             <div className="rv2-row">
-              <button type="button" className="btn pr" disabled={busy || !done || p.status === 'failed'} title={canMerge(p) ? 'Merges this one and resolves the other' : 'Resolves the other'} onClick={() => void keep(p)}>Keep this</button>
+              <button type="button" className="btn pr" disabled={busy || !done || p.status === 'failed'} title={p.status === 'failed' ? 'It did not finish' : !done ? 'Still working' : canMerge(p) ? 'Merges this one and resolves the other' : 'Resolves the other'} onClick={() => void keep(p)}>Keep this</button>
               {!!p.diff?.files.length && <button type="button" className="btn gh" onClick={() => setChanges(p.id)}>Changes</button>}
               <button type="button" className="btn gh" onClick={() => solo(p.id)}>Open</button>
             </div>

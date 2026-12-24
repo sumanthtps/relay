@@ -105,7 +105,7 @@ rl.on('line', (line) => {
   if (process.env.FAKE_ARGS_LOG && /^thread\/(start|resume|fork)$/.test(msg.method)) appendFileSync(process.env.FAKE_ARGS_LOG, JSON.stringify(['codex', msg.method, p.config, p.approvalPolicy]) + '\n')
   switch (msg.method) {
     case 'initialize': return reply({ userAgent: 'fake' })
-    case 'account/read': return reply({ account: { type: 'chatgpt', email: 'cx@example.com', planType: 'plus', workspaceName: null }, userId: 'u', requiresOpenaiAuth: true })
+    case 'account/read': return reply({ account: process.env.FAKE_SIGNED_OUT ? null : { type: 'chatgpt', email: 'cx@example.com', planType: 'plus', workspaceName: null }, userId: 'u', requiresOpenaiAuth: true })
     case 'plugin/installed': return reply({ marketplaces: [], marketplaceLoadErrors: [] })
     case 'thread/unsubscribe': if (process.env.FAKE_ARGS_LOG) appendFileSync(process.env.FAKE_ARGS_LOG, JSON.stringify(['codex', msg.method]) + '\n'); return reply({ status: 'unsubscribed' })
     case 'skills/list': if (process.env.FAKE_SKILLS) return reply({ data: [{ skills: readdirSync(join(homedir(), '.agents/skills')).map((name) => ({ name, enabled: true, scope: 'user', path: join(homedir(), '.agents/skills', name, 'SKILL.md'), description: /description: (.*)/.exec(readFileSync(join(homedir(), '.agents/skills', name, 'SKILL.md'), 'utf8'))?.[1] ?? '' })) }] })

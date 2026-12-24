@@ -102,7 +102,7 @@ export function MenuBarPanel() {
           {others.length > 4 && <p>and {others.length - 4} more</p>}
         </section>}
         {!approvals.length && !working.length && !others.length && <p className="mb-quiet">Nothing is running, and nothing needs you.</p>}
-        {signedIn.length > 0 ? <div className="mb-plans">{signedIn.map((st) => <PlanLeft key={st.engine} st={st} pace={pace} now={now} />)}</div> : <p className="mb-quiet">Sign in to Claude or Codex to see your limits.</p>}
+        {signedIn.length > 0 ? <div className="mb-plans">{signedIn.map((st) => <PlanLeft key={st.engine} st={st} pace={pace} now={now} />)}</div> : <p className="mb-quiet">Sign in to Claude or Codex to see your limits. <button type="button" className="btn sm" onClick={() => go({ to: 'settings' })}>Sign in</button></p>}
         <footer>
           <button type="button" className="btn" onClick={() => go({ to: 'new-chat' })}><I n="plus" s={14} />New chat</button>
           <button type="button" className="btn" onClick={() => { void api.call('menuBarHide').then(() => api.call('diaLightOpen')) }}><I n="brain" s={14} />Dia</button>

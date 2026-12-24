@@ -58,7 +58,7 @@ function Editor({ mode }: { mode: 'skill' | 'command' | 'record' }) {
   if (stage === 'recording') return <div className="skill-recording" role="status">
     <span className="dot pulse" style={{ background: 'var(--bd)' }} />
     <span className="tx">Recording · {session?.title} · {steps.length} steps</span>
-    <button className="btn" disabled={!steps.length} onClick={() => {
+    <button className="btn" disabled={!steps.length} title={steps.length ? undefined : 'Send a message in this chat first. Each one becomes a step.'} onClick={() => {
       update({ ...draft, body: steps.map((step, i) => `${i + 1}. ${step}`).join('\n\n') })
       setStage('edit')
     }}>Stop and review</button>

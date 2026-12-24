@@ -11,6 +11,7 @@ import { openMemory } from '../SharedMemory'
 import { ThreadView } from '../Thread'
 import { mergePlan } from '../ThreadChanges'
 import { StepCard, useSteps, WorkDots, working } from '../StepCard'
+import { ChatNotice } from '../ChatNotice'
 import { api, approveDraft, getState, loadSessionData, newChat, openRiver, openSession, safe, set, useStore } from '../store'
 import { threadFiles } from '../../../shared/brief'
 import { canMerge, sharedFiles, threadApprovals, threadState } from '../../../shared/threadState'
@@ -41,6 +42,7 @@ function Label({ x, plan, on, past, hot, open, children }: { x: { id: string; na
 }
 
 function RowMenu({ project }: { project: Project }) {
+  const archived = useStore((s) => !!s.projectMeta[project.id]?.archived)
   const [open, setOpen] = useState(false)
   const ref = usePopover(open, setOpen)
   const act = (f: () => unknown) => () => { setOpen(false); void f() }
@@ -51,7 +53,8 @@ function RowMenu({ project }: { project: Project }) {
         <button type="button" role="menuitem" onClick={act(async () => { if (await safe(api.call('updateProject', project.id, { pinned: !project.pinned })) !== null) set((st) => ({ projects: st.projects.map((x) => x.id === project.id ? { ...x, pinned: !project.pinned } : x) })) })}><I n="pin" s={14} />{project.pinned ? 'Unpin' : 'Pin'}</button>
         <button type="button" role="menuitem" onClick={act(() => newChat(project.id))}><I n="plus" s={14} />New chat</button>
         <button type="button" role="menuitem" onClick={act(() => set({ projectSettings: project.id }))}><I n="gear" s={14} />Settings</button>
-        <button type="button" role="menuitem" onClick={act(() => api.call('revealPath', project.path))}><I n="folder" s={14} />Show in Finder</button>
+        <button type="button" role="menuitem" onClick={act(() => safe(api.call('revealPath', project.path)))}><I n="folder" s={14} />Show in Finder</button>
+        <button type="button" role="menuitem" onClick={act(async () => { const m = await safe(api.call('setProjectMeta', project.id, { archived: !archived })); if (m) set((st) => ({ projectMeta: { ...st.projectMeta, [project.id]: m } })) })}><I n="archive" s={14} />{archived ? 'Put back' : 'Archive'}</button>
         <div className="pop-sep" />
         <button type="button" role="menuitem" className="danger" onClick={act(async () => { if (confirm(`Remove ${project.name} from Thunder? Files stay on disk.`) && await safe(api.call('removeProject', project.id)) !== null) set((st) => ({ projects: st.projects.filter((x) => x.id !== project.id) })) })}><I n="trash" s={14} />Remove</button>
       </div>}
@@ -60,7 +63,7 @@ function RowMenu({ project }: { project: Project }) {
 }
 
 function ChatMenu({ projectId, sessionId }: { projectId: string; sessionId: string }) {
-  const chats = useStore((s) => s.sessions).filter((x) => x.projectId === projectId && !x.parentId)
+  const chats = useStore((s) => s.sessions).filter((x) => x.projectId === projectId && !x.parentId && (!x.archived || x.id === sessionId))
   const [open, setOpen] = useState(false)
   const ref = usePopover(open, setOpen)
   const pick = (id: string) => { setOpen(false); localStorage.setItem(`relay.last.${projectId}`, id); void openRiver(projectId, getState().openPlanId) }
@@ -102,6 +105,7 @@ function Target({ label, plans, route, mode, pick, setMode }: { label: string; p
 export function RiverPage() {
   const projects = useStore((s) => s.projects)
   const sessions = useStore((s) => s.sessions)
+  const metas = useStore((s) => s.projectMeta)
   const plansBySession = useStore((s) => s.plans)
   const approvals = useStore((s) => s.approvals)
   const schedules = useStore((s) => s.schedules)
@@ -132,6 +136,9 @@ export function RiverPage() {
   const replay = useRef<Moment[] | null>(null)
 
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60e3); return () => clearInterval(t) }, [])
+  useEffect(() => { for (const p of projects) if (!getState().projectMeta[p.id]) void safe(api.call('projectMeta', p.id)).then((m) => { if (m) set((st) => ({ projectMeta: { ...st.projectMeta, [p.id]: m } })) }) }, [projects])
+  // Archiving or deleting the open chat leaves the project open, with its next chat.
+  useEffect(() => { if (river && !session) void openRiver(river) }, [river, session?.id])
   // Anything that just happened belongs to the present.
   useEffect(() => setNow(Date.now()), [plansBySession, approvals])
 
@@ -143,7 +150,7 @@ export function RiverPage() {
   const query = river ? '' : search.trim().toLowerCase()
   const listed = useMemo(() => [...projects]
     .filter((p) => !query || [p.name, p.path, ...(plansOf.get(p.id) ?? []).map((x) => x.title)].some((x) => x.toLowerCase().includes(query)))
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt), [projects, query, plansOf])
+    .sort((a, b) => Number(!!metas[a.id]?.archived) - Number(!!metas[b.id]?.archived) || Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt), [projects, query, plansOf, metas])
   const rivers = useMemo(() => listed.map((p) => projectRiver(p, plansOf.get(p.id) ?? [], schedules.filter((t) => t.enabled && t.projectId === p.id), approvals, now)), [listed, plansOf, schedules, approvals, now])
   const plans = river ? plansOf.get(river) ?? [] : []
   const data = rivers.find((r) => r.id === river)
@@ -373,12 +380,12 @@ export function RiverPage() {
       <div ref={stage} className={`river-stage${tuck ? ' tuck' : ''}${past ? ' past' : ''}`} onPointerMove={onWater} onPointerLeave={() => { if (over) { hot([]); setOver(null) } }} onWheel={(e) => { if (!river) scene.current?.scrollRows(e.deltaY) }}>
         <canvas ref={water} aria-hidden="true" />
         <canvas ref={ink} aria-hidden="true" />
-        {!listed.length && !river && <div className="river-none">{projects.length ? 'No project matches.' : 'No projects yet.'}</div>}
+        {!listed.length && !river && <div className="river-none"><div className="empty">{projects.length ? 'No project matches.' : 'No projects yet.'}{projects.length ? <button type="button" className="btn" onClick={() => setSearch('')}>Show all</button> : <button type="button" className="btn" onClick={() => setCreating(true)}>New project</button>}</div></div>}
         {!river && listed.map((p) => {
           const r = rivers.find((x) => x.id === p.id)!
           const need = plansOf.get(p.id)?.find((x) => x.id === r.needs)
           return [
-            <button key={p.id} type="button" className="river-row" data-river-at={`row|${p.id}`} title={p.path} onFocus={() => scene.current?.showRow(p.id)} onClick={() => void openRiver(p.id)}><strong>{p.pinned && <I n="pin" s={14} />}<span>{p.name}</span></strong><small className={r.needs ? 'need' : ''}>{r.line}</small></button>,
+            <button key={p.id} type="button" className="river-row" data-river-at={`row|${p.id}`} title={p.path} onFocus={() => scene.current?.showRow(p.id)} onClick={() => void openRiver(p.id)}><strong>{p.pinned && <I n="pin" s={14} />}<span>{p.name}</span></strong><small className={r.needs ? 'need' : ''}>{metas[p.id]?.archived ? 'Archived' : r.line}</small></button>,
             <div key={`${p.id}-more`} className="river-row-act" data-river-at={`row|${p.id}`} data-end="1">{need && <button type="button" className="btn pr" aria-label={`${verb(need)} ${need.title}`} title={need.title} onClick={() => void openRiver(p.id, need.id)}>Answer</button>}<RowMenu project={p} /></div>
           ]
         })}
@@ -408,7 +415,7 @@ export function RiverPage() {
         <div className={`river-caption${caption ? '' : ' river-off'}`} role="status">{caption}{past && !replay.current && <button type="button" onClick={() => scene.current?.seek(1)}>Now</button>}</div>
         {river && session && <section className="river-sheet" data-river-sheet aria-label={project?.name} onWheel={onWheel}>
           <button type="button" className="river-grab" title={tuck ? 'Grow the river' : 'Shrink the river'} aria-label={tuck ? 'Grow the river' : 'Shrink the river'} aria-pressed={tuck} onClick={() => { autoTuck.current = false; setTuck(!tuck) }} />
-          <div className="river-talk"><ChatView key={session.id} session={session} to={to} /></div>
+          <div className="river-talk"><ChatView key={session.id} session={session} to={to} /><ChatNotice id={session.id} archived={session.archived} /></div>
           <aside className="river-side" aria-label="Details">
             {tries.length > 1 ? <RaceView tries={tries} back={home} hot={hot} solo={(id) => { setSolo(id); openPlan(id) }} />
               : selected && owner ? <div className="rv2-fill" key={selected.id}>

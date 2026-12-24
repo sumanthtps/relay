@@ -10,7 +10,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null }
 
 if (args[0] === '--version') { console.log('2.1.345 (Claude Code)'); process.exit(0) }
-if (args[0] === 'auth' && args[1] === 'status') { console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: 'test@example.com', subscriptionType: 'max' })); process.exit(0) }
+if (args[0] === 'auth' && args[1] === 'status') { console.log(JSON.stringify(process.env.FAKE_SIGNED_OUT ? { loggedIn: false } : { loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: 'test@example.com', subscriptionType: 'max' })); process.exit(0) }
 if (args[0] === 'auth') process.exit(0)
 if (args[0] === 'mcp') {
   if (process.env.FAKE_MCP_LOG && args[1] !== 'list') appendFileSync(process.env.FAKE_MCP_LOG, JSON.stringify(['claude', ...args]) + '\n')
