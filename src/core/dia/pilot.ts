@@ -52,46 +52,62 @@ export async function codexPilot(server: CodexAppServer, model: string, cwd: str
     .catch(() => server.startThread({ ...thread, developerInstructions: PILOT_PROMPT }))
   const threadId = opened.thread.id
   let closed = false
+  // Answers that were given up. What still arrives for them must not count for the next one.
+  const dead = new Set<string>()
+  let idle: Promise<void> = Promise.resolve()
+  const run = ({ text, images = [], signal }: PilotTurn, free: () => void) =>
+    new Promise<string>((resolve, reject) => {
+      if (closed || signal.aborted) { free(); return reject(Error('Stopped.')) }
+      let turnId = ''
+      let last = ''
+      const finish = (error?: Error) => {
+        server.off('notification', onNote)
+        server.off('exit', onExit)
+        signal.removeEventListener('abort', onAbort)
+        free()
+        if (error) reject(error)
+        else resolve(last)
+      }
+      const onExit = () => finish(Error('Codex stopped. Try again.'))
+      const interrupt = () => {
+        dead.add(turnId)
+        void server.interruptTurn(threadId, turnId).catch(() => finish())
+      }
+      // The caller is let go at once. The session is free again when Codex says the turn has ended.
+      const onAbort = () => {
+        if (turnId) interrupt()
+        setTimeout(finish, 3000)
+        reject(Error('Stopped.'))
+      }
+      const onNote = (method: string, params: any) => {
+        if (params?.threadId !== threadId) return
+        const id = params.turnId ?? params.turn?.id
+        if (id && id !== turnId && (turnId || dead.has(id))) return
+        if (method === 'item/completed' && params.item?.type === 'agentMessage') last = params.item.text
+        if (method === 'error' && !params.willRetry) finish(Error(params.error?.message ?? 'Codex could not answer.'))
+        if (method === 'turn/completed') finish(params.turn.status === 'completed' ? undefined : Error(params.turn.error?.message ?? 'Codex could not answer.'))
+      }
+      server.on('notification', onNote)
+      server.once('exit', onExit)
+      signal.addEventListener('abort', onAbort, { once: true })
+      server.startTurn({
+        threadId, model, effort,
+        input: [{ type: 'text', text, text_elements: [] }, ...images.map((data) => ({ type: 'image' as const, url: `data:image/jpeg;base64,${data}` }))]
+      }).then((r) => {
+        turnId = r.turn.id
+        if (signal.aborted) interrupt()
+      }, finish)
+    })
   return {
     engine: 'codex',
     model,
-    turn: ({ text, images = [], signal }) =>
-      new Promise<string>((resolve, reject) => {
-        if (closed || signal.aborted) return reject(Error('Stopped.'))
-        let turnId = ''
-        let last = ''
-        const finish = (error?: Error) => {
-          server.off('notification', onNote)
-          server.off('exit', onExit)
-          signal.removeEventListener('abort', onAbort)
-          if (error) reject(error)
-          else resolve(last)
-        }
-        const onExit = () => finish(Error('Codex stopped. Try again.'))
-        const onAbort = () => {
-          if (turnId) void server.interruptTurn(threadId, turnId).catch(() => undefined)
-          finish(Error('Stopped.'))
-        }
-        const onNote = (method: string, params: any) => {
-          if (params?.threadId !== threadId) return
-          if (turnId && params.turnId && params.turnId !== turnId) return
-          if (method === 'item/completed' && params.item?.type === 'agentMessage') last = params.item.text
-          if (method === 'error' && !params.willRetry) finish(Error(params.error?.message ?? 'Codex could not answer.'))
-          if (method === 'turn/completed' && (!turnId || params.turn.id === turnId)) {
-            finish(params.turn.status === 'completed' ? undefined : Error(params.turn.error?.message ?? 'Codex could not answer.'))
-          }
-        }
-        server.on('notification', onNote)
-        server.once('exit', onExit)
-        signal.addEventListener('abort', onAbort, { once: true })
-        server.startTurn({
-          threadId, model, effort,
-          input: [{ type: 'text', text, text_elements: [] }, ...images.map((data) => ({ type: 'image' as const, url: `data:image/jpeg;base64,${data}` }))]
-        }).then((r) => {
-          turnId = r.turn.id
-          if (signal.aborted) void server.interruptTurn(threadId, turnId).catch(() => undefined)
-        }, finish)
-      }),
+    turn: async (input) => {
+      const before = idle
+      let free!: () => void
+      idle = new Promise((r) => { free = r })
+      await before
+      return run(input, free)
+    },
     close: () => { closed = true }
   }
 }

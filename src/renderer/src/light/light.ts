@@ -2,6 +2,7 @@ import './light.css'
 import { spokenAnswer } from '../../../shared/dia-guard'
 import type { DiaInk, DiaNote } from '../../../core/dia/driver'
 import { Talk } from './talk'
+import { Ear } from '../../../shared/dia-ready'
 import { DROPS, fragment, vertex } from './shader'
 import type { DiaDrop, DiaLightEvent, DiaMark } from '../../../shared/dia-light'
 
@@ -354,6 +355,7 @@ function hush() {
   mic.title = 'Talk'
   mic.setAttribute('aria-label', 'Talk to Dia')
 }
+const ear = new Ear((words, how) => void bridge.call('diaLightHear', words, how))
 function chat() {
   if (talk) return
   if (!live) { dictate(); return }
@@ -366,8 +368,9 @@ function chat() {
       say.placeholder = 'I’m listening'
     },
     // The words show up while they are still being said.
-    words: (text) => { if (phase !== 'hold' && !['thinking', 'looking', 'acting'].includes(phase)) { clearTimeout(settle); show(text) } },
+    words: (text) => { if (phase !== 'hold' && !['thinking', 'looking', 'acting'].includes(phase)) { clearTimeout(settle); show(text); ear.words(text) } else ear.changed(text) },
     said: (text, before) => {
+      ear.done(text)
       const answer = phase === 'hold' && before === phase ? spokenAnswer(text) : undefined
       if (answer !== undefined) void bridge.call('diaLightApprove', answer)
     },
