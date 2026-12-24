@@ -34,7 +34,7 @@ await shot('00-start')
 await step('new chat', async () => { await win.getByRole('button', { name: /^New/ }).first().click(); await win.getByPlaceholder('Ask Thunder a question or start a task…').waitFor({ timeout: 10000 }) })
 const box = () => win.locator('#composer')
 await step('claude direct reply', async () => {
-  await win.getByRole('radio', { name: 'Direct' }).click()
+  await win.getByRole('radio', { name: 'Off' }).click()
   await box().fill('Reply with exactly: pong')
   await box().press('Enter')
   await win.locator('.md').filter({ hasText: /pong/i }).first().waitFor({ timeout: 90000 })

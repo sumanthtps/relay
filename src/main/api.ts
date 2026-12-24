@@ -16,6 +16,7 @@ import { promisify } from 'node:util'
 import { Worker } from 'node:worker_threads'
 import { mergeArtifacts, type ClaudeImport, type scanArtifacts } from '../core/artifacts'
 import type { Relay } from '../core/relay'
+import { loadImages } from '../core/chat'
 import type { ConnectorPreference } from '../core/connstatus'
 import { addCustomServer, connect, connectorSetup, removeServers } from '../core/connectors'
 import { gitCommit, gitStage, gitRevert, gitPush, gitState, gitSwitch, openPr } from '../core/gitreview'
@@ -34,10 +35,31 @@ import { sheetNames, readSheet } from './sheets'
 
 const run = promisify(execFile)
 
+// The tabs open in Chrome and Safari. Only their names and addresses come over, and only when asked.
+async function outsideTabs(): Promise<{ app: string; title: string; url: string }[]> {
+  const script = `
+    const out = []
+    for (const app of ['Google Chrome', 'Safari']) {
+      const a = Application(app)
+      if (!a.running()) continue
+      for (const w of a.windows()) {
+        try { for (const t of w.tabs()) out.push({ app, title: app === 'Safari' ? t.name() : t.title(), url: t.url() }) } catch (e) {}
+      }
+    }
+    JSON.stringify(out)`
+  let text = ''
+  try { text = (await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 90_000 })).stdout }
+  catch (e) {
+    if (/-1743|not auth/i.test((e as Error).message)) throw new Error('macOS did not allow this. Turn it on in System Settings, under Privacy & Security, Automation.')
+    throw new Error('Could not read the open tabs.')
+  }
+  return (JSON.parse(text) as { app: string; title: string; url: string }[]).filter((t) => /^https?:/i.test(t.url)).slice(0, 60)
+}
+
 export interface Host {
   trust: (id: number) => void
   untrust: (id: number) => void
-  browser: (action: import('../shared/types').BrowserAction) => Promise<string | void>
+  browser: (action: import('../shared/types').BrowserAction) => Promise<unknown>
   openTerminal: (dir: string) => void
   openThreadWindow: (planId: string) => void
   openChatWindow: (sessionId: string) => void
@@ -107,6 +129,33 @@ export function buildApi(relay: Relay, host: Host) {
     installedLocalModels: () => installedModels().catch(() => []),
     pickLocalAttachments: host.pickAnyFiles,
     browser: host.browser,
+    files: (id: string, dir?: string) => relay.files(id, dir),
+    findFiles: (id: string, words: string, dir?: string) => relay.findFiles(id, words, dir),
+    filePlaces: () => {
+      const cloud = join(homedir(), 'Library', 'CloudStorage')
+      const drives = existsSync(cloud) ? readdirSync(cloud).filter((n) => n.startsWith('GoogleDrive-')).map((n, i, all) => ({ name: all.length > 1 ? `Google Drive (${n.slice(12)})` : 'Google Drive', path: join(cloud, n) })) : []
+      const icloud = join(homedir(), 'Library', 'Mobile Documents', 'com~apple~CloudDocs')
+      return [...(existsSync(icloud) ? [{ name: 'iCloud Drive', path: icloud }] : []), ...drives]
+    },
+    tidy: (id: string) => relay.tidy(id),
+    changeTidy: (id: string, what: 'move' | 'cancel' | 'undo', moves?: import('../shared/types').TidyMove[]) => relay.changeTidy(id, what, moves),
+    findSkills: (words: string) => relay.findSkills(words),
+    skillText: (source: string, id: string) => relay.skillText(source, id),
+    addSkill: (source: string, id: string, sha: string) => relay.addSkill(source, id, sha),
+    skillOnce: (source: string, id: string, sha: string) => relay.skillOnce(source, id, sha),
+    addedSkills: () => relay.addedSkills(),
+    skillUpdates: () => relay.skillUpdates(),
+    removeSkill: (id: string) => relay.removeSkill(id),
+    refuseRepeat: (words: string[]) => relay.refuseRepeat(words),
+    draftSkill: (texts: string[]) => relay.draftSkill(texts),
+    makeSkill: (d: { name: string; description: string; body: string }) => relay.makeSkill(d),
+    chores: () => relay.chores(),
+    saveChore: (c: Parameters<Relay['saveChore']>[0]) => relay.saveChore(c),
+    deleteChore: (id: string) => relay.deleteChore(id),
+    runChore: (id: string) => relay.runChore(id, undefined),
+    outsideTabs: () => outsideTabs(),
+    webSites: () => relay.webSites(),
+    setWebSite: (site: string, patch: Partial<import('../shared/types').WebSite>) => relay.setWebSite(site, patch),
     state: () => ({
       settings: relay.getSettings(),
       projects: relay.db.listProjects(),
@@ -394,17 +443,22 @@ export function buildApi(relay: Relay, host: Host) {
     },
     externalSessions: (projectId: string | null) => relay.externalSessions(projectId),
     importSession: (e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null) => relay.importSession(e, projectId),
-    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = [], extra: { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean } = {}) => {
+    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = [], extra: { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean; when?: 'now' | 'after' } = {}) => {
+      const kept = files.filter((f) => existsSync(f))
+      if (extra.when && relay.isBusy(id)) return relay.post(id, text, { images: imagePaths, files: kept, quote, when: extra.when })
       relay.checkSend(id)
-      const images = imagePaths.map((path) => {
-        const mediaType = MIME[extname(path).toLowerCase()]
-        if (!mediaType || !statSync(path).isFile()) throw new Error(`Cannot attach ${path}`)
-        if (statSync(path).size > 20_000_000) throw new Error('Images must be 20 MB or smaller.')
-        return { path, mediaType, base64: readFileSync(path).toString('base64') }
-      })
-      relay.send(id, text, { images, forceMode, quote, files: files.filter((f) => existsSync(f)), newThread: !!extra.newThread, threadId: extra.threadId, after: extra.after, race: extra.race }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
-      return true
+      const images = loadImages(imagePaths)
+      relay.send(id, text, { images, forceMode, quote, files: kept, newThread: !!extra.newThread, threadId: extra.threadId, after: extra.after, race: extra.race }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
+      return 'sent' as const
     },
+    changeQueue: (id: string, item: string, change: 'remove' | 'first' | 'now') => relay.changeQueue(id, item, change),
+    editMessage: (id: string, messageId: string, text: string) => {
+      relay.editMessage(id, messageId, text).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
+    },
+    showVersion: (id: string, messageId: string, n: number) => relay.showVersion(id, messageId, n),
+    secondOpinion: (id: string, messageId: string) => relay.secondOpinion(id, messageId),
+    bringBack: (sideId: string, messageId: string) => relay.bringBack(sideId, messageId),
+    setHandover: (id: string, patch: { brief?: string; whole?: boolean }) => relay.setHandover(id, patch),
     stop: (id: string, planId?: string) => relay.stop(id, planId),
     configureBuild: (id: string, action: BuildAction, target?: string) => relay.configureBuild(id, action, target),
     prepareRetry: (id: string, revise?: string) => relay.prepareRetry(id, revise),
@@ -588,6 +642,7 @@ export function buildApi(relay: Relay, host: Host) {
     },
     instructions: (projectId: string | null) => relay.projectInstructions(projectId),
     setInstructions: (projectId: string | null, text: string) => relay.setProjectInstructions(projectId, text),
+    askBehind: (id: string, text: string, m: { images?: string[]; files?: string[]; quote?: string | null }) => relay.askBehind(id, text, m),
     createSideChat: (parentId: string) => relay.createSideChat(parentId),
     sideChats: (parentId: string) => relay.listSideChats(parentId),
     schedules: () => relay.schedules(),

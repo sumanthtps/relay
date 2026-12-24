@@ -44,7 +44,7 @@ function say(page: Page, d: SettingsData, job: JobId | null, letGo: () => void):
       manual: { title: 'Asks before it changes anything', sub: 'Reading is free. Everything else waits for you.' },
       plan: { title: 'Only looks, never changes', sub: 'Good for questions about code you care about.' },
       full: { title: 'Never asks', sub: 'Deletes, payments and messages go ahead too.' }
-    }[s.defaultPermMode as string] ?? { title: 'Works by itself, and asks before anything dangerous', sub: 'It waits until you answer.' }
+    }[s.defaultPermMode as string] ?? { title: 'Works by itself, and asks before anything dangerous', sub: 'No answer in 30 seconds counts as a yes.' }
     case 'dia': {
       const now = d.setup?.now, picked = d.catalog.find((m) => m.id === dia?.model)?.label
       if (now && !now.label) return { title: 'Dia is waiting', sub: now.why }

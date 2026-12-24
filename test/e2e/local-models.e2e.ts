@@ -229,7 +229,7 @@ try {
   })
   await step('a plan that runs out offers the local model, and only a press switches', async () => {
     await win.getByRole('button', { name: /^New chat/ }).first().click()
-    await win.getByRole('radio', { name: 'Direct', exact: true }).click()
+    await win.getByRole('radio', { name: 'Off', exact: true }).click()
     await message.fill('LIMIT please'); await message.press('Enter')
     const offer = win.getByRole('button', { name: 'Carry on with Qwen 3.5 9B on this Mac' })
     await offer.waitFor()
@@ -240,6 +240,20 @@ try {
     await message.fill('Carry on'); await message.press('Enter')
     await win.getByText('Local reply to Carry on').waitFor()
     assert.ok(last('/api/chat').messages.some((m: any) => m.content.includes('LIMIT please')), 'it has the chat so far')
+    await wait(300); await shot('15-carried-on')
+  })
+  await step('Return while the local model answers keeps the words and sends nothing twice', async () => {
+    const chats = () => box.calls.filter((c) => c[0] === '/api/chat').length
+    const before = chats()
+    await message.fill('First one'); await message.press('Enter')
+    await win.getByRole('button', { name: 'Stop', exact: true }).waitFor()
+    await message.fill('Second one'); await message.press('Enter')
+    await shot('16-busy')
+    await win.getByText('Local reply to First one').waitFor()
+    assert.equal(chats(), before + 1, 'only the first was sent')
+    assert.equal(await message.inputValue(), 'Second one', 'the words stay in the box')
+    await message.press('Enter')
+    await win.getByText('Local reply to Second one').waitFor()
   })
   assert.deepEqual(errors, [])
 } finally {

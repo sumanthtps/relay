@@ -85,6 +85,8 @@
       "icon": "build/icon.icns",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Dia uses your microphone for voice commands and meeting transcripts when you start listening.",
+        "CFBundleDocumentTypes": [{ "CFBundleTypeName": "Files and folders", "CFBundleTypeRole": "Viewer", "LSHandlerRank": "Alternate", "LSItemContentTypes": ["public.data", "public.folder"] }],
+        "NSAppleEventsUsageDescription": "Thunder lists your open Chrome and Safari tabs when you choose to bring one into a chat.",
         "NSAudioCaptureUsageDescription": "Dia transcribes audio from the meeting app you select."
       },
       "extraResources": [

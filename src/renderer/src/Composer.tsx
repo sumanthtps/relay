@@ -1,4 +1,11 @@
 import { UsageMenu } from './UsagePopover'
+import { HandoverCard, QueueList, Behind, Speak } from './ChatBits'
+import { ApprovalCard } from './Chat'
+import { joinQuotes, splitQuote } from '../../shared/quotes'
+import { QuoteList } from './ChatBits'
+import { TabPicker } from './Browser'
+import { FILE_DRAG } from './FilesPane'
+import { RepeatCard } from './Skills'
 import { navigateGroup } from './navigation'
 import { useEffect, useId, useRef, useState } from 'react'
 import { folderFailure, isFolderError } from '../../shared/folder'
@@ -96,7 +103,7 @@ export function EffortPicker({ value, efforts, onPick, compact }: { value: Effor
   return (
     <span ref={pref as React.RefObject<HTMLSpanElement>} style={{ position: 'relative' }}>
       <button type="button" className="ib" style={{ color: EFFORT_COLOR[value], height: compact ? 24 : 30, minWidth: compact ? 24 : 30 }} aria-haspopup="menu" aria-expanded={open} title={`${EFFORT_LABEL[value]} effort`} aria-label={`Effort: ${EFFORT_LABEL[value]}`} onClick={() => setOpen(!open)}>
-        <I n="bolt" s={compact ? 14 : 16} />
+        {compact ? <I n="bolt" s={14} /> : <span style={{ fontSize: 13 }}>{EFFORT_LABEL[value]}</span>}
       </button>
       {open && (
         <div className="pop rise" role="menu" style={{ bottom: compact ? 28 : 36, left: 0 }}>
@@ -283,8 +290,9 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     }).catch(() => { if (current) setExts([]) })
     return () => { current = false }
   }, [session.id, contextVersion, extVersion])
+  const chores = useStore((s) => s.chores)
   const slashQ = recalling ? undefined : /^[/$]([\w:.-]*)$/.exec(text)?.[1]
-  const slashList = slashQ !== undefined && dismissedSlash !== text ? exts.filter((e) => e.kind !== 'plugin' && (e.invoke.startsWith(text[0]!) || text[0] === '/') && (e.name.toLowerCase().includes(slashQ.toLowerCase()) || e.description.toLowerCase().includes(slashQ.toLowerCase()))).slice(0, 40) : []
+  const slashList = slashQ !== undefined && dismissedSlash !== text ? [...(isProject ? [] : chores.filter((c) => c.kind === 'steps' && `/${c.name}` !== text).map((c): (typeof exts)[number] => ({ id: c.id, kind: 'command', engine: session.engine, name: c.name, description: 'Repeats what you showed in the browser', invoke: `/${c.name}`, source: 'Thunder', plugin: null } as unknown as (typeof exts)[number]))), ...exts].filter((e) => e.kind !== 'plugin' && (e.invoke.startsWith(text[0]!) || text[0] === '/') && (e.name.toLowerCase().includes(slashQ.toLowerCase()) || e.description.toLowerCase().includes(slashQ.toLowerCase()))).slice(0, 40) : []
   const activeSlash = Math.min(slashIdx, slashList.length - 1)
   const activeSlashId = activeSlash >= 0 ? `${slashId}-${activeSlash}` : undefined
   const pickSlash = (i: number) => { const e = slashList[i]; if (!e) return; setText(e.invoke.endsWith(' ') ? e.invoke : `${e.invoke} `); setSlashIdx(0); ta.current?.focus() }
@@ -305,6 +313,13 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     attach(given.paths)
     set({ attach: undefined })
   }, [given, session.id])
+  const fill = useStore((s) => compact ? undefined : s.fill)
+  useEffect(() => {
+    if (fill?.sessionId !== session.id) return
+    setText(fill.text + text)
+    set({ fill: undefined })
+    ta.current?.focus()
+  }, [fill, session.id])
   const onPaste = async (e: React.ClipboardEvent) => {
     const items = [...e.clipboardData.files]
     const withPath = items.map((f) => window.relay.pathForFile(f)).filter(Boolean)
@@ -339,7 +354,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
 
   useEffect(() => {
     ta.current?.focus()
-  }, [session.id, quotes])
+  }, [session.id, quotes?.length])
 
   useEffect(() => {
     const el = ta.current
@@ -368,13 +383,16 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     ta.current?.focus()
   }
 
-  const message = text.trim() || (images.length || files.length ? 'See the attached files.' : '')
-  const send = async () => {
-    if (!message || busy || sending.current) return
+  const asking = !!quotes?.some((q) => splitQuote(q).ask.trim())
+  const message = text.trim() || (asking ? 'Answer my question on each quote.' : images.length || files.length ? 'See the attached files.' : '')
+  const asks = useStore((s) => s.approvals).filter((a) => a.sessionId === session.id && !a.subtaskId)
+  const send = async (when: 'now' | 'after' = 'now') => {
+    if (!message || (busy && isProject) || sending.current) return
     if (ready === 'off') return loadButton.current?.focus()
     sending.current = true
     try {
-      await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), quotes?.join('\n\n…\n\n') || null, files, to?.extra())
+      const how = await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), joinQuotes(quotes), files, { ...to?.extra(), ...(isProject || local ? {} : { when }) })
+      if (how === 'lined' && when === 'now') toast('It goes next, right after this step.')
       to?.sent()
       setBlocked(false)
     } catch (error) {
@@ -390,6 +408,17 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     if (getState().quote[session.id] === quotes) set((s) => ({ quote: { ...s.quote, [session.id]: [] } }))
   }
 
+  const canAside = !isProject && !local && !compact && !to && !session.parentId && !session.title.startsWith('Dia · ')
+  const aside = async () => {
+    if (!message) return
+    const sent = await safe(api.call('askBehind', session.id, message, { images, files, quote: joinQuotes(quotes) }).then(() => true))
+    if (!sent) return
+    setText('')
+    setImages([])
+    setFiles([])
+    if (getState().quote[session.id] === quotes) set((s) => ({ quote: { ...s.quote, [session.id]: [] } }))
+  }
+
   const setMode = (mode: OrchestratorMode) => void safe(api.call('updateSession', session.id, { mode }))
 
   return (
@@ -397,13 +426,12 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
       <div style={{ width: '100%', maxWidth: 'var(--tw)', minWidth: 0 }}>
         {(blocked || failed) && <FolderRecovery session={session} onReady={folderReady} />}
         {!compact && !local && <LimitBanner session={session} isProject={isProject} />}
-        <div className="scroll" style={{ maxHeight: '16vh' }}>{quotes?.map((quote, i) => (
-          <div key={i} title={quote} className="rise" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', marginBottom: 6, borderRadius: 10, background: 'var(--hv)', fontSize: 12.5, color: 'var(--tx2)' }}>
-            <I n="quote" s={13} />
-            <span style={{ flexGrow: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{quote}</span>
-            <button type="button" className="ib" style={{ width: 22, height: 22, minWidth: 22, padding: 0 }} title="Remove quote" aria-label="Remove quote" onClick={() => set((s) => ({ quote: { ...s.quote, [session.id]: quotes.filter((_, j) => i !== j) } }))}><I n="x" s={11} /></button>
-          </div>
-        ))}</div>
+        {!compact && <TabPicker />}
+        {!compact && !isProject && !busy && <RepeatCard key={`repeat${session.id}`} session={session} />}
+        <HandoverCard key={session.model} session={session} />
+        <Behind session={session} />
+        <QueueList session={session} busy={busy} />
+        <QuoteList session={session} onDone={() => ta.current?.focus()} />
         {(images.length > 0 || files.length > 0) && (
           <div className="attachments" aria-label="Attachments">
             {images.map((p) => <AttachmentChip key={p} path={p} image onRemove={() => setImages(images.filter((x) => x !== p))} />)}
@@ -411,17 +439,18 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
           </div>
         )}
         <div
-          className="card composer-card"
+          className={`card composer-card${asks.length ? ' asking' : ''}`}
           style={{ position: 'relative', borderRadius: 18, padding: '10px 10px 8px 14px', boxShadow: 'var(--sh)', outline: dropping ? '2px dashed var(--ac)' : 'none' }}
           onDragOver={(e) => { e.preventDefault(); setDropping(true) }}
           onDragLeave={() => setDropping(false)}
           onDrop={(e) => {
             e.preventDefault()
             setDropping(false)
-            const paths = [...e.dataTransfer.files].map((f) => window.relay.pathForFile(f)).filter(Boolean)
-            attach(paths)
+            const own = e.dataTransfer.getData(FILE_DRAG)
+            attach(own ? [own] : [...e.dataTransfer.files].map((f) => window.relay.pathForFile(f)).filter(Boolean))
           }}
         >
+          {asks.length > 0 && <div className="asks">{asks.map((a) => <ApprovalCard key={a.id} a={a} />)}</div>}
           {slashList.length > 0 && (
             <div id={slashId} className="slash-pop" role="listbox" aria-label="Skills and commands">
               {slashList.map((e, i) => (
@@ -443,7 +472,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             aria-autocomplete="list"
             aria-controls={activeSlashId ? slashId : undefined}
             aria-activedescendant={activeSlashId}
-            placeholder={to ? to.placeholder : compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Thunder a question or start a task…'}
+            placeholder={to ? to.placeholder : asks.length ? 'Answer above, or add something…' : busy ? 'Add to this, or line up what’s next…' : compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Thunder a question or start a task…'}
             onChange={(e) => { setText(e.target.value); setSlashIdx(0); setDismissedSlash(null) }}
             onPaste={(e) => void onPaste(e)}
             onKeyDown={(e) => {
@@ -468,9 +497,10 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
                 toast(`${next.label}: ${next.hint}`)
                 return
               }
+              if (e.key === 'Enter' && e.metaKey && !e.shiftKey && !e.nativeEvent.isComposing && canAside) { e.preventDefault(); void aside(); return }
               if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
-                void send()
+                void send(e.altKey ? 'after' : 'now')
               }
             }}
             style={{ width: '100%', resize: 'none', border: 0, outline: 'none', background: 'none', fontSize: 14.5, lineHeight: 1.5, minHeight: 24, maxHeight: 220, padding: '2px 0' }}
@@ -484,6 +514,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
                     <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickImages')); if (picked?.length) attach(picked) }}><I n="image" />Images</button>
                     <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId ?? `chat:${session.parentId ?? session.id}`)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
                     <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ settingsOpen: true, settingsTab: 'connectors' }) }}><I n="plug" />Connectors</button>
+                    {!isProject && <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ tabPicker: true }) }}><I n="browser" />A tab from Chrome or Safari</button>}
                   </>}
                 </div>
               )}
@@ -493,20 +524,22 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             {!compact && !local && !to && <div className="seg" role="radiogroup" onKeyDown={navigateGroup} aria-label="Orchestrator">
               {(['off', 'auto', 'on'] as OrchestratorMode[]).map((m) => (
                 <button key={m} type="button" role="radio" aria-checked={session.mode === m} tabIndex={session.mode === m ? 0 : -1} className={session.mode === m ? 'on' : ''} onClick={() => setMode(m)} title={m === 'off' ? 'Direct: one model answers, no plan' : m === 'auto' ? 'Auto: plans only when splitting the work saves usage' : 'Plan: always split into steps and route each to the lightest model'}>
-                  {m === 'off' ? 'Direct' : m === 'auto' ? 'Auto' : 'Plan'}
+                  {m === 'off' ? 'Off' : m === 'auto' ? 'Auto' : 'On'}
                 </button>
               ))}
             </div>}
             {!local && <PermPicker session={session} />}
+            <span className="model-effort">
             <ModelPicker session={session} includeLocal label={isProject ? 'Coordinator model' : local || session.mode === 'off' ? 'Chat model' : 'Planner and chat model'} onPick={(m) => void safe(api.call('updateSession', session.id, { model: m.id, effort: m.efforts.includes(session.effort) ? session.effort : m.defaultEffort }))} />
             {!local && <EffortPicker value={session.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort) => void safe(api.call('updateSession', session.id, { effort }))} />}
+            </span>
             <div style={{ flexGrow: 1 }} />
             {windowLimit && <UsageMenu projectId={session.projectId} sessionId={session.id} label={ringTip}><Ring used={used} danger={est[1] > left || st?.state === 'exhausted'} /></UsageMenu>}
-            {busy ? (
-              <button type="button" className="ib" style={{ width: 32, height: 32, background: 'var(--sendb)', color: 'var(--sendf)', borderRadius: 9 }} title="Stop" aria-label="Stop" onClick={() => void safe(api.call('stop', session.id))}><I n="stop" s={13} /></button>
-            ) : (
-              <button type="button" className="ib" style={{ width: 32, height: 32, background: message ? 'var(--sendb)' : 'var(--hv2)', color: message ? 'var(--sendf)' : 'var(--tx3)', borderRadius: 9 }} title="Send ↵" aria-label="Send" disabled={!message} onClick={() => void send()}><I n="send" s={15} w={2.2} /></button>
-            )}
+            {canAside && !message && !busy && <Speak onText={(t) => { setText(t); ta.current?.focus() }} />}
+            {canAside && message && <button type="button" className="ib" title="Ask in the background ⌘↵" aria-label="Ask in the background" onClick={() => void aside()}><I n="threads" s={16} /></button>}
+            {busy && message && !local && <button type="button" className="btn gh later" title="Send when this is done ⌥↵" onClick={() => void send('after')}>After</button>}
+            {busy && <button type="button" className="ib" style={{ width: 32, height: 32, ...(message ? {} : { background: 'var(--sendb)', color: 'var(--sendf)' }), borderRadius: 9 }} title="Stop" aria-label="Stop" onClick={() => void safe(api.call('stop', session.id))}><I n="stop" s={13} /></button>}
+            {(!busy || message && !local) && <button type="button" className="ib" style={{ width: 32, height: 32, background: message ? 'var(--sendb)' : 'var(--hv2)', color: message ? 'var(--sendf)' : 'var(--tx3)', borderRadius: 9 }} title={busy ? 'Say it now ↵' : 'Send ↵'} aria-label={busy ? 'Say it now' : 'Send'} disabled={!message} onClick={() => void send('now')}><I n="send" s={16} w={2.2} /></button>}
           </div>
         </div>
         <div style={{ textAlign: 'center', fontSize: 11.5, color: 'var(--tx3)', marginTop: 6, minHeight: compact || to ? 0 : 16, display: compact && ready !== 'off' ? 'none' : 'block' }}>

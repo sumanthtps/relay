@@ -204,7 +204,28 @@ export interface UserQuestion {
   secret: boolean
 }
 
+// A message waiting for the reply before it to finish.
+export interface QueuedMessage {
+  id: string
+  text: string
+  images: string[]
+  files: string[]
+  quote: string | null
+  at: number
+}
+
+export interface Handover {
+  brief: string
+  whole: boolean
+  words: number
+  from: string
+}
+
 export interface ApprovalRequest {
+  // Deleting, paying, sending, posting or another step that is hard to undo.
+  danger?: boolean
+  // When Thunder says yes by itself, in Auto.
+  autoAt?: number
   questions?: UserQuestion[]
   onceOnly?: boolean
   id: string
@@ -404,6 +425,35 @@ export interface Profile {
   photo: string | null
 }
 
-export type BrowserAction = { kind: 'navigate'; url: string } |
+export type BrowserAction = { sid: string } & ({ kind: 'navigate'; url: string; fresh?: boolean } |
   { kind: 'bounds'; x: number; y: number; width: number; height: number } |
-  { kind: 'hide' | 'close' | 'back' | 'forward' | 'reload' | 'stop' | 'quote' | 'devtools' }
+  { kind: 'tab' | 'close-tab'; tab: number } | { kind: 'shot'; n: number } | { kind: 'teach'; on: boolean } |
+  { kind: 'hide' | 'close' | 'back' | 'forward' | 'reload' | 'stop' | 'quote' | 'devtools' | 'phone' | 'point' | 'give' | 'forget' })
+
+export type WebAccess = 'use' | 'read' | 'no'
+export interface WebSite { access: WebAccess; signIn: boolean }
+export interface WebTab { id: number; url: string; title: string; loading: boolean; back: boolean; forward: boolean; error: string; failedUrl: string; lamp: '' | 'work' | 'done' | 'need'; guest: boolean }
+export interface WebStep { do: 'press' | 'fill'; kind: string; label: string; url: string; text?: string; secret?: boolean }
+export interface Chore {
+  id: string
+  name: string
+  kind: 'steps' | 'watch'
+  sessionId: string
+  url: string
+  steps: WebStep[]
+  every: 'daily' | 'monthly' | null
+  time: string
+  day?: number
+  lastRun: number | null
+  nextRun: number | null
+  lastError: string | null
+}
+export interface WebState { tabs: WebTab[]; active: number | null; held: boolean; why: string; phone: boolean; shots: number; taught: WebStep[] | null }
+
+export interface FileRow { name: string; path: string; dir: boolean; size: number; at: number; read?: boolean }
+export interface TidyMove { from: string; to: string }
+export interface TidyPlan { root: string; moves: TidyMove[]; state: 'planned' | 'moved'; made: string[]; error: string | null }
+export interface SkillHit { source: string; id: string; name: string; installs: number; checks: { by: string; risk: string }[]; have?: boolean }
+export interface SkillText { sha: string; text: string; files: string[]; scripts: string[]; print: string }
+export interface AddedSkill { source: string; id: string; sha: string; print: string; at: number; update?: string | null; edited?: boolean }
+export interface Repeat { sessionId: string; texts: string[]; words: string[]; have: { name: string; invoke: string; description: string } | null }

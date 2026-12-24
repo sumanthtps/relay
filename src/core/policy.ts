@@ -7,7 +7,7 @@ export { unwrapShell }
 
 export type SideEffect = 'read' | 'write' | 'exec' | 'unknown'
 
-const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'Task', 'NotebookRead', 'ToolSearch'])
+const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebSearch', 'WebFetch', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet', 'Task', 'NotebookRead', 'ToolSearch', 'mcp__thunder__open_page', 'mcp__thunder__read_page', 'mcp__thunder__look', 'mcp__thunder__plan_tidy', 'mcp__thunder__find_skill'])
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const EXEC_TOOLS = new Set(['Bash', 'BashOutput', 'KillShell', 'PowerShell'])
 
@@ -112,6 +112,32 @@ export function needsCare(tool: string, input: any): boolean {
   return effect !== 'read' || /^(accept|approve|block|book|buy|cancel|change|disable|enable|execute|forward|grant|install|order|pay|purchase|reset|revoke|run|schedule|sign|submit|transfer|trash)(_|-|[A-Z]|$)/.test(tool.split('__').slice(2).join('__'))
 }
 
+const RISKY = [
+  /\b(rm|rmdir|unlink|shred|trash|srm)\s/,
+  /\bfind\b[^\n]*\s-(delete|exec|execdir)\b/,
+  /\bgit\s+(push|clean|reset\s+--hard|branch\s+-[a-z]*[dD]|checkout\s+--\s|restore\s|stash\s+(drop|clear))/,
+  /\b(npm|pnpm|yarn|cargo|gem|twine|poetry)\s+(publish|upload|unpublish|deprecate|push)\b/,
+  /\bgh\s+(pr\s+(create|merge|close|comment|review)|issue\s+(create|close|comment|delete)|release|repo\s+(create|delete|edit)|api\b[^\n]*\s(-X|--method|-f|-F|--input)|secret|auth)/,
+  /\bcurl\b[^\n]*\s(-X\s*(POST|PUT|PATCH|DELETE)|--request|-d|--data\S*|-F|--form|-T|--upload-file)\b/i,
+  /\bwget\b[^\n]*--(post|method)/,
+  /\b(mail|mailx|sendmail|osascript|scp|sftp|rsync|ssh|launchctl|crontab|killall|pkill|shutdown|reboot|diskutil|security|dscl)\b/,
+  /\bdefaults\s+(write|delete)\b/,
+  /\b(terraform|pulumi)\s+(apply|destroy|up)\b/,
+  /\bkubectl\s+(delete|apply|replace|scale|drain)\b/,
+  /\b(vercel|netlify|firebase|heroku|flyctl|fly|wrangler|aws|gcloud|az)\s/,
+  /\b(delete\s+from|truncate\s+table|drop\s+\w+)\b/i
+]
+
+// Deleting, paying, sending, posting, changing an account, and anything else that is hard to take back.
+export function isDangerous(tool: string, input: any): boolean {
+  const effect = classifyTool(tool)
+  if (effect === 'exec') {
+    const cmd = unwrapShell(String(input?.command ?? ''))
+    return isDestructiveCommand(cmd) || RISKY.some((r) => r.test(cmd))
+  }
+  return tool.startsWith('mcp__') && needsCare(tool, input)
+}
+
 export interface PolicyInput {
   tool: string
   input: any
@@ -211,6 +237,10 @@ export function summarizeToolInput(tool: string, input: any): string {
   if (tool === 'Bash') return `Run: ${unwrapShell(String(input.command ?? '')).replace(/\s+/g, ' ').slice(0, 300)}`
   if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') return `${tool === 'Write' ? 'Write' : 'Edit'} ${input.file_path ?? ''}`
   if (tool === 'WebFetch') return `Fetch ${input.url ?? ''}`
+  if (tool === 'mcp__thunder__bin_files') return `Move to the Bin:\n${(input.paths ?? []).slice(0, 12).join('\n')}${input.paths?.length > 12 ? `\nand ${input.paths.length - 12} more` : ''}`
+  if (tool === 'mcp__thunder__attach_file') return `Give ${(input.files ?? []).join(', ')} to ${input.host}`
+  if (tool === 'mcp__thunder__run_script') return `Run a script on ${input.host}:\n${String(input.script ?? '').slice(0, 2000)}`
+  if (tool === 'mcp__thunder__press') return `Press “${input.label || 'an unnamed button'}” on ${input.host}${input.filled?.length ? `\n${input.filled.join('\n')}` : ''}`
   if (tool.startsWith('mcp__')) {
     const [, server, name] = tool.split('__')
     return `${server}: ${name}`

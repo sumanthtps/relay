@@ -19,7 +19,7 @@ const HOW: Record<string, Way[]> = { manual: ['go', 'ask', 'ask', 'ask', 'ask'],
 export function Gate({ mode }: { mode: PermMode }) {
   const m = mode === 'acceptEdits' ? 'auto' : mode
   return <ul className="st-gate" key={m}>
-    {ACTS.map((act, i) => <li key={act} className={HOW[m][i]} style={{ '--n': i } as CSSProperties}><span>{act}</span><i /><em>{OUT[HOW[m][i]]}</em></li>)}
+    {ACTS.map((act, i) => <li key={act} className={HOW[m][i]} style={{ '--n': i } as CSSProperties}><span>{act}</span><i /><em>{m === 'auto' && HOW[m][i] === 'ask' ? 'Asks, yes after 30 s' : OUT[HOW[m][i]]}</em></li>)}
   </ul>
 }
 

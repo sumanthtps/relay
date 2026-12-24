@@ -72,6 +72,7 @@ export interface ClaudeRunOptions {
   permissionMode?: 'manual' | 'acceptEdits' | 'plan' | 'dontAsk' | 'auto' | 'bypassPermissions'
   jsonSchema?: object | null
   partialMessages?: boolean
+  replayUserMessages?: boolean
   persistSession?: boolean
   settingSources?: string | null
   addDirs?: string[]
@@ -97,6 +98,7 @@ export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
   if (o.permissionMode) args.push('--permission-mode', o.permissionMode)
   if (o.jsonSchema) args.push('--json-schema', JSON.stringify(o.jsonSchema))
   if (o.partialMessages !== false) args.push('--include-partial-messages')
+  if (o.replayUserMessages) args.push('--replay-user-messages')
   if (o.persistSession === false) args.push('--no-session-persistence')
   if (o.settingSources !== undefined && o.settingSources !== null) args.push('--setting-sources', o.settingSources)
   for (const d of o.addDirs ?? []) args.push('--add-dir', d)
@@ -304,12 +306,12 @@ export class ClaudeProcess extends EventEmitter {
     return this.stderr
   }
 
-  send(text: string, images: { mediaType: string; base64: string }[] = []): void {
+  send(text: string, images: { mediaType: string; base64: string }[] = [], uuid?: string): void {
     if (this.exited) throw new Error('claude process has exited')
     this.busy = true
     const content: any[] = [{ type: 'text', text }]
     for (const img of images) content.push({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.base64 } })
-    this.proc.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n')
+    this.proc.stdin.write(JSON.stringify({ type: 'user', ...(uuid ? { uuid } : {}), message: { role: 'user', content } }) + '\n')
   }
 
   interrupt(): void {

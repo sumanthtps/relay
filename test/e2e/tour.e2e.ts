@@ -33,7 +33,7 @@ await shot('empty')
 await step('chat', async () => {
   await win.getByRole('button', { name: /^New/ }).first().click()
   await shot('new-chat')
-  await win.getByRole('radio', { name: 'Direct' }).click()
+  await win.getByRole('radio', { name: 'Off' }).click()
   await send('hello there'); await win.getByText('echo[').first().waitFor()
   await send('TABLE please'); await win.locator('table').first().waitFor()
   await shot('chat-table')
@@ -50,7 +50,7 @@ await step('approval', async () => {
   await win.getByRole('button', { name: 'Deny', exact: true }).click(); await win.getByText(/approval=deny/).first().waitFor()
 })
 await step('plan', async () => {
-  await win.getByRole('radio', { name: 'Plan' }).click()
+  await win.getByRole('radio', { name: 'On' }).click()
   await send('Fix REL-1 and then post in #eng'); await win.getByText(/Run the plan|Starting in/).first().waitFor(); await shot('plan-card')
   await win.getByText(/^Done$/).first().waitFor({ timeout: 60000 }); await shot('plan-done')
 })

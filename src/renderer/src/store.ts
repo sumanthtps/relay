@@ -2,7 +2,8 @@ import { useSyncExternalStore } from 'react'
 import { localModelInfo, localModelName, type ChatModelInfo, type InstalledModel } from '../../shared/localModels'
 import type { ReviewAsk } from '../../shared/sidebar'
 import type { BriefEntry } from '../../shared/brief'
-import type { ApprovalRequest, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
+import { splitQuote } from '../../shared/quotes'
+import type { ApprovalRequest, Chore, Repeat, TidyPlan, WebSite, WebState, Handover, QueuedMessage, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
 
 export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
 export type TaxilaTab = keyof typeof taxilaTabs
@@ -19,7 +20,10 @@ export interface State {
   noteDialog?: { sessionId: string; text?: string }
   creator?: 'skill' | 'command' | 'record'
   browsing: boolean
-  browser: { url: string; loading: boolean; back: boolean; forward: boolean; error: string; failedUrl?: string }
+  web: Record<string, WebState>
+  webSites: Record<string, WebSite>
+  chores: Chore[]
+  tabPicker?: boolean
   ready: boolean
   settings: Settings | null
   projects: Project[]
@@ -28,6 +32,8 @@ export interface State {
   catalog: ModelInfo[]
   localModels: InstalledModel[]
   approvals: ApprovalRequest[]
+  queues: Record<string, QueuedMessage[]>
+  handovers: Record<string, Handover | null>
   currentProjectId: string | null
   currentSessionId: string | null
   page: Page
@@ -65,6 +71,12 @@ export interface State {
   later: Record<string, number>
   reviewAsks: ReviewAsk[]
   attach?: { sessionId: string; paths: string[] }
+  fill?: { sessionId: string; text: string }
+  filing: boolean
+  filesVersion: number
+  tidies: Record<string, TidyPlan | null>
+  repeats: Record<string, Repeat | null>
+  behind: Record<string, { id: string; text: string }[]>
   login: { engine: string; url?: string; text?: string; done?: boolean; ok?: boolean; error?: string } | null
   palette: boolean
   messageJump?: string
@@ -82,7 +94,14 @@ const stored = <T>(key: string, empty: T): T => {
 
 let state: State = {
   browsing: false,
-  browser: { url: '', loading: false, back: false, forward: false, error: '' },
+  filing: false,
+  filesVersion: 0,
+  tidies: {},
+  repeats: {},
+  behind: {},
+  web: {},
+  webSites: {},
+  chores: [],
   ready: false,
   settings: null,
   projects: [],
@@ -91,6 +110,8 @@ let state: State = {
   catalog: [],
   localModels: [],
   approvals: [],
+  queues: {},
+  handovers: {},
   currentProjectId: null,
   currentSessionId: null,
   page: 'chat',
@@ -152,7 +173,10 @@ export function set(patch: Partial<State> | ((s: State) => Partial<State>)): voi
   const before = viewOf(state)
   state = { ...state, ...p }
   if (state.page !== 'review') state.reviewId = undefined
+  if (p.currentSessionId && !('browsing' in p) && !state.web[p.currentSessionId]?.tabs.length) state = { ...state, browsing: false }
   if (p.openPlanId || p.sideChat) state = { ...state, browsing: false }
+  // One thing beside the chat at a time.
+  if (!('filing' in p) && (p.browsing || p.pane || p.openPlanId || p.sideChat || p.currentSessionId)) state = { ...state, filing: false }
   const after = viewOf(state)
   if (!navigating && state.ready && !same(before, after) && (before.sessionId || before.page !== 'chat')) {
     back.push(before)
@@ -263,6 +287,7 @@ export async function loadState(initialChatId?: string, restore = true): Promise
     set((st) => ({ plans: { ...by, ...st.plans } }))
   })
   void api.call('schedules').then((schedules) => set({ schedules }))
+  void api.call('chores').then((chores) => set({ chores }))
   set({ ready: true, settings: s.settings, projects: s.projects, sessions: s.sessions, engines: s.engines, catalog: s.catalog, approvals: s.approvals, currentProjectId: firstProject })
   void refreshLocalModels()
   if (!restore) return
@@ -315,6 +340,8 @@ export async function loadSessionData(id: string): Promise<void> {
   const isSide = !!d.session.parentId || state.currentSessionId !== id
   set((st) => ({
     messages: { ...st.messages, [id]: d.messages },
+    queues: { ...st.queues, [id]: d.queue },
+    handovers: { ...st.handovers, [id]: d.handover },
     plans: { ...st.plans, [id]: d.plans },
     lanes,
     currentProjectId: isSide ? st.currentProjectId : d.session!.projectId,
@@ -391,8 +418,38 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'approval-resolved':
       set((s) => ({ approvals: s.approvals.filter((a) => a.id !== d.id) }))
       break
-    case 'browser':
-      set({ browser: d })
+    case 'queue':
+      set((s) => ({ queues: { ...s.queues, [d.sessionId]: d.queue } }))
+      break
+    case 'handover':
+      set((s) => ({ handovers: { ...s.handovers, [d.sessionId]: d.handover } }))
+      break
+    case 'messages':
+      set((s) => ({ messages: { ...s.messages, [d.sessionId]: d.messages } }))
+      break
+    case 'web':
+      set((s) => ({ web: { ...s.web, [d.sid]: d.state } }))
+      break
+    case 'tidy':
+      set((s) => ({ tidies: { ...s.tidies, [d.sessionId]: d.plan }, filesVersion: s.filesVersion + 1, ...(d.plan?.state === 'planned' && s.currentSessionId === d.sessionId && s.page === 'chat' ? { filing: true, viewer: null } : {}) }))
+      break
+    case 'behind':
+      set((s) => ({ behind: { ...s.behind, [d.sessionId]: d.list } }))
+      break
+    case 'repeat':
+      set((s) => ({ repeats: { ...s.repeats, [d.sessionId]: d } }))
+      break
+    case 'ask-files':
+      void newChat().then(() => { const id = getState().currentSessionId; if (id) set({ page: 'chat', attach: { sessionId: id, paths: d } }) })
+      break
+    case 'chores':
+      set({ chores: d })
+      break
+    case 'web-sites':
+      set({ webSites: d })
+      break
+    case 'web-show':
+      if (state.currentSessionId === d.sid && state.page === 'chat') set({ browsing: true, viewer: null })
       break
     case 'brief':
       set((s) => ({ briefs: { ...s.briefs, [d.projectId]: d.entries } }))
@@ -563,7 +620,7 @@ export async function openThread(sessionId: string, planId: string): Promise<voi
 }
 
 export function addQuote(id: string, text: string): void {
-  set((s) => ({ quote: { ...s.quote, [id]: [...new Set([...(s.quote[id] ?? []), text])] } }))
+  set((s) => ({ quote: { ...s.quote, [id]: (s.quote[id] ?? []).some((q) => splitQuote(q).text === text) ? s.quote[id]! : [...(s.quote[id] ?? []), text] } }))
   window.getSelection()?.removeAllRanges()
 }
 

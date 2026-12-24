@@ -1,11 +1,12 @@
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { rmSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { ClaudeProcess, type ClaudeStreamEvent } from './claude/engine'
 import { CodexAppServer } from './codex/engine'
 import { APPROVAL_TOOL, type ApprovalServer } from './approval-server'
 import { unwrapShell } from '../shared/shell'
-import { failed } from './turn-guard'
+import { addUsage, failed } from './turn-guard'
 import { classifyTool } from './policy'
 import type { Effort, EngineId, RelayEventKind, Usage } from '../shared/types'
 import type { WebSearchItem } from './codex/protocol/WebSearchItem'
@@ -22,6 +23,8 @@ export interface RunContext {
   direct: boolean
   permMode: 'manual' | 'acceptEdits' | 'plan' | 'auto' | 'full'
   readOnly?: boolean
+  // Ask Thunder about every command, so it can stop the dangerous ones.
+  asks?: boolean
 }
 
 export type Emit = (kind: RelayEventKind, payload: Record<string, unknown>) => void
@@ -35,12 +38,16 @@ export interface TurnRequest {
   connectorApps?: { id: string; name: string }[]
   images?: { mediaType: string; base64: string; path?: string }[]
   resumeId?: string | null
+  // Continue from this earlier point, in a copy of the conversation.
+  forkAt?: string | null
   instructions?: string
   addDirs?: string[]
   jsonSchema?: object | null
   noTools?: boolean
   // Ask for the model's own step list.
   steps?: boolean
+  // Offer Thunder's own browser.
+  web?: boolean
   persist?: boolean
   mcpServers?: Record<string, unknown>
   sandbox?: 'read-only' | 'workspace-write'
@@ -48,7 +55,12 @@ export interface TurnRequest {
   ctx: RunContext
   emit: Emit
   signal?: AbortSignal
+  // Called once the reply has started, with a way to add a message to it.
+  onLive?: (steer: Steer) => void
 }
+
+export type TurnImage = { mediaType: string; base64: string; path?: string }
+export type Steer = (id: string, text: string, images?: TurnImage[]) => Promise<boolean>
 
 export interface TurnResult {
   ok: boolean
@@ -61,6 +73,10 @@ export interface TurnResult {
   error: string | null
   cancelled: boolean
   retryBlocked?: boolean
+  // Messages added during the reply that the model never took in.
+  unread?: string[]
+  // Where this reply ended in the provider's own record.
+  nativeTurn?: string | null
 }
 
 export const NO_TOOLS_NOTE = 'Do not run shell commands, read files or call tools in this turn. Everything you need is in the message. Answer directly.'
@@ -81,18 +97,19 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   const token = deps.approvals.newRunToken()
   if (!req.noTools) deps.registerRun(token, req.ctx)
   const dir = deps.configDir ?? join(tmpdir(), 'relay-mcp')
-  const mcpPath = deps.approvals.writeMcpConfig(dir, token, req.mcpServers ?? {})
+  const mcpPath = deps.approvals.writeMcpConfig(dir, token, { ...req.mcpServers, ...(req.web ? { thunder: { type: 'http', url: deps.approvals.webUrl(token) } } : {}) })
   const proc = new ClaudeProcess({
     bin: deps.bin,
     cwd: req.cwd,
     model: req.model,
     effort: req.effort,
     resume: req.resumeId ?? null,
+    ...(req.resumeId && req.forkAt ? { forkSession: true, extraArgs: ['--resume-session-at', req.forkAt] } : {}),
     appendSystemPrompt: req.instructions,
     addDirs: req.addDirs,
     jsonSchema: req.jsonSchema ?? null,
     tools: req.noTools ? [''] : req.ctx.readOnly ? ['ToolSearch'] : null,
-    allowedTools: req.noTools || req.ctx.readOnly ? [] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite'],
+    allowedTools: req.noTools || req.ctx.readOnly ? [] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', ...(req.web ? ['mcp__thunder__*'] : [])],
     mcpConfigPath: mcpPath,
     strictMcpConfig: !!req.noTools,
     disableSlashCommands: !!req.noTools,
@@ -100,6 +117,7 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     permissionPromptTool: req.noTools ? undefined : APPROVAL_TOOL,
     permissionMode: req.noTools ? undefined : req.ctx.permMode === 'plan' ? 'plan' : req.ctx.permMode === 'full' && !req.ctx.readOnly ? 'bypassPermissions' : 'manual',
     persistSession: req.persist !== false,
+    replayUserMessages: !!req.onLive,
     name: req.name
   })
   let killTimer: NodeJS.Timeout | undefined
@@ -115,7 +133,34 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   })
   try {
     proc.send(req.prompt, (req.images ?? []).map((i) => ({ mediaType: i.mediaType, base64: i.base64 })))
-    const result = await proc.waitForResult()
+    const waiting = new Map<string, string>()
+    let open = true
+    let last: string | null = null
+    const results: Extract<ClaudeStreamEvent, { type: 'result' }>[] = []
+    proc.on('raw', (raw: any) => {
+      if (raw?.type === 'user' && raw.uuid) waiting.delete(raw.uuid)
+      if (raw?.type === 'assistant' && raw.uuid && !raw.parent_tool_use_id) last = raw.uuid
+    })
+    proc.on('event', (ev: ClaudeStreamEvent) => { if (ev.type === 'result') results.push(ev) })
+    req.onLive?.(async (id, text, images) => {
+      if (!open || proc.exited || req.signal?.aborted) return false
+      const uuid = randomUUID()
+      waiting.set(uuid, id)
+      proc.send(text, images, uuid)
+      return true
+    })
+    let result = await proc.waitForResult()
+    // A message that arrives as the reply ends starts another turn of its own.
+    for (let n = 1; waiting.size && result.ok && !req.signal?.aborted; n++) {
+      const before = waiting.size
+      const end = Date.now() + 3000
+      while (results.length <= n && !proc.exited && (waiting.size < before || Date.now() < end)) await new Promise((r) => setTimeout(r, 25))
+      const more = results[n]
+      if (!more) break
+      result = { ...more, usage: sumUsage(result.usage, more.usage) }
+    }
+    open = false
+    const unread = [...waiting.values()]
     proc.endInput()
     return {
       ok: result.ok,
@@ -123,10 +168,12 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
       structured: result.structured,
       usage: result.usage,
       nativeId: result.sessionId ?? proc.sessionId,
+      nativeTurn: last,
       limitReached: result.limitReached,
       error: result.ok ? null : result.text || result.subtype,
       cancelled: !!req.signal?.aborted,
-      retryBlocked
+      retryBlocked,
+      ...(unread.length ? { unread } : {})
     }
   } catch (e) {
     return {
@@ -212,13 +259,15 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   const options = {
     model: req.model,
     cwd: req.cwd,
-    approvalPolicy: req.noTools || req.ctx.permMode === 'manual' ? 'untrusted' : req.ctx.permMode === 'full' ? 'never' : 'on-request',
+    approvalPolicy: req.noTools || req.ctx.permMode === 'manual' || (req.ctx.asks && req.ctx.permMode === 'auto') ? 'untrusted' : req.ctx.permMode === 'full' ? 'never' : 'on-request',
     sandbox: req.noTools || req.ctx.permMode === 'plan' ? 'read-only' : req.ctx.permMode === 'full' ? 'danger-full-access' : (req.sandbox ?? 'workspace-write'),
     developerInstructions: req.noTools ? [req.instructions, NO_TOOLS_NOTE].filter(Boolean).join('\n\n') : (req.instructions ?? null),
     config: codexConfig(req)
   } as const
   try {
-    const opening = req.resumeId
+    const opening = req.resumeId && req.forkAt
+      ? s.forkThread({ ...options, threadId: req.resumeId, lastTurnId: req.forkAt, excludeTurns: true })
+      : req.resumeId
       ? s.resumeThread(req.resumeId, { ...options, excludeTurns: true })
       : s.startThread({ ...options, ephemeral: req.persist === false })
     const thread = await untilAborted(opening, req.signal)
@@ -352,6 +401,14 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
     }
     turnId = started.turn.id
     if (req.signal?.aborted) interrupt(turnId)
+    const expectedTurnId = turnId
+    req.onLive?.(async (_id, text, images) => {
+      if (req.signal?.aborted) return false
+      const extra: any[] = [{ type: 'text', text, text_elements: [] }]
+      for (const img of images ?? []) extra.push(img.path ? { type: 'localImage', path: img.path } : { type: 'image', url: 'data:' + img.mediaType + ';base64,' + img.base64 })
+      // Codex refuses when the turn has already ended; the message then waits its turn.
+      return s.steerTurn({ threadId, input: extra, expectedTurnId }).then(() => true, () => false)
+    })
     const end = await Promise.race([done, unconfirmed])
     const usage = lastTotal ? subtractUsage(lastTotal, startTotal ?? ZERO_USAGE) : ZERO_USAGE
     if (!end) return { ...stopped, usage, retryBlocked: true, error: 'Codex did not confirm that it stopped. Check the thread before retrying.' }
@@ -378,6 +435,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
       structured,
       usage,
       nativeId: threadId,
+      nativeTurn: turnId,
       limitReached: limit,
       error: ok ? null : (errorText ?? end.status),
       cancelled: end.status === 'interrupted' || !!req.signal?.aborted
@@ -409,6 +467,12 @@ async function untilAborted<T>(pending: Promise<T>, signal?: AbortSignal): Promi
 function lastUsageOf(t: any): Usage {
   if (!t) return ZERO_USAGE
   return { inputTokens: t.inputTokens - t.cachedInputTokens, outputTokens: t.outputTokens, cacheReadTokens: t.cachedInputTokens, cacheWriteTokens: t.cacheWriteInputTokens ?? 0 }
+}
+
+function sumUsage(a: Usage, b: Usage): Usage {
+  const out = { ...a }
+  addUsage(out, b)
+  return out
 }
 
 export function subtractUsage(a: Usage, b: Usage): Usage {
