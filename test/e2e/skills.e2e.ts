@@ -52,7 +52,7 @@ if (process.env.ROUTE) {
   await win.screenshot({ path: join(shots, 'route.png') })
 }
 await win.keyboard.press('Meta+,')
-await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Plugins', exact: true }).click()
+await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Connectors', exact: true }).click()
 await win.getByRole('heading', { name: 'Installed library' }).waitFor({ timeout: 30000 })
 await win.locator('.conn-row .mono').first().waitFor({ timeout: 60000 })
 const groups = await win.locator('.plugin-library h3, h3').allInnerTexts()

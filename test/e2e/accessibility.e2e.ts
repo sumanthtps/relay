@@ -94,12 +94,12 @@ try {
   for (const item of await settings.locator('nav button').allTextContents()) {
     await settings.getByRole('button',{name:item,exact:true}).first().click()
     await scan('settings-'+item)
-    if (item === 'Orchestrator') {
-      await settings.getByRole('button',{name:/Default model/}).first().click()
+    if (item === 'Models') {
+      await settings.getByRole('button',{name:/Starts with/}).first().click()
       await scan('model-options')
       await w.keyboard.press('Escape')
     }
-    if (item === 'Your Thunder') {
+    if (item === 'You') {
       await settings.getByRole('button', {name:'Open',exact:true}).click()
       await scan('memory')
       await w.keyboard.press('Escape')
@@ -107,17 +107,16 @@ try {
       assert.equal(await w.locator('dialog[open]').count(), 1)
     }
     if (item === 'Appearance') {
-      await settings.getByRole('button',{name:'Accent color: Indigo'}).click()
-      await w.getByRole('option',{name:'Teal',exact:true}).click()
-      await settings.getByRole('button',{name:'Accent color: Teal'}).waitFor()
+      await settings.getByRole('button',{name:'teal',exact:true}).click()
+      await w.locator('.app.accent-teal').waitFor()
       assert.equal(await w.locator('.app').evaluate((el) => getComputedStyle(el).accentColor), 'rgb(129, 216, 214)')
-      const font = settings.getByRole('button',{name:/Interface font/})
-      await font.press('Enter')
-      await w.keyboard.press('End')
-      await scan('fonts')
-      assert(await w.locator('[role=option]:focus').count())
-      await w.keyboard.press('Escape')
-      assert(await font.evaluate(e => e === document.activeElement))
+      const size = settings.getByRole('slider',{name:'Size of everything'})
+      await size.focus()
+      await w.keyboard.press('ArrowRight')
+      await w.waitForFunction(() => (document.body.style as unknown as { zoom: string }).zoom === '1.05')
+      assert(await size.evaluate(e => e === document.activeElement), 'the slider keeps the keyboard')
+      await w.keyboard.press('ArrowLeft')
+      await w.waitForFunction(() => ['', '1'].includes((document.body.style as unknown as { zoom: string }).zoom))
     }
   }
   await w.keyboard.press('Escape')
@@ -160,10 +159,13 @@ try {
   await scan('shared-memory')
   await click('Close memory')
   await w.keyboard.press('Meta+,')
-  await scan('light-settings')
+  for (const item of ['Permissions','Dia','Models','Plans','Local models','Connectors','You','This Mac']) {
+    await settings.getByRole('button',{name:item,exact:true}).first().click()
+    await scan('light-settings-'+item)
+  }
   await settings.getByRole('button',{name:'Appearance',exact:true}).click()
-  await settings.getByRole('button',{name:/Zoom:/}).click()
-  await w.getByRole('option',{name:'150%'}).click()
+  await settings.getByRole('slider',{name:'Size of everything'}).press('End')
+  await w.waitForFunction(() => (document.body.style as unknown as { zoom: string }).zoom === '1.5')
   await scan('zoom-settings')
   await w.keyboard.press('Escape')
   await scan('zoom-chat')

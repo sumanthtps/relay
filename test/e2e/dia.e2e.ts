@@ -92,6 +92,7 @@ try {
   await w.getByRole('heading', { name: 'Dia suggests' }).waitFor({ state: 'detached' })
 
   await button('Dia daily settings').click()
+  await w.getByRole('group', { name: 'Apps, topics and feeds' }).getByRole('button', { name: 'Choose' }).click()
   await w.getByPlaceholder('Add a topic').fill('Local inference')
   await w.locator('.dia-interests form').getByRole('button', { name: 'Add' }).click()
   await w.getByText('Local inference').waitFor()

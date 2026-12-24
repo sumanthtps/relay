@@ -37,10 +37,28 @@ export const SUGGESTED = [
   { name: 'qwen3.5:2b', bytes: 2683396637, use: 'The smallest' }
 ] as const
 
+// Found by search only. Read the same day, from the same place.
+export const KNOWN = [
+  ...SUGGESTED,
+  { name: 'qwen2.5-coder:14b', bytes: 8988124298, use: 'Code, text only' },
+  { name: 'qwen2.5-coder:7b', bytes: 4683087561, use: 'Code, text only' },
+  { name: 'qwen2.5-coder:1.5b', bytes: 986062089, use: 'Code, small and quick, text only' },
+  { name: 'gemma4:26b', bytes: 18731025629, use: 'Writing and images' },
+  { name: 'qwen3.6:27b', bytes: 17769076933, use: 'Code and images' },
+  { name: 'qwen3.8:27b', bytes: 17741872154, use: 'Code and images' }
+]
+
+// By name or by job: every word has to match something.
+export function searchModels(query: string, have: string[] = []): typeof KNOWN {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  return KNOWN.filter((m) => !have.includes(m.name) && words.every((w) => `${localLabel(m.name)} ${m.name} ${m.use}`.toLowerCase().includes(w)))
+}
+
 const LABELS: Record<string, string> = {
   'qwen2.5-coder:1.5b': 'Qwen 2.5 Coder 1.5B', 'qwen2.5-coder:3b': 'Qwen 2.5 Coder 3B', 'qwen2.5-coder:7b': 'Qwen 2.5 Coder 7B',
   'qwen2.5-coder:14b': 'Qwen 2.5 Coder 14B', 'qwen2.5-coder:32b': 'Qwen 2.5 Coder 32B', 'devstral-small-2:24b': 'Devstral Small 2',
-  'gemma4:12b': 'Gemma 4 12B', 'qwen3.5:9b': 'Qwen 3.5 9B', 'granite4.1:8b': 'Granite 4.1 8B', 'qwen3.5:4b': 'Qwen 3.5 4B', 'qwen3.5:2b': 'Qwen 3.5 2B'
+  'gemma4:12b': 'Gemma 4 12B', 'qwen3.5:9b': 'Qwen 3.5 9B', 'granite4.1:8b': 'Granite 4.1 8B', 'qwen3.5:4b': 'Qwen 3.5 4B', 'qwen3.5:2b': 'Qwen 3.5 2B',
+  'gemma4:26b': 'Gemma 4 26B', 'qwen3.6:27b': 'Qwen 3.6 27B', 'qwen3.8:27b': 'Qwen 3.8 27B'
 }
 
 const LOCAL_MODEL_PREFIX = 'ollama:'

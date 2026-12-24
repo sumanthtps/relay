@@ -28,7 +28,8 @@ import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePla
 import { chatLocal } from './localModels'
 import { readLocalAttachment } from './localAttachment'
 import { canRunLocalStep, LOCAL_CONTEXTS, LOCAL_PREFS, localInputChars, localModelInfo, localModelName, type LocalMessage, type LocalPrefs } from '../shared/localModels'
-import { routePlan, failoverAssignment, escalateAssignment, type RouteContext, type RoutingRule } from './router'
+import { JOBS, jobRule, type JobId, type JobModel } from '../shared/jobModels'
+import { routePlan, routeSubtask, failoverAssignment, escalateAssignment, type RouteContext, type RoutingRule } from './router'
 import { estimateSubtask, heavyEquivalent, sumRanges } from './estimator'
 import { findModel, preferredModel, effortForTier, supportedEffort } from './catalog'
 import { RemoteControl } from './remote'
@@ -59,6 +60,7 @@ import type {
   ArtifactItem,
   MemoryItem,
   SharedNote,
+  SubtaskKind,
   Profile
 } from '../shared/types'
 
@@ -716,7 +718,7 @@ export class Relay extends EventEmitter {
     for (const t of this.schedules()) if (t.enabled && t.nextRun && t.nextRun <= now) void this.runSchedule(t.id).catch(() => undefined)
   }
 
-  private connCache = new Map<string, { at: number; inventory: ConnectorInventory }>()
+  private connCache = new Map<string, { at: number; codexIn: boolean; inventory: ConnectorInventory }>()
   private connPending = new Map<string, Promise<ConnectorInventory>>()
 
   async connectorStatus(projectPath: string | null, refresh = false): Promise<ConnectorRow[]> {
@@ -725,20 +727,22 @@ export class Relay extends EventEmitter {
 
   async connectorInventory(projectPath: string | null, refresh = false): Promise<ConnectorInventory> {
     const cwd = projectPath ?? homedir()
-    const hit = this.connCache.get(cwd)
-    let pending = this.connPending.get(cwd)
+    // Codex lists its apps only once it is signed in, so an answer from before that doesn't count.
+    const codexIn = this.engines.statusOf('codex').signedIn, key = `${cwd}|${codexIn}`
+    const saved = this.connCache.get(cwd), hit = saved?.codexIn === codexIn ? saved : undefined
+    let pending = this.connPending.get(key)
     if (!pending && (refresh || !hit || Date.now() - hit.at > (hit.inventory.failures.length ? 15000 : 120000))) {
-      const request = this.engines.statusOf('codex').signedIn ? async <T>(method: string, params: unknown, timeout: number) =>
+      const request = codexIn ? async <T>(method: string, params: unknown, timeout: number) =>
         (await this.engines.ensureCodex()).request<T>(method, params, timeout) : null
       pending = Promise.all([
         readClaudeList(this.engines.claudeCli.path, cwd),
         readCodexList(this.engines.codexCli.path, cwd, request, refresh)
       ]).then(([claude, codex]) => {
         const inventory = { rows: buildRows(claude.servers, codex.servers), failures: [...(claude.failed ? ['Claude Code'] : []), ...(codex.failed ? ['Codex'] : [])] }
-        this.connCache.set(cwd, { at: Date.now(), inventory })
+        this.connCache.set(cwd, { at: Date.now(), codexIn, inventory })
         return inventory
-      }).finally(() => this.connPending.delete(cwd))
-      this.connPending.set(cwd, pending)
+      }).finally(() => this.connPending.delete(key))
+      this.connPending.set(key, pending)
     }
     const inventory = pending ? await pending : hit!.inventory
     const preferences = this.connectorPreferences()
@@ -1393,6 +1397,27 @@ export class Relay extends EventEmitter {
   // The plan is used up, but credits could carry on after a yes.
   private canAskForCredits(e: EngineId): boolean {
     return this.credits.spendable(e)
+  }
+
+  // Which model each job would go to right now, asked of the router itself.
+  jobModels(): JobModel[] {
+    const ctx = this.routeContext(), ids = new Set(ctx.rules.map((r) => r.id))
+    return JOBS.map((job) => ({
+      id: job.id,
+      model: routeSubtask({ id: 's1', title: '', kind: job.kinds[0], goal: '', inputs: [], dependsOn: [], toolsNeeded: [], difficulty: job.hard, acceptance: '', suggestedTier: 'mid' }, ctx).model,
+      yours: job.kinds.some((kind) => ids.has(jobRule(kind)))
+    }))
+  }
+
+  // Null gives the choice back to Thunder.
+  setJobModel(id: JobId, modelId: string | null): JobModel[] {
+    const kinds: readonly SubtaskKind[] = JOBS.find((j) => j.id === id)!.kinds
+    const model = modelId ? findModel(this.catalog(), modelId) : null
+    if (modelId && !model) throw new Error('That model is not available.')
+    // An older rule for the same kind of step would win over the new choice.
+    for (const r of this.db.listRules()) if (r.match.kind && !r.match.connector && !r.match.keyword && kinds.includes(r.match.kind)) this.db.deleteRule(r.id)
+    if (model) for (const kind of kinds) this.db.saveRule({ id: jobRule(kind), match: { kind }, engine: model.engine, modelId: model.id, tier: model.tier, priority: 10 })
+    return this.jobModels()
   }
 
   limitPace(now = Date.now()): WindowPace[] {

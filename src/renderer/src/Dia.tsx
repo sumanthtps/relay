@@ -111,139 +111,35 @@ function Connections({ s }: { s: DiaSettings }) {
     </section>
   )
 }
-export function DiaSettingsPage() {
-  const state = useDia()
-  const [confirm, ask] = useState(false)
-  if (!state) return null
-  const s = state.settings
-  function field(key: keyof DiaSettings, name: string, type = 'text', choices?: string[]) {
-    const v = s[key]
-    const update = (value: unknown) => save({ [key]: value })
-    return (
-      <label className="dia-line" key={key}>
-        <span>{name}</span>
-        {typeof v === 'boolean' ? (
-          <input type="checkbox" checked={v} onChange={(e) => update(e.target.checked)} />
-        ) : choices ? (
-          <select value={String(v)} onChange={(e) => update(typeof v === 'number' ? +e.target.value : e.target.value)}>
-            {choices.map((x, i) => (
-              <option key={x} value={typeof v === 'number' ? i : x}>
-                {x}
-              </option>
-            ))}
-          </select>
-        ) : Array.isArray(v) || key === 'notes' || key === 'watch' ? (
-          <textarea
-            key={String(v)}
-            defaultValue={Array.isArray(v) ? v.join('\n') : String(v)}
-            rows={3}
-            onBlur={(e) =>
-              update(
-                key === 'notes' || key === 'watch'
-                  ? e.target.value
-                  : e.target.value
-                      .split(/[\n,]/)
-                      .map((x) => x.trim())
-                      .filter(Boolean)
-              )
-            }
-          />
-        ) : (
-          <input
-            key={String(v)}
-            type={type}
-            defaultValue={String(v)}
-            onBlur={(e) => update(type === 'number' ? +e.target.value : e.target.value)}
-          />
-        )}
-      </label>
-    )
-  }
+// What goes into Dia Daily: the apps she reads, and the digest.
+export function DiaSources({ s }: { s: DiaSettings }) {
+  const list = (key: 'categories' | 'feeds' | 'channels' | 'muted', name: string, hint: string) => (
+    <label className="dia-line" key={key}>
+      <span>{name}<small> {hint}</small></span>
+      <textarea key={s[key].join()} defaultValue={s[key].join('\n')} rows={2} onBlur={(e) => {
+        const next = e.target.value.split(/[\n,]/).map((x) => x.trim()).filter(Boolean)
+        if (next.join() !== s[key].join()) void save({ [key]: next })
+      }} />
+    </label>
+  )
   return (
-    <div className="dia settings-dia">
-      <h2>Dia Daily</h2>
-      <section>
-        {field('enabled', 'Run Dia Daily in the background')}
-        {field('login', 'Open Thunder at login')}
-        {field('morning', 'Morning brief', 'time')}
-        {field('weekends', 'Include weekends')}
-        {field('summary', 'Evening summary', 'time')}
-        {field('weekly', 'Weekly summary replaces daily', '', [
-          'Sunday',
-          'Monday',
-          'Tuesday',
-          'Wednesday',
-          'Thursday',
-          'Friday',
-          'Saturday'
-        ])}
-        {field('lead', 'Prep lead in minutes', 'number')}
-        {field('plans', 'Draft plans automatically')}
-        {field('notes', 'Planning notes')}
-        {field('transcribe', 'Offer meeting transcription on macOS 26+')}
-      </section>
+    <div className="dia settings-dia st-more">
       <Connections s={s} />
-      <section>
-        <h3>Notifications and usage</h3>
-        {field('mode', 'Proactivity', '', ['Quiet', 'Normal', 'Eager'])}
-        <p>Normal adds urgent work. Eager adds all new work and the digest.</p>
-        {field('note', 'Show the morning brief under Dia’s light')}
-        {field('watch', 'Tell me about')}
-        <p>For example: anything from my manager, invoices over $500, PRs waiting on me more than a day. Leave out what you don't want to hear about.</p>
-        {field('every', 'Check connected apps every (hours)', 'number')}
-        {field('quietStart', 'Quiet from', 'time')}
-        {field('quietEnd', 'Until', 'time')}
-        {field('model', 'Writing model', '', ['gpt-6-luna', 'haiku'])}
-        {field('allowance', 'Daily token allowance', 'number')}
-        <p>Manual runs bypass the daily allowance. A provider call in progress may exceed the budget.</p>
-      </section>
-      <h3>Digest</h3>
-      <section>
-        {field('ai', 'Daily digest')}
-        {field('digest', 'Delivery time', 'time')}
-        {field('count', 'Stories per day', 'number')}
-        {field('videoSearch', 'Search YouTube with Claude for each active topic')}
-      </section>
       <Interests s={s} />
       <section>
-        <h3>Feeds and filters</h3>
-        <p>One entry per line. Slack, Notion and Linear use your Dia Daily source choices.</p>
-        {field('categories', 'arXiv categories')}
-        {field('feeds', 'HTTPS news feeds')}
-        {field('channels', 'YouTube channel IDs')}
-        {field('muted', 'Muted words and sources')}
-      </section>
-      <section>
-        <h3>Run now</h3>
-        <div className="dia-flex">
-          {(Object.keys(jobs) as Job[]).filter((j) => !['prep', 'after', 'day'].includes(j)).map((j) => <Run key={j} job={j} />)}
-        </div>
-      </section>
-      <section>
-        {confirm ? (
-          <div className="dia-flex">
-            Remove all Dia Daily data, settings and transcripts?
-            <button
-              className="btn dn"
-              onClick={() => {
-                void safe(api.call('diaClear'))
-                ask(false)
-              }}
-            >
-              Delete all Dia data
-            </button>
-            <button className="btn" onClick={() => ask(false)}>
-              Cancel
-            </button>
-          </div>
-        ) : (
-          <button className="btn dn" onClick={() => ask(true)}>
-            Clear Dia data
-          </button>
-        )}
+        <label className="dia-line"><span>Stories per day</span>
+          <input key={s.count} type="number" min={1} max={50} defaultValue={s.count} onBlur={(e) => { const n = Math.max(1, Math.min(50, Math.round(+e.target.value) || s.count)); e.target.value = String(n); if (n !== s.count) void save({ count: n }) }} /></label>
+        <label className="dia-line"><span>Search YouTube for each topic, with Claude</span><input type="checkbox" checked={s.videoSearch} onChange={(e) => save({ videoSearch: e.target.checked })} /></label>
+        {list('categories', 'arXiv categories', 'One on each line.')}
+        {list('feeds', 'News feeds', 'https addresses, one on each line.')}
+        {list('channels', 'YouTube channel IDs', 'One on each line.')}
+        {list('muted', 'Muted words and sources', 'One on each line.')}
       </section>
     </div>
   )
+}
+export function DiaRunNow() {
+  return <>{(Object.keys(jobs) as Job[]).filter((j) => !['prep', 'after', 'day'].includes(j)).map((j) => <Run key={j} job={j} />)}</>
 }
 export function DiaPage({ daily }: { daily: boolean }) {
   return daily ? <DiaDay /> : <DiaHome />

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { LOCAL_CHECKS, LOCAL_CONTEXT, LOCAL_CONTEXTS, localLabel, localModelInfo, localPages, memoryNeed, modelFit, suggestions, type LocalDownload, type LocalFind, type LocalModel, type LocalPrefs, type LocalStatus } from '../../shared/localModels'
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
+import { LOCAL_CHECKS, LOCAL_CONTEXT, LOCAL_CONTEXTS, localLabel, localModelInfo, localPages, memoryNeed, modelFit, searchModels, suggestions, type LocalDownload, type LocalFind, type LocalModel, type LocalPrefs, type LocalStatus } from '../../shared/localModels'
 import { I } from './icons'
 import { gb, MemoryPicture } from './localMemory'
 import { api, newChat, getState, safe, set, toast, useStore } from './store'
@@ -70,7 +70,10 @@ export function LocalModelsPage() {
 
   const models = status?.models ?? []
   const have = models.map((m) => m.name)
-  const offers = status ? [...suggestions(status.ram, have), ...found.filter((f) => !have.includes(f.name) && !suggestions(status.ram, have).some((s) => s.name === f.name))] : []
+  const query = typed.trim()
+  // Searching looks through the known models by name or job. Anything else needs its exact name.
+  const listed: LocalFind[] = !status ? [] : query ? searchModels(query, have) : suggestions(status.ram, have)
+  const offers = status ? [...listed, ...found.filter((f) => !have.includes(f.name) && !listed.some((s) => s.name === f.name) && (!query || `${localLabel(f.name)} ${f.name}`.toLowerCase().includes(query.toLowerCase())))] : []
   if (download && !have.includes(download.name) && !offers.some((o) => o.name === download.name)) offers.push({ name: download.name, bytes: download.total })
   const needOf = (name: string) => models.find((m) => m.name === name)?.need ?? memoryNeed(offers.find((o) => o.name === name)?.bytes ?? 0)
   const loadedNames = status?.loaded.map((m) => m.name) ?? []
@@ -116,9 +119,9 @@ export function LocalModelsPage() {
     if (cfg) setReaders(cfg.reviewers)
   }
   const remove = async (name: string) => { setSure(null); if (await act(api.call('localRemove', name))) { setOpen(null); setPicked(null); toast(`${localLabel(name)} is gone`) } }
-  const look = async (e: FormEvent) => {
+  const look = async (e: FormEvent | MouseEvent) => {
     e.preventDefault()
-    if (!typed.trim() || looking) return
+    if (!query || looking || offers.length) return
     setLooking(true); setNote('')
     try {
       const hit = await api.call('localFind', typed)
@@ -179,12 +182,15 @@ export function LocalModelsPage() {
           ask={(v) => setSure(v ? m.name : null)} remove={() => void remove(m.name)} />)}
         {!models.length && <p className="lm-none">None yet. Get one below.</p>}
         <h4>Get another{status.disk !== null && <span>{disk(status.disk)} of disk free</span>}</h4>
+        <form className="lm-add" role="search" onSubmit={look}>
+          <input id="lm-name" type="search" aria-label="Search models" placeholder="A name, or what it’s for: images, code, long" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => { setTyped(e.target.value); setNote(''); setPicked(null) }} />
+        </form>
         {offers.map((o) => <Offer key={o.name} o={o} status={status} download={download?.name === o.name ? download : null} other={!!download && download.name !== o.name} see={seen === o.name && !!preview} point={point(o.name)}
           pick={() => setPicked(picked === o.name ? null : o.name)} act={(work) => void act(work)} />)}
-        <form className="lm-add" onSubmit={look}>
-          <input id="lm-name" aria-label="Model name from ollama.com" placeholder="Or type a name from ollama.com" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
-          <button className="btn" disabled={!typed.trim() || looking}>{looking ? 'Looking' : 'Look up'}</button>
-        </form>
+        {!!query && !offers.length && <div className="lm-m"><div className="lm-r">
+          <span className="lm-n"><b>Nothing here called “{query}”</b><small>If you know its exact name, look it up on ollama.com.</small></span>
+          <button type="button" className="btn" disabled={looking} onClick={look}>{looking ? 'Looking' : 'Look up'}</button>
+        </div></div>}
         <p className="lm-err" role="status">{note}</p>
       </>}
     </section>

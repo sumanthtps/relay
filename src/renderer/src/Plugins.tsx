@@ -34,7 +34,7 @@ export function PluginsPage() {
   )
 }
 
-export function PluginsBody() {
+export function PluginsBody({ onCount }: { onCount?: (on: number) => void }) {
   const creating = useStore((s) => !!s.creator)
   const library = useRef<HTMLHeadingElement>(null)
   return (
@@ -48,22 +48,24 @@ export function PluginsBody() {
           library.current?.scrollIntoView({ block: 'start' })
         }}>Installed library<I n="down" s={14} /></button>
       </div>
-      <Connectors />
+      <Connectors onCount={onCount} />
       <ExtensionList headingRef={library} />
     </div>
   )
 }
 
-function ConnectorProviders({ row }: { row: ConnectorRow }) {
-  return <div className="plugin-provider-status">
-    {PROVIDERS.map(({ id, name }) => {
-      const label = `${name} · ${STATUS[row[id].state]}`
-      return <span role="img" className="plugin-provider-chip" key={id} aria-label={label} title={label}>
-        <ProviderLogo engine={id} size={18} />
-        <span className={`dot${row[id].state === 'connected' ? ' status-connected' : ''}`} />
-      </span>
-    })}
-  </div>
+// The tools this app is connected through, as their own icons.
+function Through({ row }: { row: ConnectorRow }) {
+  return <span className="conn-through">
+    {PROVIDERS.filter(({ id }) => row[id].state === 'connected').map(({ id, name }) => <span key={id} role="img" aria-label={`Connected through ${name}`} title={name}><ProviderLogo engine={id} size={22} /></span>)}
+  </span>
+}
+const onIn = (row: ConnectorRow) => PROVIDERS.filter(({ id }) => row[id].state === 'connected')
+// One sentence for the row: where it works, or what is wrong.
+function connectorLine(row: ConnectorRow): string {
+  const on = onIn(row)
+  const off = PROVIDERS.filter(({ id }) => !['connected', 'missing'].includes(row[id].state)).map(({ id, name }) => `${name}: ${STATUS[row[id].state].toLowerCase()}`)
+  return [on.length ? `Through ${on.map((p) => p.name).join(' and ')}` : '', ...off].filter(Boolean).join('. ')
 }
 
 function ConnectorSettings({ row, projectId, close, saved }: {
@@ -190,7 +192,7 @@ function AddServer({ id, added }: { id: string; added: () => void }) {
   </form>
 }
 
-function Connectors() {
+function Connectors({ onCount }: { onCount?: (on: number) => void }) {
   const projectId = useStore((s) => s.currentProjectId)
   const catalog = useStore((s) => s.catalog)
   const [inventory, setInventory] = useState<Awaited<ReturnType<typeof api.call<'connectorInventory'>>> | null>(null)
@@ -210,7 +212,7 @@ function Connectors() {
     setLoadFailed(false)
     try {
       const result = await api.call('connectorInventory', projectId, refresh)
-      if (id === request.current) setInventory(result)
+      if (id === request.current) { setInventory(result); onCount?.(result.rows.filter((r) => onIn(r).length).length) }
     } catch {
       if (id === request.current) setLoadFailed(true)
     } finally {
@@ -270,7 +272,7 @@ function Connectors() {
       <div className="conn-list" aria-busy={checking}>
         {checking && !inventory && <div className="conn-empty">Checking Claude Code and Codex…</div>}
         {shown?.length === 0 && (!search || !available.length) && <div className="conn-empty">{search ? 'No connectors match your search.' : 'Nothing connected yet.'}</div>}
-        {shown?.map((r) => {
+        {[...(shown ?? [])].sort((a, b) => Number(!!onIn(b).length) - Number(!!onIn(a).length)).map((r) => {
           const both = r.claude.state === 'connected' && r.codex.state === 'connected'
           const selected = r.preference && catalog.find((m) => m.engine === r.preference?.engine && m.id === r.preference.model)
           const setup = inventory!.setup.found.find((s) => s.id === r.id)!
@@ -278,11 +280,12 @@ function Connectors() {
             <ConnectorIcon name={r.id} size={36} />
             <div className="plugin-connector-info">
               <strong>{r.label}</strong>
-              <ConnectorProviders row={r} />
+              <small>{connectorLine(r)}</small>
             </div>
             {(both || r.preference) && <button type="button" className="btn gh connector-route-action" aria-label={`${r.label} connector settings · ${selected?.label ?? (r.preference ? 'Model unavailable' : 'Automatic')}`} onClick={() => setEditing(r.id)}>
               <I n="sliders" s={15} />{selected?.label ?? (r.preference ? 'Model unavailable' : 'Automatic')}
             </button>}
+            <Through row={r} />
             <div className="plugin-connector-actions">
               <ConnectButton setup={setup} busy={busy} reconnect={r.claude.state !== 'missing'} connect={(id) => void connect(id)} />
               {setup.removable && <button type="button" className="ib" aria-label={`Remove ${r.label}`} title="Remove from Claude Code and Codex" disabled={!!busy} onClick={() => void remove(setup)}><I n="trash" s={14} /></button>}

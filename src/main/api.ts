@@ -1,6 +1,8 @@
 import { addSpend, noSpend, type Spend } from '../shared/prices'
 import { diaApi } from './dia'
 import { localModelsApi } from './localModels'
+import { z } from 'zod'
+import type { JobId } from '../shared/jobModels'
 import { installedModels } from '../core/localModels'
 import { localModelInfo } from '../shared/localModels'
 import { createExtension, type ExtensionDraft } from '../core/authoring'
@@ -119,6 +121,8 @@ export function buildApi(relay: Relay, host: Host) {
     },
     saveSettings: (patch: Partial<Settings>) => relay.saveSettings(patch),
     limitPace: () => relay.limitPace(),
+    jobModels: () => relay.jobModels(),
+    setJobModel: (id: JobId, model: string | null) => relay.setJobModel(z.enum(['quick', 'edits', 'bugs', 'review']).parse(id), model),
     openProject: async () => {
       const path = await host.pickFolder()
       return path ? relay.db.addProject(path) : null

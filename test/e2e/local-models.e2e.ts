@@ -82,7 +82,7 @@ try {
   const lm = win.getByRole('region', { name: 'Local Models', exact: true }).last()
   const title = lm.locator('.lm-say h3')
   const says = (text: string | RegExp) => title.filter({ hasText: text }).waitFor()
-  const settings = async () => { await win.keyboard.press('Meta+,'); await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: /^Local Models/ }).click() }
+  const settings = async () => { await win.keyboard.press('Meta+,'); await win.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: 'Local models', exact: true }).click() }
   await win.getByRole('button', { name: /^New chat/ }).first().waitFor()
   await settings()
   await step('shows what is here and what would fit', async () => {
@@ -144,8 +144,16 @@ try {
     box.slow = 8
     await lm.getByRole('button', { name: 'Chat with Qwen 3.5 9B' }).waitFor()
   })
+  await step('searches by name or by what a model is for', async () => {
+    const search = lm.getByRole('searchbox', { name: 'Search models' })
+    await search.fill('code'); await lm.getByRole('button', { name: /^Get.*Devstral/ }).waitFor()
+    assert.equal(await lm.getByRole('button', { name: /^Get.*Gemma 4 12B/ }).count(), 0)
+    await search.fill('gemma'); await lm.getByRole('button', { name: /^Get.*Gemma 4 12B/ }).waitFor()
+    await wait(300); await shot('5b-search')
+    await search.fill('')
+  })
   await step('looks up a name, and refuses what is too big or missing', async () => {
-    const name = lm.getByRole('textbox', { name: /Model name/ })
+    const name = lm.getByRole('searchbox', { name: 'Search models' })
     const find = async (text: string) => { await name.fill(text); await name.press('Enter') }
     await find('nothing'); await lm.getByText('Ollama has no model called nothing.').waitFor()
     await find('ollama run granite4.1:8b'); await lm.getByRole('button', { name: /^Get.*Granite 4.1 8B/ }).waitFor()

@@ -9,7 +9,7 @@ import './dia-home.css'
 type Setup = Awaited<ReturnType<Api['diaSetup']>>
 type Prefs = Awaited<ReturnType<Api['diaPrefs']>>
 
-function useDiaData() {
+export function useDiaData() {
   const [runs, setRuns] = useState<DiaRun[]>()
   const [prefs, setPrefs] = useState<Prefs>()
   const [setup, setSetup] = useState<Setup>()
@@ -88,12 +88,12 @@ function Light() {
   return <canvas ref={canvas} className="dh-light" aria-hidden="true" />
 }
 
-const access = [
+export const access = [
   { key: 'accessibility', name: 'Accessibility', why: 'to click and type for you', open: () => api.call('diaAccessibility', true).then((ok) => (ok ? undefined : api.call('diaOpenAccessibilitySettings'))) },
   { key: 'screen', name: 'Screen Recording', why: 'to see apps that hide their buttons', open: () => api.call('diaOpenScreenSettings') },
   { key: 'microphone', name: 'Microphone', why: 'to hear you', open: () => api.call('diaRequestMicrophone').then((ok) => (ok ? undefined : api.call('diaOpenMicrophoneSettings'))) }
 ] as const
-const allowed = (setup: Setup, key: (typeof access)[number]['key']) => (key === 'accessibility' ? setup.accessibility : setup[key] === 'granted')
+export const allowed = (setup: Setup, key: (typeof access)[number]['key']) => (key === 'accessibility' ? setup.accessibility : setup[key] === 'granted')
 
 function day(at: number) {
   const start = new Date().setHours(0, 0, 0, 0)
@@ -195,41 +195,6 @@ export function DiaHome() {
           {examples.map((x) => <button key={x} className="dh-main" onClick={() => { setText(x); box.current?.focus() }}><span>{x}</span></button>)}
         </section>}
       </main>
-    </div>
-  )
-}
-
-export function DiaAssistantSettings() {
-  const { prefs, setup, runs } = useDiaData()
-  const [clearing, setClearing] = useState(false)
-  if (!prefs || !setup) return null
-  const change = (patch: Parameters<Api['diaSetPrefs']>[0]) => void safe(api.call('diaSetPrefs', patch))
-  const toggle = (key: 'wake' | 'talk' | 'voice', name: string, why: string) => (
-    <label className="dh-set"><span>{name}<small>{why}</small></span>
-      <span className="sw"><input type="checkbox" aria-label={name} checked={prefs[key]} onChange={async (e) => {
-        const on = e.target.checked
-        if (on && key !== 'voice' && setup.microphone !== 'granted' && !(await safe(api.call('diaRequestMicrophone')))) { void api.call('diaOpenMicrophoneSettings'); return }
-        change({ [key]: on })
-      }} /><span className="tr"><span className="kn" /></span></span></label>
-  )
-  return (
-    <div className="dh-settings">
-      {toggle('wake', 'Wake with “Hey Dia”', prefs.error || 'She listens on this Mac only. Nothing is sent until you wake her.')}
-      {toggle('talk', 'Start listening when she opens', setup.codex === 'ready' ? 'Her live voice uses your Codex plan.' : 'Sign in to Codex for her live voice. Until then she uses your Mac’s.')}
-      {toggle('voice', 'Speak out loud', 'When off, she still hears you, and her words and questions show on screen.')}
-      <label className="dh-set"><span>Works through<small>Automatic picks the plan with room left.</small></span>
-        <select value={prefs.engine} onChange={(e) => change({ engine: e.target.value as Prefs['engine'] })}>
-          <option value="auto">Automatic</option>
-          <option value="codex">Codex{setup.codex !== 'ready' ? ' (signed out)' : ''}</option>
-          <option value="claude">Claude{setup.claude !== 'ready' ? ' (signed out)' : ''}</option>
-        </select></label>
-      <h3>Permissions</h3>
-      {access.map((a) => <div key={a.key} className="dh-set"><span>{a.name}<small>{a.why[0].toUpperCase() + a.why.slice(1)}</small></span>
-        {allowed(setup, a.key) ? <span className="dh-ok">On</span> : <button className="btn" onClick={() => void safe(a.open())}>Allow</button>}</div>)}
-      <h3>History</h3>
-      <div className="dh-set"><span>{runs?.length ?? 0} tasks on this Mac<small>Dia keeps the last 200.</small></span>
-        {clearing ? <span className="dh-pair"><button className="btn dn" onClick={() => { void safe(api.call('diaForgetRun')); setClearing(false) }}>Clear all</button><button className="btn gh" onClick={() => setClearing(false)}>Keep</button></span>
-          : <button className="btn" disabled={!runs?.length} onClick={() => setClearing(true)}>Clear</button>}</div>
     </div>
   )
 }

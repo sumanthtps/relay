@@ -28,15 +28,15 @@ try {
   const plugins = async () => {
     await win.getByRole('complementary', { name: 'Navigation and chats' }).waitFor()
     await win.keyboard.press('Meta+,')
-    await settings.getByRole('button', { name: 'Plugins', exact: true }).click()
+    await settings.getByRole('button', { name: 'Connectors', exact: true }).click()
   }
   await plugins()
   const slack = settings.getByRole('article', { name: 'Slack', exact: true })
-  await slack.getByRole('img', { name: 'Codex · Connected', exact: true }).waitFor()
-  await slack.getByRole('img', { name: 'Claude Code · Connected', exact: true }).waitFor()
-  assert.equal(await slack.getByText('Connected', { exact: true }).count(), 0)
-  assert.equal(await slack.locator('.plugin-provider-chip img').count(), 1)
-  assert.equal(await slack.locator('.plugin-provider-chip svg').count(), 1)
+  await slack.getByRole('img', { name: 'Connected through Codex', exact: true }).waitFor()
+  await slack.getByRole('img', { name: 'Connected through Claude Code', exact: true }).waitFor()
+  await slack.getByText('Through Claude Code and Codex', { exact: true }).waitFor()
+  assert.equal(await slack.locator('.conn-through img').count(), 1)
+  assert.equal(await slack.locator('.conn-through svg').count(), 1)
   assert.equal(await settings.getByRole('article', { name: 'Directory app' }).count(), 0)
   const log = () => existsSync(join(data, 'mcp.log')) ? readFileSync(join(data, 'mcp.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []
   const logged = async (count: number) => {
@@ -68,7 +68,8 @@ try {
   await settings.getByRole('button', { name: 'Add MCP server', exact: true }).click()
   const linear = settings.getByRole('article', { name: 'Linear', exact: true })
   await linear.waitFor()
-  await linear.getByRole('img', { name: 'Codex · Not connected', exact: true }).waitFor()
+  await linear.getByText('Through Claude Code', { exact: true }).waitFor()
+  assert.equal(await linear.getByRole('img', { name: 'Connected through Codex' }).count(), 0)
   assert.equal(await linear.getByRole('button', { name: /connector settings/i }).count(), 0)
   await slack.getByRole('button', { name: /Slack connector settings.*Automatic/ }).click()
   const routing = win.getByRole('dialog', { name: 'Slack connector settings', exact: true })
@@ -98,6 +99,10 @@ try {
   await routing.getByRole('button', { name: 'Save settings', exact: true }).click()
   await slack.getByRole('button', { name: /Slack connector settings.*Automatic/ }).waitFor()
   console.log('Connector discovery, provider logos, saved routing, and native Codex app selection passed', data)
+} catch (error) {
+  await (await app.firstWindow()).screenshot({ path: join(data, 'failed.png') }).catch(() => undefined)
+  console.log('Failed', data)
+  throw error
 } finally {
   await app.close()
 }

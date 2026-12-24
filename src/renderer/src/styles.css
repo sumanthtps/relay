@@ -231,8 +231,6 @@ div.erow{cursor:default}div.erow:hover{background:none}
 .web-message strong{color:var(--tx);font-size:15px}
 .web-message p{margin:4px 0 0}
 @media(max-width:1150px){.web-pane{position:fixed;top:0;right:0;bottom:0;width:50%;box-shadow:var(--sh);z-index:50}}
-.settings-dlg{width:min(1060px,100%);margin:0 auto;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--ln);border-radius:14px;overflow:hidden;box-shadow:var(--sh);position:relative}
-.settings-title{display:flex;align-items:center;justify-content:space-between;height:52px;padding:0 12px 0 20px;border-bottom:1px solid var(--ln);font-size:15px;font-weight:600;flex-shrink:0}
 .sh{font-size:15px;font-weight:600;margin:24px 0 4px}
 .sh:first-child{margin-top:14px}
 .snote{font-size:13px;color:var(--tx3);line-height:1.5;margin-bottom:4px}
@@ -571,10 +569,7 @@ button.cx-row{width:100%;gap:10px}
 .pop button{flex-shrink:0}
 .settings-body,.srow{overflow-wrap:anywhere}
 .srow>div:last-child{max-width:100%;flex-wrap:wrap}
-.settings-dlg{container-type:inline-size}
 @container (max-width:780px){
-  .settings-nav{width:192px}
-  .settings-body{padding:8px 18px 24px}
   .srow{gap:10px;flex-wrap:wrap}
   .srow>div:first-child{flex-basis:150px}
 }
@@ -587,9 +582,6 @@ button.cx-row{width:100%;gap:10px}
 :where(.welcome-titlebar){height:44px;flex-shrink:0}
 :where(.welcome-content,.plugins-content){max-width:800px;margin:auto;padding:30px}
 :where(.settings-layout){display:flex;flex:1;min-height:0}
-:where(.settings-sidebar){display:flex;flex-direction:column;min-height:0}
-:where(.settings-sidebar) .settings-nav{flex:1;min-height:0}
-:where(.settings-sidebar) .settings-search{margin:12px}
 .app>aside{max-width:40%}
 .app>main>.pane,.app>main>.file-pane,.app>main>.web-pane{max-width:max(320px,calc(100% - 355px))!important}
 .without-sidebar :is(.page-title,.dia>header){padding-left:284px!important}
@@ -615,8 +607,6 @@ button.cx-row{width:100%;gap:10px}
 @container shell (width < 800px){
   .app>aside{max-width:32%}
   .app>aside .thunder-logo{display:none}
-  .settings-nav .si .tx{white-space:normal;overflow-wrap:anywhere}
-  .settings-nav .si{flex-shrink:0}
   .settings-body .seg{height:auto;flex-wrap:wrap}
   .modal-bg{padding:12px}
 }

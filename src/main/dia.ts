@@ -14,6 +14,7 @@ import { cleanEnv } from '../core/env'
 import type { EngineId } from '../shared/types'
 import { DiaLight } from './dia-light'
 import type { DiaPrefs } from '../shared/dia-light'
+import { pickDia } from '../core/dia/model'
 
 const helper = () => (app.isPackaged ? join(process.resourcesPath, 'dia-listen') : join(import.meta.dirname, '../native/dia-listen'))
 const mediaAccess = (kind: 'screen' | 'microphone') =>
@@ -496,6 +497,10 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
         screen: mediaAccess('screen'),
         microphone: mediaAccess('microphone'),
         accessibility: process.platform !== 'darwin' || systemPreferences.isTrustedAccessibilityClient(false),
+        // The model she would use this minute, and why it is not the one that was picked.
+        now: (() => {
+          try { const p = pickDia(store.settings, relay.catalog(), (e) => relay.engines.statusOf(e)); return { label: p.label, why: p.moved?.why } } catch (e) { return { label: '', why: (e as Error).message } }
+        })(),
         codex: provider('codex'),
         claude: provider('claude')
       }
