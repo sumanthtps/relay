@@ -27,6 +27,8 @@ export interface DriverDeps {
   background?: (task: string) => boolean
   // What she worked out while the user was still talking.
   head?: Head
+  // What happened before this task, for a session that did not see it.
+  past?: string
   // What the user said or typed since the last call, while Dia was working.
   heard?: () => string[]
   glide?: number
@@ -174,7 +176,7 @@ export async function drive(task: string, deps: DriverDeps, signal: AbortSignal)
         const said = notes.splice(0).filter(Boolean).join('\n')
         const early = turns || image || added ? undefined : await deps.head?.reply(view, signal)
         const text = early !== undefined ? '(ready before the sentence ended)' : turns ? `${said || 'Done.'}\nThe window now:\n${describeView(view, !!image, seen)}`
-          : (deps.head?.forget() ? FORGET : '') + opening(task, view, !!image)
+          : (deps.head?.forget() ? FORGET : '') + opening(task, view, !!image, deps.past)
         const raw = early ?? await think(text, image ? [image] : [])
         seen = view
         turns++

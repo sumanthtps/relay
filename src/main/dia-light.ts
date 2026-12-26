@@ -6,6 +6,7 @@ import type { Relay } from '../core/relay'
 import { drive, type DriverState } from '../core/dia/driver'
 import { HandError, openHand, type Hand } from '../core/dia/hand'
 import { Readying } from '../core/dia/ready'
+import { recap, Sessions, type Past } from '../core/dia/sessions'
 import type { Hearing } from '../shared/dia-ready'
 import { claudePilot, codexPilot, warmUp, type Pilot } from '../core/dia/pilot'
 import { isStop, spokenAnswer, type DiaView } from '../shared/dia-guard'
@@ -14,6 +15,8 @@ import { diaPrefs, isBlocked, type DiaDrop, type DiaLightEvent, type DiaLightSta
 
 const LOG = 'dia:runs'
 const PREFS = 'dia:prefs'
+// Sentences that came to nothing also stay in a session, so it is renewed after this many answers without a task.
+const WORN = 6
 const BACKGROUND = /^(?:please )?(?:in the background|background)\b[\s:,.]*/i
 const HELPER = 'You are Dia, working in the background on a task for the user. Use their connected apps and tools as needed. Read, draft and prepare freely. '
 const HELPER_ASKS = 'Before sending a message or email, buying, signing, deleting, publishing, sharing, installing, running a command that changes something, replacing files, changing account or security settings, or anything else hard to undo, stop and ask for approval. If you are not sure, ask. '
@@ -36,8 +39,6 @@ export interface DiaLightHost {
 export class DiaLight {
   private win: BrowserWindow | undefined
   private hand: Hand | undefined
-  private pilot: Promise<Pilot> | undefined
-  private pilotFor = ''
   private run: AbortController | undefined
   private state: DiaLightState = { phase: 'idle' }
   private task = ''
@@ -45,6 +46,9 @@ export class DiaLight {
   private reply: ((text: string) => void) | undefined
   private heard: string[] = []
   private readying = new Readying()
+  private sessions = new Sessions(() => !this.busy && !this.readying.active, () => this.readying.reset())
+  // The tasks since the light came out.
+  private past: Past[] = []
   private hearing = 0
   private notes = 0
   private since = 0
@@ -54,7 +58,8 @@ export class DiaLight {
   constructor(private host: DiaLightHost) {
     // Quitting closes the database, so nothing here may read it afterwards, not even for notes.
     app.on('before-quit', () => { this.quitting = true; this.close() })
-    powerMonitor.on('suspend', () => this.stop())
+    // A call or a session does not survive sleep, and the microphone must not come back on by itself after it.
+    powerMonitor.on('suspend', () => this.close())
     powerMonitor.on('lock-screen', () => this.close())
     host.relay.on('dia-clear', () => { this.close(); host.relay.db.kvSet(LOG, []) })
     host.relay.on('dia-moved', (note: { title: string; text: string }) => this.remind(note.title, note.text))
@@ -94,6 +99,7 @@ export class DiaLight {
     this.since = Date.now()
     this.task = ''
     this.heard = []
+    this.past = []
     if (this.open) {
       this.set({ phase: 'idle' })
       this.focus()
@@ -179,8 +185,7 @@ export class DiaLight {
     this.stop()
     this.heard = []
     if (globalShortcut.isRegistered('Escape')) globalShortcut.unregister('Escape')
-    void this.pilot?.then((p) => p.close(), () => undefined)
-    this.pilot = undefined
+    this.sessions.close()
     this.hand?.close()
     this.hand = undefined
   }
@@ -240,9 +245,10 @@ export class DiaLight {
   hear(words: string, how: Hearing): void {
     const at = ++this.hearing
     if (how !== 'pause') { this.readying.hear(words, how); return }
-    if (!this.awake || this.busy || !this.hand || !this.pilot || isStop(words) || spokenAnswer(words) !== undefined || asksForDay(words) || BACKGROUND.test(words)) return
-    const hand = this.hand
-    void this.pilot.then((pilot) => { if (!this.busy && this.hand === hand && this.hearing === at) this.readying.prepare(words, hand, pilot) }, () => undefined)
+    if (!this.awake || this.busy || !this.hand || !this.sessions.current || isStop(words) || spokenAnswer(words) !== undefined || asksForDay(words) || BACKGROUND.test(words)) return
+    if (this.sessions.used >= WORN) { this.readying.drop(); this.sessions.renew() }
+    const hand = this.hand, current = this.sessions.current
+    void current?.then((pilot) => { if (!this.busy && this.hand === hand && this.hearing === at && this.sessions.current === current) this.readying.prepare(words, hand, pilot, recap(this.past)) }, () => undefined)
   }
 
   stop(): void {
@@ -287,6 +293,7 @@ export class DiaLight {
     }
     const earlier = after ? this.runs().find((r) => r.id === after) : undefined
     const notes: { title: string; text: string }[] = []
+    let broken = false
     const run = (this.run = new AbortController())
     const at = Date.now()
     this.task = task
@@ -296,7 +303,7 @@ export class DiaLight {
       run.signal.throwIfAborted()
       const hand = (this.hand ??= this.reach())
       const result = await drive(earlier ? `${task}\nThis follows an earlier task: ${JSON.stringify({ task: earlier.task, result: earlier.say, notes: earlier.notes })}` : task, {
-        hand, pilot, head: this.readying.take(task, pilot), glide: 240, trace: !app.isPackaged && process.env.RELAY_DIA_TRACE ? (kind, detail) => console.log(`[dia ${kind}] ${detail}`) : undefined,
+        hand, pilot, head: this.readying.take(task, pilot), past: recap(this.past), glide: 240, trace: !app.isPackaged && process.env.RELAY_DIA_TRACE ? (kind, detail) => console.log(`[dia ${kind}] ${detail}`) : undefined,
         openApp: onlyPid() ? async () => false : (name, signal) => this.host.openApp(name, signal, (id) => {
           const app = this.prefs().blocked.find((a) => isBlocked([a], id))
           if (app) throw new HandError('blocked', app.name)
@@ -318,11 +325,15 @@ export class DiaLight {
         onState: (state) => { if (this.run === run) this.set(state) }
       }, run.signal)
       this.save({ id: randomUUID(), task, at, ms: Date.now() - at, ok: result.ok, say: result.say, engine: pilot.engine, model: pilot.model, steps: result.steps, ...(notes.length ? { notes } : {}) })
-      if (pilot.engine === 'claude' && run.signal.aborted) this.pilot = undefined
+      this.past = [...this.past, { task, say: result.say, ok: result.ok }].slice(-4)
+      // Stopping Claude halfway ends its session, and after an error there is no telling what is left of one.
+      broken = run.signal.aborted ? pilot.engine === 'claude' : this.state.phase === 'error'
     } catch (e) {
+      broken = !run.signal.aborted
       if (this.run === run) this.set(run.signal.aborted ? { phase: 'stopped', say: 'Stopped.' } : { phase: 'error', say: (e as Error).message })
     } finally {
       if (this.run === run) this.run = undefined
+      if (this.awake) this.sessions.renew(broken)
       const late = run.signal.aborted ? [] : this.heard.splice(0)
       if (late.length && this.awake) void this.ask(late.join('\n'))
     }
@@ -360,10 +371,7 @@ export class DiaLight {
     for (let i = 0; i < 50 && !relay.engines.getStatus().some((e) => e.signedIn); i++) await new Promise((r) => setTimeout(r, 200))
     if (!relay.engines.getStatus().some((e) => e.signedIn)) throw Error('Sign in to Claude Code or Codex first, under Plans in Settings.')
     const { engine, model, effort } = relay.dia.model()
-    if (this.pilot && this.pilotFor === model) return this.pilot
-    void this.pilot?.then((p) => p.close(), () => undefined)
-    this.readying.reset()
-    const start = async () => {
+    return this.sessions.get(`${engine} ${model} ${effort}`, async () => {
       const cwd = join(relay.dataDir, 'dia', 'light')
       mkdirSync(cwd, { recursive: true, mode: 0o700 })
       let pilot: Pilot
@@ -373,14 +381,9 @@ export class DiaLight {
         writeFileSync(none, '{"mcpServers":{}}')
         pilot = claudePilot(relay.engines.claudeCli.path!, model, cwd, none, effort)
       }
-      await warmUp(pilot, AbortSignal.timeout(45_000))
+      try { await warmUp(pilot, AbortSignal.timeout(45_000)) } catch (e) { pilot.close(); throw e }
       return pilot
-    }
-    const next = start()
-    this.pilot = next
-    this.pilotFor = model
-    next.catch(() => { if (this.pilot === next) this.pilot = undefined })
-    return next
+    })
   }
 
   private async capture(view: DiaView): Promise<string | null> {

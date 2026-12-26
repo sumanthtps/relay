@@ -5,7 +5,7 @@ import type { Pilot } from './pilot'
 
 export const signature = (v: DiaView) => JSON.stringify([v.app, v.title, v.controls.map((c) => [c.role, c.name, c.value, c.selected, c.focused]), v.text])
 export const bare = (v: DiaView) => v.controls.filter((c) => !/^(Close|Minimise|Zoom) window$|^Full screen$/.test(c.name)).length + v.text.length < 4
-export const opening = (task: string, view: DiaView, picture: boolean) => `Task: ${task}\nThe window now:\n${describeView(view, picture)}`
+export const opening = (task: string, view: DiaView, picture: boolean, past = '') => `${past}Task: ${task}\nThe window now:\n${describeView(view, picture)}`
 export const FORGET = 'The last message was a sentence the user had not finished. Nothing was done about it. Forget it and your answer to it.\n'
 
 // Used once, for the first answer of a task. Undefined means: ask the model as usual.
@@ -21,7 +21,9 @@ export class Readying {
 
   constructor(private wait = 1500) {}
 
-  prepare(words: string, hand: Hand, pilot: Pilot): void {
+  get active(): boolean { return !!this.draft }
+
+  prepare(words: string, hand: Hand, pilot: Pilot, past = ''): void {
     this.drop()
     let settle!: (whole: boolean) => void
     const whole = new Promise<boolean>((r) => { settle = r })
@@ -32,7 +34,7 @@ export class Readying {
       const view = await hand.look()
       // Stopping Claude halfway ends its session, and a window without a list needs a picture first. Then looking early is all.
       if (d.stop.signal.aborted || pilot.engine !== 'codex' || bare(view)) return
-      const text = (this.loose ? FORGET : '') + opening(words, view, false)
+      const text = (this.loose ? FORGET : '') + opening(words, view, false, past)
       this.loose = true
       d.view = view
       d.raw = pilot.turn({ text, signal: AbortSignal.any([d.stop.signal, AbortSignal.timeout(20_000)]) })

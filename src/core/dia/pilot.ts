@@ -108,7 +108,12 @@ export async function codexPilot(server: CodexAppServer, model: string, cwd: str
       await before
       return run(input, free)
     },
-    close: () => { closed = true }
+    close: () => {
+      if (closed) return
+      closed = true
+      // Codex keeps a session in memory for as long as somebody listens to it.
+      void idle.then(() => server.request('thread/unsubscribe', { threadId }, 5000)).catch(() => undefined)
+    }
   }
 }
 
