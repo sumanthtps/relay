@@ -33,6 +33,7 @@
 .day-read .btn,.day-ask .btn,.day-sheet .btn{height:36px;padding:0 15px;border-radius:18px;border:0;background:var(--soft);color:var(--tx);font-size:14px;font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .day .btn:hover{background:var(--ln2)}.day-read .btn.pr,.day-read .btn[aria-pressed=true],.day-ask .btn.pr,.day-sheet .btn[aria-pressed=true]{background:var(--sendb);color:var(--sendf)}.day .btn.pr:hover{opacity:.88}.day .btn:disabled{cursor:default;opacity:.55}.day .btn[aria-pressed=true]:disabled{opacity:1}
 .day .btn.gh{background:none;color:var(--tx2)}.day-read .btn.dn{background:var(--bd);color:var(--day)}
+.day-found .day-li{align-items:start}.day-found .day-li>p{grid-column:1/-1;margin:0;color:var(--tx)}.day-by{color:var(--tx2);font-size:13.5px;white-space:nowrap}.day-by.late{color:var(--warm)}.day .day-said{color:var(--tx);font-size:17px;line-height:1.5}
 .day-link{display:inline-flex;align-items:center;gap:3px;border:0;background:none;padding:0;color:light-dark(#1f5fbf,#9cc3ff)!important;cursor:pointer;text-align:left}.day-link:hover{text-decoration:underline}.day-link.plain{color:var(--tx)!important}
 .day-note{font-size:13.5px}
 .day textarea{display:block;width:100%;min-height:78px;max-height:230px;field-sizing:content;resize:none;border:0;outline:0;border-radius:4px 15px 15px;background:var(--soft);color:var(--tx);font:inherit;padding:11px 14px;margin:11px 0}
