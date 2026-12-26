@@ -715,6 +715,8 @@ export async function newChat(projectId: string | null = null, paths: string[] =
   }
 }
 
+export const addFoundProject = (p: Project) => set((s) => ({ projects: upsert(s.projects, p, true) }))
+
 export async function openProject(): Promise<void> {
   const p = await safe(api.call('openProject'))
   if (p) {

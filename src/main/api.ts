@@ -376,7 +376,11 @@ export function buildApi(relay: Relay, host: Host) {
     crAddNote: (repo: string, text: string) => reviewer.addNote(repo, text),
     crForgetNote: (repo: string, noteId: string) => reviewer.forgetNote(repo, noteId),
     crRestoreNote: (repo: string, note: AppNote) => reviewer.restoreNote(repo, note),
-    crFix: (id: string, commentId: string, said?: { file: string; line: number | null; text: string }) => reviewer.fixInThread(id, commentId, said),
+    crFix: async (id: string, commentId: string, said?: { file: string; line: number | null; text: string }, where?: 'copy' | 'folder') => {
+      const folder = where === 'folder' ? await host.pickFolder() : null
+      if (where === 'folder' && !folder) return null
+      return reviewer.fixInThread(id, commentId, said, where && { copy: where === 'copy', folder: folder ?? undefined })
+    },
     crRead: (url: string) => reviewer.read(url),
     crDraftReply: (id: string, file: string, line: number | null, thread: string) => reviewer.draftReply(id, file, line, thread),
     crUpdateComment: (id: string, commentId: string, patch: { title?: string; detail?: string; suggestion?: string | null; severity?: 'high' | 'medium' | 'low'; aside?: boolean }) => reviewer.updateComment(id, commentId, patch),

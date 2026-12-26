@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { I } from '../icons'
-import { api, openSession, safe, toast, useKept } from '../store'
+import { addFoundProject, api, openSession, safe, toast, useKept } from '../store'
 import type { PrThread, ReviewAsk, ReviewComment } from '../../../core/codereview'
 import { isManualFinding } from '../../../shared/reviewNotes'
 import { useRoom } from './ctx'
@@ -21,6 +21,27 @@ export async function takeBack(key: string) { if (!await safe(api.call('crUndo',
 export function Countdown({ until, undo, children }: { until: number; undo: () => void; children: ReactNode }) {
   const total = useRef(Math.max(300, until - Date.now()))
   return <><div className="isle-count"><i style={{ animationDuration: `${total.current}ms` }} /></div><div className="isle-row"><span>{children}</span><button type="button" className="btn sm" onClick={undo}>Undo</button></div></>
+}
+
+// Starts a fix, and when the code is not on this Mac asks where to get it before carrying on.
+function useFix(review: string, id: string, said?: { file: string; line: number | null; text: string }) {
+  const [missing, setMissing] = useState('')
+  const [busy, setBusy] = useState<'' | 'find' | 'copy' | 'folder'>('')
+  const start = async (where?: 'copy' | 'folder') => {
+    if (busy) return
+    setBusy(where ?? 'find')
+    const got = await safe(api.call('crFix', review, id, said, where))
+    setBusy('')
+    if (!got) return
+    if ('missing' in got) return setMissing(got.missing)
+    setMissing('')
+    if (got.added) addFoundProject(got.project)
+    toast(got.added ? `${got.project.name} is now a project. A chat there is fixing it. Nothing is pushed.` : 'A chat is fixing it. Nothing is pushed.')
+    void openSession(got.sessionId)
+  }
+  const ask = missing && <div className="isle-ask" role="group" aria-label="Where is the code?"><p role="status">{busy === 'copy' ? `Copying ${missing} from GitHub. The fix starts when it is here.` : `Thunder could not find ${missing} on this Mac. The fix needs its code.`}</p>
+    <div className="isle-row"><button type="button" className="btn pr sm" autoFocus title="Goes in Documents, Thunder, Projects" disabled={!!busy} onClick={() => void start('copy')}>{busy === 'copy' ? 'Copying' : 'Copy it and fix'}</button><button type="button" className="btn sm" disabled={!!busy} onClick={() => void start('folder')}>Choose its folder</button>{busy !== 'copy' && <button type="button" className="btn sm" onClick={() => setMissing('')}>Cancel</button>}</div></div>
+  return { start, busy: !!busy, ask }
 }
 
 const cardProps = (at: number, cls = '') => ({ className: `isle-note ${cls}`, 'data-top': at })
@@ -49,13 +70,13 @@ export function FindingNote({ c, at, current, pick }: { c: ReviewComment; at: nu
     const added = next.apps[isle.repo]?.notes.find((x) => !before.has(x.id))
     toast('Noted for the next reviews', added ? () => void safe(api.call('crForgetNote', isle.repo, added.id)).then(room.putCfg) : undefined)
   }
+  const fix = useFix(r.id, id)
   const fixIt = async () => {
+    if (!r.local?.sessionId) return fix.start()
     setBusy(true)
-    const session = r.local?.sessionId
-      ? await safe(api.call('send', r.local.sessionId, `Fix this review finding in ${c.file}${c.line ? `:${c.line}` : ''}.\n\n${c.title}\n${c.detail}${c.suggestion ? `\n\nSuggested fix: ${c.suggestion}` : ''}\n\nKeep the change small, then run the relevant tests.`)).then((ok) => ok === null ? null : r.local!.sessionId)
-      : await safe(api.call('crFix', r.id, id))
+    const sent = await safe(api.call('send', r.local.sessionId, `Fix this review finding in ${c.file}${c.line ? `:${c.line}` : ''}.\n\n${c.title}\n${c.detail}${c.suggestion ? `\n\nSuggested fix: ${c.suggestion}` : ''}\n\nKeep the change small, then run the relevant tests.`))
     setBusy(false)
-    if (session) { toast('A chat is fixing it. Nothing is pushed.'); void openSession(session) }
+    if (sent !== null) { toast('A chat is fixing it. Nothing is pushed.'); void openSession(r.local.sessionId) }
   }
   useEffect(() => { if (!current) setWhy(false) }, [current])
   useEffect(() => {
@@ -83,11 +104,11 @@ export function FindingNote({ c, at, current, pick }: { c: ReviewComment; at: nu
     {proof?.test && !running && <details className="isle-test"><summary>The test</summary><pre>{proof.test}</pre></details>}
     {c.sendError && <div className="isle-proof failed" role="alert"><I n="warn" s={15} /><span>{c.sendError}</span></div>}
     {sure && <div className="isle-ask" role="group" aria-label="Run this code?"><p>The author is outside your repositories. This runs their code on your Mac, on a copy without your keys or the network.</p><div className="isle-row"><button type="button" className="btn pr sm" onClick={() => void prove(true)}>Run it</button><button type="button" className="btn sm" onClick={() => setSure(false)}>Cancel</button></div></div>}
-    {why ? <div className="isle-row" role="group" aria-label="Why drop it?">
+    {fix.ask ? fix.ask : why ? <div className="isle-row" role="group" aria-label="Why drop it?">
       <button type="button" className="btn sm" autoFocus onClick={() => void drop('Not a problem here')}>Wrong</button><button type="button" className="btn sm" onClick={() => void drop('Not worth a comment')}>Not worth it</button><button type="button" className="btn sm" onClick={() => void drop()}>Just here</button>
     </div> : <div className="isle-row">
       {refuted ? <button type="button" className="btn pr sm" onClick={() => void drop('Not a problem here')}>Drop it</button>
-        : isle.mine || r.local ? <button type="button" className="btn pr sm" disabled={busy} onClick={() => void fixIt()}>Fix it</button>
+        : isle.mine || r.local ? <button type="button" className="btn pr sm" disabled={busy || fix.busy} onClick={() => void fixIt()}>Fix it</button>
           : <button type="button" className="btn pr sm" title="Posts this one as you" onClick={send}>Send</button>}
       {isle.mine && !r.local && <Tool icon="send" label="Send it to GitHub as you" onClick={send} />}
       {!r.local && !own && !running && <Tool icon="flask" label="Prove it with a test (P)" onClick={() => void prove()} />}
@@ -126,16 +147,16 @@ function Reply({ url, thread, draft }: { url: string; thread: PrThread; draft?: 
 
 export function ThreadNote({ t, at, current, pick }: { t: PrThread; at: number; current: boolean; pick: () => void }) {
   const { isle, refresh } = useRoom(), r = isle!.review!, first = t.comments[0]!, file = isle!.tag + t.path, all = t.comments.map((c) => `${c.author}: ${c.body}`).join('\n\n')
-  const [busy, setBusy] = useState(false)
+  const fix = useFix(r.id, t.id, { file, line: t.line, text: all })
   const settle = () => void safe(api.call('crResolveThread', t.id, !t.resolved).then(() => refresh()))
   if (t.resolved && !current) return <button type="button" {...cardProps(at, 'min')} data-note={t.id} onClick={pick}><I n="check" s={15} /><span>Resolved. {first.body}</span></button>
   return <div {...cardProps(at, current ? 'cur' : '')} data-note={t.id} onClick={(e) => { if (!(e.target as HTMLElement).closest('button,textarea')) pick() }}>
     {t.comments.map((c, i) => i ? <p key={c.id}><b>{c.author}</b> <Words text={c.body.slice(0, 1500)} /></p> : <div key={c.id}><h5><Dot tone="no" />{c.author}</h5><p><Words text={c.body.slice(0, 1500)} /></p></div>)}
     {!t.resolved && <Reply url={isle!.url} thread={t} draft={isle!.mine ? () => safe(api.call('crDraftReply', r.id, file, t.line, all)) : undefined} />}
-    <div className="isle-row">
-      {isle!.mine && !t.resolved && <button type="button" className="btn pr sm" disabled={busy} onClick={() => { setBusy(true); void safe(api.call('crFix', r.id, t.id, { file, line: t.line, text: all })).then((s) => { setBusy(false); if (s) { toast('A chat is fixing it. Nothing is pushed.'); void openSession(s) } }) }}>Fix it</button>}
+    {fix.ask || <div className="isle-row">
+      {isle!.mine && !t.resolved && <button type="button" className="btn pr sm" disabled={fix.busy} onClick={() => void fix.start()}>Fix it</button>}
       <Tool icon="check" label={t.resolved ? 'Open it again' : 'Resolve on GitHub'} onClick={settle} /><Tool icon="link" label="Open on GitHub" onClick={() => openLink(first.url)} />
-    </div>
+    </div>}
   </div>
 }
 
