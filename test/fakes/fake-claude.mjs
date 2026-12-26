@@ -132,6 +132,15 @@ rl.on('line', async (line) => {
   if (process.env.FAKE_DIA && (text.startsWith('Read only ') || text.startsWith('Today ') || text.startsWith('Help with the selected window'))) {
     const source = text.split(' ')[2].replace('.', '')
     const event = source === 'google-calendar'
+    // A question: the app's own answer is what counts, as the real ones give it.
+    if (text.includes('reply only DONE')) {
+      const mail = (id, name, subject, labels, body) => ({ id, threadId: 't' + id, sender: name.toLowerCase() + '@example.org', addressDisplayNames: [{ displayName: name, emailAddress: name.toLowerCase() + '@example.org' }], subject, internalDate: String(Date.now() - 3600000 * Number(id)), labelIds: labels, snippet: body.slice(0, 20), viewUrl: 'https://mail.example.org/' + id })
+      const first = mail('1', 'Leah', 'Review launch checklist', ['INBOX', 'UNREAD'], 'Please agree on owners by Friday.')
+      const answers = source === 'gmail' ? [{ threads: [{ messages: [first] }, { messages: [mail('2', 'Ravi', 'Lunch next week', ['INBOX'], 'Are you free on Tuesday?')] }] }, { ...first, plaintextBody: 'Please agree on owners by Friday.' }] : event ? [{ events: [] }] : ['# Results\nReview launch checklist, https://example.org/' + source + '/1']
+      for (const a of answers) out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'r', content: typeof a === 'string' ? a : JSON.stringify(a) }] } })
+      out({ type: 'result', subtype: 'success', is_error: false, result: 'DONE', session_id: sessionId, usage, num_turns: 2 })
+      return
+    }
     const start = Date.now() + 600000
     const rows = [{id:'demo',title:event?'Engineering sync':'Review launch checklist',url:'https://example.org/'+source,detail:'Review open milestones and agree on owners.',...(event ? {start:new Date(start),end:new Date(start+1800000)} : {})}]
     const report = {text:'## Engineering sync\nReview open milestones and agree on owners.',goals:['Review the launch checklist','Confirm owners','Share the release notes'],actions:[{title:'Review the launch checklist',index:0,urgent:true}],picks:[{index:0,reason:'A new approach to retrieval.'}]}
@@ -143,7 +152,7 @@ rl.on('line', async (line) => {
       prep: {agenda:['Open milestones','Owners for each','Risks before launch'],context:[{title:'Review launch checklist',why:'Still open',index:0}],questions:['Who owns the migration?']},
       after: {decisions:['Launch moves to Thursday'],actions:[{title:'Update the release notes',owner:'Sumanth',due:null}],questions:['Do we need a beta?']},
       daily: {done:['Reviewed the launch checklist'],slipped:['Release notes'],next:['Share the release notes']},
-      ask: /request: "Plan/.test(text) ? {glance:'Tomorrow is light, so the retro and the agenda both fit before lunch.',changes:[{kind:'move',title:'Pick a date for the retro',index:known,start:at(12,1),minutes:30},{kind:'todo',title:'Write the retro agenda',due:at(17,1),start:at(13,1),minutes:45},{kind:'goal',title:'Agree how we run retros',level:'month',when:at(12,0)}]} : {glance:'Start with the lease reply. It is the only thing that lapses today.'},
+      ask: /request: "Plan/.test(text) ? {glance:'Tomorrow is light, so the retro and the agenda both fit before lunch.',changes:[{kind:'move',title:'Pick a date for the retro',index:known,start:at(12,1),minutes:30},{kind:'todo',title:'Write the retro agenda',due:at(17,1),start:at(13,1),minutes:45},{kind:'goal',title:'Agree how we run retros',level:'month',when:at(12,0)}]} : /request: "Check my email/.test(text) ? {glance:'One email needs an answer from you.',items:[{title:'Review the launch checklist',who:'Leah',why:'She needs an owner for each item before the release. Reply with names.',due:at(17,2),index:JSON.parse(input[1]).findIndex((r) => r.title === 'Review launch checklist')},{title:'Lunch next week',who:'Ravi',why:'He asks if you are free on Tuesday.',due:null,index:JSON.parse(input[1]).findIndex((r) => r.title === 'Lunch next week')}],rest:'Nothing else is waiting for you.',changes:[]} : {glance:'Start with the lease reply. It is the only thing that lapses today.'},
       weekly: {done:['Checklist reviewed'],slipped:['Beta plan'],next:['Decide on the beta']}
     }[job]
     const output = text.startsWith('Read only ') ? rows : text.startsWith('Today ') ? (data ? {...report, data} : report) : {kind:'ask',explanation:'Choose a destination.'}

@@ -97,6 +97,7 @@ export interface Entry {
   at: number
   due?: number
   urgent?: boolean
+  who?: string
 }
 export interface DiaItem extends Entry {
   status: 'open' | 'done' | 'snoozed' | 'archived'
@@ -154,7 +155,7 @@ export interface TaskStatusChange {
   until?: number
   completedAt?: number
 }
-export interface Ref { title: string; why?: string; url?: string; source?: string; goal?: string; owner?: string; due?: number; draft?: string; item?: string }
+export interface Ref { title: string; who?: string; at?: number; why?: string; url?: string; source?: string; goal?: string; owner?: string; due?: number; draft?: string; item?: string }
 export interface RunData {
   glance?: string
   top?: Ref[]
@@ -169,6 +170,9 @@ export interface RunData {
   next?: string[]
   goals?: string[]
   changes?: Change[]
+  // What an answer is about, most important first, and one line for the rest.
+  items?: Ref[]
+  rest?: string
 }
 // Something the assistant offers to do. Nothing happens until you agree.
 export interface Change {

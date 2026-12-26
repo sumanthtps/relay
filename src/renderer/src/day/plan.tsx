@@ -253,9 +253,13 @@ export function Answer({ asked, state, now, ask, close, said, ripple }: PageProp
   const run = state.runs.find((r) => r.id === asked.run?.id) ?? asked.run, changes = run?.data?.changes ?? []
   const [off, setOff] = useState<number[]>([])
   const picks = changes.map((_, n) => n).filter((n) => !off.includes(n))
-  if (!run) return <Two left={<><p>{asked.text}</p><Words text="Let me look." /><div className="day-row"><button className="btn" onClick={() => { void safe(api.call('diaStop', 'ask')); close() }}>Stop</button></div></>} />
+  if (!run) return <Two left={<><p>{asked.text}</p><Words text={state.runs.find((r) => r.status === 'running' && r.job === 'ask' && r.asked === asked.text)?.text || 'Let me look.'} /><div className="day-row"><button className="btn" onClick={() => { void safe(api.call('diaStop', 'ask')); close() }}>Stop</button></div></>} />
   if (run.status !== 'done') return <Two left={<><p>{asked.text}</p><Words text="That did not work." /><p>{run.text}</p><div className="day-row"><button className="btn pr" onClick={() => ask(asked.text)}>Try again</button><button className="btn" onClick={close}>Close</button></div></>} />
-  return <Two left={<><p>{asked.text}</p><Words text={(run.data?.glance ?? run.text).replace(/[[\]|]/g, '')} /><div className="day-row"><button className={'btn' + (changes.length ? '' : ' pr')} onClick={close}>Close</button></div></>}
+  const answer = (run.data?.glance ?? run.text).replace(/[[\]|]/g, ''), items = run.data?.items ?? []
+  return <Two left={<><p>{asked.text}</p>{answer.length > 140 ? <p className="day-said">{answer}</p> : <Words text={answer} />}
+    {items.length > 0 && <div className="day-found">{items.map((x, n) => <Row key={n} title={x.url ? <button className="day-link plain" title={'Open in ' + sourceName(x.source ?? '')} onClick={() => openLink(x.url!)}>{x.title}<ArrowUpRight size={14} /></button> : x.title}
+      sub={[x.who, x.at && `${dayWord(x.at, now)} at ${clock(x.at)}`].filter(Boolean).join(', ')}>{x.due && <span className={'day-by' + (x.due < now ? ' late' : '')}>{x.due < now ? 'Was due ' : 'Due '}{dayWord(x.due, now)}</span>}{x.why && <p>{x.why}</p>}</Row>)}</div>}
+    {run.data?.rest && <p>{run.data.rest}</p>}<div className="day-row"><button className={'btn' + (changes.length ? '' : ' pr')} onClick={close}>Close</button></div></>}
     right={(changes.length > 0 || !!run.unread?.length) && <>{changes.length > 0 && <><h3>{run.applied ? 'Changed' : 'Shall I?'}</h3>
       {changes.map((c, n) => <Row key={n} title={run.applied ? c.title : <button className={'day-goal' + (off.includes(n) ? '' : ' yes')} role="checkbox" aria-checked={!off.includes(n)} onClick={() => setOff(off.includes(n) ? off.filter((x) => x !== n) : [...off, n])}><i>{!off.includes(n) && <Check size={12} strokeWidth={3} />}</i>{c.title}</button>} sub={say(c, now)} />)}
       {!run.applied && <div className="day-row"><button className="btn pr" disabled={!picks.length} onClick={async () => {

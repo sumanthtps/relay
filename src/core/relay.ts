@@ -1019,18 +1019,19 @@ export class Relay extends EventEmitter {
   private connCache = new Map<string, { at: number; codexIn: boolean; inventory: ConnectorInventory }>()
   private connPending = new Map<string, Promise<ConnectorInventory>>()
 
-  async connectorStatus(projectPath: string | null, refresh = false): Promise<ConnectorRow[]> {
-    return (await this.connectorInventory(projectPath, refresh)).rows
+  /** `age` takes an answer that is up to that old, for callers that check the app themselves. */
+  async connectorStatus(projectPath: string | null, refresh = false, age?: number): Promise<ConnectorRow[]> {
+    return (await this.connectorInventory(projectPath, refresh, age)).rows
   }
 
-  async connectorInventory(projectPath: string | null, refresh = false): Promise<ConnectorInventory> {
+  async connectorInventory(projectPath: string | null, refresh = false, age = 120000): Promise<ConnectorInventory> {
     const cwd = projectPath ?? homedir()
     await this.looked
     // Codex lists its apps only once it is signed in, so an answer from before that doesn't count.
     const codexIn = this.engines.statusOf('codex').signedIn, key = `${cwd}|${codexIn}`
     const saved = this.connCache.get(cwd), hit = saved?.codexIn === codexIn ? saved : undefined
     let pending = this.connPending.get(key)
-    if (!pending && (refresh || !hit || Date.now() - hit.at > (hit.inventory.failures.length ? 15000 : 120000))) {
+    if (!pending && (refresh || !hit || Date.now() - hit.at > (hit.inventory.failures.length ? Math.min(age, 15000) : age))) {
       const request = codexIn ? async <T>(method: string, params: unknown, timeout: number) =>
         (await this.engines.ensureCodex()).request<T>(method, params, timeout) : null
       pending = Promise.all([
