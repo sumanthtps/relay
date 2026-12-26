@@ -57,8 +57,6 @@ try {
   await w.getByRole('button', { name: 'Projects', exact: true }).first().click()
   await w.locator('.river-row', { hasText: 'Shop' }).click()
   await w.locator('.river-sheet').waitFor()
-  // A real mouse on this Mac still tells the page it left. Playwright's own moves always say where they went.
-  await w.evaluate(`addEventListener('pointerout', (e) => { if (!e.relatedTarget) e.stopImmediatePropagation() }, true)`)
   // One by one, so the first never waits for a free slot.
   for (const id of [receipt, cart, small]) { await w.evaluate((x) => { void (window as any).relay.call('approvePlan', x) }, id); await w.waitForTimeout(400) }
   const label = (t: string) => w.locator('.river-label').filter({ hasText: t })

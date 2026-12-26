@@ -2,7 +2,10 @@
 require('./no-ollama.cjs')
 const { app, BrowserWindow, Notification, clipboard, dialog, globalShortcut, shell } = require('electron')
 if (process.platform === 'darwin') app.setActivationPolicy('accessory')
-BrowserWindow.prototype.show = function () { this.setOpacity(0); this.setIgnoreMouseEvents(true); this.showInactive() }
+// macOS brings a window back onto the screen when it opens. One that a test moved away goes back, or the real mouse passes over it.
+const away = new WeakMap(), move = BrowserWindow.prototype.setPosition
+BrowserWindow.prototype.setPosition = function (x, y, ...rest) { if (x < 0) away.set(this, [x, y]); else away.delete(this); move.call(this, x, y, ...rest) }
+BrowserWindow.prototype.show = function () { this.setOpacity(0); this.setIgnoreMouseEvents(true); this.showInactive(); if (away.has(this)) move.call(this, ...away.get(this)) }
 BrowserWindow.prototype.focus = function () {}
 app.focus = () => {}
 // macOS draws these outside the window, so they would show. Playwright answers confirm() itself; the rest are cancelled unless a test replaces them.
