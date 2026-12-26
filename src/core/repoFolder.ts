@@ -4,7 +4,6 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { cleanEnv, findOnPath, searchPath } from './env'
-import { listClaudeSessions } from './history'
 import { ghPath } from './review'
 
 const run = promisify(execFile)
@@ -24,11 +23,19 @@ export async function remoteOf(folder: string, name: RepoName): Promise<string |
 const isFolder = (path: string) => { try { return statSync(path).isDirectory() } catch { return false } }
 const COMMON = ['Developer', 'Projects', 'Code', 'code', 'repos', 'Repos', 'src', 'git', 'GitHub', 'dev', 'work']
 
+// Claude Code and Codex each keep a list of the folders they have worked in.
+function workedIn(home: string): string[] {
+  const read = (path: string) => { try { return readFileSync(join(home, path), 'utf8') } catch { return '' } }
+  let claude: string[] = []
+  try { claude = Object.keys(JSON.parse(read('.claude.json')).projects ?? {}) } catch { }
+  return [...claude, ...[...read('.codex/config.toml').matchAll(/^\[projects\."([^"\\]+)"\]/gm)].map((m) => m[1]!)]
+}
+
 // Looks beside folders the person already works in. macOS asks before an app opens the guarded ones, so those are left alone.
 export async function findOnMac(name: RepoName, near: string[] = [], home = homedir()): Promise<string | null> {
   const guarded = ['Documents', 'Desktop', 'Downloads', 'Library', 'Pictures', 'Movies', 'Music'].map((x) => join(home, x))
   const ok = (path: string) => path.startsWith(home + '/') && !guarded.some((x) => path === x || path.startsWith(x + '/'))
-  const known = [...near, ...listClaudeSessions(null, home).flatMap((s) => s.cwd ?? [])].filter(ok)
+  const known = [...near, ...workedIn(home)].filter(ok)
   const parents = [...new Set([...known.map(dirname), ...COMMON.map((x) => join(home, x))])].filter((x) => x !== home && ok(x)).slice(0, 40)
   const beside = parents.flatMap((dir) => { try { return readdirSync(dir).filter((x) => !x.startsWith('.')).slice(0, 400).map((x) => join(dir, x)) } catch { return [] } })
   for (const folder of new Set([...known, ...beside])) {

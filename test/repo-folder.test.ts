@@ -27,6 +27,13 @@ describe('the folder of a repository', () => {
     const own = clone(join(at, 'Content/my-shop'), 'git@github.com:acme/shop.git', 'upstream')
     expect(await findOnMac(shop, [site], at)).toBe(own)
     expect(await remoteOf(own, shop)).toBe('upstream')
+    expect(await findOnMac(shop, [], at)).toBeNull()
+    writeFileSync(join(at, '.claude.json'), JSON.stringify({ projects: { [site]: {} } }))
+    expect(await findOnMac(shop, [], at)).toBe(own)
+    writeFileSync(join(at, '.claude.json'), '{')
+    mkdirSync(join(at, '.codex'))
+    writeFileSync(join(at, '.codex/config.toml'), `[projects."${own}"]\ntrust_level = "trusted"\n`)
+    expect(await findOnMac(shop, [], at)).toBe(own)
   })
 
   it('copies once, never over another folder, and leaves nothing behind when it fails', async () => {
