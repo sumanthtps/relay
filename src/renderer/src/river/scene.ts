@@ -414,7 +414,8 @@ export class RiverScene {
   private words(sun: { c: Course; B: { c: number; a: number } } | null, hx: number, hy: number): void {
     const { cam, cut } = this
     const place = (el: HTMLElement, x: number, y: number) => { el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)` }
-    const hide = (el: HTMLElement, off: boolean) => { if (el.classList.contains('river-off') !== off) { el.classList.toggle('river-off', off); el.inert = off } }
+    // Each on its own: a redraw drops the class but leaves inert, and the name would show and never answer.
+    const hide = (el: HTMLElement, off: boolean) => { if (el.classList.contains('river-off') !== off) el.classList.toggle('river-off', off); if (el.inert !== off) el.inert = off }
     for (const el of this.stage.querySelectorAll<HTMLElement>('[data-river-at]')) {
       const [kind, id] = el.dataset.riverAt!.split('|')
       if (kind === 'row') {

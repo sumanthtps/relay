@@ -57,9 +57,16 @@ try {
   await w.getByRole('button', { name: 'Projects', exact: true }).first().click()
   await w.locator('.river-row', { hasText: 'Shop' }).click()
   await w.locator('.river-sheet').waitFor()
-  await w.evaluate((ids) => { for (const id of ids) void (window as any).relay.call('approvePlan', id) }, [receipt, cart, small])
+  // A real mouse on this Mac still tells the page it left. Playwright's own moves always say where they went.
+  await w.evaluate(`addEventListener('pointerout', (e) => { if (!e.relatedTarget) e.stopImmediatePropagation() }, true)`)
+  // One by one, so the first never waits for a free slot.
+  for (const id of [receipt, cart, small]) { await w.evaluate((x) => { void (window as any).relay.call('approvePlan', x) }, id); await w.waitForTimeout(400) }
   const label = (t: string) => w.locator('.river-label').filter({ hasText: t })
   await label('Receipt total').locator('.work-dots').waitFor()
+  // A redraw while a name is still hidden drops its class but not inert.
+  await w.evaluate(() => { for (const l of document.querySelectorAll<HTMLElement>('.river-label')) { l.classList.remove('river-off'); l.inert = true } })
+  await w.waitForFunction(() => [...document.querySelectorAll<HTMLElement>('.river-label:not(.river-off)')].every((l) => !l.inert), null, { timeout: 5000 })
+  ok('every name that shows can be pointed at')
   await label('Receipt total').locator('.river-name').hover()
   await card.waitFor()
   await card.locator('li').nth(2).waitFor({ timeout: 15000 })
