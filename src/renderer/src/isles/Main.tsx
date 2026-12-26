@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { I } from '../icons'
 import { api, openSession, safe, toast, useStore, useKept } from '../store'
-import type { ReviewComment } from '../../../core/codereview'
+import type { CodeReview, ReviewComment } from '../../../core/codereview'
 import type { QueueReviewer } from '../../../core/pullQueues'
 import { Care } from './Care'
 import { useRoom } from './ctx'
@@ -43,13 +43,21 @@ function Builds({ id }: { id: string }) {
     <Item lead={<span className={bad.length ? '' : 'yes'}><I n={bad.length ? 'none' : waiting.length ? 'clock' : 'check'} s={16} /></span>} title={waiting.length ? `${waiting.length} still running` : `${runs.length - bad.length} of ${runs.length} passed`} /></>
 }
 
+// Says plainly how much of the change a reviewer saw.
+function ReadSoFar({ r, go }: { r: CodeReview; go: (path: string) => void }) {
+  const ignored = new Set(r.coverage?.filter((f) => f.status === 'ignored' || f.status === 'outside-selection').map((f) => f.path)), files = (r.files ?? []).filter((f) => !ignored.has(f.path)), unread = files.filter((f) => !f.read)
+  if (!files.length || !r.reviewers.length) return null
+  if (!unread.length) return <p className="isle-read">{files.length === 1 ? 'The changed file was read.' : `All ${files.length} files were read.`}{ignored.size ? ` ${ignored.size} left out on purpose.` : ''}</p>
+  return <details className="isle-unread"><summary>No reviewer read {unread.length} of {files.length} files.</summary>{unread.map((f) => <button key={f.path} type="button" className="isle-li" onClick={() => go(f.path)}><span className="lead" /><span>{fileName(f.path)}<small>{f.why}</small></span></button>)}</details>
+}
+
 function Running({ isle }: { isle: Isle }) {
   const r = isle.review!, catalog = useStore((s) => s.catalog), merging = r.consolidator?.status === 'running', at = r.reviewers.filter((x) => x.status === 'running').length
   const words = ['No reviewer is', 'One reviewer is', 'Two reviewers are', 'Three reviewers are', 'Four reviewers are', 'Five reviewers are', 'Six reviewers are']
-  return <><h3 role="status">{merging ? `${reviewerName(r.consolidator!.model, catalog)} is merging what they found.` : r.files?.length && at ? `${words[at]} reading.` : `${r.stage}.`}</h3>
+  return <><h3 role="status">{merging ? `${reviewerName(r.consolidator!.model, catalog)} is checking what they found.` : r.files?.length && at ? `${words[at]} reading.` : `${r.stage}.`}</h3>
     {r.reviewers.map((x) => <Item key={x.model} dim={x.status === 'failed' || x.status === 'skipped'} lead={<Dot local={x.local} />} title={reviewerName(x.model, catalog)}
       sub={x.status === 'failed' ? x.error || 'Stopped' : <span className={`isle-bar${x.status === 'running' && x.progress === undefined ? ' busy' : ''}`}><i style={{ width: `${x.status === 'done' ? 100 : (x.progress ?? 0) * 100}%` }} /></span>}>
-      {x.status === 'done' ? x.found ? `${x.found} found` : 'Nothing found' : x.status === 'skipped' ? 'No risky files' : x.local ? 'On this Mac' : x.reads === 'risky' ? 'Risky files' : 'Every file'}</Item>)}
+      {x.status === 'done' ? x.found ? `${x.found} found` : 'Nothing found' : x.status === 'skipped' ? 'Nothing for it here' : x.local ? 'On this Mac' : x.reads === 'risky' ? 'Risky files' : x.reads === 'part' ? `${x.files} of ${isle.review!.files?.length ?? x.files} files` : 'Every file'}</Item>)}
     <div className="isle-row"><button type="button" className="btn" onClick={() => void safe(api.call('crStop', r.id))}>Stop</button></div></>
 }
 
@@ -84,6 +92,8 @@ export function MainPane({ read }: { read: () => void }) {
     {r.status === 'failed' ? <><h3>{r.error === 'Stopped' ? 'You stopped this review.' : 'This review stopped.'}</h3>{r.error !== 'Stopped' && <p role="alert">{r.error}</p>}</> : <h3 className={(r.summary || i.title).length > 180 ? 'long' : ''}><Words text={r.quick ? i.title : r.summary || (count ? i.title : 'Nothing stood out.')} /></h3>}
     {r.sendError && <p role="alert">{r.sendError}</p>}
     {!r.quick && r.status === 'done' && r.reviewers.filter((x) => x.status === 'failed').map((x) => <p key={x.model} role="alert">{reviewerName(x.model, catalog)} did not read this. {x.error}</p>)}
+    {!r.quick && r.status === 'done' && <ReadSoFar r={r} go={(file) => go({ file, line: null })} />}
+    {r.consolidator?.status === 'failed' && r.status === 'done' && <p role="alert">What they found was not checked. {r.consolidator.error}</p>}
     <Lost {...room.lost.diff} />{room.lost.rest.map((l) => <Lost key={l.what} {...l} />)}
     {since && !!since.lines && <div className="isle-new"><span>{since.lines} new {since.lines === 1 ? 'line' : 'lines'} since this was read{since.answered.length ? `. ${since.answered.length === 1 ? 'One comment was' : `${since.answered.length} comments were`} answered by a change` : ''}.</span><button type="button" className="btn sm pr" onClick={() => again(since.files)}>Read the new part</button></div>}
     <div className="isle-row">
@@ -95,6 +105,7 @@ export function MainPane({ read }: { read: () => void }) {
       {r.local?.sessionId && <button type="button" className="btn" onClick={() => void openSession(r.local!.sessionId)}>Open the chat</button>}
     </div>
     {found.length > 0 && <><h4>Found</h4>{found.map(row)}</>}
+    {!!r.dropped?.length && <details className="isle-checks"><summary className="isle-li"><span className="lead"><I n="none" s={16} /></span><span>{r.dropped.length} left out after checking the code</span></summary>{r.dropped.map((x, n) => <button key={n} type="button" className="isle-li" onClick={() => go({ file: x.file, line: x.line })}><span className="lead" /><span><Words text={x.title} /><small><Words text={x.why} /></small></span></button>)}</details>}
     {aside.length > 0 && <><h4>Only {localOnly.join(' and ') || 'a local model'} said this</h4>{aside.map(row)}</>}
     {room.threads.some((t) => !t.resolved) && <><h4>Open on GitHub</h4>{room.threads.filter((t) => !t.resolved && t.comments.length && !comments.some((c) => t.comments.some((x) => x.id === c.githubId))).map((t) => <button key={t.id} type="button" className="isle-li" onClick={() => go({ file: i.tag + t.path, line: t.line, id: t.id })}><span className="lead"><Dot tone="no" /></span><span>{t.comments[0]!.body.slice(0, 160)}<small>{t.comments[0]!.author}</small></span><span className="end">{fileName(t.path)}</span></button>)}</>}
     {asked()}{linked()}<People isle={i} />{i.mine && i.url && <Care key={i.url} url={i.url} />}

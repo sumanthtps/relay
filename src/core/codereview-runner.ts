@@ -7,7 +7,11 @@ import { cleanEnv } from './env'
 import { findModel } from './catalog'
 import { commitChecks, fetchPr, ghPath, parsePrUrl, pullHead, trimDiff, type Finding, type PrInfo } from './review'
 import { agentsFilesFor, changedPaths, gitState, localReviewContents, reviewRules, scopedDiff } from './gitreview'
-import { ASK_SCHEMA, CONSOLIDATED_SCHEMA, CONSOLIDATED_WITH_NOTES_SCHEMA, commentBody, REVIEW_SCHEMA, WHOLE_SCHEMA, askReviewers, consolidatePrompt, inlinePlace, moveComment, newLines, parseReview, possibleReviewers, prThreads, resolveThread, defaultConfig, filterDiff, listPrs, manualReviewContext, publishComment, publishReview, publishedThreads, replyToComment, reviewMarkdown, reviewContext, reviewerPrompt, type AskedIssue, type CheckAnswer, type CodeReview, type ReviewAsk, type ReviewProof, type FindingDisposition, type ReviewComment, type ReviewConfig, type ReviewCoverage, type ReviewMode, type ReviewTarget, type ReviewerRun, prTag, tagDiff, type RelatedPr } from './codereview'
+import { ASK_SCHEMA, CONSOLIDATED_SCHEMA, CONSOLIDATED_WITH_NOTES_SCHEMA, commentBody, REVIEW_SCHEMA, WHOLE_SCHEMA, askReviewers, consolidatePrompt, inlinePlace, moveComment, newLines, parseReview, possibleReviewers, prThreads, resolveThread, defaultConfig, filterDiff, listPrs, manualReviewContext, publishComment, publishReview, publishedThreads, replyToComment, reviewMarkdown, reviewContext, reviewerPrompt, type AskedIssue, type Candidate, type CheckAnswer, type CodeReview, type ReviewAsk, type ReviewProof, type FindingDisposition, type ReviewComment, type ReviewConfig, type ReviewCoverage, type ReviewMode, type ReviewTarget, type ReviewerRun, prTag, tagDiff, type RelatedPr } from './codereview'
+import { planParts } from '../shared/reviewParts'
+import { planTeam, type Reading } from './reviewTeam'
+import { diffSource, firstNeeds, folderSource, gather, joinSources, type CodeNeed, type CodeSource } from './reviewEvidence'
+import { addUsage } from './turn-guard'
 import { byReadingOrder, mergeOrder, pickFiles, rateFiles } from '../shared/reviewRisk'
 import { MAX_SOURCES, issueKeys, notesFor, readSource, repeatsNote, type AppContext, type AppNote } from '../shared/reviewApps'
 import { localModelInfo, localModelName } from '../shared/localModels'
@@ -61,25 +65,34 @@ function applyNotePlacements(comments: ReviewComment[], placements: unknown, dif
 type PrInfoRef = CodeReview['pr'] | NonNullable<ReturnType<typeof parsePrUrl>>
 const dispositions = new Set<FindingDisposition>(['confirmed', 'false-positive', 'needs-verification'])
 
-function reviewInput(diff: string, ignore: string[], selected: string[] | undefined, max: number) {
+function reviewInput(diff: string, ignore: string[], selected?: string[]) {
   const files = splitDiffByFile(diff)
   const chosen = selected?.length ? new Set(selected) : null
-  const candidates = files.filter((f) => !chosen || chosen.has(f.path))
-  const filtered = filterDiff(candidates.map((f) => f.diff).join(''), ignore)
+  const filtered = filterDiff(files.filter((f) => !chosen || chosen.has(f.path)).map((f) => f.diff).join(''), ignore)
   const allowed = new Set(splitDiffByFile(filtered).map((f) => f.path))
-  const input = trimDiff(filtered, max)
-  const sent = new Map(splitDiffByFile(input.text).map((f) => [f.path, f.diff]))
-  const coverage: ReviewCoverage = files.map((f) => {
+  const cover = (left: string[]): ReviewCoverage => files.map((f) => {
     const ranges = [...f.diff.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)].map((m) => ({
       oldLine: Number(m[1]), oldCount: Number(m[2] ?? 1), newLine: Number(m[3]), newCount: Number(m[4] ?? 1)
     }))
     return {
       path: f.path, hunks: ranges.length, ranges,
-      status: chosen && !chosen.has(f.path) ? 'outside-selection' : !allowed.has(f.path) ? 'ignored' : sent.get(f.path) === f.diff ? 'included' : 'size-limit'
+      status: chosen && !chosen.has(f.path) ? 'outside-selection' : !allowed.has(f.path) ? 'ignored' : left.includes(f.path) ? 'size-limit' : 'included'
     }
   })
-  return { ...input, coverage }
+  return { filtered, cover }
 }
+
+// A model can get stuck repeating itself. Nothing may use the plan without an end.
+const READ_MS = 300_000, CHECK_MS = 150_000
+const within = (signal: AbortSignal, ms: number) => AbortSignal.any([signal, AbortSignal.timeout(ms)])
+
+const spender = (row: ReviewerRun) => (usage: ReviewerRun['usage']) => {
+  if (!usage) return
+  row.usage ??= { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
+  addUsage(row.usage, usage)
+}
+
+type Candidates = (Candidate & { look?: CodeNeed | null; source: ReviewComment })[]
 
 const HISTORY_CHECKS = {
   historyChecks: {
@@ -135,6 +148,10 @@ export class CodeReviewer {
     return merger >= 0 ? merger : cfg.reviewers.findIndex((r) => !localModelName(r.model))
   }
 
+  private team(cfg: ReviewConfig) {
+    return cfg.reviewers.flatMap((r, index) => { const model = this.engineOf(r.model); return model ? [{ index, light: findModel(this.relay.catalog(), r.model)?.tier === 'light' }] : [] })
+  }
+
   private checkTeam(cfg: ReviewConfig) {
     if (!cfg.reviewers.length) throw new Error('Add at least one reviewer')
     if (cfg.reviewers.length > 6) throw new Error('Six reviewers is the limit')
@@ -149,20 +166,83 @@ export class CodeReviewer {
     return { ...(fix && { fixFrom: fix.from, fixTo: fix.to, fixCode: fix.code }), ...(basis && { basis }), ...(sees && { seesFile: sees.file, seesLine: sees.line }) }
   }
 
-  private fillFromLead(review: CodeReview, raw: any, wanted: CheckAnswer[], paths: string[]) {
+  // Each part answers for its own files. One "no" settles a check, and one "unsure" keeps it open.
+  private fillFromParts(review: CodeReview, raws: any[], wanted: CheckAnswer[], paths: string[]) {
     const line = (n: unknown) => Number.isSafeInteger(n) && (n as number) > 0 ? n as number : null
-    const rows: any[] = Array.isArray(raw.checks) ? raw.checks : []
+    const rank = ['no', 'unsure', 'yes', 'none']
     review.checks = wanted.map((check) => {
-      const row = rows.find((x) => x?.id === check.id)
-      return row && ['yes', 'no', 'unsure', 'none'].includes(row.state)
-        ? { ...check, state: row.state, note: String(row.note ?? '').slice(0, 300), file: matchPath(paths, String(row.file ?? '')) ?? null, line: line(row.line) } : check
+      const row = raws.flatMap((raw) => (Array.isArray(raw.checks) ? raw.checks : []).filter((x: any) => x?.id === check.id && rank.includes(x.state)))
+        .sort((a: any, b: any) => rank.indexOf(a.state) - rank.indexOf(b.state))[0]
+      return row ? { ...check, state: row.state, note: String(row.note ?? '').slice(0, 300), file: matchPath(paths, String(row.file ?? '')) ?? null, line: line(row.line) } : check
     })
-    const notes = new Map<string, string>((Array.isArray(raw.files) ? raw.files : []).map((x: any) => [matchPath(paths, String(x?.file ?? '')) ?? '', String(x?.note ?? '').slice(0, 120)]))
+    const notes = new Map<string, string>(raws.flatMap((raw) => (Array.isArray(raw.files) ? raw.files : []).map((x: any): [string, string] => [matchPath(paths, String(x?.file ?? '')) ?? '', String(x?.note ?? '').slice(0, 120)])))
     review.files = review.files?.map((file) => ({ ...file, note: notes.get(file.path) || undefined }))
-    review.walk = (Array.isArray(raw.walk) ? raw.walk : []).flatMap((x: any) => {
+    const each = Math.max(1, Math.ceil(6 / Math.max(1, raws.length)))
+    review.walk = raws.flatMap((raw) => (Array.isArray(raw.walk) ? raw.walk : []).flatMap((x: any) => {
       const file = matchPath(paths, String(x?.file ?? ''))
       return file && x.say ? [{ file, line: line(x.line), say: String(x.say).slice(0, 400) }] : []
-    }).slice(0, 6)
+    }).slice(0, each)).slice(0, 6)
+  }
+
+  // A read-only copy of the code after the change. Without one, the check still has the changed lines.
+  private async codeFor(review: CodeReview, diff: string, signal: AbortSignal, folders: string[]): Promise<CodeSource> {
+    try {
+      if (review.local) return folderSource(review.local.cwd)
+      const prs = [review.pr, ...(review.related ?? [])]
+      const made = await Promise.allSettled(prs.map((pr) => copyAt(pr, signal)))
+      for (const m of made) if (m.status === 'fulfilled') folders.push(m.value)
+      if (made.some((m) => m.status === 'rejected')) return diffSource(diff)
+      return joinSources(prs.map((pr, i) => ({ prefix: review.related?.length ? prTag(pr) + '/' : '', source: folderSource(folders[i]!) })))
+    } catch { return diffSource(diff) }
+  }
+
+  // Looks at the code around every finding, twice at most, and keeps only what holds up.
+  private async settle(review: CodeReview, cfg: ReviewConfig, info: PrInfo, found: Candidates, source: CodeSource, o: { guidance: string; diff: string; manual: ReviewComment[]; summaries: string[] }, signal: AbortSignal) {
+    const row = review.consolidator!, model = this.engineOf(cfg.consolidator.model), seen = new Set<string>(), byId = new Map(found.map((f) => [f.id, f]))
+    const kept: ReviewComment[] = [], dropped: NonNullable<CodeReview['dropped']> = []
+    let summary = '', left = found, evidence = '', needs: CodeNeed[] = firstNeeds(found)
+    for (const last of [false, true]) {
+      const added = gather(source, needs, last ? 30_000 : 60_000, seen)
+      evidence = added || evidence
+      const placing = !last && o.manual.some((c) => c.originalNote !== undefined)
+      const prompt = consolidatePrompt(info, left.map(({ look, source, ...f }) => f), evidence, { ...o, manual: last ? [] : o.manual, diff: placing ? trimDiff(o.diff, 100_000).text : '', last })
+      const res = model ? await this.relay.oneShot({ engine: model.engine, model: model.id, effort: cfg.consolidator.effort, prompt, jsonSchema: placing ? CONSOLIDATED_WITH_NOTES_SCHEMA : CONSOLIDATED_SCHEMA, signal: within(signal, CHECK_MS) }) : null
+      signal.throwIfAborted()
+      if (res) spender(row)(res.usage)
+      let parsed: ReturnType<typeof parseReview> | null = null
+      if (res?.ok) try { parsed = parseReview(res.structured ?? res.text, o.diff) } catch { }
+      if (!parsed) {
+        row.error = res?.cancelled ? 'It took too long.' : res?.error ?? 'The findings could not be checked.'
+        if (!last) return null
+        break
+      }
+      const rows = (name: string): any[] => (Array.isArray(parsed.raw[name]) ? parsed.raw[name] : []).filter((x: any) => byId.has(String(x?.id)))
+      const done = new Set<string>()
+      if (placing) applyNotePlacements(o.manual, parsed.raw.notePlacements, o.diff)
+      for (const [i, f] of parsed.findings.entries()) {
+        const from = parsed.extra[i]!.from
+        const ids = left.filter((x) => !done.has(x.id) && (from.length ? from.includes(x.id) : x.file === f.file && normTitle(x.title) === normTitle(f.title))).map((x) => x.id)
+        if (!ids.length && from.length) continue
+        ids.forEach((id) => done.add(id))
+        const own = ids.flatMap((id) => byId.get(id)!.source), fixed = parsed.extra[i]!.fixHolds ? own.find((x) => x.fix) : undefined
+        const basis = own.find((x) => x.basis)?.basis, sees = own.find((x) => x.sees)?.sees, suggestion = fixed?.suggestion ?? (parsed.extra[i]!.fixHolds ? own.find((x) => x.suggestion)?.suggestion : null) ?? null
+        kept.push({ ...f, suggestion, ...(fixed && { fix: fixed.fix }), ...(basis && { basis }), ...(sees && { sees }), reviewers: ids.length ? [...new Set(ids.flatMap((id) => byId.get(id)!.reviewers))] : [this.label(cfg.consolidator.model)] })
+      }
+      for (const x of rows('dropped')) {
+        const f = byId.get(String(x.id))!
+        if (done.has(f.id) || !left.includes(f)) continue
+        done.add(f.id)
+        dropped.push({ title: f.title, file: f.file, line: f.line, why: String(x.why ?? '').slice(0, 300) })
+      }
+      if (parsed.summary) summary = !last || !summary || !kept.length ? parsed.summary : summary
+      const open = rows('open').filter((x) => !done.has(String(x.id)))
+      left = left.filter((f) => !done.has(f.id))
+      if (!left.length || last || !open.length) break
+      needs = open.slice(0, 12).map((x) => ({ file: typeof x.file === 'string' && x.file ? x.file : null, line: Number.isSafeInteger(x.line) && x.line > 0 ? x.line : null, search: typeof x.search === 'string' && x.search ? x.search.slice(0, 200) : null }))
+    }
+    // Nothing disappears without a reason: whatever the check did not answer stays.
+    for (const f of left) kept.push(f.source)
+    return { summary, findings: kept, dropped }
   }
 
   config(): ReviewConfig {
@@ -261,7 +341,9 @@ export class CodeReviewer {
       }))
     const multi = targets.length > 1
     const diff = targets.map(({ diff, pr }) => multi && pr ? tagDiff(diff, prTag(pr)) : diff).join('\n')
-    const { coverage } = reviewInput(diff, cfg.ignore, mode?.files, multi ? 160_000 : 100_000)
+    const { filtered, cover } = reviewInput(diff, cfg.ignore, mode?.files)
+    const rated = rateFiles(filtered)
+    const coverage = cover(planTeam(filtered, rated, this.team(cfg), this.leadOf(cfg), cfg.oneReadsAll).left)
     const included = new Set(coverage.filter((file) => file.status === 'included').map((file) => file.path))
     const selected = targets.map(({ diff, pr }) => {
       const files = splitDiffByFile(diff).filter((f) => included.has(multi && pr ? prTag(pr) + '/' + f.path : f.path))
@@ -452,6 +534,9 @@ export class CodeReviewer {
     const ctrl = new AbortController()
     this.running.set(review.id, ctrl)
     this.live.set(review.id, review)
+    const folders: string[] = []
+    const copying = new AbortController()
+    let copy: Promise<CodeSource> | null = null
     try {
       let { info, diff } = source ?? await fetchPr(review.pr)
       ctrl.signal.throwIfAborted()
@@ -474,10 +559,14 @@ export class CodeReviewer {
       }
       this.relay.db.kvSet(`cr:diff:${review.id}`, diff)
       if (review.local) await this.captureLocalFiles(review, diff, ctrl.signal)
-      const { text: d, truncated, coverage } = reviewInput(diff, cfg.ignore, review.mode?.files, review.related?.length ? 160_000 : 100_000)
+      const lead = this.leadOf(cfg)
+      const { filtered, cover } = reviewInput(diff, cfg.ignore, review.mode?.files)
+      const plan = planTeam(filtered, rateFiles(filtered), this.team(cfg), lead, cfg.oneReadsAll)
+      const coverage = cover(plan.left)
       review.coverage = coverage
       const included = new Set(coverage.filter((f) => f.status === 'included').map((f) => f.path))
       if (review.mode?.files?.length && !included.size) throw new Error('None of the selected files have changes available to review')
+      const d = pickFiles(filtered, (path) => included.has(path))
       if (cfg.useHistory) {
         review.stage = 'Checking previous review comments'
         this.save(review)
@@ -491,7 +580,7 @@ export class CodeReviewer {
           review.stage = `Looking for related pull requests · ${count}/25 found`
           this.save(review)
         }, selected)
-      review.contextUsed = { instructions: guidance.context.instructions, memories: guidance.context.memories, truncated }
+      review.contextUsed = { instructions: guidance.context.instructions, memories: guidance.context.memories, truncated: plan.left.length > 0 }
       review.history = guidance.report
       const rated = rateFiles(diff)
       review.files = rated
@@ -541,88 +630,104 @@ export class CodeReviewer {
       const ruleText = rules.map((r) => `From ${r.path}:\n${r.text}`).join('\n\n')
       const risky = new Set(rated.filter((file) => file.kind === 'risky' && included.has(file.path)).map((file) => file.path))
       const riskyDiff = pickFiles(d, (path) => risky.has(path))
-      const leftOut = [...included].filter((path) => !risky.has(path))
-      const lead = this.leadOf(cfg)
       const asks = review.mode?.asks ?? []
-      const readBy = new Set<string>()
       review.stage = `${cfg.reviewers.length} reviewer${cfg.reviewers.length === 1 ? '' : 's'} reading`
       this.save(review)
-      const results = await Promise.all(cfg.reviewers.map(async (rv, i) => {
+      const several = plan.parts.length > 1
+      const answers: { raw: any; summary: string }[] = []
+      copy = this.codeFor(review, d, AbortSignal.any([ctrl.signal, copying.signal]), folders)
+      const readPart = async ({ at, by, paths, diff: part, first: whole }: Reading, count: (usage: ReviewerRun['usage']) => void) => {
+        const rv = cfg.reviewers[by]!, model = this.engineOf(rv.model)!
+        const shape = whole ? WHOLE_SCHEMA : REVIEW_SCHEMA
+        const jsonSchema = useChecks ? { ...shape, required: [...shape.required, 'historyChecks'], properties: { ...shape.properties, ...HISTORY_CHECKS } } : shape
+        const elsewhere = paths.length < included.size ? [...included].filter((path) => !paths.includes(path)) : undefined
+        const prompt = reviewerPrompt(info, part, false, cfg, context, instructions, multi, review.mode, ruleText, { checks: whole ? wanted : undefined, asks, leftOut: elsewhere, ...(several && { part: { at: at + 1, of: plan.parts.length } }) })
+        const r = await this.relay.oneShot({ engine: model.engine, model: model.id, effort: rv.effort, prompt, jsonSchema, signal: within(ctrl.signal, READ_MS) })
+        count(r.usage)
+        if (r.cancelled && !ctrl.signal.aborted) throw new Error('It took too long.')
+        if (!r.ok) throw new Error((model.engine === 'claude' ? signIn(r.error) : r.error) ?? 'failed')
+        let parsed: ReturnType<typeof parseReview>
+        try { parsed = parseReview(r.structured ?? r.text, d) } catch (e) { throw new Error(`Unreadable answer: ${(e as Error).message}`) }
+        if (Array.isArray(parsed.raw.historyChecks)) checks.push(parsed.raw.historyChecks.slice(0, 3))
+        for (const path of paths) seen.add(`${at}:${path}`)
+        if (whole) answers[at] = { raw: parsed.raw, summary: parsed.summary }
+        return parsed
+      }
+      const seen = new Set<string>()
+      type Read = { label: string; summary: string; findings: Finding[]; looks: (CodeNeed | null)[] }
+      const results = await Promise.all(cfg.reviewers.map(async (rv, i): Promise<Read | null> => {
         const runRow: ReviewerRun = review.reviewers[i]!
         const localName = localModelName(rv.model)
-        const all = i === lead || (!localName && !cfg.oneReadsAll)
-        const mine = all ? d : riskyDiff
-        Object.assign(runRow, { reads: all ? 'all' : 'risky', files: all ? included.size : risky.size })
-        if (!mine) { Object.assign(runRow, { status: 'skipped' }); this.save(review); return null }
+        const mine = plan.readings.filter((x) => x.by === i)
+        const paths = [...new Set(mine.flatMap((x) => x.paths))], files = paths.length
+        Object.assign(runRow, localName ? { reads: 'risky', files: risky.size } : { reads: files === included.size ? 'all' : paths.every((path) => risky.has(path)) ? 'risky' : 'part', files })
+        if (localName ? !riskyDiff : !mine.length) { Object.assign(runRow, { status: 'skipped' }); this.save(review); return null }
         const t0 = Date.now()
-        const done = (findings: Finding[], usage: ReviewerRun['usage']) => {
-          Object.assign(runRow, { status: 'done', found: findings.length, usage, seconds: Math.round((Date.now() - t0) / 1000) })
-          this.save(review)
-        }
-        const failed = (error: string) => {
-          Object.assign(runRow, { status: 'failed', error: error.slice(0, 200), seconds: Math.round((Date.now() - t0) / 1000) })
-          this.save(review)
-          return null
-        }
+        const end = (value: Partial<ReviewerRun>) => { Object.assign(runRow, value, { seconds: Math.round((Date.now() - t0) / 1000) }); this.save(review) }
         if (localName) {
           try {
-            const { findings, usage } = await reviewLocally(localName, info.title, mine, asks, ctrl.signal, (count, total) => { runRow.progress = count / total; this.save(review) }, this.relay.localPrefs(localName))
+            const { findings, usage } = await reviewLocally(localName, info.title, riskyDiff, asks, ctrl.signal, (count, total) => { runRow.progress = count / total; this.save(review) }, this.relay.localPrefs(localName))
             if (ctrl.signal.aborted) return null
-            done(findings, usage)
-            return { label: label(rv.model), summary: '', findings }
-          } catch (error) { return ctrl.signal.aborted ? null : failed((error as Error).message) }
+            end({ status: 'done', found: findings.length, usage })
+            return { label: label(rv.model), summary: '', findings, looks: findings.map(() => null) }
+          } catch (error) { if (!ctrl.signal.aborted) end({ status: 'failed', error: (error as Error).message.slice(0, 200) }); return null }
         }
-        const model = this.engineOf(rv.model)
-        if (!model) return failed('Model not available')
-        const shape = i === lead ? WHOLE_SCHEMA : REVIEW_SCHEMA
-        const jsonSchema = useChecks ? { ...shape, required: [...shape.required, 'historyChecks'], properties: { ...shape.properties, ...HISTORY_CHECKS } } : shape
-        const prompt = reviewerPrompt(info, mine, truncated, cfg, context, instructions, multi, review.mode, ruleText, { checks: i === lead ? wanted : undefined, asks, leftOut: all ? undefined : leftOut })
-        const r = await this.relay.oneShot({ engine: model.engine, model: model.id, effort: rv.effort, prompt, jsonSchema, signal: ctrl.signal })
+        const spent = spender(runRow)
+        let count = 0
+        const got = await Promise.allSettled(mine.map((x) => readPart(x, spent).finally(() => { if (mine.length > 1) { runRow.progress = ++count / mine.length; this.save(review) } })))
         if (ctrl.signal.aborted) return null
-        runRow.usage = r.usage
-        if (!r.ok) return failed((model.engine === 'claude' ? signIn(r.error) : r.error) ?? 'failed')
-        try {
-          const parsed = parseReview(r.structured ?? r.text, d)
-          if (Array.isArray(parsed.raw.historyChecks)) checks[i] = parsed.raw.historyChecks.slice(0, 3)
-          for (const path of all ? included : risky) readBy.add(path)
-          if (i === lead) this.fillFromLead(review, parsed.raw, wanted, [...included])
-          done(parsed.findings, r.usage)
-          return { label: label(rv.model), summary: parsed.summary, findings: parsed.findings }
-        } catch (e) { return failed(`Unreadable answer: ${(e as Error).message}`) }
+        const read = got.flatMap((x) => x.status === 'fulfilled' ? [x.value] : []), bad = got.find((x) => x.status === 'rejected')
+        const findings = read.flatMap((x) => x.findings), error = bad ? String((bad.reason as Error).message).slice(0, 200) : null
+        end({ status: read.length ? 'done' : 'failed', found: findings.length, error })
+        return read.length ? { label: label(rv.model), summary: '', findings, looks: read.flatMap((x) => x.extra.map((e) => e.look)) } : null
       }))
       if (ctrl.signal.aborted) throw new Error('Stopped')
+      // When a reviewer fails, another one that is still working takes over the parts it had to answer for.
+      const missed = plan.parts.flatMap((_, at) => answers[at] ? [] : [at])
+      const able = this.team(cfg).filter((m) => review.reviewers[m.index]!.status === 'done' && !review.reviewers[m.index]!.error).sort((a, b) => Number(a.light) - Number(b.light) || Number(b.index === lead) - Number(a.index === lead))
+      if (missed.length && able.length) {
+        review.stage = 'Reading what a stopped reviewer left'
+        this.save(review)
+        await Promise.all(missed.map(async (at, n) => {
+          const i = able[n % able.length]!.index, runRow = review.reviewers[i]!, part = plan.parts[at]!
+          const got = await readPart({ at, by: i, paths: part.paths, diff: part.diff, first: true }, spender(runRow)).catch(() => null)
+          if (!got) return
+          runRow.found += got.findings.length
+          runRow.files = (runRow.files ?? 0) + plan.parts[at]!.paths.length
+          results[i]!.findings.push(...got.findings)
+          results[i]!.looks.push(...got.extra.map((e) => e.look))
+        }))
+        if (ctrl.signal.aborted) throw new Error('Stopped')
+      }
       const ok = results.filter((x) => x !== null)
       if (!ok.length) throw new Error(cfg.reviewers.length === 1 ? 'The reviewer failed' : 'Every reviewer failed')
       const localLabels = new Set(cfg.reviewers.filter((rv) => localModelName(rv.model)).map((rv) => label(rv.model)))
       const cloud = ok.filter((x) => !localLabels.has(x.label)).length
-      if (!cloud) for (const path of risky) readBy.add(path)
+      const told = answers.filter(Boolean)
+      if (told.length) this.fillFromParts(review, told.map((x) => x.raw), wanted, [...included])
+      // A file in two parts counts as read only when both were.
+      const readBy = new Set([...included].filter((path) => cloud ? plan.parts.every((part, at) => !part.paths.includes(path) || seen.has(`${at}:${path}`)) : risky.has(path)))
       review.files = review.files!.map((file) => ({ ...file, read: readBy.has(file.path) }))
       if (wanted.length && !review.checks) review.checks = wanted
       if (useChecks && review.history) review.history.checks = historyChecks(review, review.history.sources, d, checks.flat())
-      const merging = ok.filter((x) => x.findings.length && !localLabels.has(x.label)).length > 1 || manual.length > 0
-      review.stage = merging ? `${label(cfg.consolidator.model)} is merging what they found` : 'Preparing the review'
-      const cm = this.engineOf(cfg.consolidator.model)
-      review.consolidator = merging ? { model: cfg.consolidator.model, effort: cfg.consolidator.effort, status: 'running', found: 0, usage: null, error: null, seconds: 0 } : null
+      const ordered = [...ok].sort((a, b) => Number(localLabels.has(a.label)) - Number(localLabels.has(b.label)))
+      const joined = joinFindings(ordered)
+      const looks = new Map(ordered.flatMap((x) => x.findings.map((f, i) => [`${f.file}\n${f.title}`, x.looks[i] ?? null] as const)))
+      const checking = !!this.engineOf(cfg.consolidator.model) && (cloud > 0 && joined.length > 0 || manual.length > 0)
+      review.stage = checking ? `${label(cfg.consolidator.model)} is checking what they found` : 'Preparing the review'
+      review.consolidator = checking ? { model: cfg.consolidator.model, effort: cfg.consolidator.effort, status: 'running', found: 0, usage: null, error: null, seconds: 0 } : null
       this.save(review)
+      const summaries = told.map((x) => x.summary).filter(Boolean)
       let merged: { summary: string; findings: ReviewComment[] } | null = null
       if (review.consolidator) {
         const t0 = Date.now()
-        const schema = manual.some((c) => c.originalNote !== undefined) ? CONSOLIDATED_WITH_NOTES_SCHEMA : CONSOLIDATED_SCHEMA
-        const r = cm ? await this.relay.oneShot({ engine: cm.engine, model: cm.id, effort: cfg.consolidator.effort, prompt: consolidatePrompt(info, ok.map((x) => ({ ...x, findings: x.findings.map(({ file, line, severity, title, detail, suggestion, ...extra }) => ({ file, line, severity, title, detail, suggestion, ...this.extras(extra as Partial<ReviewComment>) })) })), guidance.context.text, d, manual), jsonSchema: schema, signal: ctrl.signal }) : null
-        ctrl.signal.throwIfAborted()
+        const found: Candidates = joined.map((source, i) => { const { file, line, severity, title, detail, suggestion, reviewers, ...more } = source; return { id: `f${i + 1}`, file, line, severity, title, detail, suggestion, reviewers, ...this.extras(more), sees: more.sees, look: looks.get(`${file}\n${title}`), source } })
+        const checked = await this.settle(review, cfg, info, found, await copy, { guidance: guidance.context.text, diff: d, manual, summaries }, ctrl.signal)
         review.consolidator.seconds = Math.round((Date.now() - t0) / 1000)
-        review.consolidator.usage = r?.usage ?? null
-        if (r?.ok) {
-          try {
-            const parsed = parseReview(r.structured ?? r.text, d)
-            merged = parsed
-            applyNotePlacements(manual, parsed.raw.notePlacements, d)
-          } catch { }
-        }
-        review.consolidator.status = merged ? 'done' : 'failed'
-        if (!merged) review.consolidator.error = r?.error ?? 'Could not merge; showing every reviewer’s comments'
-      }
-      if (!merged) merged = { summary: ok.map((x) => x.summary).filter(Boolean).join(' '), findings: joinFindings(ok.sort((a, b) => Number(localLabels.has(a.label)) - Number(localLabels.has(b.label)))) }
+        review.consolidator.status = checked ? 'done' : 'failed'
+        if (checked) { merged = { summary: checked.summary || summaries.join(' '), findings: checked.findings }; review.dropped = checked.dropped }
+      } else copying.abort()
+      if (!merged) merged = { summary: summaries.length > 1 ? summaries.map((x) => x.split(/(?<=[.!?])\s/)[0]).slice(0, 3).join(' ') : summaries.join(' '), findings: joined }
       const min = ORDER[cfg.minSeverity]
       const includedPaths = [...included]
       const generated = merged.findings
@@ -634,7 +739,7 @@ export class CodeReviewer {
         .map((f) => {
           const agree = Math.max(1, f.reviewers.length)
           const aside = cloud > 0 && f.reviewers.length > 0 && f.reviewers.every((name) => localLabels.has(name))
-          const confidence = aside ? 0.3 : Math.round(Math.min(0.95, 0.45 + 0.5 * (agree / Math.max(1, cloud))) * 100) / 100
+          const confidence = aside ? 0.3 : f.checked ? 0.95 : Math.round(Math.min(0.95, 0.45 + 0.5 * (agree / Math.max(1, cloud))) * 100) / 100
           const priority = aside ? 'P3' : f.severity === 'high' ? (agree > 1 ? 'P0' : 'P1') : f.severity === 'medium' ? 'P2' : 'P3'
           return { ...f, id: randomUUID(), published: null, confidence, priority, ...(aside && { aside }) } as ReviewComment
         })
@@ -659,6 +764,9 @@ export class CodeReviewer {
       for (const row of [...review.reviewers, review.consolidator]) if (row?.status === 'running') row.status = 'failed'
       review.stage = 'Stopped'
     } finally {
+      copying.abort()
+      await copy
+      for (const folder of folders) rmSync(folder, { recursive: true, force: true })
       this.running.delete(review.id)
       this.live.delete(review.id)
       if (this.get(review.id)) {
@@ -927,7 +1035,8 @@ export class CodeReviewer {
         if (!rv || !model) { patch(next.id, { status: 'failed', answer: 'No reviewer on your plans is chosen.' }); continue }
         patch(next.id, { status: 'reading' })
         const full = this.diff(id)
-        const { text: d } = reviewInput(next.file ? pickFiles(full, (path) => path === next.file) : full, next.file ? [] : cfg.ignore, undefined, 100_000)
+        const near = reviewInput(next.file ? pickFiles(full, (path) => path === next.file) : full, next.file ? [] : cfg.ignore).filtered
+        const d = planParts(near, rateFiles(near)).parts[0]?.diff ?? ''
         const open = r.comments.filter((c) => !c.published && !c.resolved && c.disposition !== 'false-positive')
         const prompt = [
           'You already reviewed this pull request. The person now says something about it. Do what they ask, or answer their question.',

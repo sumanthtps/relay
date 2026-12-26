@@ -94,11 +94,11 @@ export function SetupPane() {
   const repo = isle?.repo.includes('/') ? isle.repo : null
   return <><Head title="Reviewers and checks" /><MyChecks key={repo} repo={repo} />
     <h4>On your plans</h4>
-    {plans.map((r) => { const info = catalog.find((m) => m.id === r.model), label = modelName(r.model, catalog); return <Item key={r.model} lead={<Dot />} title={label} sub={r === lead ? plans.length > 1 ? 'Reads every file, then merges' : 'Reads every file' : cfg.oneReadsAll ? 'Reads the risky files' : 'Reads every file'}>
+    {plans.map((r) => { const info = catalog.find((m) => m.id === r.model), label = modelName(r.model, catalog); return <Item key={r.model} lead={<Dot />} title={label} sub={r === lead ? plans.length > 1 ? 'Reads every file, then checks what is found' : 'Reads every file' : info?.tier === 'light' ? 'Reads tests and docs in big changes' : cfg.oneReadsAll ? 'Reads the risky files' : 'Reads every file'}>
       <EffortPicker value={r.effort} efforts={info?.efforts ?? ['low', 'medium', 'high']} onPick={(effort) => setCfg({ reviewers: cfg.reviewers.map((x) => x === r ? { ...x, effort } : x), ...(r === lead && { consolidator: { model: r.model, effort } }) })} compact />
       <Switch on label={label} flip={() => remove(r.model)} /></Item> })}
     <div className="isle-more" role="group" aria-label="Add a reviewer">{catalog.filter((m) => !plans.some((r) => r.model === m.id)).map((m) => <button key={m.id} type="button" className="btn sm" title={`On your ${m.engine === 'claude' ? 'Claude' : 'ChatGPT'} plan`} onClick={() => add(m.id, m.efforts.includes('medium') ? 'medium' : m.defaultEffort)}><I n="plus" s={13} />{m.label}</button>)}</div>
-    {plans.length > 1 && lead && <><Item title={<label htmlFor="isle-lead">Who merges</label>}><Dropdown id="isle-lead" align="right" label="Who merges" value={lead.model} onChange={(model) => setCfg({ consolidator: { model, effort: plans.find((r) => r.model === model)!.effort } })} options={plans.map((r) => ({ value: r.model, label: modelName(r.model, catalog) }))} /></Item>
+    {plans.length > 1 && lead && <><Item title={<label htmlFor="isle-lead">Who checks</label>}><Dropdown id="isle-lead" align="right" label="Who checks" value={lead.model} onChange={(model) => setCfg({ consolidator: { model, effort: plans.find((r) => r.model === model)!.effort } })} options={plans.map((r) => ({ value: r.model, label: modelName(r.model, catalog) }))} /></Item>
       <Item title={`Only ${modelName(lead.model, catalog)} reads every file`} sub="The others read the risky ones"><Switch on={cfg.oneReadsAll} label={`Only ${modelName(lead.model, catalog)} reads every file`} flip={() => setCfg({ oneReadsAll: !cfg.oneReadsAll })} /></Item></>}
     <ThisMac />
     <h4>Checklists</h4>

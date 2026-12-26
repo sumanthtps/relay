@@ -97,6 +97,7 @@ export function FindingNote({ c, at, current, pick }: { c: ReviewComment; at: nu
   return <div {...cardProps(at, current ? 'cur' : '')} data-note={id} onClick={(e) => { if (!(e.target as HTMLElement).closest('button,textarea')) pick() }}>
     <h5><Dot tone={level(c)} />{own ? 'Your comment' : <Words text={c.title} />}</h5>
     {c.detail && c.detail !== c.title || own ? <p><Words text={c.detail} /></p> : null}
+    {c.checked && <p><b>Checked</b> <Words text={c.checked} /></p>}
     {c.suggestion && !c.fix && <p><Words text={c.suggestion} /></p>}
     {c.sees && <button type="button" className="isle-from" onClick={() => room.go({ file: c.sees!.file, line: c.sees!.line })}><I n="link" s={14} />{c.sees.file}</button>}
     {c.basis && <button type="button" className="isle-from" title="Only you see this" onClick={() => room.pane('know')}><I n="book" s={14} />{c.basis}</button>}
