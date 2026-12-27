@@ -10,6 +10,7 @@ import { CodexAppServer } from '../../../src/core/codex/engine'
 import { drive } from '../../../src/core/dia/driver'
 import { HandError, openHand, type Hand } from '../../../src/core/dia/hand'
 import { codexPilot, warmUp } from '../../../src/core/dia/pilot'
+import { recap, Sessions, type Past } from '../../../src/core/dia/sessions'
 import { tasks } from './tasks'
 
 const [out = 'dia-bench.json', only = '', times = '1'] = process.argv.slice(2)
@@ -44,6 +45,12 @@ await second.call('load', { html: '<h1>Ledger</h1>' })
 const model = process.env.MODEL ?? 'gpt-6-luna'
 const cwd = mkdtempSync(join(tmpdir(), 'dia-bench-'))
 const rows: any[] = []
+// LONG=1 does all tasks in a row, as when the light stays out all day. LONG=one also keeps one session for all of them, as Dia once did.
+const long = process.env.LONG
+let past: Past[] = []
+const fresh = async () => { const p = await codexPilot(server, model, cwd); await warmUp(p, AbortSignal.timeout(45_000)); return p }
+let busy = false
+const sessions = new Sessions(() => !busy, () => undefined)
 const end = () => { main.end(); second.end(); void server.stop?.() }
 process.on('SIGTERM', () => { end(); process.exit(1) })
 for (let round = 0; round < Number(times); round++) for (const t of tasks.filter((t) => !only || only.split(',').includes(t.name))) {
@@ -68,15 +75,15 @@ for (let round = 0; round < Number(times); round++) for (const t of tasks.filter
     Object.assign(tokens, { input: u.inputTokens, cached: u.cachedInputTokens, output: u.outputTokens })
   }
   server.on('notification', count)
-  const pilot = await codexPilot(server, model, cwd)
-  await warmUp(pilot, AbortSignal.timeout(45_000))
+  const pilot = await (long ? sessions.get('bench', fresh) : fresh())
+  busy = true
   const start = { ...tokens }
   const holds: any[] = [], notes: string[] = [], asked: string[] = [], trace: string[] = []
   const began = Date.now()
   const result = await drive(t.task, {
     hand: { ...hand, look: (p?: number) => hand.look(p ?? pid) },
     pilot: { ...pilot, turn: (input) => { turn++; return pilot.turn(input) } },
-    glide: 0,
+    glide: 0, past: long && long !== 'one' ? recap(past) : '',
     openApp: async (name) => { if (!t.other || !name.toLowerCase().includes(t.other.name.toLowerCase())) return false; pid = second.pid; return true },
     capture: async (view) => window(view.pid).call('shot'),
     approve: async (state) => { holds.push({ reason: state.reason, say: state.say }); return t.approve ?? false },
@@ -93,7 +100,11 @@ for (let round = 0; round < Number(times); round++) for (const t of tasks.filter
   const fail = wrong ?? (!result.ok && t.approve !== false ? `ended with "${result.say}"` : undefined)
   if (taken) resting = ''
   server.off('notification', count)
-  pilot.close(); hand.close()
+  busy = false
+  past = [...past, { task: t.task, say: result.say, ok: result.ok }]
+  if (!long) pilot.close()
+  else if (long !== 'one') sessions.renew()
+  hand.close()
   rows.push({ name: t.name, ok: !fail, fail, ms, turns: result.turns, input: tokens.input - start.input, cached: tokens.cached - start.cached, output: tokens.output - start.output, holds, asked, taken, say: result.say, items, trace })
   console.log(`${fail ? 'FAIL' : 'ok  '} ${t.name.padEnd(17)} ${(ms / 1000).toFixed(1).padStart(5)} s ${String(result.turns).padStart(2)} turns ${String(tokens.input - start.input).padStart(6)} in  ${fail ?? ''}${taken ? ' (mouse was used)' : ''}`)
   writeFileSync(out, JSON.stringify(rows, null, 1))

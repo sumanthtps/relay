@@ -381,9 +381,15 @@ function chat() {
     },
     reply: (text) => { if (phase === 'idle') { clearTimeout(settle); show(text); settle = setTimeout(type, Math.min(14000, 3500 + text.length * 45)) } },
     phase: () => phase,
-    ended: (reason) => {
+    ended: (reason, lasted) => {
       if (talk !== call) return
       hush()
+      // The user never turned the microphone off, so a call that ended by itself comes back. One that cannot start says why.
+      if (lasted > 20_000 && phase !== 'resting') {
+        say.placeholder = 'Reconnecting'
+        setTimeout(() => { if (!talk && phase !== 'resting') chat() }, 800)
+        return
+      }
       if (phase === 'idle' || tag.classList.contains('typing')) say.placeholder = reason
     }
   }, !voice))
