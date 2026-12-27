@@ -47,7 +47,7 @@ function Builds({ id }: { id: string }) {
 function ReadSoFar({ r, go }: { r: CodeReview; go: (path: string) => void }) {
   const ignored = new Set(r.coverage?.filter((f) => f.status === 'ignored' || f.status === 'outside-selection').map((f) => f.path)), files = (r.files ?? []).filter((f) => !ignored.has(f.path)), unread = files.filter((f) => !f.read)
   if (!files.length || !r.reviewers.length) return null
-  if (!unread.length) return <p className="isle-read">{files.length === 1 ? 'The changed file was read.' : `All ${files.length} files were read.`}{ignored.size ? ` ${ignored.size} left out on purpose.` : ''}</p>
+  if (!unread.length) return <p className="isle-sofar">{files.length === 1 ? 'The changed file was read.' : `All ${files.length} files were read.`}{ignored.size ? ` ${ignored.size} left out on purpose.` : ''}</p>
   return <details className="isle-unread"><summary>No reviewer read {unread.length} of {files.length} files.</summary>{unread.map((f) => <button key={f.path} type="button" className="isle-li" onClick={() => go(f.path)}><span className="lead" /><span>{fileName(f.path)}<small>{f.why}</small></span></button>)}</details>
 }
 
@@ -122,7 +122,7 @@ const EVENTS = [['COMMENT', 'Comment'], ['APPROVE', 'Approve'], ['REQUEST_CHANGE
 export function SendPane({ sent }: { sent: () => void }) {
   const { isle, leaves, seen, shown, cfg, setCfg, go } = useRoom(), r = isle!.review!
   const list = (r.comments ?? []).filter((c) => openComment(c) && !c.sending)
-  const [off, setOff] = useState<string[]>(() => list.filter((c) => c.aside).map((c) => c.id))
+  const [off, setOff] = useState<string[]>(() => list.filter((c) => c.aside || c.unsettled).map((c) => c.id))
   const chosen = list.filter((c) => !off.includes(c.id))
   const [event, setEvent] = useState<(typeof EVENTS)[number][0]>(isle!.mine ? 'COMMENT' : chosen.some((c) => c.severity === 'high') ? 'REQUEST_CHANGES' : chosen.length ? 'COMMENT' : 'APPROVE')
   const [first] = useState(chosen.length || r.quick ? r.quick ? '' : r.summary : 'Looks good.')

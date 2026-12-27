@@ -29,10 +29,11 @@ const main = { ...base, id: 'refund', pr: pull('payments', 214, 'Retry failed re
   summary: 'Refunds that fail are tried again up to five times. A retry can pay a customer twice, because each try sends a new key.',
   comments: [
     { id: 'twice', file: 'src/jobs/retry.ts', line: 5, title: 'A retry can refund twice', detail: 'Each try makes a new key, so the bank cannot tell a retry from a second refund. Use `refund.id`.', severity: 'high', ...by('GPT-6 Luna', 'GPT-6.1 Terra'), fix: { from: 5, to: 5, code: '    const key = refund.id' }, basis: 'Refund rules' },
-    { id: 'lost', file: 'src/jobs/retry.ts', line: 9, title: 'The last error is lost', detail: 'After five tries nothing says why it failed.', severity: 'medium', ...by('GPT-6 Luna') },
-    { id: 'often', file: 'src/jobs/queue.ts', line: 11, title: 'It now runs every five seconds', detail: 'That is twelve times as often as before.', severity: 'medium', ...by('GPT-6.1 Terra') },
+    { id: 'lost', file: 'src/jobs/retry.ts', line: 9, title: 'The last error is lost', detail: 'After five tries nothing says why it failed.', checked: 'The catch block in src/jobs/retry.ts keeps nothing.', severity: 'medium', ...by('GPT-6 Luna') },
+    { id: 'often', file: 'src/jobs/queue.ts', line: 11, title: 'It now runs every five seconds', detail: 'That is twelve times as often as before.', severity: 'medium', ...by('GPT-6.1 Terra'), unsettled: true },
     { id: 'odd', file: 'test/retry.test.ts', line: 3, title: 'Sample is not defined', detail: 'It may fail.', severity: 'low', ...by('Qwen 2.5 Coder 14B'), aside: true }
   ],
+  dropped: [{ title: 'The queue may start twice', file: 'src/jobs/queue.ts', line: 12, why: 'start() is only called once, in src/main.ts.' }],
   checks: [
     { id: 'c1', group: 'Error handling', text: 'Retries are bounded', state: 'yes', note: 'It stops after five.', file: 'src/jobs/retry.ts', line: 4 },
     { id: 'c2', group: 'Error handling', text: 'Failures are surfaced, not swallowed', state: 'no', note: 'The catch block drops the error.', file: 'src/jobs/retry.ts', line: 8 },
@@ -167,7 +168,12 @@ try {
     await pane.getByText(/^Only Qwen 2.5 Coder 14B said this$/).waitFor()
     await pane.getByText('1 of 2 hold').waitFor()
     await w.waitForTimeout(1300)
+    assert.match(await pane.innerText(), /No reviewer read 1 of 5 files/)
+    assert.match(await pane.innerText(), /Worth a look, not proven/)
+    await w.getByText('1 left out after checking the code').click()
+    await w.getByText('start() is only called once').waitFor()
     await shot('6-over')
+    await w.getByText('1 left out after checking the code').click()
     await scan('6-over')
   })
   await step('comments sit level with their lines', async () => {
@@ -221,7 +227,7 @@ try {
     await w.waitForTimeout(150)
     const [sent] = await calls('crSendReview') as any[]
     assert.equal(sent[1], 'REQUEST_CHANGES')
-    assert.equal(sent[2].length, 4)
+    assert.equal(sent[2].length, 3)
   })
   await step('linked pull requests share a review and point at each other', async () => {
     await w.keyboard.press('Escape')
