@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { consolidatePrompt, defaultConfig, tagDiff, reviewContext, reviewerPrompt, type CodeReview } from '../src/core/codereview'
+import { defaultConfig, tagDiff, reviewContext, reviewerPrompt, type CodeReview } from '../src/core/codereview'
 import { areaOf, historyChecks, lookupFeedback, previousFeedback, type Feedback } from '../src/core/reviewHistory'
 import { matchPath, parseDiff, removeReviewLink, reviewLinks, splitDiffByFile } from '../src/shared/reviewDiff'
 
@@ -118,14 +118,6 @@ describe('review history', () => {
       { ...good, file: 'site#2/web/cart.tsx', check: 'Wrong repo' }, { ...good, file: 'app#1/backend/main.go', check: 'Wrong area' },
       { ...good, file: 'app#1/web/other.tsx', check: 'Missing file' }, { ...good, check: 'See https://example.com' }]
     expect(historyChecks({ pr, related }, sources, changed, candidates)).toEqual([good])
-  })
-
-  it('gives the merge reviewer actual changed code near findings in large diffs', () => {
-    const large = diff + 'diff --git a/other.ts b/other.ts\n--- a/other.ts\n+++ b/other.ts\n@@ -1 +1 @@\n+' + 'unrelated'.repeat(3000)
-    const finding = { title: 'Check', file: 'web/cart.tsx', line: 13, detail: '', suggestion: null, severity: 'high' as const }
-    const prompt = consolidatePrompt({ title: 'Review' } as any, [{ label: 'Model', summary: '', findings: [finding, finding] }], '', large)
-    expect(prompt.match(/13 \+return total/g)).toHaveLength(1)
-    expect(prompt).not.toContain('unrelated')
   })
 
   it('keeps review instructions and enabled notes scoped to the matching project', () => {

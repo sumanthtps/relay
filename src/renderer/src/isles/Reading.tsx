@@ -62,7 +62,7 @@ function FileCode({ more, point, leaf, rows, marks, nid, pick, box, setBox, hide
   const lang = language(leaf.path)
   const hot = useMemo(() => {
     const map = new Map<number, number>()
-    for (const m of marks) if (m.c ? openComment(m.c) : m.t && !m.t.resolved) { const i = rowAt(rows, m.line, m.side), l = m.c ? level(m.c) : 3; map.set(i, Math.min(map.get(i) ?? 9, l)) }
+    for (const m of marks) if (m.c ? openComment(m.c) : m.t && !m.t.resolved && !m.t.answered) { const i = rowAt(rows, m.line, m.side), l = m.c ? level(m.c) : 3; map.set(i, Math.min(map.get(i) ?? 9, l)) }
     return map
   }, [marks, rows])
   const current = marks.find((m) => m.id === nid), here = current ? rowAt(rows, current.line, current.side) : box ? rowAt(rows, box.line, box.side) : point !== null ? rowAt(rows, point) : -1

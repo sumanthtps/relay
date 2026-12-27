@@ -51,18 +51,19 @@ describe('who reads what', () => {
     expect(r.files!.every((f) => f.read)).toBe(true)
   })
 
-  it('skips the others when nothing is risky, and leaves files unread when the one that reads all fails', async () => {
+  it('skips the others when nothing is risky, and another reviewer takes over from one that fails', async () => {
     const quiet = fixture()
     vi.mocked(github.fetchPr).mockResolvedValue({ info, diff: calm })
     quiet.team('gpt-6-luna', 'sonnet')
     const r = await quiet.finish((await quiet.reviewer.start(url)).id)
     expect(r.reviewers.map((x) => x.status)).toEqual(['done', 'skipped'])
-    expect(quiet.calls).toHaveLength(1)
+    expect(quiet.calls.map((c) => c.model)).toEqual(['gpt-6-luna', 'gpt-6-luna'])
     vi.restoreAllMocks()
     const broken = fixture((o) => o.model === 'gpt-6-luna' ? new Error('No plan left') : { summary: '', findings: [] })
     broken.team('gpt-6-luna', 'sonnet')
     const b = await broken.finish((await broken.reviewer.start(url)).id)
-    expect(b.files!.map((f) => [f.path, f.read])).toEqual([['src/refund.ts', true], ['src/label.ts', false]])
+    expect(b.files!.map((f) => [f.path, f.read])).toEqual([['src/refund.ts', true], ['src/label.ts', true]])
+    expect(b.reviewers.map((x) => x.status)).toEqual(['failed', 'done'])
   })
 
   it('answers each check, and sends words from the chat box to every reviewer', async () => {
@@ -98,7 +99,7 @@ describe('local reviewers', () => {
     const calm = calls.length
     const again = await finish((await reviewer.start(url)).id)
     expect(again.reviewers[1]).toMatchObject({ status: 'failed', local: true, error: 'Could not reach the local Ollama app.' })
-    expect(calls.length - calm).toBe(1)
+    expect(calls.length - calm).toBe(2)
     team('ollama:qwen2.5-coder:14b')
     await expect(reviewer.start(url)).rejects.toThrow('on your plans')
   })
@@ -150,7 +151,7 @@ describe('sending', () => {
     const next = await reviewer.start(url)
     await vi.waitFor(() => expect(reviewer.get(next.id)?.status).toBe('done'))
     vi.mocked(github.pullHead).mockResolvedValue('c'.repeat(40))
-    vi.mocked(github.fetchPr).mockResolvedValue({ info: { ...info, headRefOid: 'c'.repeat(40) }, diff: risky.replace('randomUUID()', 'refund.id') })
+    vi.mocked(github.fetchPr).mockResolvedValue({ info: { ...info, headRefOid: 'c'.repeat(40) }, diff: diff.replace('randomUUID()', 'refund.id') })
     const held = reviewer.send(next.id, reviewer.get(next.id)!.comments[0]!.id)
     await vi.advanceTimersByTimeAsync(5100)
     expect(await held).toBeNull()

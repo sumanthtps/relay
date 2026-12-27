@@ -268,7 +268,7 @@ export function CodeReviewPage() {
     seen: isle ? seenIn(isle) : () => 0, see: (path, value) => { if (isle) see(mark(isle), path, value) },
     shown, showFix: (id) => setShown((s) => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n }),
     go: reading, open: (k) => { const to = isles.find((i) => i.key === k); if (to) enter(k, to.review?.id) }, pane: setPane, shut,
-    start: (urls, words) => void start(urls, words), again: (files) => { if (review) void safe(api.call('crRerun', review.id, files)).then(show) }, walk, refresh: () => { refresh(); load(); bump((n) => n + 1) }
+    start: (urls, words) => void start(urls, words), again: (onlyNew) => { if (review) void safe(api.call('crRerun', review.id, review.status === 'done' && !onlyNew ? [] : undefined, onlyNew)).then(show) }, walk, refresh: () => { refresh(); load(); bump((n) => n + 1) }
   }
   const setup = <button type="button" className={`ib nodrag${pane === 'setup' ? ' on' : ''}`} aria-pressed={pane === 'setup'} title="Reviewers and checks" aria-label="Reviewers and checks" onClick={() => pane === 'setup' ? shut() : setPane('setup')}><I n="sliders" s={17} /></button>
 

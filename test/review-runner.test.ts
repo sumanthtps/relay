@@ -52,13 +52,14 @@ describe('review delivery', () => {
     expect(prompts[0]).toContain('Prefer examples')
     expect(prompts[0]).toContain('Amounts use cents')
     expect(prompts[0]).toContain('Past feedback goes here')
-    expect(reviewer.get(r.id)?.consolidator).toBeNull()
+    expect(reviewer.get(r.id)?.consolidator?.status).toBe('done')
+    expect(prompts[1]).toContain('You check code review findings')
     reviewer.setConfig({ useHistory: false })
     const next = await reviewer.start(url)
     await vi.waitFor(() => expect(reviewer.get(next.id)?.status).toBe('done'))
     expect(lookup).toHaveBeenCalledTimes(1)
-    expect(prompts[1]).not.toContain('Past feedback goes here')
-    expect(prompts[1]).toContain('Amounts use cents')
+    expect(prompts[2]).not.toContain('Past feedback goes here')
+    expect(prompts[2]).toContain('Amounts use cents')
   })
 
   it('includes manual comments in reviewer and merge inputs and keeps their wording in the publish draft', async () => {
@@ -175,7 +176,7 @@ describe('review delivery', () => {
     const r = await reviewer.start(url)
     await vi.waitFor(() => expect(reviewer.get(r.id)?.status).toBe('done'))
     expect(prompts[0]).toContain('historyChecks')
-    expect(prompts[2]).toContain('+new')
+    expect(prompts[2]).toContain('web/price.ts, lines 1 to 1 of 1:\n1 new')
     expect(prompts[2]).not.toMatch(/Private history|Verify discounted prices/)
     const result = reviewer.get(r.id)!
     expect(result.history?.checks).toEqual([{ sourceId: 1, file: 'web/price.ts', check: 'Verify discounted prices' }])
@@ -227,7 +228,7 @@ describe('review delivery', () => {
   it('uses the same file coverage in preflight and selected-file reruns without saving run overrides', async () => {
     const { reviewer, prompts } = fixture()
     const ignored = diff.replaceAll('web/price.ts', 'package-lock.json')
-    const oversized = diff.replaceAll('web/price.ts', 'web/large.ts').replace('+new', '+' + 'x'.repeat(110_000))
+    const oversized = diff.replaceAll('web/price.ts', 'web/large.ts').replace('+new', Array.from({ length: 9000 }, () => '+' + 'x'.repeat(100)).join('\n'))
     vi.mocked(github.fetchPr).mockResolvedValue({ info, diff: [diff, ignored, oversized].join('\n') })
     const preflight = await reviewer.preflight([url])
     expect(preflight.coverage.map((f) => [f.path, f.status])).toEqual([
@@ -240,7 +241,7 @@ describe('review delivery', () => {
     await vi.waitFor(() => expect(reviewer.get(rerun.id)?.status).toBe('done'))
     expect(reviewer.get(rerun.id)?.sourceReviewId).toBe(first.id)
     expect(reviewer.get(rerun.id)?.coverage?.map((f) => f.status)).toEqual(['included', 'outside-selection', 'outside-selection'])
-    expect(prompts[1]).not.toMatch(/\+\+\+ b\/(package-lock|web\/large)/)
+    expect(prompts.at(-1)).not.toMatch(/\+\+\+ b\/(package-lock|web\/large)/)
     const { reviewers, consolidator, checklists, focus, minSeverity, ignore } = reviewer.config()
     const custom = await reviewer.start(url, undefined, { setup: { reviewers: [{ ...reviewers[0]!, effort: 'high' }], consolidator, checklists, focus, minSeverity, ignore } })
     expect(custom.reviewers[0]?.effort).toBe('high')
