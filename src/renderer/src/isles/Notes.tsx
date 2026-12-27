@@ -124,11 +124,11 @@ export function FindingNote({ c, at, current, pick }: { c: ReviewComment; at: nu
 
 function PostedNote({ c, at, thread, current, pick }: { c: ReviewComment; at: number; thread?: PrThread; current: boolean; pick: () => void }) {
   const { isle, refresh, since } = useRoom(), r = isle!.review!
-  const fixed = c.resolved || thread?.resolved || since?.answered.includes(c.id)
+  const fixed = c.fixedBy || c.resolved || thread?.resolved || since?.answered.includes(c.id)
   const settle = async (on: boolean) => { if (thread && await safe(api.call('crResolveThread', thread.id, on).then(() => true)) === null) return; await safe(api.call('crResolve', r.id, c.id, on)); refresh() }
-  const head = <><I n={fixed ? 'check' : 'pr'} s={15} /><span title={c.title}>{c.resolved || thread?.resolved ? 'Resolved. ' : fixed ? 'These lines changed since. ' : 'On GitHub. '}{c.title}</span></>
+  const head = <><I n={fixed ? 'check' : 'pr'} s={15} /><span title={c.title}>{c.fixedBy ? 'Fixed. ' : c.resolved || thread?.resolved ? 'Resolved. ' : fixed ? 'These lines changed since. ' : 'On GitHub. '}{c.title}</span></>
   if (!current) return <button type="button" {...cardProps(at, 'min')} data-note={c.id} onClick={pick}>{head}</button>
-  return <div {...cardProps(at, 'cur')} data-note={c.id}><h5>{head}</h5><p><Words text={c.detail} /></p>
+  return <div {...cardProps(at, 'cur')} data-note={c.id}><h5>{head}</h5><p><Words text={c.detail} /></p>{c.fixedBy && <p><b>Fixed</b> <Words text={c.fixedBy} /></p>}
     {thread?.comments.slice(1).map((x) => <p key={x.id}><b>{x.author}</b> <Words text={x.body} /></p>)}
     {thread && <Reply url={isle!.url} thread={thread} />}
     <div className="isle-row">{c.published && <button type="button" className="btn sm" onClick={() => openLink(c.published!)}>Open</button>}<button type="button" className="btn sm" onClick={() => void settle(!(c.resolved || thread?.resolved))}>{c.resolved || thread?.resolved ? 'Open it again' : 'Resolve'}</button></div></div>
@@ -150,7 +150,7 @@ export function ThreadNote({ t, at, current, pick }: { t: PrThread; at: number; 
   const { isle, refresh } = useRoom(), r = isle!.review!, first = t.comments[0]!, file = isle!.tag + t.path, all = t.comments.map((c) => `${c.author}: ${c.body}`).join('\n\n')
   const fix = useFix(r.id, t.id, { file, line: t.line, text: all })
   const settle = () => void safe(api.call('crResolveThread', t.id, !t.resolved).then(() => refresh()))
-  if (t.resolved && !current) return <button type="button" {...cardProps(at, 'min')} data-note={t.id} onClick={pick}><I n="check" s={15} /><span>Resolved. {first.body}</span></button>
+  if ((t.resolved || t.answered) && !current) return <button type="button" {...cardProps(at, 'min')} data-note={t.id} onClick={pick}><I n="check" s={15} /><span>{t.resolved ? 'Resolved.' : 'Answered.'} {first.body}</span></button>
   return <div {...cardProps(at, current ? 'cur' : '')} data-note={t.id} onClick={(e) => { if (!(e.target as HTMLElement).closest('button,textarea')) pick() }}>
     {t.comments.map((c, i) => i ? <p key={c.id}><b>{c.author}</b> <Words text={c.body.slice(0, 1500)} /></p> : <div key={c.id}><h5><Dot tone="no" />{c.author}</h5><p><Words text={c.body.slice(0, 1500)} /></p></div>)}
     {!t.resolved && <Reply url={isle!.url} thread={t} draft={isle!.mine ? () => safe(api.call('crDraftReply', r.id, file, t.line, all)) : undefined} />}

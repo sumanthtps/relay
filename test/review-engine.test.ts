@@ -151,7 +151,7 @@ describe('sending', () => {
     const next = await reviewer.start(url)
     await vi.waitFor(() => expect(reviewer.get(next.id)?.status).toBe('done'))
     vi.mocked(github.pullHead).mockResolvedValue('c'.repeat(40))
-    vi.mocked(github.fetchPr).mockResolvedValue({ info: { ...info, headRefOid: 'c'.repeat(40) }, diff: risky.replace('randomUUID()', 'refund.id') })
+    vi.mocked(github.fetchPr).mockResolvedValue({ info: { ...info, headRefOid: 'c'.repeat(40) }, diff: diff.replace('randomUUID()', 'refund.id') })
     const held = reviewer.send(next.id, reviewer.get(next.id)!.comments[0]!.id)
     await vi.advanceTimersByTimeAsync(5100)
     expect(await held).toBeNull()

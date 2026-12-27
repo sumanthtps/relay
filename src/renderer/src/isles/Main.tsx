@@ -6,6 +6,7 @@ import type { QueueReviewer } from '../../../core/pullQueues'
 import { Care } from './Care'
 import { useRoom } from './ctx'
 import { Lost, useAsked } from './Lost'
+import type { PrThread } from '../../../core/codereview'
 import { ago, commentsOf, fileName, level, openComment, says, stateOf, toLookAt, together, type Isle } from './model'
 import { Dot, openLink, takeBack, Words } from './Notes'
 import { CheckRows, Head, Item, reviewerName, Switch } from './Setup'
@@ -45,7 +46,7 @@ function Builds({ id }: { id: string }) {
 
 // Says plainly how much of the change a reviewer saw.
 function ReadSoFar({ r, go }: { r: CodeReview; go: (path: string) => void }) {
-  const ignored = new Set(r.coverage?.filter((f) => f.status === 'ignored' || f.status === 'outside-selection').map((f) => f.path)), files = (r.files ?? []).filter((f) => !ignored.has(f.path)), unread = files.filter((f) => !f.read)
+  const ignored = new Set(r.coverage?.filter((f) => f.status === 'ignored' || f.status === 'outside-selection' && !r.mode?.onlyNew).map((f) => f.path)), files = (r.files ?? []).filter((f) => !ignored.has(f.path)), unread = files.filter((f) => !f.read)
   if (!files.length || !r.reviewers.length) return null
   if (!unread.length) return <p className="isle-sofar">{files.length === 1 ? 'The changed file was read.' : `All ${files.length} files were read.`}{ignored.size ? ` ${ignored.size} left out on purpose.` : ''}</p>
   return <details className="isle-unread"><summary>No reviewer read {unread.length} of {files.length} files.</summary>{unread.map((f) => <button key={f.path} type="button" className="isle-li" onClick={() => go(f.path)}><span className="lead" /><span>{fileName(f.path)}<small>{f.why}</small></span></button>)}</details>
@@ -68,8 +69,10 @@ export function MainPane({ read }: { read: () => void }) {
   useEffect(() => setSure(false), [r?.id])
   const i = isle!
   if (!r) return <><h3>{i.title}</h3>{room.lost.open.why === undefined ? <p role="status">Opening the pull request</p> : <Lost {...room.lost.open} />}<People isle={i} />{i.mine && i.url && <Care url={i.url} />}</>
-  const comments = commentsOf(i), found = comments.filter((c) => !c.aside).sort((a, b) => +!openComment(a) - +!openComment(b) || level(a) - level(b)), aside = comments.filter((c) => c.aside && openComment(c)), count = toLookAt(i).length
+  const comments = commentsOf(i), found = comments.filter((c) => !c.aside && !c.fixedBy).sort((a, b) => +!openComment(a) - +!openComment(b) || level(a) - level(b)), aside = comments.filter((c) => c.aside && openComment(c)), count = toLookAt(i).length
   const unread = leaves.filter((l) => l.kind !== 'quiet' && seen(l.path) < 1).length, all = leaves.filter((l) => l.kind !== 'quiet').length
+  const fixed = comments.filter((c) => c.fixedBy), waiting = room.threads.filter((t) => !t.resolved && t.comments.length && !comments.some((c) => t.comments.some((x) => x.id === c.githubId))), answered = waiting.filter((t) => t.answered)
+  const said = (t: PrThread) => <button key={t.id} type="button" className="isle-li" onClick={() => go({ file: i.tag + t.path, line: t.line, id: t.id })}><span className="lead"><Dot tone={t.answered ? 4 : 'no'} /></span><span>{t.comments[0]!.body.slice(0, 160)}<small>{t.comments[0]!.author}</small></span><span className="end">{fileName(t.path)}</span></button>
   const row = (c: ReviewComment) => <button key={c.id} type="button" className={`isle-li${c.disposition === 'false-positive' ? ' x' : ''}`} onClick={() => go({ file: c.file, line: c.line, id: c.id })}><span className="lead"><Dot tone={level(c)} /></span><span><Words text={c.title} /></span><span className="end">{c.sending ? 'Sending' : c.resolved ? 'Resolved' : c.published ? 'On GitHub' : c.disposition === 'false-positive' ? 'Dropped' : fileName(c.file)}</span></button>
   const urls = [r.pr, ...(r.related ?? [])].map((p) => p.url), group = r.related?.length ? together(r) : []
   const names = [...new Set((r.checks ?? []).map((c) => c.group))]
@@ -95,7 +98,7 @@ export function MainPane({ read }: { read: () => void }) {
     {!r.quick && r.status === 'done' && <ReadSoFar r={r} go={(file) => go({ file, line: null })} />}
     {r.consolidator?.status === 'failed' && r.status === 'done' && <p role="alert">What they found was not checked. {r.consolidator.error}</p>}
     <Lost {...room.lost.diff} />{room.lost.rest.map((l) => <Lost key={l.what} {...l} />)}
-    {since && !!since.lines && <div className="isle-new"><span>{since.lines} new {since.lines === 1 ? 'line' : 'lines'} since this was read{since.answered.length ? `. ${since.answered.length === 1 ? 'One comment was' : `${since.answered.length} comments were`} answered by a change` : ''}.</span><button type="button" className="btn sm pr" onClick={() => again(since.files)}>Read the new part</button></div>}
+    {since && !!since.lines && <div className="isle-new"><span>{since.lines} {since.lines === 1 ? 'line' : 'lines'} changed since this was read{since.answered.length ? `. ${since.answered.length === 1 ? 'One comment was' : `${since.answered.length} comments were`} answered by a change` : ''}.</span><button type="button" className="btn sm pr" onClick={() => again(true)}>Read the new part</button></div>}
     <div className="isle-row">
       {r.status === 'failed' ? <button type="button" className="btn pr" onClick={() => again()}>Try again</button>
         : <button type="button" className={`btn${r.quick && !i.mine ? '' : ' pr'}`} onClick={read}>{unread && unread < all ? 'Keep reading' : 'Read it'}</button>}
@@ -106,9 +109,11 @@ export function MainPane({ read }: { read: () => void }) {
     </div>
     {found.some((c) => !c.unsettled) && <><h4>Found</h4>{found.filter((c) => !c.unsettled).map(row)}</>}
     {found.some((c) => c.unsettled) && <><h4>Worth a look, not proven</h4>{found.filter((c) => c.unsettled).map(row)}</>}
+    {fixed.length > 0 && <><h4>Fixed since the last review</h4>{fixed.map((c) => <button key={c.id} type="button" className="isle-li" onClick={() => go({ file: c.file, line: c.line, id: c.id })}><span className="lead yes"><I n="check" s={16} /></span><span><Words text={c.title} /><small><Words text={c.fixedBy!} /></small></span><span className="end">{fileName(c.file)}</span></button>)}</>}
     {!!r.dropped?.length && <details className="isle-checks"><summary className="isle-li"><span className="lead"><I n="none" s={16} /></span><span>{r.dropped.length} left out after checking the code</span></summary>{r.dropped.map((x, n) => <button key={n} type="button" className="isle-li" onClick={() => go({ file: x.file, line: x.line })}><span className="lead" /><span><Words text={x.title} /><small><Words text={x.why} /></small></span></button>)}</details>}
     {aside.length > 0 && <><h4>Only {localOnly.join(' and ') || 'a local model'} said this</h4>{aside.map(row)}</>}
-    {room.threads.some((t) => !t.resolved) && <><h4>Open on GitHub</h4>{room.threads.filter((t) => !t.resolved && t.comments.length && !comments.some((c) => t.comments.some((x) => x.id === c.githubId))).map((t) => <button key={t.id} type="button" className="isle-li" onClick={() => go({ file: i.tag + t.path, line: t.line, id: t.id })}><span className="lead"><Dot tone="no" /></span><span>{t.comments[0]!.body.slice(0, 160)}<small>{t.comments[0]!.author}</small></span><span className="end">{fileName(t.path)}</span></button>)}</>}
+    {waiting.length > answered.length && <><h4>Open on GitHub</h4>{waiting.filter((t) => !t.answered).map(said)}</>}
+    {answered.length > 0 && <details className="isle-checks"><summary className="isle-li"><span className="lead"><I n="chat" s={16} /></span><span>{answered.length === 1 ? 'One bot comment already has an answer' : `${answered.length} bot comments already have an answer`}</span></summary>{answered.map(said)}</details>}
     {asked()}{linked()}<People isle={i} />{i.mine && i.url && <Care key={i.url} url={i.url} />}
     {names.length > 0 && <><h4>Checks</h4>{names.map((name) => { const rows = r.checks!.filter((c) => c.group === name), told = rows.filter((c) => c.state !== 'none'), bad = told.filter((c) => c.state === 'no').length; return rows.some((c) => c.custom) ? <CheckRows key={name} rows={rows} /> : <details key={name} className="isle-checks"><summary className="isle-li"><span className={`lead ${bad ? 'no' : told.length ? 'yes' : ''}`}><I n={bad ? 'x' : told.length ? 'check' : 'none'} s={16} /></span><span>{name}</span><span className="end">{told.length ? `${told.filter((c) => c.state === 'yes').length} of ${told.length} hold` : 'Does not apply'}</span></summary><CheckRows rows={rows} /></details> })}</>}
     {!r.local && <div className="isle-more"><button type="button" className="btn sm" onClick={() => pane('setup')}><I n="plus" s={13} />Add a check</button></div>}

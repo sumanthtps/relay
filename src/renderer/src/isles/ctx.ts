@@ -27,7 +27,7 @@ export interface Room {
   pane: (pane: Pane) => void
   shut: () => void
   start: (urls: string[], asks: string[]) => void
-  again: (files?: string[]) => void
+  again: (onlyNew?: boolean) => void
   walk: () => void
   refresh: () => void
 }

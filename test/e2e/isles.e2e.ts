@@ -31,6 +31,7 @@ const main = { ...base, id: 'refund', pr: pull('payments', 214, 'Retry failed re
     { id: 'twice', file: 'src/jobs/retry.ts', line: 5, title: 'A retry can refund twice', detail: 'Each try makes a new key, so the bank cannot tell a retry from a second refund. Use `refund.id`.', severity: 'high', ...by('GPT-6 Luna', 'GPT-6.1 Terra'), fix: { from: 5, to: 5, code: '    const key = refund.id' }, basis: 'Refund rules' },
     { id: 'lost', file: 'src/jobs/retry.ts', line: 9, title: 'The last error is lost', detail: 'After five tries nothing says why it failed.', checked: 'The catch block in src/jobs/retry.ts keeps nothing.', severity: 'medium', ...by('GPT-6 Luna') },
     { id: 'often', file: 'src/jobs/queue.ts', line: 11, title: 'It now runs every five seconds', detail: 'That is twelve times as often as before.', severity: 'medium', ...by('GPT-6.1 Terra'), unsettled: true },
+    { id: 'gone', file: 'src/jobs/retry.ts', line: 7, title: 'The amount can be empty', detail: 'Nothing checked the amount.', severity: 'high', ...by('GPT-6 Luna'), resolved: true, fixedBy: 'refund() now stops when the amount is empty.' },
     { id: 'odd', file: 'test/retry.test.ts', line: 3, title: 'Sample is not defined', detail: 'It may fail.', severity: 'low', ...by('Qwen 2.5 Coder 14B'), aside: true }
   ],
   dropped: [{ title: 'The queue may start twice', file: 'src/jobs/queue.ts', line: 12, why: 'start() is only called once, in src/main.ts.' }],
@@ -73,8 +74,11 @@ try {
     const fake = (name: string, answer: (...a: any[]) => unknown) => { ipcMain.removeHandler('relay:' + name); ipcMain.handle('relay:' + name, async (_e, ...a) => { calls.push([name, ...a]); try { return { ok: true, value: await answer(...a) } } catch (e) { return { ok: false, error: (e as Error).message } } }) }
     fake('crPullQueue', (kind) => (queues as any)[kind])
     fake('crMergePage', () => ({ rows: [], checked: 0, cursor: null }))
-    fake('crThreads', (url) => String(url).includes('travel') ? [{ id: 'T1', path: 'src/jobs/queue.ts', line: 12, resolved: false, comments: [{ id: 5, author: 'ben', body: 'Can this miss a tile?', url: 'https://github.com/x', at: '' }] }] : [])
-    fake('crSince', () => null)
+    fake('crThreads', (url) => String(url).includes('travel') ? [{ id: 'T1', path: 'src/jobs/queue.ts', line: 12, resolved: false, comments: [{ id: 5, author: 'ben', body: 'Can this miss a tile?', url: 'https://github.com/x', at: '' }] }] : String(url).includes('payments') ? [
+      { id: 'B1', path: 'src/jobs/queue.ts', line: 13, resolved: false, answered: true, comments: [{ id: 6, author: 'review-helper', body: 'Consider a longer wait here.', url: 'https://github.com/x', at: '' }, { id: 7, author: 'maya', body: 'We tried that, it was too slow.', url: 'https://github.com/x', at: '' }] },
+      { id: 'B2', path: 'src/jobs/queue.ts', line: 12, resolved: false, answered: false, comments: [{ id: 8, author: 'review-helper', body: 'This has no limit.', url: 'https://github.com/x', at: '' }] }] : [])
+    fake('crSince', (id) => id === 'refund' ? { files: ['src/jobs/retry.ts'], lines: 6, answered: [] } : null)
+    fake('crRerun', () => null)
     fake('crChecks', () => [{ target: 'x', sha: 'a', error: false, runs: [{ id: 1, name: 'build', status: 'completed', conclusion: 'success', url: '' }] }])
     fake('crFile', () => Array.from({ length: 60 }, (_, i) => `unchanged ${i + 1}`))
     fake('crPeople', () => ['maya', 'ben', 'lena'])
@@ -170,6 +174,16 @@ try {
     await w.waitForTimeout(1300)
     assert.match(await pane.innerText(), /No reviewer read 1 of 5 files/)
     assert.match(await pane.innerText(), /Worth a look, not proven/)
+    await pane.getByText('refund() now stops when the amount is empty.').waitFor()
+    await pane.getByText('This has no limit.').waitFor()
+    assert.equal(await pane.getByText('Consider a longer wait here.').isVisible(), false)
+    await pane.getByText('One bot comment already has an answer').click()
+    await pane.getByText('Consider a longer wait here.').waitFor()
+    await shot('6-again')
+    await pane.getByText('One bot comment already has an answer').click()
+    await pane.getByText('6 lines changed since this was read.').waitFor()
+    await pane.getByRole('button', { name: 'Read the new part' }).click()
+    assert.deepEqual((await calls('crRerun')).at(-1), ['refund', undefined, true])
     await w.getByText('1 left out after checking the code').click()
     await w.getByText('start() is only called once').waitFor()
     await shot('6-over')

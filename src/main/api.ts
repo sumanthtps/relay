@@ -346,7 +346,7 @@ export function buildApi(relay: Relay, host: Host) {
     crStart: (url: string, mode?: ReviewMode) => reviewer.start(url, undefined, mode),
     crStartMany: (urls: string[], mode?: ReviewMode) => reviewer.startMany(urls, mode),
     crPreflight: (urls: string[], mode?: ReviewMode, sessionId?: string) => reviewer.preflight(urls, mode, sessionId ? relay.chatFolder(sessionId) : undefined),
-    crRerun: (id: string, files?: string[]) => reviewer.rerun(id, files),
+    crRerun: (id: string, files?: string[], onlyNew?: boolean) => reviewer.rerun(id, files, onlyNew),
     crChecks: (id: string) => reviewer.checks(id),
     crAddInline: (id: string, path: string, anchor: DiffAnchor, body: string) => reviewer.addInline(id, path, anchor, body),
     crDeleteInline: (id: string, commentId: string) => reviewer.deleteInline(id, commentId),
