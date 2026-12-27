@@ -75,39 +75,32 @@ export function diffSource(diff: string): CodeSource {
   }
 }
 
-export function gather(source: CodeSource, needs: CodeNeed[], budget: number, seen = new Set<string>()): string {
-  const spans = new Map<string, [number, number][]>()
-  const searches: string[] = []
-  for (const need of needs) {
-    if (need.file) {
-      const lines = source.read(need.file)
-      if (!lines) { searches.push(`${need.file}: this file could not be opened.`); continue }
-      const wide = lines.length <= 260
-      const from = wide ? 1 : Math.max(1, (need.line ?? 1) - 90), to = wide ? lines.length : Math.min(lines.length, (need.line ?? 1) + 90)
-      spans.set(need.file, [...(spans.get(need.file) ?? []), [from, to]])
-    }
-    if (need.search && !seen.has('?' + need.search)) {
-      seen.add('?' + need.search)
-      const found = source.search(need.search)
-      searches.push(`Search for "${need.search.slice(0, 120)}":\n${found.join('\n') || 'Nothing found.'}`)
+export function gather(source: CodeSource, needs: CodeNeed[], budget: number): string {
+  const files = new Map<string, number[]>(), searches: string[] = [], seen = new Set<string>()
+  for (const { file, line, search } of needs) {
+    if (file && source.read(file)) files.set(file, [...(files.get(file) ?? []), line ?? 1])
+    else if (file && !seen.has(file)) { seen.add(file); searches.push(`${file}: this file could not be opened.`) }
+    if (search && !seen.has(search)) {
+      seen.add(search)
+      searches.push(`Search for "${search.slice(0, 120)}":\n${source.search(search).join('\n') || 'Nothing found.'}`)
     }
   }
-  const sections: string[] = []
+  // Every place that was asked for is shown. When there are many, each gets a narrower view.
+  const views = (reach: number) => [...files].flatMap(([file, wanted]) => {
+    const lines = source.read(file)!, spans: [number, number][] = []
+    for (const line of [...wanted].sort((a, b) => a - b)) {
+      const from = lines.length <= reach * 3 ? 1 : Math.max(1, line - reach), to = lines.length <= reach * 3 ? lines.length : Math.min(lines.length, line + reach), last = spans.at(-1)
+      if (from > lines.length) continue
+      if (last && from <= last[1] + 5) last[1] = Math.max(last[1], to)
+      else spans.push([from, to])
+    }
+    return spans.map(([from, to]) => `${file}, lines ${from} to ${to} of ${lines.length}:\n${lines.slice(from - 1, to).map((x, i) => `${from + i} ${x.slice(0, 240)}`).join('\n')}`)
+  })
+  const size = (list: string[]) => list.reduce((n, x) => n + x.length + 2, 0)
+  let sections = views(90)
+  for (const reach of [60, 40, 25, 12]) if (size(sections) > budget * 0.85) sections = views(reach)
   let left = budget
-  const add = (section: string) => { if (section.length <= left) { sections.push(section); left -= section.length + 2 } }
-  for (const [file, list] of spans) {
-    const lines = source.read(file)!
-    const joined: [number, number][] = []
-    for (const [from, to] of list.sort((a, b) => a[0] - b[0])) { const last = joined.at(-1); if (last && from <= last[1] + 5) last[1] = Math.max(last[1], to); else joined.push([from, to]) }
-    for (const [from, to] of joined) {
-      const key = `${file}:${from}-${to}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      add(`${file}, lines ${from} to ${to} of ${lines.length}:\n${lines.slice(from - 1, to).map((x, i) => `${from + i} ${x.slice(0, 240)}`).join('\n')}`)
-    }
-  }
-  for (const search of searches) add(search)
-  return sections.join('\n\n')
+  return [...sections, ...searches].filter((section) => section.length <= left && ((left -= section.length + 2), true)).join('\n\n')
 }
 
 // What a careful person would open first: the lines, the other place it names, and whoever mentions the file.

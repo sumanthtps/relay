@@ -9,6 +9,7 @@ import { commitChecks, fetchPr, ghPath, parsePrUrl, pullHead, trimDiff, type Fin
 import { agentsFilesFor, changedPaths, gitState, localReviewContents, reviewRules, scopedDiff } from './gitreview'
 import { ASK_SCHEMA, CONSOLIDATED_SCHEMA, CONSOLIDATED_WITH_NOTES_SCHEMA, commentBody, REVIEW_SCHEMA, WHOLE_SCHEMA, askReviewers, consolidatePrompt, inlinePlace, moveComment, newLines, parseReview, possibleReviewers, prThreads, resolveThread, defaultConfig, filterDiff, listPrs, manualReviewContext, publishComment, publishReview, publishedThreads, replyToComment, reviewMarkdown, reviewContext, reviewerPrompt, type AskedIssue, type Candidate, type CheckAnswer, type CodeReview, type ReviewAsk, type ReviewProof, type FindingDisposition, type ReviewComment, type ReviewConfig, type ReviewCoverage, type ReviewMode, type ReviewTarget, type ReviewerRun, prTag, tagDiff, type RelatedPr } from './codereview'
 import { planParts } from '../shared/reviewParts'
+import { checkerOf } from '../shared/reviewRoles'
 import { planTeam, type Reading } from './reviewTeam'
 import { diffSource, firstNeeds, folderSource, gather, joinSources, type CodeNeed, type CodeSource } from './reviewEvidence'
 import { addUsage } from './turn-guard'
@@ -84,7 +85,12 @@ function reviewInput(diff: string, ignore: string[], selected?: string[]) {
 
 // A model can get stuck repeating itself. Nothing may use the plan without an end.
 const READ_MS = 300_000, CHECK_MS = 150_000
-const within = (signal: AbortSignal, ms: number) => AbortSignal.any([signal, AbortSignal.timeout(ms)])
+async function within<T>(signal: AbortSignal, ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const ctrl = new AbortController(), stop = () => ctrl.abort(), timer = setTimeout(stop, ms)
+  signal.addEventListener('abort', stop, { once: true })
+  if (signal.aborted) stop()
+  try { return await work(ctrl.signal) } finally { clearTimeout(timer); signal.removeEventListener('abort', stop) }
+}
 
 const spender = (row: ReviewerRun) => (usage: ReviewerRun['usage']) => {
   if (!usage) return
@@ -148,6 +154,12 @@ export class CodeReviewer {
     return merger >= 0 ? merger : cfg.reviewers.findIndex((r) => !localModelName(r.model))
   }
 
+  // Null means it cannot check at all: a model on this Mac, or one that failed in this review.
+  private checker(cfg: ReviewConfig, review: CodeReview) {
+    const failed = (model: string) => review.reviewers.some((r) => r.model === model && r.status === 'failed')
+    return checkerOf(cfg.consolidator, cfg.reviewers, (model) => !this.engineOf(model) || failed(model) ? null : findModel(this.relay.catalog(), model)?.tier)
+  }
+
   private team(cfg: ReviewConfig) {
     return cfg.reviewers.flatMap((r, index) => { const model = this.engineOf(r.model); return model ? [{ index, light: findModel(this.relay.catalog(), r.model)?.tier === 'light' }] : [] })
   }
@@ -197,16 +209,15 @@ export class CodeReviewer {
   }
 
   // Looks at the code around every finding, twice at most, and keeps only what holds up.
-  private async settle(review: CodeReview, cfg: ReviewConfig, info: PrInfo, found: Candidates, source: CodeSource, o: { guidance: string; diff: string; manual: ReviewComment[]; summaries: string[] }, signal: AbortSignal) {
-    const row = review.consolidator!, model = this.engineOf(cfg.consolidator.model), seen = new Set<string>(), byId = new Map(found.map((f) => [f.id, f]))
+  private async settleGroup(review: CodeReview, cfg: ReviewConfig, info: PrInfo, found: Candidates, source: CodeSource, o: { guidance: string; diff: string; manual: ReviewComment[]; summaries: string[] }, signal: AbortSignal) {
+    const row = review.consolidator!, model = this.engineOf(row.model), byId = new Map(found.map((f) => [f.id, f]))
     const kept: ReviewComment[] = [], dropped: NonNullable<CodeReview['dropped']> = []
-    let summary = '', left = found, evidence = '', needs: CodeNeed[] = firstNeeds(found)
+    let summary = '', left = found, needs: CodeNeed[] = firstNeeds(found)
     for (const last of [false, true]) {
-      const added = gather(source, needs, last ? 30_000 : 60_000, seen)
-      evidence = added || evidence
+      const evidence = gather(source, needs, 50_000)
       const placing = !last && o.manual.some((c) => c.originalNote !== undefined)
       const prompt = consolidatePrompt(info, left.map(({ look, source, ...f }) => f), evidence, { ...o, manual: last ? [] : o.manual, diff: placing ? trimDiff(o.diff, 100_000).text : '', last })
-      const res = model ? await this.relay.oneShot({ engine: model.engine, model: model.id, effort: cfg.consolidator.effort, prompt, jsonSchema: placing ? CONSOLIDATED_WITH_NOTES_SCHEMA : CONSOLIDATED_SCHEMA, signal: within(signal, CHECK_MS) }) : null
+      const res = model ? await within(signal, CHECK_MS, (signal) => this.relay.oneShot({ engine: model.engine, model: model.id, effort: row.effort, prompt, jsonSchema: placing ? CONSOLIDATED_WITH_NOTES_SCHEMA : CONSOLIDATED_SCHEMA, signal })) : null
       signal.throwIfAborted()
       if (res) spender(row)(res.usage)
       let parsed: ReturnType<typeof parseReview> | null = null
@@ -224,25 +235,45 @@ export class CodeReviewer {
         const ids = left.filter((x) => !done.has(x.id) && (from.length ? from.includes(x.id) : x.file === f.file && normTitle(x.title) === normTitle(f.title))).map((x) => x.id)
         if (!ids.length && from.length) continue
         ids.forEach((id) => done.add(id))
+        // Without proof, the reviewer's own words stay, marked as not settled.
+        if (ids.length && !f.checked) { for (const id of ids) kept.push({ ...byId.get(id)!.source, unsettled: true }); continue }
         const own = ids.flatMap((id) => byId.get(id)!.source), fixed = parsed.extra[i]!.fixHolds ? own.find((x) => x.fix) : undefined
         const basis = own.find((x) => x.basis)?.basis, sees = own.find((x) => x.sees)?.sees, suggestion = fixed?.suggestion ?? (parsed.extra[i]!.fixHolds ? own.find((x) => x.suggestion)?.suggestion : null) ?? null
-        kept.push({ ...f, suggestion, ...(fixed && { fix: fixed.fix }), ...(basis && { basis }), ...(sees && { sees }), reviewers: ids.length ? [...new Set(ids.flatMap((id) => byId.get(id)!.reviewers))] : [this.label(cfg.consolidator.model)] })
+        kept.push({ ...f, suggestion, ...(fixed && { fix: fixed.fix }), ...(basis && { basis }), ...(sees && { sees }), reviewers: ids.length ? [...new Set(ids.flatMap((id) => byId.get(id)!.reviewers))] : [this.label(row.model)] })
       }
       for (const x of rows('dropped')) {
         const f = byId.get(String(x.id))!
-        if (done.has(f.id) || !left.includes(f)) continue
+        if (done.has(f.id) || !left.includes(f) || x.because === 'not-shown') continue
         done.add(f.id)
         dropped.push({ title: f.title, file: f.file, line: f.line, why: String(x.why ?? '').slice(0, 300) })
       }
       if (parsed.summary) summary = !last || !summary || !kept.length ? parsed.summary : summary
-      const open = rows('open').filter((x) => !done.has(String(x.id)))
+      const open = [...rows('open'), ...rows('dropped').filter((x) => x.because === 'not-shown').map((x) => ({ id: x.id, file: byId.get(String(x.id))!.file, line: byId.get(String(x.id))!.line }))].filter((x) => !done.has(String(x.id)))
       left = left.filter((f) => !done.has(f.id))
       if (!left.length || last || !open.length) break
-      needs = open.slice(0, 12).map((x) => ({ file: typeof x.file === 'string' && x.file ? x.file : null, line: Number.isSafeInteger(x.line) && x.line > 0 ? x.line : null, search: typeof x.search === 'string' && x.search ? x.search.slice(0, 200) : null }))
+      // The last look shows what was asked for, next to the code it already saw.
+      needs = [...firstNeeds(left), ...open.slice(0, 12).map((x) => ({ file: typeof x.file === 'string' && x.file ? x.file : null, line: Number.isSafeInteger(x.line) && x.line > 0 ? x.line : null, search: typeof x.search === 'string' && x.search ? x.search.slice(0, 200) : null }))]
     }
     // Nothing disappears without a reason: whatever the check did not answer stays.
-    for (const f of left) kept.push(f.source)
+    for (const f of left) kept.push({ ...f.source, unsettled: true })
     return { summary, findings: kept, dropped }
+  }
+
+  // Findings are checked in small groups, so each one gets its code shown.
+  private async settle(review: CodeReview, cfg: ReviewConfig, info: PrInfo, found: Candidates, source: CodeSource, o: { guidance: string; diff: string; manual: ReviewComment[]; summaries: string[] }, signal: AbortSignal) {
+    const groups: Candidates[] = []
+    for (const file of new Set(found.map((f) => f.file))) {
+      const mine = found.filter((f) => f.file === file), last = groups.at(-1)
+      if (last && last.length + mine.length <= 6) last.push(...mine)
+      else groups.push(mine)
+    }
+    if (!groups.length) groups.push([])
+    const results = await Promise.all(groups.map((group, i) => this.settleGroup(review, cfg, info, group, source, i ? { ...o, manual: [] } : o, signal)))
+    if (results.every((x) => !x)) return null
+    const findings = results.flatMap((x, i) => x ? x.findings : groups[i]!.map((f) => ({ ...f.source, unsettled: true }))).sort((a, b) => Number(!!a.unsettled) - Number(!!b.unsettled) || ORDER[a.severity] - ORDER[b.severity])
+    const said = results.find((x) => x?.summary)?.summary ?? '', worst = findings.find((f) => !f.unsettled)
+    const summary = groups.length < 2 ? said : [said.split(/(?<=[.!?])\s/)[0], worst && `${worst.title.replace(/[.!?]+$/, '')}.`].filter(Boolean).join(' ')
+    return { summary, findings, dropped: results.flatMap((x) => x?.dropped ?? []) }
   }
 
   config(): ReviewConfig {
@@ -642,7 +673,7 @@ export class CodeReviewer {
         const jsonSchema = useChecks ? { ...shape, required: [...shape.required, 'historyChecks'], properties: { ...shape.properties, ...HISTORY_CHECKS } } : shape
         const elsewhere = paths.length < included.size ? [...included].filter((path) => !paths.includes(path)) : undefined
         const prompt = reviewerPrompt(info, part, false, cfg, context, instructions, multi, review.mode, ruleText, { checks: whole ? wanted : undefined, asks, leftOut: elsewhere, ...(several && { part: { at: at + 1, of: plan.parts.length } }) })
-        const r = await this.relay.oneShot({ engine: model.engine, model: model.id, effort: rv.effort, prompt, jsonSchema, signal: within(ctrl.signal, READ_MS) })
+        const r = await within(ctrl.signal, READ_MS, (signal) => this.relay.oneShot({ engine: model.engine, model: model.id, effort: rv.effort, prompt, jsonSchema, signal }))
         count(r.usage)
         if (r.cancelled && !ctrl.signal.aborted) throw new Error('It took too long.')
         if (!r.ok) throw new Error((model.engine === 'claude' ? signIn(r.error) : r.error) ?? 'failed')
@@ -713,9 +744,10 @@ export class CodeReviewer {
       const ordered = [...ok].sort((a, b) => Number(localLabels.has(a.label)) - Number(localLabels.has(b.label)))
       const joined = joinFindings(ordered)
       const looks = new Map(ordered.flatMap((x) => x.findings.map((f, i) => [`${f.file}\n${f.title}`, x.looks[i] ?? null] as const)))
-      const checking = !!this.engineOf(cfg.consolidator.model) && (cloud > 0 && joined.length > 0 || manual.length > 0)
-      review.stage = checking ? `${label(cfg.consolidator.model)} is checking what they found` : 'Preparing the review'
-      review.consolidator = checking ? { model: cfg.consolidator.model, effort: cfg.consolidator.effort, status: 'running', found: 0, usage: null, error: null, seconds: 0 } : null
+      const checker = this.checker(cfg, review)
+      const checking = !!this.engineOf(checker.model) && (cloud > 0 && joined.length > 0 || manual.length > 0)
+      review.stage = checking ? `${label(checker.model)} is checking what they found` : 'Preparing the review'
+      review.consolidator = checking ? { model: checker.model, effort: checker.effort, status: 'running', found: 0, usage: null, error: null, seconds: 0 } : null
       this.save(review)
       const summaries = told.map((x) => x.summary).filter(Boolean)
       let merged: { summary: string; findings: ReviewComment[] } | null = null
@@ -739,11 +771,11 @@ export class CodeReviewer {
         .map((f) => {
           const agree = Math.max(1, f.reviewers.length)
           const aside = cloud > 0 && f.reviewers.length > 0 && f.reviewers.every((name) => localLabels.has(name))
-          const confidence = aside ? 0.3 : f.checked ? 0.95 : Math.round(Math.min(0.95, 0.45 + 0.5 * (agree / Math.max(1, cloud))) * 100) / 100
+          const confidence = aside ? 0.3 : f.checked ? 0.95 : f.unsettled ? 0.5 : Math.round(Math.min(0.95, 0.45 + 0.5 * (agree / Math.max(1, cloud))) * 100) / 100
           const priority = aside ? 'P3' : f.severity === 'high' ? (agree > 1 ? 'P0' : 'P1') : f.severity === 'medium' ? 'P2' : 'P3'
           return { ...f, id: randomUUID(), published: null, confidence, priority, ...(aside && { aside }) } as ReviewComment
         })
-        .sort((a, b) => Number(!!a.aside) - Number(!!b.aside) || ORDER[a.severity] - ORDER[b.severity])
+        .sort((a, b) => Number(!!a.aside) - Number(!!b.aside) || Number(!!a.unsettled) - Number(!!b.unsettled) || ORDER[a.severity] - ORDER[b.severity])
       review.comments = [...generated, ...manual]
       if (previous && review.fresh) {
         const before = this.diff(previous.id)

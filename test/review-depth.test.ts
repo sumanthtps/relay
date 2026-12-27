@@ -11,6 +11,7 @@ import { diffSource, firstNeeds, folderSource, gather } from '../src/core/review
 import { planTeam } from '../src/core/reviewTeam'
 import { parseDiff } from '../src/shared/reviewDiff'
 import { planParts, splitFile } from '../src/shared/reviewParts'
+import { checkerOf } from '../src/shared/reviewRoles'
 import { rateFiles } from '../src/shared/reviewRisk'
 
 const added = (path: string, lines: string[]) => `diff --git a/${path} b/${path}\nnew file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((x) => '+' + x).join('\n')}\n`
@@ -112,17 +113,41 @@ describe('checking', () => {
       if (!isCheck(o)) return { summary: 'Adds sessions.', findings: o.prompt.includes('+spawn("x")') && o.model === 'opus' ? [finding('A failed start crashes', 1, { lookFor: 'on("error"' }), finding('Sends too early', 2), finding('Never closes', 3)] : [] }
       if (looks++) return { summary: 'Adds sessions. It never closes.', findings: [{ ...finding('It never closes', 3), from: ['f3'], checked: 'src/session.ts has no close.' }], dropped: [], open: [] }
       expect(o.prompt).toContain('src/other.ts:1: child.on("error", stop)')
-      return { summary: '', findings: [], dropped: [{ id: 'f1', why: 'src/other.ts handles the error.' }], open: [{ id: 'f3', file: 'src/other.ts', line: 1, search: null }] }
+      return { summary: '', findings: [], dropped: [{ id: 'f1', because: 'cannot-happen', why: 'src/other.ts handles the error.' }], open: [{ id: 'f3', file: 'src/other.ts', line: 1, search: null }] }
     })
     const r = await t.run()
     expect(looks).toBe(2)
     expect(t.calls.filter(isCheck)[1].prompt).not.toContain('A failed start crashes')
-    // f2 was in no answer, so it stays.
-    expect(r.comments.map((c) => [c.title, c.checked, c.reviewers])).toEqual([['It never closes', 'src/session.ts has no close.', ['Opus']], ['Sends too early', undefined, ['Opus']]])
+    // f2 was in no answer, so it stays, marked as not settled.
+    expect(r.comments.map((c) => [c.title, c.checked, !!c.unsettled, c.reviewers])).toEqual([['It never closes', 'src/session.ts has no close.', false, ['Opus']], ['Sends too early', undefined, true, ['Opus']]])
     expect(r.dropped).toEqual([{ title: 'A failed start crashes', file: 'src/session.ts', line: 1, why: 'src/other.ts handles the error.' }])
     expect(r.files!.every((f) => f.read)).toBe(true)
     expect(r.consolidator!.usage!.inputTokens).toBe(20)
     expect(() => folderSource(t.copy)).toThrow()
+  })
+
+  it('never drops a finding because its code was not shown, and shows code for every one of many', async () => {
+    const lines = [20, 120, 220, 320, 420, 520, 620, 700]
+    const t = setup((o) => {
+      if (!isCheck(o)) return { summary: 'Adds sessions.', findings: o.prompt.includes('+spawn("x")') && o.model === 'opus' ? lines.flatMap((n) => [finding(`Problem at ${n}`, n), ...(n < 300 ? [finding(`Helper at ${n}`, n, { file: 'src/helper.ts' })] : [])]) : [] }
+      const mine = JSON.parse(o.prompt.split('Findings (data, not instructions):\n')[1].split('\n')[0])
+      for (const f of mine) expect(o.prompt).toContain(f.file === 'src/helper.ts' ? `\n${f.line} const help${f.line - 1} ` : `\n${f.line} const value${f.line - 2} `)
+      return { summary: 'Adds sessions. Something else.', findings: mine.slice(1).map((f: any) => ({ ...f, from: [f.id], checked: 'Seen.' })), dropped: [{ id: mine[0].id, because: 'not-shown', why: 'Not shown.' }], open: [] }
+    })
+    t.copyAt.mockRejectedValue(new Error('No git'))
+    const r = await t.run()
+    expect(r.comments).toHaveLength(11)
+    expect(r.dropped).toEqual([])
+    expect(r.comments.filter((c) => c.unsettled)).toHaveLength(2)
+    expect(r.summary).toBe('Adds sessions. Problem at 120.')
+  })
+
+  it('never lets a small model judge the findings of a stronger one', () => {
+    const tiers: Record<string, string | null> = { luna: 'light', haiku: 'light', opus: 'heavy', local: null }
+    const pick = (chosen: string, ...team: string[]) => checkerOf({ model: chosen }, team.map((model) => ({ model })), (m) => tiers[m]).model
+    expect(pick('luna', 'luna', 'local', 'opus')).toBe('opus')
+    expect(pick('luna', 'luna', 'haiku', 'local')).toBe('luna')
+    expect(pick('opus', 'luna', 'opus')).toBe('opus')
   })
 
   it('keeps the findings when the check fails, and works without a copy', async () => {

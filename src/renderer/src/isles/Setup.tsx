@@ -1,3 +1,4 @@
+import { checkerOf } from '../../../shared/reviewRoles'
 import { Dropdown } from '../Dropdown'
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { EffortPicker } from '../Composer'
@@ -84,6 +85,7 @@ export function SetupPane() {
   const { cfg, setCfg, isle } = useRoom(), catalog = useStore((s) => s.catalog)
   const [ignore, setIgnore] = useState(cfg.ignore.join('\n'))
   const plans = cfg.reviewers.filter((r) => !localModelName(r.model)), lead = plans.find((r) => r.model === cfg.consolidator.model) ?? plans[0]
+  const checker = lead ? checkerOf(lead, plans, (id) => catalog.find((m) => m.id === id)?.tier) : cfg.consolidator
   const put = (reviewers: typeof cfg.reviewers) => setCfg({ reviewers })
   const add = (id: string, effort: Effort) => cfg.reviewers.length >= 6 ? toast('Six reviewers is the limit') : put([...plans, { model: id, effort }, ...cfg.reviewers.filter((r) => localModelName(r.model))])
   const remove = (id: string) => {
@@ -98,7 +100,7 @@ export function SetupPane() {
       <EffortPicker value={r.effort} efforts={info?.efforts ?? ['low', 'medium', 'high']} onPick={(effort) => setCfg({ reviewers: cfg.reviewers.map((x) => x === r ? { ...x, effort } : x), ...(r === lead && { consolidator: { model: r.model, effort } }) })} compact />
       <Switch on label={label} flip={() => remove(r.model)} /></Item> })}
     <div className="isle-more" role="group" aria-label="Add a reviewer">{catalog.filter((m) => !plans.some((r) => r.model === m.id)).map((m) => <button key={m.id} type="button" className="btn sm" title={`On your ${m.engine === 'claude' ? 'Claude' : 'ChatGPT'} plan`} onClick={() => add(m.id, m.efforts.includes('medium') ? 'medium' : m.defaultEffort)}><I n="plus" s={13} />{m.label}</button>)}</div>
-    {plans.length > 1 && lead && <><Item title={<label htmlFor="isle-lead">Who checks</label>}><Dropdown id="isle-lead" align="right" label="Who checks" value={lead.model} onChange={(model) => setCfg({ consolidator: { model, effort: plans.find((r) => r.model === model)!.effort } })} options={plans.map((r) => ({ value: r.model, label: modelName(r.model, catalog) }))} /></Item>
+    {plans.length > 1 && lead && <><Item title={<label htmlFor="isle-lead">Who checks</label>} sub={checker.model !== lead.model ? `${modelName(checker.model, catalog)} checks instead. Small models drop real problems.` : undefined}><Dropdown id="isle-lead" align="right" label="Who checks" value={lead.model} onChange={(model) => setCfg({ consolidator: { model, effort: plans.find((r) => r.model === model)!.effort } })} options={plans.map((r) => ({ value: r.model, label: modelName(r.model, catalog) }))} /></Item>
       <Item title={`Only ${modelName(lead.model, catalog)} reads every file`} sub="The others read the risky ones"><Switch on={cfg.oneReadsAll} label={`Only ${modelName(lead.model, catalog)} reads every file`} flip={() => setCfg({ oneReadsAll: !cfg.oneReadsAll })} /></Item></>}
     <ThisMac />
     <h4>Checklists</h4>

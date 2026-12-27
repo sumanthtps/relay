@@ -104,7 +104,8 @@ export function MainPane({ read }: { read: () => void }) {
       {!i.mine && !r.local && r.status === 'done' && !r.quick && !r.sent && <button type="button" className="btn" onClick={() => pane('send')}>{count ? 'Send review' : 'Approve'}</button>}
       {r.local?.sessionId && <button type="button" className="btn" onClick={() => void openSession(r.local!.sessionId)}>Open the chat</button>}
     </div>
-    {found.length > 0 && <><h4>Found</h4>{found.map(row)}</>}
+    {found.some((c) => !c.unsettled) && <><h4>Found</h4>{found.filter((c) => !c.unsettled).map(row)}</>}
+    {found.some((c) => c.unsettled) && <><h4>Worth a look, not proven</h4>{found.filter((c) => c.unsettled).map(row)}</>}
     {!!r.dropped?.length && <details className="isle-checks"><summary className="isle-li"><span className="lead"><I n="none" s={16} /></span><span>{r.dropped.length} left out after checking the code</span></summary>{r.dropped.map((x, n) => <button key={n} type="button" className="isle-li" onClick={() => go({ file: x.file, line: x.line })}><span className="lead" /><span><Words text={x.title} /><small><Words text={x.why} /></small></span></button>)}</details>}
     {aside.length > 0 && <><h4>Only {localOnly.join(' and ') || 'a local model'} said this</h4>{aside.map(row)}</>}
     {room.threads.some((t) => !t.resolved) && <><h4>Open on GitHub</h4>{room.threads.filter((t) => !t.resolved && t.comments.length && !comments.some((c) => t.comments.some((x) => x.id === c.githubId))).map((t) => <button key={t.id} type="button" className="isle-li" onClick={() => go({ file: i.tag + t.path, line: t.line, id: t.id })}><span className="lead"><Dot tone="no" /></span><span>{t.comments[0]!.body.slice(0, 160)}<small>{t.comments[0]!.author}</small></span><span className="end">{fileName(t.path)}</span></button>)}</>}
