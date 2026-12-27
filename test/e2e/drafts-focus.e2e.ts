@@ -41,6 +41,8 @@ try {
 
   await check('Code review from Home puts the cursor in the link box', async () => {
     await side.getByRole('button', { name: /^New chat/ }).click()
+    // New chat puts the cursor in the message box a moment later.
+    await w.waitForFunction(() => document.activeElement?.id === 'composer')
     const cloud = w.locator('main').getByRole('button', { name: /^Code review/ })
     await cloud.focus()
     await cloud.press('Enter')
