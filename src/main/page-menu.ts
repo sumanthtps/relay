@@ -19,10 +19,13 @@ export function pageMenu(win: BrowserWindow, items: PageMenuItem[], at: { x: num
   const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } })
   const wc = view.webContents
   let open = true
+  // A right-click can come while another app is in front. The window then takes the focus for itself first, which is not a press outside the menu.
+  let arriving = false
+  const arrived = () => { arriving = false; if (open) wc.focus() }
   const close = () => {
     if (!open) return
     open = false
-    if (!win.isDestroyed()) win.contentView.removeChildView(view)
+    if (!win.isDestroyed()) { win.removeListener('focus', arrived); win.contentView.removeChildView(view) }
     wc.close()
     done()
   }
@@ -41,7 +44,9 @@ export function pageMenu(win: BrowserWindow, items: PageMenuItem[], at: { x: num
     const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>${css}</style><div role="menu" aria-label="Page">${items.map((i, n) => i === '-' ? '<hr>' : `<button role="menuitem" data-n="${n}"${i.off ? ' disabled' : ''}>${i.label}</button>`).join('')}</div>`
     await wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
     if (!open) return
-    wc.on('blur', close)
+    arriving = !win.isFocused()
+    if (arriving) win.once('focus', arrived)
+    wc.on('blur', () => { if (!arriving) close() })
     win.contentView.addChildView(view)
     wc.focus()
     const n = await wc.executeJavaScript(`new Promise((done) => {
