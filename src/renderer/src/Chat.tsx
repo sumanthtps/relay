@@ -31,13 +31,19 @@ import { addQuote, api, approveDraft, askInSideChat, getState, laneKey, loadSess
 
 import { folderFailure } from '../../shared/folder'
 import { stepKey } from '../../shared/types'
+import { answeredLine, answeredTip, type Answered } from '../../shared/answered'
 import type { ApprovalRequest, ChatMessage, Effort, Plan, RelayEvent, Session, Usage } from '../../shared/types'
 
 const modelLabel = (id: string) => modelInfo(id)?.label ?? id
 
-export function ReplyModel({ model, usage }: { model: string; usage?: Usage }) {
+export function SwapLine({ meta }: { meta: Record<string, unknown> }) {
+  const line = meta.answered ? answeredLine(meta.answered as Answered, String(meta.engine), modelLabel) : null
+  return line ? <p className="answer-swap"><I n="refresh" s={13} />{line}</p> : null
+}
+
+export function ReplyModel({ model, usage, tip }: { model: string; usage?: Usage; tip?: string }) {
   const spend = usage && usageTokens(usage) > 0 ? spendOf(model, usage) : null
-  return <span className="answer-model" title={spend ? `${dollars(spend)}\n${spendTip(spend)}` : undefined}>{modelLabel(model)}</span>
+  return <span className="answer-model" title={[tip, spend && `${dollars(spend)}\n${spendTip(spend)}`].filter(Boolean).join('\n') || undefined}>{modelLabel(model)}</span>
 }
 
 export function fmtPct(n: number): string {
@@ -458,9 +464,10 @@ function MessageView({ m, session, plans, until, links, before, look }: { m: Cha
           {local ? <I n="cpu" s={18} /> : <ProviderLogo engine={claude ? 'claude' : 'codex'} size={look ? 16 : 20} />}
         </span>
         {!look && <strong>{name}</strong>}
-        <ReplyModel model={meta.model} usage={streaming ? undefined : meta.usage} />
+        <ReplyModel model={meta.model} usage={streaming ? undefined : meta.usage} tip={streaming ? undefined : answeredTip(meta.answered, String(meta.engine))} />
         {!look && meta.effort && <EffortIcon effort={meta.effort} size={13} />}
       </div>}
+      {!streaming && <SwapLine meta={meta} />}
       {!isFinal && lane && <StepsRow look={look} live={streaming} title={streaming ? 'Working on your request' : 'Activity'} events={lane.events.filter((e) => e.at >= m.createdAt && (!until || e.at < until) && (!meta.endedAt || e.at <= meta.endedAt))} answered={!!text} />}
       {text ? <Markdown text={text} reply /> : streaming ? null : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
       {meta.error && meta.error !== text && !streaming && <div className="err-line"><span>{String(meta.error).slice(0, 400)}</span>{authError(meta.error) && <SignInButton engine={String(meta.engine ?? session.engine)} />}</div>}

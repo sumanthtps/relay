@@ -201,6 +201,9 @@ export function buildApi(relay: Relay, host: Host) {
     },
     frontWindow: () => host.frontWindow(),
     limitPace: () => relay.limitPace(),
+    newVersion: () => relay.newVersion(),
+    hideVersion: () => relay.hideVersion(),
+    lookForVersion: () => relay.lookForVersion(true),
     backupState: () => relay.backupState(),
     backupSave: async () => {
       const file = await host.saveFile(`Thunder ${stamp(Date.now())}.thunderbackup`)

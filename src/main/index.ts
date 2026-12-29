@@ -371,7 +371,7 @@ else app.whenReady().then(async () => {
   // macOS registers both current and legacy thread links from the app bundle.
   if (pendingFiles.length) setTimeout(askAboutFiles, 1500)
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['dia', 'code-review', 'tickets', 'shown', 'extensions', 'project-meta', 'reach', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'backup', 'behind', 'wait', 'goal', 'rewound', 'status', 'settings', 'auto-approve', 'schedules', 'event-rules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  for (const ev of ['dia', 'code-review', 'tickets', 'shown', 'extensions', 'project-meta', 'reach', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'backup', 'new-version', 'behind', 'wait', 'goal', 'rewound', 'status', 'settings', 'auto-approve', 'schedules', 'event-rules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   relay.setWebHost(browser?.host ?? null)
@@ -469,6 +469,11 @@ else app.whenReady().then(async () => {
     note.on('click', () => n.sessionId ? tellMain('open-session', n.sessionId) : tellMain('open-review', null))
     note.show()
   })
+  if (process.env.RELAY_RELEASES_URL || app.isPackaged && !process.env.RELAY_DATA_DIR) {
+    const look = () => void relay?.lookForVersion().catch(() => undefined)
+    setTimeout(look, process.env.RELAY_RELEASES_URL ? 500 : 30_000)
+    setInterval(look, 12 * 60 * 60 * 1000).unref()
+  }
   if (!process.env.RELAY_DATA_DIR) {
     setInterval(() => void relay?.codeReviewer.autoTick(), 20 * 60 * 1000).unref()
     setInterval(() => void relay?.prCare.tick(), 5 * 60 * 1000).unref()

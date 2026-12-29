@@ -103,6 +103,7 @@ export function useSettingsData(saved: Settings) {
   const [ask, setAsk] = useState<string | null>(null)
   const backups = useStore((st) => st.backups), [backup, setBackup] = useState<BackupState | null>(null)
   const [found, setFound] = useState<BackupFound | null>(null), [saving, setSaving] = useState(false)
+  const [fresh, setFresh] = useState<string | null>(null)
   const loadBackup = useCallback(() => void api.call('backupState').then(setBackup).catch(() => undefined), [])
   useEffect(loadBackup, [backups, saved.backupFolder, loadBackup])
   const [dialog, setDialog] = useState<'memory' | 'import' | null>(null)
@@ -148,7 +149,7 @@ export function useSettingsData(saved: Settings) {
   return {
     s: { ...saved, ...draft } as Settings, live, save, done: (k: keyof Settings) => { if (k in held.current) void save({ [k]: held.current[k] }) },
     dia: dia ? ({ ...dia.settings, ...diaDraft } as DiaSettings) : null, liveDia, saveDia, doneDia: (k: keyof DiaSettings) => { if (k in diaHeld.current) void saveDia({ [k]: diaHeld.current[k] }) },
-    prefs, setup, runs, engines, catalog, projects, profile, memories, locals, login, allow, loadAllow, rules, loadRules, jobs, setJobs, learned, setLearned, pace, github, checkGithub, connected, setConnected, backup, loadBackup, found, setFound, saving, setSaving, ask, setAsk, dialog, setDialog
+    prefs, setup, runs, engines, catalog, projects, profile, memories, locals, login, allow, loadAllow, rules, loadRules, jobs, setJobs, learned, setLearned, pace, github, checkGithub, connected, setConnected, fresh, setFresh, backup, loadBackup, found, setFound, saving, setSaving, ask, setAsk, dialog, setDialog
   }
 }
 
@@ -411,6 +412,8 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
     { p: 'mac', id: 'window', t: 'Send the window in front to a chat', d: 'Press ⌃⌥W in any app. A picture goes into your message, and you send it.', w: 'shortcut screenshot capture global', back: base('windowKey'), c: <Toggle label="Send the window in front to a chat" on={s.windowKey} onChange={(windowKey) => void save({ windowKey })} /> },
     { p: 'mac', id: 'shortcuts', t: 'Shortcuts', w: 'keyboard hotkeys keybindings', full: true, c: <div className="st-keys">{SHORTCUTS.map(([k, name]) => <span key={k}><kbd>{k}</kbd>{name}</span>)}</div> }
   )
+  add({ p: 'mac', id: 'version', h: 'New versions', t: 'Tell me about new versions', d: d.fresh ?? 'Looks on GitHub twice a day. It never installs anything by itself.', w: 'update upgrade release download', back: base('versionCheck'),
+    c: <><button type="button" className="btn" onClick={() => { d.setFresh('Looking…'); void api.call('lookForVersion').then((r) => d.setFresh(r ? `Thunder ${r.version} is out.` : 'You have the newest version.')).catch((e: Error) => d.setFresh(e.message)) }}>Check now</button><Toggle label="Tell me about new versions" on={s.versionCheck} onChange={(versionCheck) => void save({ versionCheck }).then(() => api.call('newVersion')).then((newVersion) => set({ newVersion }))} /></> })
   const b = d.backup, every = s.backupEvery
   const chooseFolder = async (next?: Settings['backupEvery']) => {
     const picked = await safe(api.call('backupFolder'))

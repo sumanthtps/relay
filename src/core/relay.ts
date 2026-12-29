@@ -1,4 +1,5 @@
 import { acceptBackup, canUndo, makeBackup, openBackup, pruneBackups, stamp, undoRestore } from './backup'
+import { isNewer, latestVersion, type NewVersion } from './updates'
 import { backupDue, type BackupInfo, type BackupState } from '../shared/backup'
 import { assistantTitle } from '../shared/assistant'
 import { Rewinder, CannotKeep } from './rewind'
@@ -29,7 +30,7 @@ import { alike, findRepeat, gist } from './repeats'
 import { createExtension } from './authoring'
 import { placeSkill, printOnDisk, readSkill, searchSkills, skillHome, writeSkill } from './skillshop'
 import { applyMoves, belongsToMac, findFiles, listFolder, planMoves, undoMoves } from './tidy'
-import { pressRisk, runWebTool, siteOf, WEB_NOTE, type WebDeps, type WebHost, type WebResult } from './web'
+import { pressRisk, runWebTool, siteOf, WEB_NOTE, DRAW_NOTE, type WebDeps, type WebHost, type WebResult } from './web'
 import { ApprovalServer, type DeskTool, type ApprovalAnswer, type ApprovalAsk } from './approval-server'
 import { buildLogs, type LogGroup } from './logs'
 import { discoverClaude, discoverCodex, expandPrompt, type Extension } from './extensions'
@@ -658,6 +659,28 @@ export class Relay extends EventEmitter {
     }).finally(() => { this.backingUp = null; this.emit('backup', null) })
     this.backingUp = made
     return made
+  }
+
+  newVersion(): NewVersion | null {
+    const found = this.db.kvGet<NewVersion>('update:found')
+    return found && this.settings.versionCheck && isNewer(found.version, this.version) && this.db.kvGet('update:hidden') !== found.version ? found : null
+  }
+
+  hideVersion(): void {
+    const found = this.newVersion()
+    if (found) { this.db.kvSet('update:hidden', found.version); this.emit('new-version', null) }
+  }
+
+  /** `asked` is a press on the button, which also brings back a notice that was put away. */
+  async lookForVersion(asked = false): Promise<NewVersion | null> {
+    if (!asked && !this.settings.versionCheck) return null
+    const found = await latestVersion(this.version, process.env.RELAY_RELEASES_URL)
+    if (!this.db.open) return null
+    if (found) this.db.kvSet('update:found', found)
+    else this.db.kvDelete('update:found')
+    if (asked) this.db.kvDelete('update:hidden')
+    this.emit('new-version', this.newVersion())
+    return found
   }
 
   private triedBackup = 0
@@ -3144,7 +3167,7 @@ export class Relay extends EventEmitter {
       fresh.mergedAt = plan.mergedAt
       await this.settleTree(fresh)
       const checks = res.ok ? this.checksFor(fresh, session) : []
-      const say = () => this.addMessage({ sessionId: session.id, role: 'assistant', content: out || frow.resultSummary || '', meta: { kind: 'final', planId, model: row.assignment.model, engine: local ? 'ollama' : row.assignment.engine, ...(local ? {} : { effort: row.assignment.effort }), usage: res.usage, contentTokenCount: out === raw.text ? raw.contentTokenCount : undefined, steer: true } })
+      const say = () => this.addMessage({ sessionId: session.id, role: 'assistant', content: out || frow.resultSummary || '', meta: { kind: 'final', planId, model: row.assignment.model, engine: local ? 'ollama' : row.assignment.engine, ...(local ? {} : { effort: row.assignment.effort }), usage: res.usage, answered: raw.answered, contentTokenCount: out === raw.text ? raw.contentTokenCount : undefined, steer: true } })
       if (checks.length) {
         say()
         await this.runChecks(fresh, session, checks)
@@ -3262,7 +3285,7 @@ export class Relay extends EventEmitter {
         resumeId,
         forkAt: at,
         onLive: (steer) => { live.steer = steer },
-        instructions: [this.allInstructions(session), web && WEB_NOTE].filter(Boolean).join('\n\n'),
+        instructions: [this.allInstructions(session), DRAW_NOTE, web && WEB_NOTE].filter(Boolean).join('\n\n'),
         web: web && session.engine === 'claude',
         ...(webToken ? { mcpServers: { thunder: { url: this.approvals.webUrl(webToken), tool_timeout_sec: 7200 } } } : {}),
         ctx,
@@ -3300,6 +3323,7 @@ export class Relay extends EventEmitter {
         reason,
         usage: res.usage,
         context: res.context,
+        answered: res.answered,
         contentTokenCount: res.contentTokenCount,
         heavyEq: heavyEquivalent(res.usage, tier),
         error: res.ok ? null : res.error,
@@ -3828,7 +3852,7 @@ export class Relay extends EventEmitter {
     } else if (plan.rows.length === 1) {
       const r = plan.rows[0]
       const local = !!localModelName(r.assignment.model)
-      this.addMessage({ sessionId: session.id, role: 'assistant', content: r.resultSummary ?? '', meta: { kind: 'final', planId: plan.id, engine: local ? 'ollama' : r.assignment.engine, model: r.assignment.model, ...(local ? {} : { effort: r.assignment.effort }), usage: r.usage, thread: true } })
+      this.addMessage({ sessionId: session.id, role: 'assistant', content: r.resultSummary ?? '', meta: { kind: 'final', planId: plan.id, engine: local ? 'ollama' : r.assignment.engine, model: r.assignment.model, ...(local ? {} : { effort: r.assignment.effort }), usage: r.usage, answered: r.answered, thread: true } })
     } else await this.finalAnswer(session, plan)
     if (stopped()) return
     await this.settleTree(plan)
@@ -3901,6 +3925,7 @@ export class Relay extends EventEmitter {
         }, evaluator ? undefined : session, evaluator ? [] : plan.imagePaths, row, () => this.saveProgress(plan))
         const res = checkOutcome(row, plan.rows, evaluator ? raw : this.noteFrom(plan.id, raw, sink), ctx.cwd, existsSync)
         const local = !!localModelName(row.assignment.model)
+        row.answered = raw.answered
         if (!local || usageTokens(res.usage) > 0) {
           if (row.usage) addUsage(row.usage, res.usage)
           else row.usage = { ...res.usage }

@@ -99,6 +99,7 @@ export interface State {
   // One suggestion at a time, in the chat whose work brought it.
   learnAsk: { sessionId: string; ask: LearnAsk } | null
   backups: number
+  newVersion: { version: string; url: string } | null
   behind: Record<string, { id: string; text: string }[]>
   login: { engine: string; url?: string; text?: string; done?: boolean; ok?: boolean; error?: string } | null
   palette: boolean
@@ -134,6 +135,7 @@ let state: State = {
   repeats: {},
   learnAsk: null,
   backups: 0,
+  newVersion: null,
   behind: {},
   web: {},
   webSites: {},
@@ -567,6 +569,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'behind':
       set((s) => ({ behind: { ...s.behind, [d.sessionId]: d.list } }))
+      break
+    case 'new-version':
+      set({ newVersion: d })
       break
     case 'backup':
       set((s) => ({ backups: s.backups + 1 }))

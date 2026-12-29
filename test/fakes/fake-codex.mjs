@@ -61,6 +61,7 @@ async function turn(threadId, turnId, params) {
   if (text.includes('DISCONNECT')) process.exit(1)
   if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, images: params.input.length - 1, threadId })
   if (process.env.FAKE_CONNECTORS && params.input.some((i) => i.type === 'mention' && i.path === 'app://slack-fixture')) reply += ' · Slack app selected'
+  if (text.includes('REROUTE')) out({ method: 'model/rerouted', params: { threadId, turnId, fromModel: params.model, toModel: 'gpt-6-luna', reason: 'highRiskCyberActivity' } })
   if (text === 'WEB_SEARCH_ACTIVITY') {
     const item = { type: 'webSearch', query: '', action: null }
     const notify = (method, fields) => out({ method, params: { threadId, turnId, item: { ...item, ...fields } } })

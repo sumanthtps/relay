@@ -286,6 +286,8 @@ rl.on('line', async (line) => {
     }
     await new Promise((r) => setTimeout(r, Number(/HOLD_(\d+)/.exec(text)?.[1] ?? 0)))
   }
+  if (text.includes('MAKE_DRAWING')) reply = 'How a refund moves:\n\n```mermaid\nflowchart LR\n  A[Refund asked] --> B{Over 50?}\n  B -->|Yes| C[A person looks]\n  B -->|No| D[Paid back]\n  C --> D\n```\n\nThis one is not finished:\n\n```mermaid\nflowchart LR\n  A[[[ -->\n```'
+  if (text.includes('SWAPPED')) out({ type: 'assistant', message: { id: 'sw', model: 'claude-haiku-4-5-20251001', content: [], usage: { input_tokens: 5, output_tokens: 5 } } })
   if (text.includes('USE_BASH')) {
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'rm -rf build' } }] }, session_id: sessionId, parent_tool_use_id: null })
     const answer = await askApproval('Bash', { command: 'rm -rf build' })

@@ -10,6 +10,7 @@ import { addUsage, failed } from './turn-guard'
 import { classifyTool } from './policy'
 import type { ChatFill, Effort, EngineId, RelayEventKind, Usage } from '../shared/types'
 import type { TurnReach } from './reach'
+import { claudeAnswered, type Answered } from '../shared/answered'
 import type { WebSearchItem } from './codex/protocol/WebSearchItem'
 
 export interface RunContext {
@@ -92,6 +93,8 @@ export interface TurnResult {
   unread?: string[]
   // Where this reply ended in the provider's own record.
   nativeTurn?: string | null
+  // Which model the provider says wrote this.
+  answered?: Answered
   // What the model had in front of it at the end, and how much it can hold.
   context?: ChatFill
 }
@@ -151,7 +154,11 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   let retryBlocked = false
   const spent = new Map<string, Usage>()
   let held: { tokens: number; model: string | null } | null = null
+  let started: string | null = null
+  const wrote: (string | null)[] = []
   proc.on('event', (ev: ClaudeStreamEvent) => {
+    if (ev.type === 'init') started = ev.model
+    if (ev.type === 'spend' && ev.own) wrote.push(ev.model)
     if (ev.type === 'spend' && ev.own) held = { tokens: allOf(ev.usage), model: ev.model }
     if (ev.type === 'spend' && req.onSpend) {
       spent.set(ev.id, ev.usage)
@@ -202,6 +209,7 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
       usage: result.usage,
       nativeId: result.sessionId ?? proc.sessionId,
       nativeTurn: last,
+      answered: claudeAnswered(req.model, started, wrote),
       ...(fill ? { context: { tokens: fill.tokens, window: windows.find(([m]) => m.replace(/\[.*$/, '') === fill.model)?.[1] ?? (windows.length === 1 ? windows[0]![1] : null) } } : {}),
       limitReached: result.limitReached,
       error: result.ok ? null : result.text || result.subtype,
@@ -330,6 +338,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   let startTotal: Usage | null = null
   let lastTotal: Usage | null = null
   let fill: ChatFill | undefined
+  let answered: Answered | undefined
   let retryBlocked = false
   let errorText: string | null = null
   let limit: { resetsAt: number | null } | null = null
@@ -362,6 +371,9 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
           }
           break
         }
+        case 'model/rerouted':
+          answered = { model: String(params.toModel), not: req.model, why: String(params.reason ?? '') }
+          break
         case 'turn/plan/updated':
           req.emit('steps', { plan: params.plan })
           break
@@ -483,6 +495,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
       usage,
       nativeId: threadId,
       nativeTurn: turnId,
+      answered,
       ...(fill ? { context: fill } : {}),
       limitReached: limit,
       error: ok ? null : (errorText ?? end.status),

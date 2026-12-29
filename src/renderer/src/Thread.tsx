@@ -12,7 +12,8 @@ import { MergeBar, ThreadChanges } from './ThreadChanges'
 import { hideBrief } from '../../shared/brief'
 import { openBrowser } from './Browser'
 import { ShowWorks } from './ShowWorks'
-import { ActivityLine, ApprovalCard, ReplyModel, StepsRow } from './Chat'
+import { ActivityLine, ApprovalCard, ReplyModel, StepsRow, SwapLine } from './Chat'
+import { answeredTip, type Answered } from '../../shared/answered'
 import { EffortPicker, ModelPicker, PermPicker, engineColor } from './Composer'
 import { api, laneKey, modelInfo, orderedThreads, safe, set, toast, useStore, useKept } from './store'
 import { usePromptHistory } from './usePromptHistory'
@@ -160,9 +161,10 @@ export function ThreadView({ session, plan, inWindow, river }: { session: Sessio
             <div key={it.m.id} className="thread-reply">
               <div className="thread-meta">
                 <span className="dot" style={{ background: engineColor(engine), width: 6, height: 6 }} />
-                {typeof meta?.model === 'string' && <ReplyModel model={meta.model} usage={meta.streaming ? undefined : meta.usage as Usage | undefined} />}
+                {typeof meta?.model === 'string' && <ReplyModel model={meta.model} usage={meta.streaming ? undefined : meta.usage as Usage | undefined} tip={meta.streaming ? undefined : answeredTip(meta.answered as Answered | undefined, engine)} />}
                 <span>{new Date(it.m.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
               </div>
+              {meta && !meta.streaming && <SwapLine meta={meta} />}
               {meta?.streaming ? <><StepsRow live answered={!!lane?.text} title="Working" events={(lane?.events ?? []).filter((e) => e.at >= it.m.createdAt)} /><ActivityLine events={lane?.events ?? []} engine={engine} /></> : <Markdown text={it.m.content} reply />}
             </div>
           )
