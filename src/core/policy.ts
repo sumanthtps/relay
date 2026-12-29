@@ -252,6 +252,7 @@ export function summarizeToolInput(tool: string, input: any): string {
   if (tool === 'mcp__thunder__attach_file') return `Give ${(input.files ?? []).join(', ')} to ${input.host}`
   if (tool === 'mcp__thunder__run_script') return `Run a script on ${input.host}:\n${String(input.script ?? '').slice(0, 2000)}`
   if (tool === 'mcp__thunder__press') return `Press “${input.label || 'an unnamed button'}” on ${input.host}${input.filled?.length ? `\n${input.filled.join('\n')}` : ''}`
+  if (input.api && input.url) return `${input.method} ${input.url}${input.body ? `\n${String(input.body).slice(0, 2000)}` : ''}`
   if (tool.startsWith('mcp__')) {
     const [, server, name] = tool.split('__')
     return `${server}: ${name}`

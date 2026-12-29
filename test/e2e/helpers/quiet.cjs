@@ -1,6 +1,6 @@
 // electron -r quiet.cjs: windows are real but invisible, and never take focus from whoever is working on this Mac.
 require('./no-ollama.cjs')
-const { app, BrowserWindow, Notification, clipboard, dialog, globalShortcut, shell } = require('electron')
+const { app, BrowserWindow, Notification, clipboard, dialog, globalShortcut, safeStorage, shell } = require('electron')
 if (process.platform === 'darwin') app.setActivationPolicy('accessory')
 // macOS brings a window back onto the screen when it opens. One that a test moved away goes back, or the real mouse passes over it.
 const away = new WeakMap(), move = BrowserWindow.prototype.setPosition
@@ -11,6 +11,10 @@ app.focus = () => {}
 // macOS draws these outside the window, so they would show. Playwright answers confirm() itself; the rest are cancelled unless a test replaces them.
 app.on('web-contents-created', (_e, contents) => { contents.removeAllListeners('-run-dialog'); contents.on('-run-dialog', () => {}) })
 Notification.prototype.show = function () {}
+// The real one keeps a key in this Mac's keychain, and macOS may ask about it on screen.
+const flip = (b) => Buffer.from(b.map((x) => x ^ 90))
+safeStorage.encryptStringAsync = async (text) => flip(Buffer.from(text))
+safeStorage.decryptStringAsync = async (locked) => ({ result: flip(locked).toString(), shouldReEncrypt: false })
 // A stand-in for the menu bar icon, so tests can press it and nothing appears in this Mac's menu bar.
 const trays = globalThis.testTrays = []
 globalThis.TestTray = class extends require('node:events') {

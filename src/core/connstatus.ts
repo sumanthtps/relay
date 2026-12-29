@@ -5,6 +5,7 @@ import { ClaudeProcess, type ClaudeServer } from './claude/engine'
 import type { AppsListResponse } from './codex/protocol/v2/AppsListResponse'
 import type { ListMcpServerStatusResponse } from './codex/protocol/v2/ListMcpServerStatusResponse'
 import type { EngineId } from '../shared/types'
+import type { ApiInfo } from './apis'
 
 const run = promisify(execFile)
 export const CONNECTOR_ENGINES = ['claude', 'codex'] as const
@@ -45,6 +46,8 @@ export interface ConnectorRow {
   claude: ConnectorProvider
   codex: ConnectorProvider
   preference?: ConnectorPreference
+  /** A web API the person added. Thunder itself sends its requests. */
+  api?: ApiInfo
 }
 
 export interface ConnectorInventory {
@@ -98,6 +101,7 @@ const byName = new Map<string, (typeof SERVICES)[number]>()
 for (const service of SERVICES) {
   for (const name of [service.id, service.label, ...('aliases' in service ? service.aliases : [])]) byName.set(key(name), service)
 }
+export const isKnownService = (name: string) => byName.has(key(name))
 export const connectorIdentity = (name: string) => byName.get(key(name))?.id ?? normalize(name)
 
 function serviceFor(server: ConnectorServer) {

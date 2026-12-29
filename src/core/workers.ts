@@ -32,6 +32,10 @@ export interface RunContext {
   asks?: boolean
   // Some apps are off limits here, so every command is shown to Thunder first, even in Full.
   watched?: boolean
+  // The web APIs this run was given.
+  apis?: string[]
+  // Collects what those APIs answered.
+  heard?: string[]
 }
 
 export type Emit = (kind: RelayEventKind, payload: Record<string, unknown>) => void
@@ -59,6 +63,8 @@ export interface TurnRequest {
   web?: boolean
   // Nothing but that browser: no files, commands, apps or skills.
   onlyWeb?: boolean
+  // Web APIs to offer, by id. Thunder sends their requests and decides on each.
+  apis?: string[]
   persist?: boolean
   mcpServers?: Record<string, unknown>
   sandbox?: 'read-only' | 'workspace-write'
@@ -114,7 +120,7 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   const token = deps.approvals.newRunToken()
   if (!req.noTools) deps.registerRun(token, req.ctx)
   const dir = deps.configDir ?? join(tmpdir(), 'relay-mcp')
-  const mcpPath = deps.approvals.writeMcpConfig(dir, token, { ...req.mcpServers, ...(req.web ? { thunder: { type: 'http', url: deps.approvals.webUrl(token) } } : {}) })
+  const mcpPath = deps.approvals.writeMcpConfig(dir, token, { ...req.mcpServers, ...Object.fromEntries((req.apis ?? []).map((id) => [id, { type: 'http', url: deps.approvals.apiUrl(token, id) }])), ...(req.web ? { thunder: { type: 'http', url: deps.approvals.webUrl(token) } } : {}) })
   // An "always allow" rule in Claude's own settings would skip Thunder's check, and an ask rule beats it.
   const reach = req.reach?.claude.settings as { permissions?: { ask?: string[] } } | null | undefined
   const settings = req.ctx.only ? { ...reach, permissions: { ask: [...reach?.permissions?.ask ?? [], 'mcp__*'] } } : reach
@@ -131,7 +137,7 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
     addDirs: req.addDirs,
     jsonSchema: req.jsonSchema ?? null,
     tools: req.noTools ? [''] : req.ctx.readOnly || req.onlyWeb ? ['ToolSearch'] : null,
-    allowedTools: req.noTools || req.ctx.readOnly ? [] : req.onlyWeb ? ['mcp__thunder__*'] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', ...(req.web ? ['mcp__thunder__*'] : [])],
+    allowedTools: [...(req.noTools || req.ctx.readOnly ? [] : req.onlyWeb ? ['mcp__thunder__*'] : ['Read', 'Glob', 'Grep', 'LS', 'TodoWrite', ...(req.web ? ['mcp__thunder__*'] : [])]), ...(req.apis ?? []).map((id) => `mcp__${id}__*`)],
     mcpConfigPath: mcpPath,
     strictMcpConfig: !!(req.noTools || req.onlyWeb),
     disableSlashCommands: !!(req.noTools || req.onlyWeb),

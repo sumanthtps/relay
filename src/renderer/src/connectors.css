@@ -57,3 +57,5 @@
 .cn-month{position:fixed;z-index:60;right:18px;bottom:18px;width:300px;padding:14px 16px;border-radius:14px;background:var(--rs);color:var(--tx);box-shadow:var(--sh);font-size:14px}.cn-month div{display:flex;justify-content:flex-end;gap:6px;margin-top:10px}
 @container (max-width:640px){.cn-grid,.cn-two{grid-template-columns:minmax(0,1fr)}.cn-row{gap:6px 9px}.cn-tile:not(.sk){width:40px;margin-left:-20px}.cn-tile:not(.sk)>span:last-child:not(:first-child){display:none}.cn-tile.sk{max-width:104px;padding:0 8px}}
 @media(prefers-reduced-motion:reduce){.cn *,.cn-month,.cn-offer{animation:none!important;transition-duration:.01s!important}}
+.cn-api>.cn-draft{margin-top:8px}.cn-api .cn-built{margin-top:8px}.cn-api .cn-built .cn-draft{margin-top:0}
+.cn-try textarea.inp{display:block;width:100%;height:auto;margin-top:7px;padding:8px 10px;resize:vertical;font:12.5px/1.5 'JetBrains Mono',ui-monospace,Menlo,monospace}.cn-ask{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-top:8px}.cn-ask>.inp{flex:1 1 200px;min-width:0}

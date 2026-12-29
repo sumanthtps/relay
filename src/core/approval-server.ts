@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
+import { API_METHODS, type ApiInfo } from './apis'
 import { CONTROLS, WEB_TOOLS, type WebResult, type WebTool } from './web'
 
 export const DESK_TOOLS = ['plan_tidy', 'bin_files', 'find_skill'] as const
@@ -31,6 +32,9 @@ export class ApprovalServer {
 
   // Set once the app has a browser to offer.
   web: ((token: string, tool: WebTool | DeskTool, args: Record<string, unknown>, signal: AbortSignal) => Promise<WebResult>) | null = null
+
+  // The web APIs the person added.
+  apis: { about: (id: string) => (ApiInfo & { onlyRead: boolean }) | null; use: (token: string, id: string, tool: 'fetch' | 'send_request', args: Record<string, unknown>, signal: AbortSignal) => Promise<WebResult> } | null = null
 
   constructor(private resolver: ApprovalResolver) {}
 
@@ -68,6 +72,10 @@ export class ApprovalServer {
 
   webUrl(token: string): string {
     return `http://127.0.0.1:${this.port}/web/${token}`
+  }
+
+  apiUrl(token: string, id: string): string {
+    return `http://127.0.0.1:${this.port}/api/${token}/${id}`
   }
 
   writeMcpConfig(dir: string, token: string, extraServers: Record<string, unknown> = {}): string {
@@ -137,9 +145,26 @@ export class ApprovalServer {
     return mcp
   }
 
+  private buildApi(token: string, api: ApiInfo & { onlyRead: boolean }, signal: AbortSignal): McpServer {
+    const mcp = new McpServer({ name: api.id, version: '0.1.0' })
+    const path = z.string().describe(`What comes after ${api.base}, such as /items/1.`)
+    const query = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe('The part after the “?”, by name.')
+    const about = [`${api.label}, a web API the user added, at ${api.base}. Thunder signs in, so never ask for or send a key.`, api.about, api.example && `A request that worked: ${api.example}`].filter(Boolean).join('\n')
+    const use = (tool: 'fetch' | 'send_request') => async (args: Record<string, unknown>) => {
+      const r = await this.apis!.use(token, api.id, tool, args, signal).catch((e: Error): WebResult => ({ text: e.message, error: true }))
+      return { isError: !!r.error, content: [{ type: 'text' as const, text: r.text }] }
+    }
+    mcp.registerTool('fetch', { description: `Read from ${about}`, annotations: { readOnlyHint: true }, inputSchema: { path, query,
+      find: z.string().optional().describe('Only the lines around these words.'), from: z.number().optional().describe('Read on from this character.') } }, use('fetch'))
+    if (!api.onlyRead) mcp.registerTool('send_request', { description: `Send, change or delete something in ${api.label}. When the user wants that, call it straight away: Thunder shows them the request and asks before anything goes out. To read, use fetch.`, annotations: { readOnlyHint: false, destructiveHint: true },
+      inputSchema: { method: z.enum(API_METHODS.filter((m) => m !== 'GET') as [string, ...string[]]), path, query, body: z.string().optional().describe('What to send, usually JSON.') } }, use('send_request'))
+    return mcp
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const m = req.url?.match(/^\/(mcp|web)\/([a-f0-9]+)\/?$/)
-    if (!m || !this.tokens.has(m[2]!) || m[1] === 'web' && !this.web) {
+    const m = req.url?.match(/^\/(mcp|web|api)\/([a-f0-9]+)(?:\/([a-z0-9-]+))?\/?$/)
+    const api = m?.[1] === 'api' ? this.apis?.about(m[3] ?? '') : null
+    if (!m || !this.tokens.has(m[2]!) || m[1] === 'web' && !this.web || (m[1] === 'api' ? !api : m[3])) {
       res.writeHead(404).end()
       return
     }
@@ -158,7 +183,7 @@ export class ApprovalServer {
       res.writeHead(400).end()
       return
     }
-    const mcp = m[1] === 'web' ? this.buildWeb(token, gone.signal) : this.buildMcp(token)
+    const mcp = api ? this.buildApi(token, api, gone.signal) : m[1] === 'web' ? this.buildWeb(token, gone.signal) : this.buildMcp(token)
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     res.on('close', () => {
       gone.abort()

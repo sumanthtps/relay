@@ -27,6 +27,7 @@ import { loadImages } from '../core/chat'
 import type { ConnectorPreference } from '../core/connstatus'
 import { ACCOUNT_PAGE, addServer, connectApp, parseServer, probeServer, removeApp } from '../core/connectors'
 import type { Reach } from '../core/reach'
+import type { ApiDraft, ApiRequest } from '../core/apis'
 import { gitCommit, gitStage, gitRevert, gitPush, gitState, gitSwitch, openPr } from '../core/gitreview'
 import type { FindingDisposition, ReviewConfig, ReviewMode } from '../core/codereview'
 import type { GuidanceChange, GuidanceKind } from '../shared/reviewGuidance'
@@ -467,6 +468,11 @@ export function buildApi(relay: Relay, host: Host) {
       const row = (await relay.connectorStatus(relay.db.getProject(projectId)?.path ?? null)).find((r) => r.id === id)
       if (row) await removeApp(connectorBins(), row, engine)
     },
+    apis: () => relay.apis.list(),
+    saveApi: (projectId: string | null, draft: ApiDraft) => relay.saveApi(draft, relay.db.getProject(projectId)?.path ?? null),
+    removeApi: (id: string) => relay.removeApi(id),
+    testApi: (draft: ApiDraft, request: ApiRequest) => relay.apis.test(draft, request),
+    callApi: (id: string, request: ApiRequest) => relay.apis.call(id, request),
     reach: () => relay.reach(),
     setReach: (patch: Partial<Reach>) => relay.setReach(patch),
     answerApp: (sessionId: string, noteId: string, on: boolean) => { relay.answerApp(sessionId, noteId, on).catch((e) => host.emit('error', { sessionId, message: (e as Error).message })) },

@@ -9,6 +9,7 @@ import type { EngineId, Session, SkillHit } from '../../shared/types'
 import { api, safe, set, toast, useStore, useKept } from './store'
 import { brandFor, ConnectorIcon, I, ProviderLogo } from './icons'
 import { AddedSkills, SkillCards } from './Skills'
+import { ApiEditor, ApiMore, fromAddress, newApi, type ApiForm } from './ApiConnector'
 import './connectors.css'
 
 type View = 'apps' | 'skills' | 'check'
@@ -55,6 +56,8 @@ export function ConnectorsBody({ onCount }: { onCount?: (on: number) => void }) 
   const [flow, setFlow] = useState<Flow | null>(null)
   const [form, setForm] = useKept<ServerForm | null>('server', null)
   const [making, setMaking] = useState(false)
+  const [addingApi, setAddingApi] = useKept('api:open', false)
+  const [, setNewApi] = useKept<ApiForm>('api:new', newApi())
   const [found, setFound] = useState<{ q: string; hits: SkillHit[] } | null>(null)
   const [inventory, setInventory] = useState<ConnectorInventory | null>(null)
   const [list, setList] = useState<Extension[] | null>(null)
@@ -275,7 +278,7 @@ export function ConnectorsBody({ onCount }: { onCount?: (on: number) => void }) 
   const newForm = (text = ''): ServerForm => ({ text, name: text ? nameFor(text) : '', named: false, to: 'both', busy: false, error: '', ok: null })
 
   const ctx: Ctx = { projectId, flow, open, glow, toggle: (k) => setOpen(open === k ? null : k), press, start, stop, next: () => { const f = running.current; if (f) void step({ ...f, at: f.at + 1, web: false }) },
-    reach, saveReach, inventory, reload: () => load(true), light: (t) => {
+    reach, saveReach, inventory, reload: () => load(true), again: () => load(), light: (t) => {
       const e = ENGINES.find((x) => t[x] === 'on')
       const m = e && catalog.find((x) => x.engine === e && x.tier === 'light')
       if (!e || !m) return toast('No light model is available right now.')
@@ -305,19 +308,22 @@ export function ConnectorsBody({ onCount }: { onCount?: (on: number) => void }) 
     <Stage things={view === 'skills' ? skills.filter((t) => t.kind === 'skill' && !t.builtin) : apps} all={all} cost={view === 'check'} skills={view === 'skills'} glow={glow} move={move} show={show} />
     <div className="cn-tools">
       <div className="cn-tabs" role="tablist" aria-label="Show">{([['apps', 'Apps'], ['skills', 'Skills'], ['check', 'Checkup']] as const).map(([v, l]) =>
-        <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => { setView(v); setOpen(null); setQuery(''); setForm(null); setMaking(false) }}>{l}{v === 'check' && waste.length > 0 && <i title={`${waste.length} unused`} />}</button>)}</div>
+        <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => { setView(v); setOpen(null); setQuery(''); setForm(null); setMaking(false); setAddingApi(false) }}>{l}{v === 'check' && waste.length > 0 && <i title={`${waste.length} unused`} />}</button>)}</div>
       <label className="cn-find"><I n="search" s={16} /><input type="search" placeholder="Find, or paste a link" aria-label="Find an app or skill, or paste a server address" value={query} onChange={(e) => { setQuery(e.target.value); setOpen(null) }} /></label>
-      {view === 'apps' && <button type="button" className="btn" aria-expanded={!!form} onClick={() => setForm(form ? null : newForm())}>Add MCP server</button>}
+      {view === 'apps' && <button type="button" className="btn" aria-expanded={!!form} onClick={() => { setAddingApi(false); setForm(form ? null : newForm()) }}>Add MCP server</button>}
+      {view === 'apps' && <button type="button" className="btn" aria-expanded={addingApi} onClick={() => { setForm(null); setAddingApi(!addingApi) }}>Add an API</button>}
       {view === 'skills' && <button type="button" className="btn" aria-expanded={making} onClick={() => setMaking(!making)}>Make your own</button>}
     </div>
     {failed && <p className="cn-note warn" role="alert">Couldn’t check your apps. Trying again in a moment.</p>}
     {!!inventory?.failures.length && <p className="cn-note">{inventory.failures.join(' and ')} didn’t fully answer, so some of this may be old. Trying again in a moment.</p>}
     {making && view === 'skills' && <Make creating={creating} close={() => setMaking(false)} made={(kind, name) => { setMaking(false); setQuery(''); setOpen(`${kind}:${name}`); flash(`${kind}:${name}`) }} />}
+    {addingApi && view === 'apps' && <ApiEditor start={null} close={() => setAddingApi(false)} saved={(a) => { toast(`${a.label} works in Claude and Codex`); void load().then(() => { setOpen(`app:${a.id}`); flash(`app:${a.id}`) }) }} />}
     {form && <AddServer form={form} change={setForm} check={check} add={add} />}
     <div className="cn-rows" ref={rowsRef}>
       {q ? isAddress(query.trim())
         ? <div className="cn-it"><div className="cn-row"><span className="cn-mark kind" style={{ width: 34, height: 34 }}><I n="plug" s={18} /></span><span className="cn-t"><b>{nameFor(query.trim())}</b><small>{query.trim()}</small></span>
-          <button type="button" className="btn pr" onClick={() => { const f = newForm(query.trim()); setView('apps'); setQuery(''); void check(f) }}>Add this server</button></div></div>
+          <button type="button" className="btn pr" onClick={() => { const f = newForm(query.trim()); setView('apps'); setQuery(''); void check(f) }}>Add this server</button>
+          {/^https?:/i.test(query.trim()) && <button type="button" className="btn" onClick={() => { const { key: _, ...d } = fromAddress(query); setNewApi({ ...newApi(), ...d }); setView('apps'); setForm(null); setAddingApi(true); setQuery('') }}>Add as an API</button>}</div></div>
         : <>{rows(hits)}{!hits.length && <p className="cn-empty">Nothing here called “{query.trim()}”.</p>}
           {found?.q === q ? <><Head title="From skills.sh" />{found.hits.length ? <SkillCards hits={found.hits} session={null} /> : <p className="cn-empty">Nothing there fits.</p>}</>
             : <p className="cn-more"><button type="button" className="btn" title="Only these words are sent to skills.sh" onClick={() => void safe(api.call('findSkills', q)).then((h) => h && setFound({ q, hits: h }))}>Look for a skill on skills.sh</button></p>}</>
@@ -357,6 +363,8 @@ interface Ctx {
   saveReach: (patch: Partial<Reach>, says: string) => Promise<void>
   inventory: ConnectorInventory | null
   reload: () => Promise<unknown>
+  // What Thunder itself keeps, without asking the tools again.
+  again: () => Promise<unknown>
   light: (t: Thing) => void
 }
 
@@ -370,11 +378,13 @@ function Row({ t, ctx }: { t: Thing; ctx: Ctx }) {
   const known = t.kind === 'app' ? CATALOG.find((c) => c.id === t.id) : undefined
   const fresh = t.claude === 'no' && t.codex === 'no'
   const need = needs(t)
+  const web = t.kind === 'app' ? ctx.inventory?.rows.find((r) => r.id === t.id)?.api : undefined
   const both = ENGINES.filter((e) => !known || known[e])
   const line = need.length ? <small className="warn">{t[need[0]!] === 'auth' ? `Signed out of ${need.map((e) => NAME[e]).join(' and ')}` : `Didn’t answer in ${need.map((e) => NAME[e]).join(' and ')}`}</small>
     : t.copies ? <small className="warn">Claude and Codex have different copies</small>
     : fresh || ENGINES.some((e) => t[e] === 'no' && known?.note === `Not confirmed for ${NAME[e]} yet.`) ? known?.note && <small>{known.note}</small>
-    : isOff(t) ? <small>{t.kind === 'app' ? 'Off. Your sign-in is kept' : 'Off. Still on this Mac'}</small>
+    : web && !isOff(t) ? <small>{`API at ${web.base.replace(/^https?:\/\//, '')}${t.uses ? `, used ${num(t.uses)} time${t.uses === 1 ? '' : 's'} this month` : ''}`}</small>
+    : isOff(t) ? <small>{t.kind === 'app' ? `Off. Your ${web ? 'key' : 'sign-in'} is kept` : 'Off. Still on this Mac'}</small>
     : <small>{t.kind === 'app' ? t.uses ? `Used ${num(t.uses)} time${t.uses === 1 ? '' : 's'} this month` : 'Not used in Thunder this month' : t.about}</small>
   return <article className={`cn-it${open ? ' open' : ''}${ctx.glow === t.key ? ' glow' : ''}`} data-key={t.key} aria-label={t.label}>
     <div className="cn-row"><Mark thing={t} />
@@ -446,13 +456,13 @@ function AppMore({ t, ctx }: { t: Thing; ctx: Ctx }) {
       const next = on ? [...metas[p.id]!, t.id] : metas[p.id]!.filter((x) => x !== t.id)
       void safe(api.call('setProjectMeta', p.id, { disabledConnectors: next })).then((m) => m && setMetas((s) => ({ ...s, [p.id]: next })))
     }}>{p.name}</button> })}</div></div>}
-    {ask ? <div className="cn-acts"><span className="cn-sure">Remove {t.label} from {ask.map((e) => NAME[e]).join(' and ')}? You’ll sign in again if you add it back.</span>
+    {row?.api ? <ApiMore key={JSON.stringify(row.api)} info={row.api} on={isOn(t)} reload={ctx.again} /> : ask ? <div className="cn-acts"><span className="cn-sure">Remove {t.label} from {ask.map((e) => NAME[e]).join(' and ')}? You’ll sign in again if you add it back.</span>
       <button type="button" className="btn dn" autoFocus disabled={busy} onClick={async () => { setBusy(true); for (const e of ask) await safe(api.call('removeConnectorServer', ctx.projectId, t.id, e)); await ctx.reload(); toast(`${t.label} is removed`) }}>{busy ? 'Removing…' : 'Remove'}</button><button type="button" className="btn" disabled={busy} onClick={() => setAsk(null)}>Keep</button></div>
       : <div className="cn-acts"><button type="button" className="btn" disabled={busy} onClick={async () => { setBusy(true); await ctx.reload(); setBusy(false); toast(`Checked ${t.label}`) }}>{busy ? 'Checking…' : 'Check it works'}</button>
         <button type="button" className="btn" onClick={() => ctx.start(t, ENGINES.filter((e) => live(t[e])))} disabled={!isOn(t)}>Sign in again</button>
         {own.map((e) => <button key={e} type="button" className="btn dn" onClick={() => setAsk([e])}>Remove{own.length > 1 ? ` from ${NAME[e]}` : ''}</button>)}
         {own.length > 1 && <button type="button" className="btn dn" onClick={() => setAsk(own)}>Remove from both</button>}</div>}
-    {web.length > 0 && <p className="cn-note">{web.map((e) => e === 'claude' ? 'In Claude it belongs to your Claude account' : 'In Codex it belongs to your ChatGPT account').join('. ')}. Turn it off here, or remove it on the web.</p>}
+    {web.length > 0 && !row?.api && <p className="cn-note">{web.map((e) => e === 'claude' ? 'In Claude it belongs to your Claude account' : 'In Codex it belongs to your ChatGPT account').join('. ')}. Turn it off here, or remove it on the web.</p>}
   </div>
 }
 
