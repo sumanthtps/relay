@@ -26,6 +26,7 @@ import './chat-look.css'
 import { Composer, EFFORT_LABEL, EffortIcon, engineColor, type Destination } from './Composer'
 import { threadColor } from './Thread'
 import { RiskCard } from './RepoRisks'
+import { RuleIdeas } from './RuleIdeas'
 import { ThreadNeeds } from './ThreadNeeds'
 import { needs } from '../../shared/sidebar'
 import { ProjectIcon } from './ProjectSettings'
@@ -704,6 +705,7 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
               {folded && <Folded messages={messages} onOpen={(id) => { setFolded(false); set({ messageJump: id }) }} />}
               {!folded && shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} before={shown.slice(0, i).findLast((x) => x.role !== 'user' && x.meta?.model)} links={!!to} look={look} />{m.role === 'assistant' && !session.projectId && !session.parentId && !m.meta?.streaming && <ShowWorks session={session} id={m.id} fresh={!busy && !messages.slice(messages.indexOf(m) + 1).some((x) => x.role !== 'system')} />}</div>)}
               {waiting.length > 0 && <ThreadNeeds list={waiting} all={allNeeds} showAll={() => setAllNeeds(true)} />}
+              {project && to && !busy && !waiting.length && <RuleIdeas projectId={project.id} stamp={messages.length} one />}
               {!project && approvals.some((a) => a.subtaskId) && (
                 <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel', openPlanId: approvals.find((a) => a.subtaskId)?.subtaskId?.split('/')[0] ?? null })}><I n="shield" />A step needs your input</button>
               )}

@@ -81,3 +81,4 @@
 .thread>.tn-ask{padding:10px 16px;border-top:1px solid var(--ln)}
 .tn .merge-bar{padding:0;border:0}.tn>.btn{align-self:flex-start;padding-left:0}
 .tn .check-strip{padding:0}
+.rules{display:flex;flex-direction:column;gap:14px}.rule-row{display:flex;gap:8px;align-items:center}.rule-row .inp{flex:1;min-width:0}

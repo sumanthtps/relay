@@ -1,3 +1,4 @@
+import { RuleIdeas } from './RuleIdeas'
 import { RepoSafety } from './RepoRisks'
 import { Modal } from './Modal'
 import './project-settings.css'
@@ -91,8 +92,9 @@ export function ProjectSettings() {
             </>}
             {tab === 'instructions' && <>
               <H>Instructions</H>
-              <div className="srow-d" style={{ marginBottom: 8 }}>Tell Claude and Codex how to work in this project. Added to every chat and thread here, after your global instructions.</div>
+              <div className="srow-d" style={{ marginBottom: 8 }}>One set of rules for Claude and Codex. Added to every chat and thread here, after your global instructions.</div>
               <textarea className="inp" aria-label="Project instructions" style={{ width: '100%', minHeight: 260, padding: 10, fontFamily: 'var(--font)', lineHeight: 1.5 }} value={instr} onChange={(e) => setInstr(e.target.value)} onBlur={() => void safe(api.call('setInstructions', projectId, instr)).then(() => toast('Instructions saved'))} />
+              <RuleIdeas projectId={projectId} onAdd={setInstr} />
             </>}
             {tab === 'folders' && <>
               <H>Folders and output</H>
@@ -124,8 +126,8 @@ export function ProjectSettings() {
             </>}
             {tab === 'memory' && <>
               <H>Memory</H>
-              <div className="srow-d" style={{ marginBottom: 4 }}>Claude Code reads CLAUDE.md and Codex reads AGENTS.md from the project folder.</div>
-              {(['CLAUDE.md', 'AGENTS.md'] as const).map((f) => <Row key={f} label={f} hint={f === 'CLAUDE.md' ? 'Claude Code' : 'Codex'}><button type="button" className="btn sm" onClick={async () => { const p = await safe(api.call('ensureMemoryFile', projectId, f)); if (p) { close(); openFile(p) } }}>Open</button></Row>)}
+              <div className="srow-d" style={{ marginBottom: 4 }}>Rules in either file reach both Claude and Codex, so you write them once.</div>
+              {(['CLAUDE.md', 'AGENTS.md'] as const).map((f) => <Row key={f} label={f} hint={f === 'CLAUDE.md' ? 'Claude Code loads this one' : 'Codex loads this one'}><button type="button" className="btn sm" onClick={async () => { const p = await safe(api.call('ensureMemoryFile', projectId, f)); if (p) { close(); openFile(p) } }}>Open</button></Row>)}
               <Row label="Your Thunder memory" hint="Facts Thunder keeps about you across projects"><button type="button" className="btn sm" onClick={() => set({ projectSettings: null, settingsOpen: true, settingsTab: 'personal' })}>Manage</button></Row>
             </>}
             {tab === 'danger' && <>
