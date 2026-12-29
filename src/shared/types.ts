@@ -416,6 +416,8 @@ export interface Settings {
   scanCodexOutputs: boolean
   keepAwake: 'never' | 'power' | 'always'
   menuBar: 'off' | 'icon' | 'number'
+  backupEvery: 'off' | 'day' | 'week'
+  backupFolder: string | null
   // Auto compares models on this Mac's own results, and asks before it changes one.
   learnModels: boolean
   // How much Thunder may spend each time you agree to use credits: dollars for Claude, credits for Codex.
@@ -468,6 +470,8 @@ export const DEFAULT_SETTINGS: Settings = {
   learnModels: true,
   keepAwake: 'power',
   menuBar: 'icon',
+  backupEvery: 'off',
+  backupFolder: null,
   creditCap: { claude: 5, codex: 100 }
 }
 

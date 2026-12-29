@@ -1,3 +1,5 @@
+import { acceptBackup, canUndo, makeBackup, openBackup, pruneBackups, stamp, undoRestore } from './backup'
+import { backupDue, type BackupInfo, type BackupState } from '../shared/backup'
 import { assistantTitle } from '../shared/assistant'
 import { Rewinder, CannotKeep } from './rewind'
 import { GOAL_OVER, JUDGE_SCHEMA, MAX_ROUNDS, goalAsk, goalNext, judgeAsk, runCheck, takeClaim, type Claim } from './goals'
@@ -76,6 +78,7 @@ import type {
   OrchestratorMode,
   Plan,
   PlanRow,
+  Project,
   RelayEvent,
   RelayEventKind,
   Session,
@@ -299,6 +302,7 @@ export class Relay extends EventEmitter {
       this.dropCreditAsks()
       this.checkWaits()
       this.tickSchedules()
+      void this.autoBackup()
     }, 30_000)
   }
 
@@ -634,11 +638,71 @@ export class Relay extends EventEmitter {
     }
   }
 
+  // Set by the app, which knows its own number.
+  version = '0'
+  private backingUp: Promise<unknown> | null = null
+
+  backupState(): BackupState {
+    const last = this.db.kvGet<{ at: number; file: string }>('backup:last')
+    return {
+      last, error: this.db.kvGet<string>('backup:error'), folder: this.settings.backupFolder, undo: canUndo(this.dataDir),
+      missing: this.db.listProjects().filter((p) => !existsSync(p.path)).map(({ id, name, path }) => ({ id, name, path }))
+    }
+  }
+
+  backup(file: string): Promise<BackupInfo> {
+    if (this.backingUp) throw new Error('A backup is being made already.')
+    const made = makeBackup(this.db, this.dataDir, file, this.version).then((info) => {
+      if (this.db.open) { this.db.kvSet('backup:last', { at: info.at, file }); this.db.kvDelete('backup:error') }
+      return info
+    }).finally(() => { this.backingUp = null; this.emit('backup', null) })
+    this.backingUp = made
+    return made
+  }
+
+  private triedBackup = 0
+  async autoBackup(now = Date.now()): Promise<void> {
+    const { backupEvery, backupFolder } = this.settings, last = this.db.kvGet<{ at: number }>('backup:auto')?.at ?? null
+    // After a failure, such as a disk that is not plugged in, it tries again each hour.
+    if (!backupFolder || this.backingUp || !backupDue(backupEvery, last, now) || now - this.triedBackup < 3_600_000) return
+    this.triedBackup = now
+    try {
+      if (!statSync(backupFolder, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`The backup folder is not there: ${backupFolder}`)
+      await this.backup(join(backupFolder, `Thunder auto ${stamp(now)}.thunderbackup`))
+      if (!this.db.open) return
+      this.db.kvSet('backup:auto', { at: now })
+      pruneBackups(backupFolder)
+    } catch (e) {
+      if (!this.db.open) return
+      this.db.kvSet('backup:error', (e as Error).message)
+      this.emit('backup', null)
+    }
+  }
+
+  openBackup(file: string) { return openBackup(this.dataDir, file) }
+
+  // Takes effect at the next start, before anything reads the data.
+  restoreBackup(undo: boolean): void {
+    if (this.working() || this.pending.size) throw new Error('Wait until running work is done, or stop it first.')
+    if (undo) undoRestore(this.dataDir)
+    else acceptBackup(this.dataDir)
+  }
+
+  moveProject(id: string, path: string): Project {
+    checkFolder(path)
+    const chats = this.db.listSessions().filter((s) => s.projectId === id)
+    if (chats.some((s) => this.isBusy(s.id))) throw new Error('Stop the work in this project first.')
+    this.db.moveProject(id, path)
+    // A provider's own record of a chat belongs to the old folder.
+    for (const s of chats) { const next = this.db.updateSession(s.id, { nativeSessionId: null, orchestratorSessionId: null }); if (next) this.emit('session', next) }
+    return this.db.getProject(id)!
+  }
+
   async deleteAllLocalData(): Promise<void> {
     this.dia.clear()
     for (const s of this.db.listSessions({})) this.stop(s.id)
     for (const t of ['message', 'plan', 'event', 'usage', 'outcome', 'engine_session', 'limit_snapshot', 'routing_rule', 'allow_rule', 'tool_call', 'kv', 'pinned_item', 'session', 'project']) this.db.db.exec(`DELETE FROM ${t}`)
-    for (const d of ['project-files', 'workspaces', 'outputs']) rmSync(join(this.dataDir, d), { recursive: true, force: true })
+    for (const d of ['project-files', 'workspaces', 'outputs', 'before-restore', 'restore-next']) rmSync(join(this.dataDir, d), { recursive: true, force: true })
     this.settings = this.db.getSettings()
     this.syncInstructions()
   }

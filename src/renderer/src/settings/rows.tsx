@@ -15,12 +15,13 @@ import { TimeField } from '../When'
 import { Dropdown } from '../Dropdown'
 import { ConnectorIcon, ProviderLogo } from '../icons'
 import { ProviderCard } from '../Providers'
-import { api, safe, set, toast, useStore } from '../store'
+import { addFoundProject, api, safe, set, toast, useStore } from '../store'
 import { EFFORT_OPTIONS, modelOptions, Toggle } from './kit'
 import { OffLimits } from './OffLimits'
 import { tankOf, type DiaTime } from './stages'
 import { learnLine } from '../LearnCard'
 import type { LearnView } from '../../../shared/learn'
+import type { BackupInfo, BackupState } from '../../../shared/backup'
 
 export type Page = 'permissions' | 'dia' | 'models' | 'plans' | 'local' | 'conn' | 'you' | 'look' | 'mac'
 // Every setting is one entry, so its page, search and "changed by you" all show the same control.
@@ -74,6 +75,11 @@ const day = (at: number) => new Date(at).toLocaleDateString(undefined, { weekday
 const dayTime = (at: number) => `${day(at)} at ${clock(at)}`
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
+const backupDay = (at: number) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'long', ...(new Date(at).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) })
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+const counted = (i: BackupInfo) => `${plural(i.chats, 'chat')} and ${plural(i.projects, 'project')}`
+type BackupFound = BackupInfo & { sameMac: boolean }
+
 type Shown = Partial<Settings>
 export type SettingsData = ReturnType<typeof useSettingsData>
 
@@ -95,6 +101,10 @@ export function useSettingsData(saved: Settings) {
   const [github, setGithub] = useState<Awaited<ReturnType<typeof api.call<'githubStatus'>>> | null>(null)
   const [connected, setConnected] = useState<{ on: number; rows: { id: string; label: string; via: EngineId[] }[] } | null>(null)
   const [ask, setAsk] = useState<string | null>(null)
+  const backups = useStore((st) => st.backups), [backup, setBackup] = useState<BackupState | null>(null)
+  const [found, setFound] = useState<BackupFound | null>(null), [saving, setSaving] = useState(false)
+  const loadBackup = useCallback(() => void api.call('backupState').then(setBackup).catch(() => undefined), [])
+  useEffect(loadBackup, [backups, saved.backupFolder, loadBackup])
   const [dialog, setDialog] = useState<'memory' | 'import' | null>(null)
 
   const loadRules = useCallback(() => { void api.call('rules').then(setRules); void api.call('jobModels').then(setJobs) }, [])
@@ -138,7 +148,7 @@ export function useSettingsData(saved: Settings) {
   return {
     s: { ...saved, ...draft } as Settings, live, save, done: (k: keyof Settings) => { if (k in held.current) void save({ [k]: held.current[k] }) },
     dia: dia ? ({ ...dia.settings, ...diaDraft } as DiaSettings) : null, liveDia, saveDia, doneDia: (k: keyof DiaSettings) => { if (k in diaHeld.current) void saveDia({ [k]: diaHeld.current[k] }) },
-    prefs, setup, runs, engines, catalog, projects, profile, memories, locals, login, allow, loadAllow, rules, loadRules, jobs, setJobs, learned, setLearned, pace, github, checkGithub, connected, setConnected, ask, setAsk, dialog, setDialog
+    prefs, setup, runs, engines, catalog, projects, profile, memories, locals, login, allow, loadAllow, rules, loadRules, jobs, setJobs, learned, setLearned, pace, github, checkGithub, connected, setConnected, backup, loadBackup, found, setFound, saving, setSaving, ask, setAsk, dialog, setDialog
   }
 }
 
@@ -401,6 +411,27 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
     { p: 'mac', id: 'window', t: 'Send the window in front to a chat', d: 'Press ⌃⌥W in any app. A picture goes into your message, and you send it.', w: 'shortcut screenshot capture global', back: base('windowKey'), c: <Toggle label="Send the window in front to a chat" on={s.windowKey} onChange={(windowKey) => void save({ windowKey })} /> },
     { p: 'mac', id: 'shortcuts', t: 'Shortcuts', w: 'keyboard hotkeys keybindings', full: true, c: <div className="st-keys">{SHORTCUTS.map(([k, name]) => <span key={k}><kbd>{k}</kbd>{name}</span>)}</div> }
   )
+  const b = d.backup, every = s.backupEvery
+  const chooseFolder = async (next?: Settings['backupEvery']) => {
+    const picked = await safe(api.call('backupFolder'))
+    if (picked && next) await save({ backupEvery: next })
+    if (picked) void api.call('backupNow').catch(() => undefined)
+  }
+  add({ p: 'mac', id: 'backup-auto', h: 'Backup', t: 'Back up by itself', w: 'copy save automatic daily weekly icloud lost new mac', back: every !== 'off' ? () => void save({ backupEvery: 'off' }) : undefined,
+    d: b?.error && every !== 'off' ? `The last one did not work. ${b.error}` : every === 'off' ? 'Choose a folder that is kept off this Mac, such as iCloud Drive or another disk.'
+      : `${b?.last ? `Last one ${backupDay(b.last.at)}. ` : ''}Keeps the last five in ${(s.backupFolder ?? '').replace(/^\/Users\/[^/]+/, '~')}.`,
+    c: <>{every !== 'off' && <button type="button" className="btn" onClick={() => void chooseFolder()}>Change folder</button>}<Pick label="Back up by itself" value={every} options={[['off', 'Off'], ['day', 'Every day'], ['week', 'Every week']]}
+      save={(v) => { if (v !== 'off' && !s.backupFolder) void chooseFolder(v); else void save({ backupEvery: v }).then(() => { if (v !== 'off') void api.call('backupNow').catch(() => undefined) }) }} /></> })
+  add({ p: 'mac', id: 'backup-now', t: 'Save a backup', d: 'Your chats, projects, memory, settings and uploaded files. Sign-ins and saved keys stay out. Anyone who opens the file can read your chats.', w: 'export copy move new mac',
+    c: <button type="button" className="btn" disabled={d.saving} onClick={() => { d.setSaving(true); void safe(api.call('backupSave')).then((r) => { if (r) toast(`Saved ${counted(r)}.`) }).finally(() => d.setSaving(false)) }}>{d.saving ? 'Saving…' : 'Save'}</button> })
+  const f = ask === 'restore' ? d.found : null
+  add({ p: 'mac', id: 'restore', t: f ? `Restore the backup from ${backupDay(f.at)}?` : 'Restore a backup', w: 'import bring back move new mac recover',
+    d: f ? `It has ${counted(f)}. They replace what is in Thunder now, and Thunder restarts. What you have now is kept, so you can go back.${f.sameMac ? '' : ' It comes from another Mac, so scheduled work starts switched off.'}` : 'Brings back everything in it. You sign in to Claude, ChatGPT and your apps again on a new Mac.',
+    c: sure('restore', 'Restore', () => void safe(api.call('backupRestore', false)), <button type="button" className="btn" onClick={() => void safe(api.call('backupOpen')).then((r) => { if (r) { d.setFound(r); setAsk('restore') } })}>Choose a backup</button>) })
+  if (b?.undo) add({ p: 'mac', id: 'restore-undo', t: ask === 'undo' ? 'Go back to how it was?' : 'Go back to before the restore', d: ask === 'undo' ? 'Thunder restarts. What you have now is kept, so you can swap again.' : 'What was in Thunder before is still on this Mac.', w: 'undo',
+    c: sure('undo', 'Go back', () => void safe(api.call('backupRestore', true)), <button type="button" className="btn" onClick={() => setAsk('undo')}>Go back</button>) })
+  for (const p of b?.missing ?? []) add({ p: 'mac', id: `folder-${p.id}`, t: `Find the folder for ${p.name}`, d: `It is not at ${p.path.replace(/^\/Users\/[^/]+/, '~')}.`, w: 'missing project folder',
+    c: <button type="button" className="btn" onClick={() => void safe(api.call('moveProject', p.id)).then((r) => { if (r) { addFoundProject(r); d.loadBackup() } })}>Choose folder</button> })
   for (const [e, k] of [['claude', 'claudePathOverride'], ['codex', 'codexPathOverride']] as const) {
     const st = d.engines.find((x) => x.engine === e)
     add({ p: 'mac', id: `program-${e}`, h: e === 'claude' ? 'Under the hood' : undefined, t: `${engineName(e)} program`, d: st?.cliPath ? `${st.cliPath.replace(/^\/Users\/[^/]+/, '~')}, ${st.cliVersion ?? 'version unknown'}` : 'Not found on this Mac.', w: 'path cli binary install', back: base(k),

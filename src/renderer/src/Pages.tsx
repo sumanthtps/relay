@@ -127,6 +127,7 @@ export function Onboarding() {
           </div>
           <footer className="welcome-footer">
             <p role="status">{anyReady ? 'Ready to start your first chat.' : 'Sign in above to start, or use local models without an account.'}</p>
+            <button type="button" className="btn" disabled={!!pending} onClick={() => void safe(api.call('backupOpen')).then((r) => { if (r) return safe(api.call('backupRestore', false)) })}>Restore a backup</button>
             <button type="button" className="btn" disabled={!!pending} onClick={() => void safe(start(true))}>Use Local Models</button>
             <button type="button" className="btn pr" disabled={!anyReady || !!pending} title={anyReady ? undefined : 'Sign in to Claude or ChatGPT first, or use local models'} onClick={() => void start()}>{pending === 'start' ? 'Starting…' : 'Start'}<I n="chevr" s={16} /></button>
           </footer>

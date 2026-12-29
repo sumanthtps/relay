@@ -1,3 +1,4 @@
+import { stamp } from '../core/backup'
 import { firstLook } from '../core/firstLook'
 import type { CheckCommand } from '../shared/checks'
 import { copiedFiles } from './copied'
@@ -76,6 +77,7 @@ export interface Host {
   openChatWindow: (sessionId: string) => void
   openProviderSettings: () => void
   openPlace: (place: BarPlace) => void
+  restart: () => void
   setMenuState: (st: Record<string, boolean>) => void
   openPathDefault: (p: string) => Promise<void>
   saveFile: (name: string) => Promise<string | null>
@@ -199,6 +201,25 @@ export function buildApi(relay: Relay, host: Host) {
     },
     frontWindow: () => host.frontWindow(),
     limitPace: () => relay.limitPace(),
+    backupState: () => relay.backupState(),
+    backupSave: async () => {
+      const file = await host.saveFile(`Thunder ${stamp(Date.now())}.thunderbackup`)
+      return file ? relay.backup(file.endsWith('.thunderbackup') ? file : `${file}.thunderbackup`) : null
+    },
+    backupFolder: async () => {
+      const folder = await host.pickFolder()
+      return folder ? relay.saveSettings({ backupFolder: folder }) : null
+    },
+    backupNow: () => relay.autoBackup(),
+    backupOpen: async () => {
+      const [file] = await host.pickAnyFiles()
+      return file ? relay.openBackup(file) : null
+    },
+    backupRestore: (undo: boolean) => { relay.restoreBackup(undo === true); host.restart() },
+    moveProject: async (id: string) => {
+      const path = await host.pickFolder()
+      return path ? relay.moveProject(id, path) : null
+    },
     menuBarState: barState,
     menuBarStopDia: stopDiaInBar,
     menuBarHide: hideBar,

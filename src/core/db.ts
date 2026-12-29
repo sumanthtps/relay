@@ -124,6 +124,11 @@ export class RelayDb {
     return r ? this.rowToProject(r) : null
   }
 
+  moveProject(id: string, path: string): void {
+    if (this.db.prepare('SELECT 1 FROM project WHERE path = ? AND id != ?').get(path, id)) throw new Error('Another project already uses this folder.')
+    this.db.prepare('UPDATE project SET path = ? WHERE id = ?').run(path, id)
+  }
+
   updateProject(id: string, patch: Partial<Pick<Project, 'name' | 'pinned'>>): void {
     if (patch.name !== undefined) this.db.prepare('UPDATE project SET name = ? WHERE id = ?').run(patch.name, id)
     if (patch.pinned !== undefined) this.db.prepare('UPDATE project SET pinned = ? WHERE id = ?').run(patch.pinned ? 1 : 0, id)
