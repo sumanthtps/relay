@@ -14,8 +14,8 @@ import { clock } from '../shared/dia-day'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
-import { basename, dirname, join, relative, resolve } from 'node:path'
-import { accessSync, constants, existsSync, lstatSync, realpathSync, rmSync, mkdirSync, opendirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, extname, join, relative, resolve } from 'node:path'
+import { accessSync, constants, copyFileSync, existsSync, lstatSync, realpathSync, rmSync, mkdirSync, opendirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { isFolderError } from '../shared/folder'
 import { canSteer, waves, nextWave, downstreamDepth, refreshSkips, setSkipped, usageTokens } from '../shared/waves'
 import { addEvaluator, addOracle, removeExtra, buildReport, captureEvidence, checkOutcome, evidenceSummary, EVALUATION_SCHEMA, roleInstructions } from './build'
@@ -44,7 +44,7 @@ import { PrCare } from './prCare'
 import { secretsInCommand, type SecretFinding } from './secrets'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, commandReaches, needsCare, isDangerous } from './policy'
 import { loadImages, saveWholeChat, shortBrief, shortenAsk, wholeChat, withContext, type Version, Versions } from './chat'
-import { runClaudeTurn, runCodexTurn, type Steer, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
+import { type MadePicture, runClaudeTurn, runCodexTurn, type Steer, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
 import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
 import { chatLocal } from './localModels'
 import { readLocalAttachment } from './localAttachment'
@@ -173,6 +173,8 @@ export interface SendOptions {
   fromEvent?: string
   after?: string | null
   race?: boolean
+  // Make a picture, on the ChatGPT plan.
+  picture?: boolean
   version?: { of: string; n: number; count: number }
   // Runs an earlier message again, without adding it to the chat a second time.
   again?: string | true
@@ -184,6 +186,8 @@ export interface SendOptions {
   // Apps that are off, which the person chose to go without.
   withoutApps?: string[]
 }
+
+const PICTURE_NOTE = 'Use only the built-in image tool. Make one picture unless more were asked for. Never use the script or an API key. Do not write files or run commands. Afterwards say in one short sentence what you made, without a path or a link.'
 
 const switchedOff = (row: ConnectorRow): boolean => (['claude', 'codex'] as const).some((e) => row[e].off) && (['claude', 'codex'] as const).every((e) => row[e].off || row[e].state !== 'connected')
 
@@ -2814,10 +2818,17 @@ export class Relay extends EventEmitter {
     if (opts.images?.length) { meta.images = opts.images.length; meta.imagePaths = opts.images.flatMap((i) => (i.path ? [i.path] : [])) }
     if (opts.files?.length) meta.files = opts.files
     if (opts.quote) meta.quote = opts.quote
+    if (opts.picture) meta.picture = true
     if (opts.version) { meta.versionOf = opts.version.of; meta.version = { n: opts.version.n, count: opts.version.count } }
     if (!session.projectId && !session.parentId && !opts.version && !opts.again && !session.title.startsWith('Dia · ')) this.noticeRepeat(session, text)
     const userMsg = (typeof opts.again === 'string' && this.db.getMessage(opts.again)) || (opts.again ? this.db.listMessages(sessionId).findLast((m) => m.role === 'user') : null) || this.addMessage({ sessionId, role: 'user', content: text, meta: Object.keys(meta).length ? meta : null })
     opts = { ...opts, messageId: userMsg.id, raw: text }
+    if (userMsg.meta?.picture) {
+      const m = preferredModel(this.catalog(), 'codex', 'mid') ?? this.catalog().find((x) => x.engine === 'codex')
+      if (!m || !this.engineAvailable('codex')) throw new Error('Pictures are made by Codex, which is not available right now.')
+      await this.direct(session, `$imagegen ${withContext(text, opts.quote, opts.files)}\n\n${PICTURE_NOTE}`, 'Picture', { ...opts, picture: true, engineOverride: { engine: 'codex', model: m.id, label: m.label } })
+      return
+    }
     const isProject = !!session.projectId && !session.parentId
     const requestMessageId = isProject ? userMsg.id : undefined
     const request = text
@@ -3193,6 +3204,28 @@ export class Relay extends EventEmitter {
     }
   }
 
+  // Codex leaves pictures in its own hidden folder. They belong with the chat's other files.
+  private keepPictures(session: Session, made: MadePicture[]): string[] {
+    const out: string[] = []
+    let folder: string | null = null
+    try { folder = this.ensureOutputFolder(session) } catch { }
+    made.forEach((p, i) => {
+      const type = p.path ? extname(p.path).toLowerCase() : '.png'
+      if (!['.png', '.jpg', '.jpeg', '.webp'].includes(type)) return
+      try {
+        const base = join(folder ?? join(this.dataDir, 'outputs'), `Picture ${stamp(Date.now())}${made.length > 1 ? ` ${i + 1}` : ''}`)
+        mkdirSync(dirname(base), { recursive: true })
+        let to = base + type
+        for (let n = 2; existsSync(to); n++) to = `${base} (${n})${type}`
+        if (p.path) copyFileSync(p.path, to)
+        else writeFileSync(to, Buffer.from(p.base64!, 'base64'))
+        out.push(to)
+        this.emitEvent(session.id, null, 'diff', { picture: true, files: [{ path: to, kind: 'add', diff: '' }] })
+      } catch { if (p.path && existsSync(p.path)) out.push(p.path) }
+    })
+    return out
+  }
+
   private async direct(session: Session, text: string, reason: string, opts: SendOptions, requestMessageId?: string, handoff = false): Promise<void> {
     const run = this.trackRun(session.id, null)
     this.setStatus(session.id, 'running')
@@ -3291,6 +3324,7 @@ export class Relay extends EventEmitter {
         ctx,
         emit: this.makeEmit(session.id, null, sink),
         signal: run.controller.signal,
+        ...(session.engine === 'codex' && !session.projectId ? { pictures: !!opts.picture } : {}),
         name: session.title
       }, session)
       let res = await turn(text, session.nativeSessionId, forkAt)
@@ -3310,6 +3344,7 @@ export class Relay extends EventEmitter {
         this.db.addEngineSession(session.id, null, session.engine, res.nativeId, session.model)
       }
       const content = res.text || sink.text
+      const pictures = this.keepPictures(session, res.pictures ?? [])
       const tier = findModel(this.catalog(), session.model)?.tier ?? 'mid'
       this.updateMsg(assistant.id, content || (res.cancelled ? 'Stopped.' : (res.error ?? '')), {
         engine: session.engine,
@@ -3324,6 +3359,8 @@ export class Relay extends EventEmitter {
         usage: res.usage,
         context: res.context,
         answered: res.answered,
+        ...(pictures.length ? { pictures } : {}),
+        ...(res.pictureLimit ? { pictureLimit: res.pictureLimit } : {}),
         contentTokenCount: res.contentTokenCount,
         heavyEq: heavyEquivalent(res.usage, tier),
         error: res.ok ? null : res.error,

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { expect, it } from 'vitest'
+import { wantsPicture } from '../src/shared/pictures'
 import { isNewer, latestVersion } from '../src/core/updates'
 import { answeredLine, answeredTip, claudeAnswered, nameOf } from '../src/shared/answered'
 
@@ -33,4 +34,8 @@ it('compares versions and builds its own address', async () => {
   status = 404; expect(await latestVersion('0.4.1', url)).toBeNull()
   status = 403; await expect(latestVersion('0.4.1', url)).rejects.toThrow('busy')
   server.close()
+})
+it('offers a picture only for pictures', () => {
+  expect(['Draw a logo for a tea shop', 'please make me an image of a cat', 'Create a poster for the fair'].map(wantsPicture)).toEqual([true, true, true])
+  expect(['Draw a flowchart of the login', 'Make the image upload faster', 'Create an image viewer in React', 'What is in this picture?', 'Fix the logo'].map(wantsPicture)).toEqual([false, false, false, false, false])
 })

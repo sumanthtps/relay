@@ -1,3 +1,4 @@
+import { wantsPicture } from '../../shared/pictures'
 import { ChatFull, GoalButton, GoalCard, RewoundStrip, WaitCards } from './Keep'
 import type { GoalDraft } from '../../shared/types'
 import { UsageMenu } from './UsagePopover'
@@ -403,6 +404,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
     attach(saved)
   }
   const [plus, setPlus] = useState(false)
+  const [pictureFor, setPictureFor] = useState<string | null>(null)
   const plusRef = usePopover(plus, setPlus)
   const [dropping, setDropping] = useState(false)
   const ta = useRef<HTMLTextAreaElement>(null)
@@ -457,9 +459,10 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
       if (await dropGone()) return
       const place = to?.deliver ? await to.deliver({ text: message, images, files, goal }) : 'here'
       if (place === 'kept') return
-      const how = place === 'done' ? 'sent' : await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), joinQuotes(quotes), files, { ...to?.extra(), ...(goal ? { goal } : {}), ...(isProject || local ? {} : { when }) })
+      const how = place === 'done' ? 'sent' : await api.call('send', session.id, to ? to.text(message) : message, images, to?.mode(), joinQuotes(quotes), files, { ...to?.extra(), ...(pictureFor === session.id ? { picture: true } : { ...(goal ? { goal } : {}), ...(isProject || local ? {} : { when }) }) })
       if (how === 'lined' && when === 'now') toast('It goes next, right after this step.')
       if (place === 'here') to?.sent()
+      setPictureFor(null)
       if (goal) set((s) => ({ goalDrafts: { ...s.goalDrafts, [session.id]: null } }))
       setBlocked(false)
     } catch (error) {
@@ -495,6 +498,10 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
   const [plusPerm, setPlusPerm] = useState(false)
   const perm = PERM_MODES.find((m) => m.id === (session.permMode === 'acceptEdits' ? 'auto' : session.permMode)) ?? PERM_MODES[1]!
   const [goalAsk, setGoalAsk] = useState(0)
+  const canPicture = look && !local && !compact && session.permMode !== 'plan' && !session.title.startsWith('Dia · ')
+  const codexIn = engines.some((e) => e.engine === 'codex' && e.signedIn)
+  const picture = pictureFor === session.id && canPicture
+  const setPicture = (on: boolean) => { setPictureFor(on ? session.id : null); ta.current?.focus() }
   const setMode = (mode: OrchestratorMode) => void safe(api.call('updateSession', session.id, { mode }))
 
   return (
@@ -516,6 +523,8 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
           <I n="warn" s={14} /><span title={gone.join('\n')}>{gone.map((p) => p.split('/').pop()).join(', ')} {gone.length === 1 ? 'was' : 'were'} moved or deleted, so {gone.length === 1 ? 'it is' : 'they are'} no longer attached.</span>
           <button type="button" className="ib sm" title="Close" aria-label="Close" onClick={() => setGone(undefined)}><I n="x" s={13} /></button>
         </div>}
+        {picture ? <div className="picture-line" role="status"><I n="palette" s={14} /><span><b>Making a picture.</b> It uses your ChatGPT plan 3 to 5 times faster than a usual message.</span><button type="button" className="ib sm" title="Not a picture" aria-label="Not a picture" onClick={() => setPicture(false)}><I n="x" s={13} /></button></div>
+          : canPicture && codexIn && !busy && wantsPicture(text) && <div className="picture-line"><I n="palette" s={14} /><span>Is this a picture?</span><button type="button" className="btn sm" onClick={() => setPicture(true)}>Make a picture</button></div>}
         {(images.length > 0 || files.length > 0) && (
           <div className="attachments" aria-label="Attachments">
             {images.map((p) => <AttachmentChip key={p} path={p} image onRemove={() => setImages(images.filter((x) => x !== p))} />)}
@@ -558,7 +567,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
             aria-autocomplete="list"
             aria-controls={activeSlashId ? slashId : undefined}
             aria-activedescendant={activeSlashId}
-            placeholder={to ? to.placeholder : asks.length ? 'Answer above, or add something…' : look && !compact ? busy ? 'Correct it, or line up the next thing' : 'Ask, or start something' : look ? 'Ask about this' : busy ? 'Add to this, or line up what’s next…' : compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Thunder a question or start a task…'}
+            placeholder={to ? to.placeholder : picture ? 'Describe the picture' : asks.length ? 'Answer above, or add something…' : look && !compact ? busy ? 'Correct it, or line up the next thing' : 'Ask, or start something' : look ? 'Ask about this' : busy ? 'Add to this, or line up what’s next…' : compact ? 'Ask in this side chat…' : isProject ? `Ask or start a task in ${project!.name}…` : 'Ask Thunder a question or start a task…'}
             onChange={(e) => { setText(e.target.value); setSlashIdx(0); setDismissedSlash(null) }}
             onPaste={(e) => void onPaste(e)}
             onKeyDown={(e) => {
@@ -598,6 +607,7 @@ export function Composer({ session, compact, to }: { session: Session; compact?:
                 <div className="pop rise" role="menu" style={{ bottom: 36, left: 0 }}>
                   {plusPerm ? <><div className="ph">Permissions · ⌘⇧P</div>{PERM_MODES.map((m) => <button key={m.id} type="button" role="menuitemradio" aria-checked={m.id === perm.id} className={m.id === perm.id ? 'ck' : ''} title={m.hint} onClick={() => { setPlus(false); void safe(api.call('updateSession', session.id, { permMode: m.id })) }}><I n={m.icon} s={16} style={{ color: m.id === 'full' ? 'var(--wn)' : undefined }} /><span style={{ flexGrow: 1 }}>{m.label}</span>{m.id === perm.id && <I n="check" s={14} />}</button>)}</> : local ? <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickLocalAttachments')); if (picked?.length) attach(picked) }}><I n="doc" />Attach {model?.images ? 'images or text files' : 'text files'}</button> : <>
                     <button type="button" role="menuitem" onClick={async () => { setPlus(false); const picked = await safe(api.call('pickImages')); if (picked?.length) attach(picked) }}><I n="image" />Images</button>
+                    {canPicture && <button type="button" role="menuitem" disabled={!codexIn || busy} title={!codexIn ? 'Needs ChatGPT. Sign in under Plans in Settings.' : busy ? 'Wait for this reply first.' : undefined} onClick={() => { setPlus(false); setPicture(true) }}><I n="palette" />Make a picture</button>}
                     <button type="button" role="menuitem" onClick={async () => { setPlus(false); const r = await safe(api.call('addContext', session.projectId ?? `chat:${session.parentId ?? session.id}`)); if (r) toast('Context updated') }}><I n="folder" />Files and folders</button>
                     <button type="button" role="menuitem" onClick={() => { setPlus(false); set({ settingsOpen: true, settingsTab: 'connectors' }) }}><I n="plug" />Connectors</button>
                     <button type="button" role="menuitem" title="The window behind Thunder. ⌃⌥W does this from any app." onClick={async () => { setPlus(false); const shot = await safe(api.call('frontWindow')); if (shot && 'path' in shot) attach([shot.path]); else if (shot) void takeWindow(shot) }}><I n="pane" />The window behind this</button>

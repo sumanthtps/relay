@@ -73,8 +73,11 @@ export interface TurnRequest {
   onLive?: (steer: Steer) => void
   // How much this turn has used so far.
   onSpend?: (usage: Usage) => void
+  // Codex can make pictures, which uses the plan several times faster. Left out, Codex decides.
+  pictures?: boolean
 }
 
+export interface MadePicture { path?: string; base64?: string }
 export type TurnImage = { mediaType: string; base64: string; path?: string }
 export type Steer = (id: string, text: string, images?: TurnImage[]) => Promise<boolean>
 
@@ -95,6 +98,10 @@ export interface TurnResult {
   nativeTurn?: string | null
   // Which model the provider says wrote this.
   answered?: Answered
+  // Pictures it made: a file, or the picture itself.
+  pictures?: MadePicture[]
+  // The plan's own limit on pictures was reached.
+  pictureLimit?: { resetsAt: number | null }
   // What the model had in front of it at the end, and how much it can hold.
   context?: ChatFill
 }
@@ -313,7 +320,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   } as const
   try {
     // Codex keeps an open thread's settings, so close it first when what it may reach has changed.
-    const reach = req.reach?.key ?? ''
+    const reach = `${req.reach?.key ?? ''}${req.pictures === undefined ? '' : `|pictures ${req.pictures}`}`
     if (req.resumeId && (openedWith.get(s)?.get(req.resumeId) ?? '') !== reach) await s.request('thread/unsubscribe', { threadId: req.resumeId }, 5000).catch(() => undefined)
     const opening = req.resumeId && req.forkAt
       ? s.forkThread({ ...options, threadId: req.resumeId, lastTurnId: req.forkAt, excludeTurns: true })
@@ -339,6 +346,8 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
   let lastTotal: Usage | null = null
   let fill: ChatFill | undefined
   let answered: Answered | undefined
+  const pictures: MadePicture[] = []
+  let pictureLimit: { resetsAt: number | null } | undefined
   let retryBlocked = false
   let errorText: string | null = null
   let limit: { resetsAt: number | null } | null = null
@@ -358,7 +367,8 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
         case 'item/started': {
           const it = params.item
           if (it.type === 'commandExecution') req.emit('tool_call', { id: it.id, tool: 'Bash', input: { command: unwrapShell(String(it.command ?? '')), cwd: it.cwd } })
-          else if (['fileChange', 'dynamicToolCall', 'collabAgentToolCall', 'imageGeneration'].includes(it.type)) retryBlocked = true
+          else if (it.type === 'imageGeneration') { retryBlocked = true; req.emit('tool_call', { id: it.id, tool: 'ImageGeneration', input: {} }) }
+          else if (['fileChange', 'dynamicToolCall', 'collabAgentToolCall'].includes(it.type)) retryBlocked = true
           else if (it.type === 'mcpToolCall') {
             req.ctx.untrustedSeen = true
             const tool = `mcp__${it.server}__${it.tool}`
@@ -386,6 +396,10 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
             req.emit('tool_result', { id: it.id, content: String(it.aggregatedOutput ?? '').slice(0, 4000), exitCode: it.status === 'declined' ? null : it.exitCode ?? null, isError: it.exitCode !== 0 || it.status === 'failed' || it.status === 'declined' })
           else if (it.type === 'fileChange') {
             req.emit('diff', { id: it.id, isError: it.status === 'failed' || it.status === 'declined', files: (it.changes ?? []).map((c: any) => ({ path: c.path, kind: c.kind?.type ?? c.kind, diff: String(c.diff ?? '').slice(0, 20000) })) })
+          } else if (it.type === 'imageGeneration') {
+            if (it.failure) pictureLimit = { resetsAt: typeof it.failure.resetsAt === 'number' ? it.failure.resetsAt * (it.failure.resetsAt < 1e12 ? 1000 : 1) : null }
+            else if (it.savedPath || it.result) pictures.push(it.savedPath ? { path: String(it.savedPath) } : { base64: String(it.result) })
+            req.emit('tool_result', { id: it.id, content: '', isError: !!it.failure })
           } else if (it.type === 'mcpToolCall')
             req.emit('tool_result', { id: it.id, ...longText(JSON.stringify(it.result ?? it.error ?? null)), isError: !!it.error })
           else if (it.type === 'webSearch') {
@@ -484,7 +498,7 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
     req.emit('usage', { usage })
     if (end.error && !errorText) errorText = end.error
     if (end.error && /usage limit|rate limit/i.test(end.error)) limit = limit ?? { resetsAt: null }
-    if (!text.trim() && end.status === 'completed' && !errorText) errorText = 'Codex finished without a final answer.'
+    if (!text.trim() && end.status === 'completed' && !errorText && !pictures.length && !pictureLimit) errorText = 'Codex finished without a final answer.'
     const ok = end.status === 'completed' && !limit && !errorText
     return {
       ok,
@@ -496,6 +510,8 @@ export async function runCodexTurn(req: TurnRequest, deps: CodexRunnerDeps): Pro
       nativeId: threadId,
       nativeTurn: turnId,
       answered,
+      ...(pictures.length ? { pictures } : {}),
+      ...(pictureLimit ? { pictureLimit } : {}),
       ...(fill ? { context: fill } : {}),
       limitReached: limit,
       error: ok ? null : (errorText ?? end.status),
@@ -557,6 +573,7 @@ function codexConfig(req: TurnRequest): Record<string, any> | null {
   if (req.steps) cfg['tools.update_plan.enabled'] = true
   if (req.mcpServers && Object.keys(req.mcpServers).length) cfg.mcp_servers = req.mcpServers
   Object.assign(cfg, req.reach?.codex)
+  if (req.pictures !== undefined) cfg['features.image_generation'] = req.pictures
   if (req.addDirs?.length) cfg['sandbox_workspace_write.writable_roots'] = req.addDirs
   return Object.keys(cfg).length ? cfg : null
 }

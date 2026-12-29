@@ -61,6 +61,15 @@ async function turn(threadId, turnId, params) {
   if (text.includes('DISCONNECT')) process.exit(1)
   if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, images: params.input.length - 1, threadId })
   if (process.env.FAKE_CONNECTORS && params.input.some((i) => i.type === 'mention' && i.path === 'app://slack-fixture')) reply += ' · Slack app selected'
+  if (text.includes('$imagegen ')) {
+    const item = { type: 'imageGeneration', id: 'pic1', status: 'inProgress', revisedPrompt: null, failure: null }
+    out({ method: 'item/started', params: { threadId, turnId, item } })
+    await new Promise((r) => setTimeout(r, 300))
+    const full = text.includes('NO_PICTURES_LEFT')
+    out({ method: 'item/completed', params: { threadId, turnId, item: { ...item, status: full ? 'failed' : 'completed', failure: full ? { type: 'usageLimitExceeded', limitId: 'codex', resetsAt: Math.floor(Date.now() / 1000) + 7200 } : null, result: full ? '' : 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' } } })
+    reply = full ? 'I could not make it.' : `One picture. on=${t.pictures}`
+  }
+  if (text.includes('PICTURES_ON?')) reply = `on=${t.pictures}`
   if (text.includes('REROUTE')) out({ method: 'model/rerouted', params: { threadId, turnId, fromModel: params.model, toModel: 'gpt-6-luna', reason: 'highRiskCyberActivity' } })
   if (text === 'WEB_SEARCH_ACTIVITY') {
     const item = { type: 'webSearch', query: '', action: null }
@@ -117,7 +126,7 @@ rl.on('line', (line) => {
     case 'app/installed': return reply({ apps: process.env.FAKE_CONNECTORS ? [{ id: 'slack-fixture', runtimeName: 'Slack', enabled: true, callable: true }] : [] })
     case 'account/rateLimits/read': return reply({ ordinaryUsageAllowed: true, rateLimits: snapshot(), rateLimitsByLimitId: null, rateLimitResetCredits: null, accountId: null, rateLimitUpsell: null })
     case 'account/login/start': return reply({ type: 'chatgpt', loginId: 'L1', authUrl: 'https://auth.openai.com/fake' })
-    case 'thread/start': { const id = randomUUID(); threads.set(id, { model: p.model, total: 0 }); return reply({ thread: { id, turns: [] }, model: p.model, reasoningEffort: null }) }
+    case 'thread/start': { const id = randomUUID(); threads.set(id, { model: p.model, total: 0, pictures: p.config?.['features.image_generation'] }); return reply({ thread: { id, turns: [] }, model: p.model, reasoningEffort: null }) }
     case 'thread/resume': { if (!threads.has(p.threadId)) threads.set(p.threadId, { model: p.model, total: 5000 }); return reply({ thread: { id: p.threadId, turns: [] }, model: p.model }) }
     case 'turn/start': { const turnId = randomUUID(); reply({ turn: { id: turnId, items: [], status: 'inProgress' } }); setTimeout(() => turn(p.threadId, turnId, p), 5); return }
     case 'turn/interrupt': return reply({})
