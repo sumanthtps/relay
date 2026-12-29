@@ -195,6 +195,8 @@ export interface Plan {
   resolvedAt?: number | null
   remindAt?: number | null
   request?: string
+  // What the chat was about when a single thread started from it.
+  context?: string
   requestMessageId?: string
   imagePaths?: string[]
   plannerModel?: string

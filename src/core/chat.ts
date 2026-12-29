@@ -36,6 +36,21 @@ const clip = (text: string, max: number) => {
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat
 }
 
+// What happened in a chat while a model was not the one answering: results of threads and plans, and answers from the other tool.
+export function sinceThen(messages: ChatMessage[], titles: Map<string, string> = new Map(), room = 6000): string {
+  const out: string[] = []
+  for (const m of messages.filter(spoken).slice(-10).reverse()) {
+    const thread = m.meta?.planId ? titles.get(String(m.meta.planId)) : undefined
+    const who = m.role === 'user' ? 'User' : m.meta?.engine === 'claude' ? 'Claude' : m.meta?.engine === 'codex' ? 'Codex' : 'Thunder'
+    const text = m.content.trim()
+    const item = `## ${who}${thread ? `, in the thread “${clip(thread, 80)}”` : ''}\n${text.length > 1500 ? `${text.slice(0, 1500)}…` : text}`
+    if (item.length > room) break
+    room -= item.length
+    out.unshift(item)
+  }
+  return out.join('\n\n')
+}
+
 // What a new model needs to carry on. Built here, so it costs nothing to write.
 export function shortBrief(messages: ChatMessage[], files: string[] = []): string {
   const said = messages.filter(spoken)

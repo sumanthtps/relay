@@ -181,6 +181,8 @@ function reasonForKind(s: PlanSubtask, tier: Tier): string {
     case 'summarize':
     case 'extract':
       return 'read and summarise'
+    case 'answer':
+      return 'question'
     case 'review':
       return 'final review'
     default:
