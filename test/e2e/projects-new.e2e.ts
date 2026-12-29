@@ -29,7 +29,7 @@ try {
   const dlg = w.getByRole('dialog', { name: 'New project' })
   await dlg.getByLabel('Name').fill('Checkout redesign')
   await dlg.getByLabel('Instructions').fill('Money is always in cents.')
-  await dlg.getByRole('button', { name: 'Drop a folder, or choose one' }).click()
+  await dlg.getByRole('button', { name: 'Drop folders or files, or choose' }).click()
   await dlg.locator('.np-item').nth(1).waitFor()
   await w.screenshot({ path: join(shots, 'new-project.png') })
   await dlg.getByRole('button', { name: 'Create', exact: true }).click()

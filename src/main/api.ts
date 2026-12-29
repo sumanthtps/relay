@@ -35,6 +35,8 @@ import type { AppNote } from '../shared/reviewApps'
 import { listPullQueue, mergesByViewer, type MergeCursor, type PullQueueKind } from '../core/pullQueues'
 import { INSTALL_COMMANDS } from '../core/env'
 import { ghLogin, ghStatus } from '../core/review'
+import { listRepos, repoFolder } from '../core/repoFolder'
+import { repoName } from '../shared/github'
 import { DEFAULT_SETTINGS, type ApprovalDecision, type Effort, type StepEdit, type BuildAction, type EngineId, type OrchestratorMode, type Profile, type Settings } from '../shared/types'
 import { hostname, platform, release, arch, homedir } from 'node:os'
 import type { RoutingRule } from '../core/router'
@@ -98,6 +100,7 @@ export function buildApi(relay: Relay, host: Host) {
   let connecting: AbortController | undefined
   const connectorBins = () => ({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path })
   type Scan = Awaited<ReturnType<typeof scanArtifacts>>
+  const workFolders = () => relay.db.listProjects().flatMap((p) => [p.path, ...relay.repos(p.id).map((r) => r.path)])
   const claudeImports = () => relay.db.kvGet<ClaudeImport[]>('artifacts:claude') ?? []
   let scanner: Worker | undefined
   let running: Promise<Scan> | undefined
@@ -220,6 +223,12 @@ export function buildApi(relay: Relay, host: Host) {
       const look = await firstLook(p)
       const had = relay.db.listProjects().find((x) => x.path === p)
       return had ? { ...look, name: had.name, instructions: relay.projectInstructions(had.id), tasks: [], known: true } : look
+    },
+    githubRepos: () => listRepos(workFolders()),
+    githubRepoFolder: (name: string) => {
+      const ref = repoName(z.string().max(300).parse(name))
+      if (!ref) throw new Error('That repository name is not valid.')
+      return repoFolder(ref, workFolders())
     },
     startTasks: (id: string, tasks: string[]) => relay.startTasks(z.string().parse(id), z.array(z.string().trim().min(1).max(300)).max(5).parse(tasks)),
     createProject: async (o: { name: string; instructions?: string; paths?: string[] }) => {
