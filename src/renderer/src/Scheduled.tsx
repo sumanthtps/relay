@@ -12,8 +12,11 @@ const DAY = 86400e3
 const STARTERS = [
   { title: 'Morning catch-up', icon: 'sun', every: 'weekdays', time: '09:00', prompt: 'Say what changed in this project since the last working day, what is still open, and what to do first. Keep it under ten lines.' },
   { title: 'Weekly review', icon: 'history', every: 'weekly', day: 5, time: '17:00', prompt: 'Sum up what was finished in this project this week, what is unfinished, and any risk worth knowing about next week.' },
-  { title: 'Package check', icon: 'shield', every: 'weekly', day: 1, time: '10:00', prompt: 'List the packages in this project that are out of date or have a known security problem, the most serious first. Do not change anything.' }
+  { title: 'Package updates', icon: 'shield', every: 'weekly', day: 1, time: '10:00', upkeep: 'packages', prompt: 'Update the packages in this project that are out of date or have a known security problem, the most serious first.' },
+  { title: 'Broken checks', icon: 'wrench', every: 'weekdays', time: '08:00', upkeep: 'changes', prompt: 'Run this project’s tests, type check and lint. Find the cause of anything that fails and fix it.' },
+  { title: 'Docs that fell behind', icon: 'doc', every: 'weekly', day: 4, time: '16:00', upkeep: 'changes', prompt: 'Compare the README and the other docs with what the code does now. Correct what is wrong or missing. Leave the rest as it is.' }
 ] as const
+const RESULTS = [{ value: '', label: 'Answer in a chat' }, { value: 'changes', label: 'Prepare a change' }, { value: 'packages', label: 'Update packages' }]
 const HOW = [{ value: 'hourly', label: 'Every hour' }, { value: 'daily', label: 'Every day' }, { value: 'weekdays', label: 'Weekdays' }, { value: 'weekly', label: 'Every week' }]
 const stamp = (at: number) => new Date(at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })
 const until = (ms: number) => ms < 60e3 ? 'in under a minute' : ms < 3600e3 ? `in ${Math.round(ms / 60e3)} min` : `in ${Math.round(ms / 3600e3)} h`
@@ -39,10 +42,11 @@ export function ScheduledTasks() {
   const schedules = useStore((s) => s.schedules)
   const projects = useStore((s) => s.projects)
   const catalog = useStore((s) => s.catalog)
-  type Draft = { id?: string; title: string; prompt: string; projectId: string | null; model: string; effort: Effort; every: ScheduledTask['every']; day?: number; time: string; mode: OrchestratorMode }
+  type Draft = { id?: string; title: string; prompt: string; projectId: string | null; model: string; effort: Effort; every: ScheduledTask['every']; day?: number; time: string; mode: OrchestratorMode; upkeep?: ScheduledTask['upkeep'] }
   const blank: Draft = { title: '', prompt: '', projectId: null, model: catalog.find((m) => m.tier === 'light')?.id ?? 'haiku', effort: 'low', every: 'daily', time: '09:00', mode: 'auto' }
   const [draft, setDraft] = useKept<Draft | null>('schedule', null)
   const { first, opened, back } = useOpener()
+  const builder = catalog.find((m) => m.tier === 'mid' && m.isDefault)?.id ?? catalog.find((m) => m.tier === 'mid')?.id ?? blank.model
   const left = STARTERS.filter((s) => !schedules.some((t) => t.title === s.title))
   return (
     <>
@@ -62,10 +66,12 @@ export function ScheduledTasks() {
             <Dropdown label="Project" value={draft.projectId ?? ''} onChange={(v) => setDraft({ ...draft, projectId: v || null })} options={[{ value: '', label: 'No project' }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} />
             <Dropdown label="Model" value={draft.model} onChange={(model) => setDraft({ ...draft, model })} options={modelOptions(catalog)} />
             <Dropdown label="Effort" value={draft.effort} onChange={(effort) => setDraft({ ...draft, effort })} options={EFFORT_OPTIONS} />
+            <Dropdown label="Result" value={draft.upkeep ?? ''} onChange={(v) => setDraft({ ...draft, upkeep: (v || null) as Draft['upkeep'] })} options={RESULTS} />
             <div style={{ flexGrow: 1 }} />
             <button type="button" className="btn gh" onClick={() => { setDraft(null); back() }}>Cancel</button>
-            <button type="button" className="btn pr" disabled={!draft.prompt.trim() || !draft.time} onClick={() => void safe(api.call('saveSchedule', { ...draft, title: draft.title || undefined })).then((r) => { if (r) { setDraft(null); back() } })}>Save</button>
+            <button type="button" className="btn pr" disabled={!draft.prompt.trim() || !draft.time || !!draft.upkeep && !draft.projectId} onClick={() => void safe(api.call('saveSchedule', { ...draft, title: draft.title || undefined })).then((r) => { if (r) { setDraft(null); back() } })}>Save</button>
           </div>
+          {draft.upkeep && <p className="task-note">{draft.projectId ? 'Works in its own copy of the project and runs its checks. Nothing in your project changes until you merge.' : 'Choose a project for this task.'}</p>}
         </div>
       )}
       {schedules.map((t) => {
@@ -76,6 +82,7 @@ export function ScheduledTasks() {
             <span>{t.title}</span>
             <small>{[repeats(t), projects.find((p) => p.id === t.projectId)?.name, catalog.find((m) => m.id === t.model)?.label ?? t.model, t.nextRun && `next ${stamp(t.nextRun)}`].filter(Boolean).join(' · ')}</small>
             {t.lastRun && <small className={bad ? t.lastOutcome! : ''} title={t.lastError ?? undefined}><I n={bad ? 'warn' : t.lastOutcome === 'started' ? 'clock' : 'check'} s={12} />{t.lastOutcome === 'started' ? 'Running since' : bad ? `Last run ${t.lastOutcome},` : 'Last ran'} {stamp(t.lastRun)}</small>}
+            {t.upkeep && t.result && <small className={/fail|not finish/.test(t.result) ? 'failed' : /^Ready|^Waiting/.test(t.result) ? 'ready' : ''}><I n="merge" s={12} />{t.result}</small>}
             {t.pausedReason && <small className="skipped"><I n="pause" s={12} />Paused: {t.pausedReason}</small>}
           </div>
           {t.sessionId && <button type="button" className="ib" title="Open its chat" aria-label="Open chat" onClick={() => void openSession(t.sessionId)}><I n="chat" s={16} /></button>}
@@ -87,7 +94,7 @@ export function ScheduledTasks() {
       })}
       {!draft && left.length > 0 && <div className="starters" role="group" aria-label="Ideas to start from">
         <h2>Ideas</h2>
-        {left.map(({ icon, ...s }) => <button key={s.title} type="button" className="card" title={s.prompt} onClick={(e) => { opened(e); setDraft({ ...blank, ...s, projectId: projects.length === 1 ? projects[0]!.id : null }) }}><I n={icon} s={18} /><span>{s.title}<small>{repeats({ day: undefined, ...s })}</small></span><I n="plus" s={14} /></button>)}
+        {left.map(({ icon, ...s }) => <button key={s.title} type="button" className="card" title={s.prompt} onClick={(e) => { opened(e); setDraft({ ...blank, ...s, ...('upkeep' in s ? { model: builder, effort: 'medium' as const } : {}), projectId: projects.length === 1 ? projects[0]!.id : null }) }}><I n={icon} s={18} /><span>{s.title}<small>{repeats({ day: undefined, ...s })}{'upkeep' in s ? ' · ready to merge' : ''}</small></span><I n="plus" s={14} /></button>)}
       </div>}
     </>
   )

@@ -187,6 +187,8 @@ export interface Plan {
   queued?: string[]
   mergeAfter?: string | null
   reviewWaves?: boolean
+  // Made by a scheduled task. "packages" installs its own instead of sharing the project's.
+  upkeep?: 'changes' | 'packages'
   workspace?: string
   revision?: number
   pinned?: boolean
@@ -519,6 +521,10 @@ export interface ScheduledTask {
   // For weekly: 0 is Sunday.
   day?: number
   time: string
+  // Makes a change in a copy of the project and leaves it to be merged.
+  upkeep?: 'changes' | 'packages' | null
+  planId?: string | null
+  result?: string | null
   enabled: boolean
   sessionId: string | null
   lastRun: number | null

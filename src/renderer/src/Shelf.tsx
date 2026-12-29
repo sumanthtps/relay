@@ -3,6 +3,7 @@ import { artifactProject } from '../../shared/artifacts'
 import { collapse, dayCounts, dayStart, KINDS, nameOf, noShelves, put, SHELVES, words, type Kind, type ShelfFile, type ShelfState } from '../../shared/shelf'
 import type { EngineId } from '../../shared/types'
 import { Dropdown } from './Dropdown'
+import { DoLater } from './DoLater'
 import { EventRules } from './EventRules'
 import { ScheduledTasks } from './Scheduled'
 import { openFile } from './files'
@@ -491,7 +492,7 @@ export function ShelfPage({ tab }: { tab: ShelfTab }) {
       {library ? <>
         <Board groups={groups} list={list} tools={tools} width={width} />
         {!progress && !scanError && !n && <div className="empty">{shelf && !shelf.paths.length ? 'This shelf is empty. Drag covers onto its name, or use a file’s menu.' : own === 'kept' && !shelves.kept.length ? 'Pin a file to keep it here.' : empty}{filtered ? <button type="button" className="btn" onClick={reset}>Reset filters</button> : <button type="button" className="btn" onClick={() => void newChat(null)}>New chat</button>}</div>}
-      </> : <><ScheduledTasks /><EventRules /></>}
+      </> : <><ScheduledTasks /><DoLater /><EventRules /></>}
     </div>
     {chosen.length > 0 && <Chosen n={chosen.length}>
       <button type="button" className="btn pr" onClick={() => askAbout(chosen)}><I n="chat" />Ask about {chosen.length === 1 ? 'it' : 'them'}</button>

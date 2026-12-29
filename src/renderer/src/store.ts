@@ -106,6 +106,7 @@ export interface State {
   memories: import('../../shared/types').MemoryItem[]
   schedules: import('../../shared/types').ScheduledTask[]
   eventRules: import('../../shared/types').EventRule[]
+  doLater: import('../../shared/later').Later | null
   tickets: import('../../shared/tickets').Ticket[]
 }
 
@@ -181,6 +182,7 @@ let state: State = {
   profile: null,
   memories: [],
   schedules: [],
+  doLater: null,
   tickets: [],
   eventRules: []
 }
@@ -248,6 +250,8 @@ export const goBack = () => go(back, fwd)
 export const goForward = () => go(fwd, back)
 
 // Like useState, for what is typed and not sent yet. It is still there after a visit to another page. Setting undefined forgets it.
+export const readLater = (): void => void api.call('later').then((doLater) => set({ doLater }), () => undefined)
+
 export function useKept<T>(key: string, initial: T): [T, (next: T | undefined | ((now: T) => T | undefined)) => void] {
   const read = (s: State) => key in s.kept ? s.kept[key] as T : initial
   const value = useStore(read)
@@ -364,6 +368,7 @@ export async function loadState(initialChatId?: string, restore = true): Promise
     set((st) => ({ plans: { ...by, ...st.plans } }))
   })
   void api.call('schedules').then((schedules) => set({ schedules }))
+  readLater()
   void api.call('tickets').then((tickets) => set({ tickets }))
   void api.call('eventRules').then((eventRules) => set({ eventRules }))
   void api.call('chores').then((chores) => set({ chores }))
@@ -655,6 +660,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'event-rules':
       set({ eventRules: d })
+      break
+    case 'later':
+      set({ doLater: d })
       break
     case 'schedules':
       set({ schedules: d })

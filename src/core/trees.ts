@@ -72,7 +72,7 @@ async function linkInstalled(repo: { root: string; sub: string }, path: string):
   }
 }
 
-export async function openTree(folder: string, dir: string, id: string): Promise<ThreadTree | null> {
+export async function openTree(folder: string, dir: string, id: string, link = true): Promise<ThreadTree | null> {
   const repo = await repoOf(folder)
   if (!repo || await tooBig(repo.root)) return null
   const path = join(dir, id)
@@ -80,7 +80,7 @@ export async function openTree(folder: string, dir: string, id: string): Promise
   const base = await snapshot(repo.root, dir)
   mkdirSync(dir, { recursive: true })
   await git(repo.root, ['worktree', 'add', '--detach', '--force', path, base])
-  await linkInstalled(repo, path)
+  if (link) await linkInstalled(repo, path)
   return { ...repo, path: realpathSync(path), base }
 }
 
