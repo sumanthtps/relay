@@ -65,6 +65,8 @@ import type { RepoRisk } from '../shared/repoRisk'
 import { EXTRAS_SCHEMA, extrasAsk, pieces, placeExtras, readExtras, undoneNote, type Extra } from '../shared/extras'
 import { otherRules, ruleIdeas } from './rules'
 import type { RuleIdea } from '../shared/rules'
+import { whoWrote, withWrote, wroteOf, type Wrote } from './lines'
+import type { FileLines, LineChat } from '../shared/lines'
 import { ASKED, BRIEF_ASK, briefText, takeBrief, threadFiles, type BriefEntry, type BriefNote } from '../shared/brief'
 import { STEPS_ASK, stepReader } from '../shared/steps'
 import { exportZip, keywords, memoryExtractionPrompt, newMemory, parseImport, searchHistory, syncGlobalInstructions, userLevelMemoryLines } from './memory'
@@ -1765,9 +1767,11 @@ export class Relay extends EventEmitter {
       checkFolder(this.cwdFor(session))
       const release = await this.workers.acquire('claude', [this.cwdFor(session), ...copies.slice(1).map((t) => t.root)], new AbortController().signal)
       try {
+        const parts = await Promise.all(copies.map(async (t) => ({ t, diff: await threadDiff(t, this.trees) })))
         const merged = await mergeTrees(copies, this.trees, plan.id)
         const fresh = this.db.getPlan(planId) ?? plan
         fresh.mergedAt = Date.now()
+        this.rememberLines(planId, fresh.mergedAt, parts)
         fresh.mergeAfter = null
         this.savePlan(fresh)
         this.setBriefState(session, planId, 'merged')
@@ -1779,12 +1783,51 @@ export class Relay extends EventEmitter {
     })
   }
 
+  private rememberLines(planId: string, at: number, parts: { t: ThreadTree; diff: Awaited<ReturnType<typeof threadDiff>> }[]): void {
+    const paths = new Set<string>()
+    for (const { t, diff } of parts) for (const f of diff.files) {
+      const full = (p: string) => join(t.root, t.name && p.startsWith(`${t.name}/`) ? p.slice(t.name.length + 1) : p)
+      const from = /^rename from (.+)$/m.exec(f.diff.split(/^@@ /m, 1)[0]!)?.[1]
+      const wrote = wroteOf(planId, at, f.diff)
+      const old = from ? this.db.kvGet<Wrote[]>(`wrote:${join(t.root, from)}`) : null
+      if (!wrote && !old) continue
+      this.db.kvSet(`wrote:${full(f.path)}`, withWrote([...old ?? [], ...this.db.kvGet<Wrote[]>(`wrote:${full(f.path)}`) ?? []], wrote ? [wrote] : []))
+      paths.add(full(f.path))
+    }
+    this.db.kvSet(`wrotein:${planId}`, [...paths])
+  }
+
+  // Which chat wrote each line of a file, or null when no thread's work in it was kept.
+  fileLines(path: string): FileLines | null {
+    let real = path
+    try { real = realpathSync(path) } catch {}
+    const records = this.db.kvGet<Wrote[]>(`wrote:${path}`) ?? this.db.kvGet<Wrote[]>(`wrote:${real}`)
+    if (!records?.length || statSync(path).size > 2 * 1024 * 1024) return null
+    const { planIds, of } = whoWrote(readFileSync(path, 'utf8'), records)
+    const chats = planIds.map((planId): LineChat => {
+      const at = records.filter((r) => r.planId === planId).at(-1)!.at
+      const plan = this.db.getPlan(planId)
+      if (!plan) return { planId, sessionId: '', title: 'A chat you deleted', model: '', at, asked: '', said: '', gone: true }
+      const mine = this.db.listMessages(plan.sessionId).filter((m) => (m.meta as any)?.planId === planId)
+      const row = plan.rows.at(-1)
+      return {
+        planId, sessionId: plan.sessionId, title: plan.title, at, gone: false,
+        model: row ? findModel(this.catalog(), row.assignment.model)?.label ?? row.assignment.model : '',
+        asked: (plan.request ?? row?.goal ?? '').slice(0, 600), said: (mine.filter((m) => m.role === 'assistant').at(-1)?.content ?? '').slice(0, 900)
+      }
+    })
+    return { chats, of }
+  }
+
   undoMergeThread(planId: string): Promise<Plan> {
     return this.oneMerge(async () => {
       const { plan, session } = this.threadOf(planId)
       const copies = this.copiesOf(plan)
       if (!plan.mergedAt || !copies.length) throw new Error('This merge can no longer be undone.')
       await undoMerge(copies, this.trees, plan.id)
+      for (const path of this.db.kvGet<string[]>(`wrotein:${planId}`) ?? []) {
+        this.db.kvSet(`wrote:${path}`, (this.db.kvGet<Wrote[]>(`wrote:${path}`) ?? []).filter((w) => w.planId !== planId || w.at !== plan.mergedAt))
+      }
       plan.mergedAt = null
       this.savePlan(plan)
       this.setBriefState(session, planId, 'ready')

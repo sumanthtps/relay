@@ -260,6 +260,7 @@ export function buildApi(relay: Relay, host: Host) {
     updateProject: (id: string, patch: { name?: string; pinned?: boolean }) => relay.db.updateProject(id, patch),
     removeProject: (id: string) => relay.db.removeProject(id),
     projectMeta: (id: string) => relay.projectMeta(id),
+    fileLines: (path: string) => relay.fileLines(path),
     ruleIdeas: (id: string) => relay.ruleIdeas(id),
     settleRule: (projectId: string, id: string, rule: string | null) => relay.settleRule(projectId, id, rule),
     projectRisks: (id: string) => relay.projectRisks(id),

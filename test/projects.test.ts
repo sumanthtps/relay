@@ -205,6 +205,27 @@ describe('changes nobody asked for', () => {
   })
 })
 
+describe('who wrote a line', () => {
+  it('is known after a merge, moves with the line, and goes with the merge', async () => {
+    writeFileSync(join(work, 'notes.txt'), 'mine\n')
+    const file = join(work, 'new.txt')
+    expect(relay.fileLines(join(work, 'notes.txt'))).toBeNull()
+    const id = await thread('EDIT_FILE new.txt=a-line-from-the-thread')
+    await relay.approvePlan(id)
+    await relay.mergeThread(id)
+    writeFileSync(file, `by hand\n${readFileSync(file, 'utf8')}`)
+    const found = relay.fileLines(file)!
+    expect(found.of.slice(0, 2)).toEqual([null, 0])
+    expect(found.chats[0]).toMatchObject({ planId: id, sessionId: chat, gone: false })
+    expect(found.chats[0]!.said).toBeTruthy()
+    expect(found.chats[0]!.asked).toContain('EDIT_FILE new.txt')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('by hand\n', ''))
+    await relay.undoMergeThread(id)
+    writeFileSync(file, 'a-line-from-the-thread\n')
+    expect(relay.fileLines(file)).toBeNull()
+  })
+})
+
 describe('the project brief', () => {
   it('passes one thread’s findings to the next, on the other provider too', async () => {
     const a = await thread('MAKE_BRIEF and EDIT_FILE new.txt=hello')
