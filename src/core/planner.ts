@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { waves } from '../shared/waves'
-import type { PlanSubtask, SubtaskKind, Tier } from '../shared/types'
+import type { EngineId, PlanSubtask, SubtaskKind, Tier } from '../shared/types'
 
 export const SUBTASK_KINDS: SubtaskKind[] = [
   'connector_read',
@@ -31,7 +31,8 @@ const SubtaskSchema = z.object({
   tools_needed: list(32, 200),
   difficulty: z.number().int().min(1).max(5),
   acceptance: z.string().trim().max(4000).default(''),
-  suggested_tier: z.enum(['light', 'mid', 'heavy']).default('mid')
+  suggested_tier: z.enum(['light', 'mid', 'heavy']).default('mid'),
+  engine: z.enum(['claude', 'codex']).nullish().catch(null)
 })
 
 export const PlanSchema = z.object({
@@ -57,7 +58,7 @@ export const PLAN_JSON_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['id', 'title', 'kind', 'goal', 'inputs', 'depends_on', 'tools_needed', 'difficulty', 'acceptance', 'suggested_tier'],
+        required: ['id', 'title', 'kind', 'goal', 'inputs', 'depends_on', 'tools_needed', 'difficulty', 'acceptance', 'suggested_tier', 'engine'],
         properties: {
           id: { type: 'string' },
           title: { type: 'string' },
@@ -68,7 +69,8 @@ export const PLAN_JSON_SCHEMA = {
           tools_needed: { type: 'array', items: { type: 'string' } },
           difficulty: { type: 'integer', minimum: 1, maximum: 5 },
           acceptance: { type: 'string' },
-          suggested_tier: { type: 'string', enum: ['light', 'mid', 'heavy'] }
+          suggested_tier: { type: 'string', enum: ['light', 'mid', 'heavy'] },
+          engine: { type: 'string', enum: ['claude', 'codex', 'either'], description: 'The tool the user named for this step, otherwise either' }
         }
       }
     }
@@ -85,6 +87,7 @@ export function plannerInstructions(connectors: string[]): string {
     'difficulty: 1 trivial, 3 routine engineering, 5 hard debugging or design.',
     'tools_needed: name connectors as mcp__<server>__* and built-in tools as Read, Edit, Bash, WebSearch.',
     'Use the connector IDs listed below as <server>. Give each connector its own step so it can run on the selected provider and model.',
+    'engine: "claude" or "codex" only when the user asks for that tool, or one of its models, to do the step. Otherwise "either": Thunder shares the steps between both, so do not favour your own. When the user names a tool, set needs_plan to true, even for a question.',
     'acceptance: one concrete check, such as "tests in auth.spec.ts pass" or "returns a list of issue ids".',
     'Use short unique IDs without spaces or slashes. Split independent reads into parallel steps when useful. Keep writes that touch the same files together. Make review and publication depend on the work being checked.',
     'For a short question that requires no tools, set needs_plan to false and give one subtask of kind answer. For a single action that uses tools, give a one-step plan.',
@@ -139,7 +142,8 @@ export function toSubtasks(plan: RawPlan): PlanSubtask[] {
     toolsNeeded: s.tools_needed,
     difficulty: s.difficulty,
     acceptance: s.acceptance,
-    suggestedTier: s.suggested_tier as Tier
+    suggestedTier: s.suggested_tier as Tier,
+    ...(s.engine ? { askedEngine: s.engine } : {})
   }))
 }
 
@@ -177,6 +181,14 @@ export function isWork(text: string): boolean {
   const t = text.trim()
   if (QUESTION.test(t) && !WORK_VERBS.test(t)) return false
   return WORK_VERBS.test(t) || t.split(/\s+/).length > 30
+}
+
+// "Ask Codex to…" or "use Claude for…" at the start of a request. Work that is only about a tool does not count.
+const ASKED = /(?:^|[.!?,;:\n]\s*|\b(?:and|then|please|(?:can|could|would) you|i want you to)\s+)(?:(?:ask|tell|let|have)\s+(claude(?: code)?|codex)\s+[a-z]|get\s+(claude(?: code)?|codex)\s+to\b|use\s+(claude(?: code)?|codex)(?:\s+(?:to|for)\b|\s*(?:[.!,;\n]|$)))/gi
+
+export function askedEngine(text: string): EngineId | null {
+  const found = new Set([...text.matchAll(ASKED)].map((m): EngineId => (m[1] ?? m[2] ?? m[3])!.toLowerCase() === 'codex' ? 'codex' : 'claude'))
+  return found.size === 1 ? [...found][0]! : null
 }
 
 export function guessKind(text: string): SubtaskKind {

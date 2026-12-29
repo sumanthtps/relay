@@ -92,6 +92,8 @@ export interface PlanSubtask {
   difficulty: number
   acceptance: string
   suggestedTier: Tier
+  // The tool you named for this step.
+  askedEngine?: EngineId | null
 }
 
 export interface Assignment {

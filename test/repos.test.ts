@@ -34,7 +34,7 @@ beforeEach(async () => {
   app = repo('app', { 'page.ts': 'old\n' })
   api = repo('api', { 'server.ts': 'route\n' })
   relay = new Relay(join(dir, 'data'))
-  relay.saveSettings({ autoApprove: false, claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
+  relay.saveSettings({ autoApprove: false, balancePlans: false, claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
   await relay.init()
   project = relay.db.addProject(app).id
   chat = relay.createSession({ projectId: project, mode: 'auto', model: 'sonnet' }).id

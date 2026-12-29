@@ -42,13 +42,14 @@ import { secretsInCommand, type SecretFinding } from './secrets'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, commandReaches, needsCare, isDangerous } from './policy'
 import { loadImages, saveWholeChat, shortBrief, shortenAsk, wholeChat, withContext, type Version, Versions } from './chat'
 import { runClaudeTurn, runCodexTurn, type Steer, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
-import { autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
+import { askedEngine, autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
 import { chatLocal } from './localModels'
 import { readLocalAttachment } from './localAttachment'
 import { canRunLocalStep, LOCAL_CONTEXTS, LOCAL_PREFS, localInputChars, localModelInfo, localModelName, type LocalMessage, type LocalPrefs } from '../shared/localModels'
 import { JOBS, jobRule, type JobId, type JobModel } from '../shared/jobModels'
 import { findBetter, groupName, groupOf, LEARN_DAYS, type LearnAsk, type LearnGroup, type LearnView } from '../shared/learn'
 import { countOf, usdFor } from '../shared/prices'
+import type { Assignment } from '../shared/types'
 import { routePlan, routeSubtask, failoverAssignment, escalateAssignment, type RouteContext, type RoutingRule } from './router'
 import { estimateSubtask, heavyEquivalent, sumRanges } from './estimator'
 import { findModel, preferredModel, effortForTier, supportedEffort } from './catalog'
@@ -2118,7 +2119,7 @@ export class Relay extends EventEmitter {
     return {
       learned: (s) => { const g = groupOf(s.kind, s.difficulty); return (g && learned[g]) || null },
       catalog: this.catalog(),
-      engines: this.engines.getStatus().map((s) => ({ engine: s.engine, state: s.state, usedPercent: Math.max(0, ...s.windows.map((w) => w.usedPercent)) })),
+      engines: this.engines.getStatus().map((s) => ({ engine: s.engine, state: s.state, usedPercent: s.windows.length ? Math.max(...s.windows.map((w) => w.usedPercent)) : null })),
       rules: this.db.listRules(),
       preferEngine: this.settings.defaultEngine
     }
@@ -2796,8 +2797,10 @@ export class Relay extends EventEmitter {
     let plan = mode === 'on'
     let reason = mode === 'on' ? 'Orchestrator on' : 'Orchestrator off'
     let quickThread = false
+    const asked = opts.fromEvent ? null : askedEngine(request)
+    const other = !!asked && asked !== session.engine && this.engineAvailable(asked)
     if (isProject && mode === 'auto' && !opts.newThread && !opts.quote) {
-      const threads = this.db.listPlans(session.id).filter((p) => p.rows.length === 1 && p.status !== 'cancelled' && !p.resolvedAt).map((p) => ({ id: p.id, title: p.title, goal: p.rows[0].goal, status: p.status, createdAt: p.createdAt }))
+      const threads = this.db.listPlans(session.id).filter((p) => p.rows.length === 1 && p.status !== 'cancelled' && !p.resolvedAt && (!asked || p.rows[0].assignment.engine === asked)).map((p) => ({ id: p.id, title: p.title, goal: p.rows[0].goal, status: p.status, createdAt: p.createdAt }))
       const target = opts.threadId ? threads.find((t) => t.id === opts.threadId) ?? null : matchThread(text, threads)
       if (target && ['done', 'failed'].includes(target.status)) {
         this.addMessage({ sessionId, role: 'system', content: `Sent to thread “${target.title}”`, meta: { kind: 'routed', planId: target.id } })
@@ -2811,13 +2814,13 @@ export class Relay extends EventEmitter {
       reason = 'new thread'
     } else if (isProject && mode === 'auto') {
       const d = autoDecide(request)
-      plan = d.plan || isWork(request) || !!opts.newThread
+      plan = d.plan || isWork(request) || other
       quickThread = plan && !d.plan
       reason = d.plan ? d.reason : plan ? 'task, runs as a thread' : 'question, answered here'
     } else if (mode === 'auto') {
       const d = autoDecide(request)
-      plan = d.plan
-      reason = d.reason
+      plan = d.plan || other
+      reason = other ? `you asked for ${engineName(asked!)}` : d.reason
     }
     if (!this.engineAvailable(session.engine)) {
       const other: EngineId = session.engine === 'claude' ? 'codex' : 'claude'
@@ -2943,9 +2946,11 @@ export class Relay extends EventEmitter {
   }
 
   private async startThread(session: Session, text: string, reason: string, opts: SendOptions, requestMessageId?: string, local?: string, race?: { id: string; engine: EngineId }): Promise<void> {
-    const sub: PlanSubtask = { id: 't1', title: opts.fromEvent ?? titleFrom(text), kind: local ? 'answer' : guessKind(text), goal: text, inputs: [], dependsOn: [], toolsNeeded: local ? [] : ['Read', 'Edit', 'Write', 'Bash'], difficulty: local ? 1 : 3, acceptance: '', suggestedTier: local ? 'light' : 'mid' }
+    const asked = local || race || opts.fromEvent ? null : askedEngine(opts.raw ?? text)
+    const sub: PlanSubtask = { id: 't1', title: opts.fromEvent ?? titleFrom(text), kind: local ? 'answer' : guessKind(text), goal: text, inputs: [], dependsOn: [], toolsNeeded: local ? [] : ['Read', 'Edit', 'Write', 'Bash'], difficulty: local ? 1 : 3, acceptance: '', suggestedTier: local ? 'light' : 'mid', ...(asked ? { askedEngine: asked } : {}) }
+    const roomier = this.roomier(session)
     const a = local ? { subtaskId: sub.id, engine: session.engine, model: session.model, effort: 'low' as const, tier: 'light' as const, reason: 'Selected Ollama model', pinned: false }
-      : routePlan([sub], { ...this.routeContext(), preferEngine: this.roomier(session) })[0]
+      : routePlan([sub], { ...this.routeContext(), preferEngine: roomier ?? session.engine }, roomier ? [] : this.lastTurn(session))[0]
     if (race && a.engine !== race.engine) {
       const m = preferredModel(this.catalog(), race.engine, a.tier) ?? this.catalog().find((x) => x.engine === race.engine && x.isDefault)
       if (!m) throw new Error(`No ${engineName(race.engine)} model is available.`)
@@ -2990,14 +2995,23 @@ export class Relay extends EventEmitter {
     }
   }
 
-  // Start new project work on whichever plan has clearly more left.
-  private roomier(session: Session): EngineId {
-    if (!session.projectId || this.settings.balancePlans === false) return session.engine
+  // The step before this one, so single steps take turns as the steps of one plan do.
+  private lastTurn(session: Session): Assignment[] {
+    if (this.settings.balancePlans === false) return []
+    const last = this.db.listPlans(session.id).filter((p) => p.status !== 'cancelled').flatMap((p) => p.rows)
+      .findLast((r) => r.status !== 'skipped' && !r.assignment.pinned && r.assignment.reason !== 'your choice' && !localModelName(r.assignment.model))
+    return last ? [last.assignment] : []
+  }
+
+  // Start new project work on whichever plan has clearly more left. Null when neither does.
+  private roomier(session: Session): EngineId | null {
+    if (!session.projectId || this.settings.balancePlans === false) return null
     const other: EngineId = session.engine === 'claude' ? 'codex' : 'claude'
-    if (!this.engineAvailable(other)) return session.engine
+    if (!this.engineAvailable(other)) return null
     const used = (e: EngineId) => { const w = this.engines.statusOf(e).windows; return w.length ? Math.max(...w.map((x) => x.usedPercent)) : null }
     const [mine, theirs] = [used(session.engine), used(other)]
-    return mine !== null && theirs !== null && mine - theirs >= 10 ? other : session.engine
+    if (mine === null || theirs === null || Math.abs(mine - theirs) < 10) return null
+    return mine > theirs ? other : session.engine
   }
 
   async steerThread(planId: string, text: string, opts: SendOptions = {}, routed = false): Promise<void> {
@@ -3377,7 +3391,7 @@ export class Relay extends EventEmitter {
       const assignments = routePlan(subtasks, {
         ...this.routeContext(), preferEngine: session.engine, needsImages: () => !!opts.images?.length,
         connectorRoute: (step) => this.connectorStepRoute(session, available, step)
-      })
+      }, this.lastTurn(session))
       const history = this.db.history()
       const tpp = this.engines.tokensPerPercent()
       const rows: PlanRow[] = subtasks.map((s, i) => {

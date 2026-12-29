@@ -31,7 +31,7 @@ beforeEach(async () => {
   writeFileSync(join(work, 'node_modules', 'x.js'), '1')
   git('add', '-A'); git('commit', '-qm', 'first')
   relay = new Relay(join(dir, 'data'))
-  relay.saveSettings({ autoApprove: false, claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
+  relay.saveSettings({ autoApprove: false, balancePlans: false, claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
   await relay.init()
   project = relay.db.addProject(work).id
   chat = relay.createSession({ projectId: project, mode: 'auto', model: 'sonnet' }).id
