@@ -73,6 +73,7 @@ export function approvalAsk(a: ApprovalRequest): string {
 function planAsk(p: Plan): string {
   if (p.status === 'draft') return `Start “${p.title}”?`
   if (p.status === 'paused') return `Go on with “${p.title}”?`
+  if (p.asks?.length) return p.asks[0]!
   if (canMerge(p)) return `Merge “${p.title}”?`
   return `“${p.title}” did not finish`
 }
@@ -123,7 +124,7 @@ export function needs({ projects, sessions, plans, approvals, reviews = [], tick
 }
 
 // Finished work with nothing left to do but merge it. Everything else waits for an answer first.
-export const isReady = (n: Need): boolean => !n.approvals.length && !n.review && !n.ticket && n.plans.length === 1 && n.plans[0]!.status === 'done' && canMerge(n.plans[0]!)
+export const isReady = (n: Need): boolean => !n.approvals.length && !n.review && !n.ticket && n.plans.length === 1 && n.plans[0]!.status === 'done' && !n.plans[0]!.asks?.length && canMerge(n.plans[0]!)
 
 // The chats and threads to list. A chat with open threads is reached through them, so a task is never listed twice.
 export function rows({ sessions, plans, approvals, unread = [], now = Date.now() }: Source): Row[] {

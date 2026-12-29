@@ -179,6 +179,8 @@ export interface Plan {
   checks?: ThreadChecks
   // One case worked through by the thread itself, for its changes as they are now.
   example?: string
+  // What only the person can answer or do, in the thread's own words, until they have.
+  asks?: string[]
   mergedAt?: number | null
   startedAt?: number
   finishedAt?: number

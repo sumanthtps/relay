@@ -1,6 +1,6 @@
 import type { Plan } from './types'
 
-export interface BriefNote { decided: string[]; open: string[]; example?: string }
+export interface BriefNote { decided: string[]; open: string[]; example?: string; asks?: string[] }
 export interface BriefEntry extends BriefNote {
   planId: string
   sessionId: string
@@ -10,13 +10,16 @@ export interface BriefEntry extends BriefNote {
   at: number
 }
 
+export const ASKED = 'Needs an answer: '
+
 export const BRIEF_ASK = `After your answer, add one last block for the other threads in this project, exactly in this form:
 <brief>
 decided: one short decision or finding they need, if any
 open: one short thing still open, if any
+you: one question only the person can answer, with the choices, or one step only they can do, if you need it to go on or to finish
 example: if your changes in this thread make something behave differently, one worked example with real values: what happens now, then what happened before
 </brief>
-Use at most three "decided:" lines and two "open:" lines, each under 25 words, and one "example:" line under 45 words, in plain words for someone who does not read code. Take its values from a run where you can, and never guess them. Leave out lines with nothing to say. Never put secrets in it.`
+Use at most three "decided:" lines and two "open:" lines and two "you:" lines, each under 25 words, and one "example:" line under 45 words, in plain words for someone who does not read code. Take its values from a run where you can, and never guess them. Leave out lines with nothing to say. Never put secrets in it.`
 
 const lines = (body: string, key: string, max: number, room = 240) => [...body.matchAll(new RegExp(`^\\s*[-*]?\\s*${key}:\\s*(.+)$`, 'gim'))]
   .map((m) => m[1].trim().slice(0, room)).filter((x) => !/^(none|nothing|n\/?a|-)\.?$/i.test(x)).slice(0, max)
@@ -28,7 +31,8 @@ export function takeBrief(text: string): { text: string; note: BriefNote | null 
   const body = text.slice(at + 7, end < 0 ? undefined : end)
   const rest = (text.slice(0, at) + (end < 0 ? '' : text.slice(end + 8))).trimEnd()
   const example = lines(body, 'example', 1, 480)[0]
-  return { text: rest, note: { decided: lines(body, 'decided', 3), open: lines(body, 'open', 2), ...(example ? { example } : {}) } }
+  const asks = lines(body, 'you', 2)
+  return { text: rest, note: { decided: lines(body, 'decided', 3), open: lines(body, 'open', 2), ...(example ? { example } : {}), ...(asks.length ? { asks } : {}) } }
 }
 
 // Hide the block while it is still being written.

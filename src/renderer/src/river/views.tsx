@@ -4,6 +4,7 @@ import { ContextTab } from '../ContextTab'
 import { fileIcon, openFile } from '../files'
 import { I, ProviderLogo } from '../icons'
 import { Markdown } from '../md'
+import { ThreadAsk } from '../ThreadNeeds'
 import { MergeBar, mergePlan, ThreadChanges } from '../ThreadChanges'
 import { Limits, SpendList, useSpend } from '../UsagePopover'
 import { threadColor } from '../Thread'
@@ -27,18 +28,19 @@ const Name = ({ p, hot }: { p: Plan; hot: Hot }) => (
 export const summaryOf = (p: Plan) => hideBrief(p.rows.at(-1)?.resultSummary ?? '').trim()
 
 // What a waiting thread needs, answered where it stands.
-export function NeedActions({ plan, asks }: { plan: Plan; asks: ApprovalRequest[] }) {
+export function NeedActions({ plan, asks, bare, open = openPlan }: { plan: Plan; asks: ApprovalRequest[]; bare?: boolean; open?: (id: string) => void }) {
   if (asks.length) return <>{asks.map((a) => <ApprovalCard key={a.id} a={a} />)}</>
+  if (plan.asks?.length) return <><ThreadAsk plan={plan} reply />{canMerge(plan) && <MergeBar plan={plan} toggle={() => open(plan.id)} />}</>
   if (canMerge(plan)) return <>
-    {summaryOf(plan) && <div className="rv2-clip"><Markdown text={summaryOf(plan)} reply /></div>}
-    <MergeBar plan={plan} toggle={() => openPlan(plan.id)} />
+    {!bare && summaryOf(plan) && <div className="rv2-clip"><Markdown text={summaryOf(plan)} reply /></div>}
+    <MergeBar plan={plan} toggle={() => open(plan.id)} />
   </>
   if (plan.status === 'draft') return <div className="rv2-row">
-    <button type="button" className="btn pr" onClick={() => plan.race ? openPlan(plan.id) : approveDraft(plan.id)}>{plan.race ? 'Race' : 'Start'}</button>
-    {!plan.race && <button type="button" className="btn gh" onClick={() => openPlan(plan.id)}>{plan.rows.length > 1 ? `${plan.rows.length} steps` : 'Review'}</button>}
+    <button type="button" className="btn pr" onClick={() => plan.race ? open(plan.id) : approveDraft(plan.id)}>{plan.race ? 'Race' : 'Start'}</button>
+    {!plan.race && <button type="button" className="btn gh" onClick={() => open(plan.id)}>{plan.rows.length > 1 ? `${plan.rows.length} steps` : 'Review'}</button>}
   </div>
-  return plan.status === 'paused' ? <div className="rv2-row"><button type="button" className="btn pr" onClick={() => openPlan(plan.id)}>Check and go on</button></div>
-    : <div className="rv2-row"><button type="button" className="btn" onClick={() => openPlan(plan.id)}>See what went wrong</button></div>
+  return plan.status === 'paused' ? <div className="rv2-row"><button type="button" className="btn pr" onClick={() => open(plan.id)}>Check and go on</button></div>
+    : <div className="rv2-row"><button type="button" className="btn" onClick={() => open(plan.id)}>See what went wrong</button></div>
 }
 
 export function QuietView({ plans, back }: { plans: Plan[]; back: () => void }) {

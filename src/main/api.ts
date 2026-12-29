@@ -418,7 +418,7 @@ export function buildApi(relay: Relay, host: Host) {
       return relay.extensions(cwd, refresh)
     },
     react: (sessionId: string, messageId: string, emoji: string) => relay.react(sessionId, messageId, emoji),
-    updateThread: (planId: string, patch: { title?: string; pinned?: boolean; resolved?: boolean; remindAt?: number | null }) => relay.updateThread(planId, patch),
+    updateThread: (planId: string, patch: { title?: string; pinned?: boolean; resolved?: boolean; remindAt?: number | null; asks?: [] }) => relay.updateThread(planId, patch),
     deleteThread: (planId: string) => relay.deleteThread(planId),
     threadLink: (planId: string) => `thunder://thread/${planId}`,
     exportThread: async (planId: string) => {

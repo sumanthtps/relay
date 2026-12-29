@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { ApprovalCard } from './Chat'
 import { I } from './icons'
 import { Markdown } from './md'
+import { ThreadAsk } from './ThreadNeeds'
 import { MergeBar, ThreadChanges } from './ThreadChanges'
 import { hideBrief } from '../../shared/brief'
 import { canMerge } from '../../shared/threadState'
@@ -84,6 +85,7 @@ function Evidence({ n }: { n: Need }) {
     <ol className="sb-list scroll" tabIndex={0} aria-label="Steps">{p.rows.map((r) => <li key={r.id}><b>{r.title}</b></li>)}</ol>
     <button type="button" className="btn pr" onClick={() => approveDraft(p.id)}>Start</button>
   </>
+  if (p.asks?.length) return <ThreadAsk plan={p} reply />
   if (canMerge(p)) return <Changes p={p} />
   if (p.status === 'paused') return <p>{p.rows.filter((r) => r.status === 'done').length} of {p.rows.length} steps are done. Check them, then go on.</p>
   return <div className="sb-say scroll" tabIndex={0} role="region" aria-label="What happened"><Markdown text={summaryOf(p) || 'It stopped before the work was finished.'} reply /></div>

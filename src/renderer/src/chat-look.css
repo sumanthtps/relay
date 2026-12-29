@@ -73,3 +73,11 @@
 .composer-card.look .ib[aria-label=Stop] svg{fill:currentColor}
 @media(max-width:700px){.chat-look .strand{padding-left:32px}.chat-look .transcript{padding:0 14px!important}}
 .reduce-motion .chat-look .timeline>div{animation:none}@media(prefers-reduced-motion:reduce){.chat-look .timeline>div{animation:none}}
+.tn{padding-bottom:4px;display:flex;flex-direction:column;gap:14px;padding-top:14px;border-top:1px solid var(--ln)}
+.tn h3{margin:0;font-size:13px;font-weight:600;color:var(--tx2)}
+.tn-one{display:flex;flex-direction:column;gap:8px;min-width:0}
+.tn-ask{display:flex;flex-direction:column;gap:8px}.tn-ask p{margin:0;overflow-wrap:anywhere}
+.tn-ask form{display:flex;gap:8px;align-items:center}.tn-ask .inp{flex:1;min-width:0}
+.thread>.tn-ask{padding:10px 16px;border-top:1px solid var(--ln)}
+.tn .merge-bar{padding:0;border:0}.tn>.btn{align-self:flex-start;padding-left:0}
+.tn .check-strip{padding:0}

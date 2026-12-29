@@ -155,6 +155,24 @@ describe('the project brief', () => {
     expect(relay.editBrief(project, a, null).some((e) => e.planId === a)).toBe(false)
   })
 
+  it('keeps what a thread asks the person, until it is answered or put aside', async () => {
+    const ask = 'Should a saved card need its code again: always, or only on a new device?'
+    const open = () => relay.brief(project)[0].open
+    const id = await thread('MAKE_ASK')
+    await relay.approvePlan(id)
+    expect(get(id).asks).toEqual([ask])
+    expect(threadState(get(id))).toBe('need')
+    expect(open()).toEqual(['Needs an answer: ' + ask])
+    await relay.steerThread(id, 'Only on a new device')
+    expect(get(id).asks).toBeUndefined()
+    expect(open()).toEqual([])
+    expect(threadState(get(id))).toBe('ready')
+    await relay.steerThread(id, 'MAKE_ASK again')
+    relay.updateThread(id, { asks: [] })
+    expect(get(id).asks).toBeUndefined()
+    expect(open()).toEqual([])
+  })
+
   it('keeps the thread’s worked example with its changes, and only for the changes it describes', async () => {
     const id = await thread('MAKE_EXAMPLE and EDIT_FILE new.txt=hello')
     await relay.approvePlan(id)

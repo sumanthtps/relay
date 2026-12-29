@@ -60,7 +60,7 @@ import { findChecks, plainOutput, sameFailure } from './checks'
 import { CHECK_KINDS, CHECK_NAMES, FIX_ROUNDS, failedAsk, type CheckCommand, type CheckStep, type ProjectChecks } from '../shared/checks'
 import { canMerge } from '../shared/threadState'
 import { catchUp, closeTree, copyTree, mergeTrees, MergeConflict, openTree, patchFile, keepOwn, markTree, refreshTree, repoOf, threadDiff, threadDiffs, threadTree, treeId, treesDir, undoMerge, withBefore } from './trees'
-import { BRIEF_ASK, briefText, takeBrief, threadFiles, type BriefEntry, type BriefNote } from '../shared/brief'
+import { ASKED, BRIEF_ASK, briefText, takeBrief, threadFiles, type BriefEntry, type BriefNote } from '../shared/brief'
 import { STEPS_ASK, stepReader } from '../shared/steps'
 import { exportZip, keywords, memoryExtractionPrompt, newMemory, parseImport, searchHistory, syncGlobalInstructions, userLevelMemoryLines } from './memory'
 import type {
@@ -1721,9 +1721,17 @@ export class Relay extends EventEmitter {
     if (res.error) res = { ...res, error: takeBrief(res.error).text }
     if (!taken.note) return res
     const had = this.notes.get(planId)
-    this.notes.set(planId, { decided: [...(had?.decided ?? []), ...taken.note.decided].slice(-5), open: taken.note.open, example: taken.note.example ?? had?.example })
+    this.notes.set(planId, { decided: [...(had?.decided ?? []), ...taken.note.decided].slice(-5), open: taken.note.open, example: taken.note.example ?? had?.example, asks: taken.note.asks })
     sink.text = taken.text
     return { ...res, text: taken.text }
+  }
+
+  // Answered or done, so neither the person nor the other threads wait for it.
+  private settleAsks(plan: Plan): void {
+    if (!plan.asks?.length) return
+    delete plan.asks
+    const project = this.db.getSession(plan.sessionId)?.projectId
+    if (project) this.saveBrief(project, this.brief(project).map((e) => e.planId === plan.id ? { ...e, open: e.open.filter((x) => !x.startsWith(ASKED)) } : e))
   }
 
   private writeBrief(plan: Plan, session: Session): void {
@@ -1735,7 +1743,7 @@ export class Relay extends EventEmitter {
     const before = old.find((e) => e.planId === plan.id)
     const entry: BriefEntry = {
       planId: plan.id, sessionId: session.id, title: plan.title, files,
-      decided: [...new Set([...(before?.decided ?? []), ...(note?.decided ?? [])])].slice(-5), open: note?.open ?? [],
+      decided: [...new Set([...(before?.decided ?? []), ...(note?.decided ?? [])])].slice(-5), open: [...(note?.open ?? []), ...(note?.asks ?? []).map((x) => ASKED + x)],
       state: plan.tree && files.length ? 'ready' : 'done', at: Date.now()
     }
     if (!entry.decided.length && !entry.open.length && !files.length) return
@@ -1868,11 +1876,12 @@ export class Relay extends EventEmitter {
     if (!(this.active.get(sessionId) ?? []).some((r) => !r.controller.signal.aborted)) this.setStatus(sessionId, 'idle')
   }
 
-  updateThread(planId: string, patch: { title?: string; pinned?: boolean; resolved?: boolean; remindAt?: number | null }): Plan {
+  updateThread(planId: string, patch: { title?: string; pinned?: boolean; resolved?: boolean; remindAt?: number | null; asks?: [] }): Plan {
     const plan = this.db.getPlan(planId)
     if (!plan) throw new Error('Thread not found')
     if (patch.title !== undefined) plan.title = patch.title.trim().slice(0, 120) || plan.title
     if (patch.pinned !== undefined) plan.pinned = patch.pinned
+    if (patch.asks) this.settleAsks(plan)
     if (patch.resolved !== undefined) plan.resolvedAt = patch.resolved ? Date.now() : null
     // An unmerged copy is the only place its changes exist, so it stays.
     if (patch.resolved && plan.mergedAt) void this.closeTrees(plan)
@@ -3039,6 +3048,7 @@ export class Relay extends EventEmitter {
     const run = this.trackRun(session.id, plan.id)
     plan.status = 'running'
     row.status = 'running'
+    this.settleAsks(plan)
     this.savePlan(plan)
     this.emitEvent(session.id, key, 'status', { state: 'steer', text })
     try {
@@ -3089,6 +3099,7 @@ export class Relay extends EventEmitter {
       fresh.queued = this.db.getPlan(planId)?.queued
       fresh.status = res.ok ? 'done' : 'failed'
       fresh.example = this.notes.get(planId)?.example
+      fresh.asks = this.notes.get(planId)?.asks
       this.savePlan(fresh)
       if (res.ok) this.waitTries.delete(planId)
       if (res.ok) void this.showAfter(session.id, planId)
@@ -3773,6 +3784,7 @@ export class Relay extends EventEmitter {
     if (stopped()) return
     plan.status = anyFailed ? 'failed' : 'done'
     plan.example = this.notes.get(plan.id)?.example
+    plan.asks = this.notes.get(plan.id)?.asks
     this.saveProgress(plan)
     if (!anyFailed) void this.showAfter(session.id, plan.id)
     this.writeBrief(plan, session)
