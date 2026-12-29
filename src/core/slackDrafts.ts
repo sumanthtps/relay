@@ -81,6 +81,11 @@ export function searchArgs(tool: Pick<Tool, 'args' | 'needs'>, since: number): R
     ...('filters' in tool.args ? { filters } : { query: filters }),
     keywords: [], natural_language_query: '', channel_types: 'im', sort: 'timestamp', sort_dir: 'desc', limit: 20, include_context: false, include_bots: false
   }
+  return fit(tool, wanted, ['filters', 'query'])
+}
+
+/** Keeps the fields this version of a tool has. Fails when it asks for one we do not give, or has none of those that narrow the search. */
+export function fit(tool: Pick<Tool, 'args' | 'needs'>, wanted: Record<string, unknown>, narrows: string[]): Record<string, unknown> {
   const args = Object.fromEntries(Object.entries(wanted).flatMap(([k, v]) => {
     const field = tool.args[k]
     if (!field) return []
@@ -90,12 +95,18 @@ export function searchArgs(tool: Pick<Tool, 'args' | 'needs'>, since: number): R
     return [[k, list && typeof v === 'string' ? v.split(' ').filter(Boolean) : v]]
   }))
   const missing = tool.needs.filter((k) => !(k in args) && k !== 'link_id')
-  if (missing.length || !(args.filters || args.query)) throw new SlackTrouble('Slack’s search has changed, so Thunder can’t use it yet.')
+  if (missing.length || !narrows.some((k) => args[k])) throw new SlackTrouble('This app’s search has changed, so Thunder can’t use it yet.')
   return args
 }
 
-const words = (r: McpServerToolCallResponse) => [...r.content.map((c: any) => typeof c?.text === 'string' ? c.text : ''), r.structuredContent ? JSON.stringify(r.structuredContent) : ''].join('\n')
+export const words = (r: McpServerToolCallResponse) => [...r.content.map((c: any) => typeof c?.text === 'string' ? c.text : ''), r.structuredContent ? JSON.stringify(r.structuredContent) : ''].join('\n')
 const slackLink = (s: string) => /https:\/\/[\w.-]+\.slack\.com\/[^\s"'<>)\]\\]+/.exec(s.replaceAll('\\/', '/'))?.[0]
+
+export function toolOf(name: string, input: unknown): Tool {
+  const schema = (input ?? {}) as { properties?: Record<string, Field>; required?: string[] }
+  const links = [...(schema.properties?.link_id?.description ?? '').matchAll(/"link_id":\s*"(link_\w+)"/g)].map((m) => m[1]!)
+  return { name, args: schema.properties ?? {}, needs: schema.required ?? [], links: [...new Set(links)] }
+}
 
 export class SlackDrafter {
   private busy?: Promise<void>
@@ -222,21 +233,11 @@ export class SlackDrafter {
 
   private async tools(): Promise<Toolbox> {
     if (this.box && Date.now() - this.box.at < HOUR) return this.box.tools
-    const rows: ListMcpServerStatusResponse['data'] = []
-    let cursor: string | null = null
-    do {
-      const page: ListMcpServerStatusResponse = await this.relay.engines.codex!.request('mcpServerStatus/list', { cursor, limit: 50, detail: 'toolsAndAuthOnly' }, 60_000)
-      rows.push(...page.data)
-      cursor = page.nextCursor
-    } while (cursor)
-    const all = Object.entries(rows.find((r) => r.name === SERVER)?.tools ?? {})
+    const all = Object.entries((await this.servers()).find((r) => r.name === SERVER)?.tools ?? {})
     const pick = (wanted: string): Tool | null => {
       // Named "slack.slack_read_channel". Another app's tool of the same name doesn't count.
       const hit = all.find(([name]) => /^slack[._]/i.test(name) && (name === wanted || name.endsWith('.' + wanted) || name.endsWith('__' + wanted)))
-      if (!hit) return null
-      const schema = (hit[1]?.inputSchema ?? {}) as { properties?: Record<string, Field>; required?: string[] }
-      const links = [...(schema.properties?.link_id?.description ?? '').matchAll(/"link_id":\s*"(link_\w+)"/g)].map((m) => m[1]!)
-      return { name: hit[0], args: schema.properties ?? {}, needs: schema.required ?? [], links: [...new Set(links)] }
+      return hit ? toolOf(hit[0], hit[1]?.inputSchema) : null
     }
     const got = Object.fromEntries(Object.entries(TOOLS).map(([k, name]) => [k, pick(name)])) as Record<Name, Tool | null>
     if (!got.find && !got.draft) throw new SlackTrouble('Slack isn’t in your ChatGPT yet.', 'add')
@@ -250,7 +251,22 @@ export class SlackDrafter {
     return tools
   }
 
-  private async raw(tool: Tool, args: Record<string, unknown>, signal: AbortSignal): Promise<McpServerToolCallResponse> {
+  /** Every connector Codex can reach, with its tools. No model is used. */
+  async servers(): Promise<ListMcpServerStatusResponse['data']> {
+    const rows: ListMcpServerStatusResponse['data'] = []
+    let cursor: string | null = null
+    do {
+      const page: ListMcpServerStatusResponse = await this.relay.engines.codex!.request('mcpServerStatus/list', { cursor, limit: 50, detail: 'toolsAndAuthOnly' }, 60_000)
+      rows.push(...page.data)
+      cursor = page.nextCursor
+    } while (cursor)
+    return rows
+  }
+
+  /** The next call opens a new session. */
+  reset() { this.threadId = undefined; this.box = undefined }
+
+  async raw(tool: Tool, args: Record<string, unknown>, signal: AbortSignal, from = SERVER): Promise<McpServerToolCallResponse> {
     signal.throwIfAborted()
     const server = this.relay.engines.codex!
     if (!this.threadId) {
@@ -260,7 +276,7 @@ export class SlackDrafter {
       this.threadId = (await server.startThread({ cwd, ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never' })).thread.id
     }
     signal.throwIfAborted()
-    return server.request<McpServerToolCallResponse>('mcpServer/tool/call', { threadId: this.threadId, server: SERVER, tool: tool.name, arguments: args }, 60_000)
+    return server.request<McpServerToolCallResponse>('mcpServer/tool/call', { threadId: this.threadId, server: from, tool: tool.name, arguments: args }, 60_000)
   }
   private async call(tool: Tool, args: Record<string, unknown>, signal: AbortSignal): Promise<string> {
     const res = await this.raw(tool, args, signal), text = words(res)

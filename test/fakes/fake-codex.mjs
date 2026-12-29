@@ -114,8 +114,8 @@ function slackCall(p, reply) {
   const now = slack(), a = p.arguments, text = (t, isError = false) => reply({ content: [{ type: 'text', text: t }], isError })
   appendFileSync(process.env.FAKE_SLACK + '.log', JSON.stringify({ tool: p.tool, args: a }) + '\n')
   if (now.down) return text('auth_required', true)
-  if (p.tool.endsWith('search_public_and_private')) return text(JSON.stringify({ results: now.says.map((m, i) => `### Result ${i + 1}\nChannel: DM (ID: ${m.channel})\nFrom: ${m.who}\nMessage_ts: ${m.ts}\nPermalink: https://acme.slack.com/archives/${m.channel}/p${m.ts.replace('.', '')}\nText:\n${m.text}`).join('\n---\n') || 'No results found.' }))
-  if (p.tool.endsWith('read_channel')) return text(now.says.filter((m) => m.channel === a.channel_id).map((m) => `=== Message from ${m.who} at ${m.ts} ===\n${m.text}`).join('\n'))
+  if (p.tool.endsWith('search_public_and_private')) return text(JSON.stringify({ results: now.says.map((m, i) => `### Result ${i + 1}\nChannel: ${m.name ? '#' + m.name : 'DM'} (ID: ${m.channel})\nFrom: ${m.who}\nMessage_ts: ${m.ts}\nPermalink: https://acme.slack.com/archives/${m.channel}/p${m.ts.replace('.', '')}\nText:\n${m.text}`).join('\n---\n') || 'No results found.' }))
+  if (p.tool.endsWith('read_channel') || p.tool.endsWith('read_thread')) return text(now.says.filter((m) => m.channel === a.channel_id).map((m) => `=== Message from ${m.who} at ${m.ts} ===\n${m.text}`).join('\n'))
   if (p.tool.endsWith('message_draft')) return (now.drafts ?? []).includes(a.channel_id) ? text('Error: attached_draft_exists', true) : text(JSON.stringify({ channel_link: 'https://app.slack.com/client/T1/' + a.channel_id }))
   return text('unknown tool', true)
 }

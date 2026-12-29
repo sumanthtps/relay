@@ -106,6 +106,7 @@ export interface State {
   memories: import('../../shared/types').MemoryItem[]
   schedules: import('../../shared/types').ScheduledTask[]
   eventRules: import('../../shared/types').EventRule[]
+  appRules: import('../../shared/appRules').AppRule[]
   doLater: import('../../shared/later').Later | null
   tickets: import('../../shared/tickets').Ticket[]
 }
@@ -183,6 +184,7 @@ let state: State = {
   memories: [],
   schedules: [],
   doLater: null,
+  appRules: [],
   tickets: [],
   eventRules: []
 }
@@ -369,6 +371,7 @@ export async function loadState(initialChatId?: string, restore = true): Promise
   })
   void api.call('schedules').then((schedules) => set({ schedules }))
   readLater()
+  void api.call('appRules').then((appRules) => set({ appRules }))
   void api.call('tickets').then((tickets) => set({ tickets }))
   void api.call('eventRules').then((eventRules) => set({ eventRules }))
   void api.call('chores').then((chores) => set({ chores }))
@@ -660,6 +663,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'event-rules':
       set({ eventRules: d })
+      break
+    case 'app-rules':
+      set({ appRules: d })
       break
     case 'later':
       set({ doLater: d })

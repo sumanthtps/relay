@@ -39,6 +39,7 @@ import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, conne
 import { pathInside } from './policy'
 import { GithubEvents } from './githubEvents'
 import { LaterJobs } from './later'
+import { AppRules } from './appRules'
 import { planResult } from '../shared/later'
 import { upkeepPrompt } from '../shared/upkeep'
 import { Tickets } from './tickets'
@@ -223,6 +224,7 @@ export class Relay extends EventEmitter {
   readonly prCare = new PrCare(this)
   readonly githubEvents = new GithubEvents(this)
   later: LaterJobs
+  readonly appRules = new AppRules(this)
   readonly tickets = new Tickets(this)
   readonly engines: EngineManager
   readonly approvals: ApprovalServer
@@ -782,6 +784,8 @@ export class Relay extends EventEmitter {
   appClosed(engine: EngineId, tool: string): boolean {
     return this.connectorOff(null, engine, tool) || this.appRule(null, tool) === 'read'
   }
+
+  appOff(engine: EngineId, tool: string): boolean { return this.connectorOff(null, engine, tool) }
 
   private appRule(session: Session | null, tool: string): AppRule | null {
     if (!tool.startsWith('mcp__')) return null
