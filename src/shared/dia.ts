@@ -1,3 +1,4 @@
+import type { SlackDrafts } from './slack'
 import type { Spend } from './prices'
 export const levels = ['quarter', 'month', 'week', 'day'] as const
 export type Level = (typeof levels)[number]
@@ -54,6 +55,8 @@ export interface DiaSettings {
   every?: number
   tasks?: string[]
   note?: boolean
+  // Write replies to Slack direct messages and leave them there as drafts.
+  slackDrafts?: boolean
 }
 export const defaults: DiaSettings = {
   enabled: false,
@@ -261,6 +264,7 @@ export interface DiaState {
   week: number
   spend?: { today: DiaSpend; week: DiaSpend }
   reads?: Reads
+  slack?: SlackDrafts
   // Finished work by day, kept after the items themselves expire.
   days: Record<string, number>
 }

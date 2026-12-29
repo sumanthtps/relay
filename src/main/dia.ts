@@ -193,12 +193,17 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       }
       dia.changed()
     },
-    diaState: () => ({ ...store.state(), recording: dia.recording, wakeReady }),
+    diaState: () => ({ ...store.state(), recording: dia.recording, wakeReady, slack: relay.slack.state() }),
     diaConfigure: (patch: Partial<DiaSettings>) => {
       if (patch.transcribe === false && dia.recording !== 'voice') stopAudio()
       if (patch.login !== undefined && patch.login !== store.settings.login) app.setLoginItemSettings({ openAtLogin: patch.login })
+      const drafts = !!store.settings.slackDrafts
       dia.configure(patch)
+      if (patch.slackDrafts !== undefined && patch.slackDrafts !== drafts) void relay.slack.switched(patch.slackDrafts)
     },
+    slackCheck: () => relay.slack.tick(),
+    slackOpened: (id: string) => relay.slack.opened(z.string().parse(id)),
+    slackForget: (id: string) => relay.slack.forget(z.string().parse(id)),
 
     diaClear: () => dia.clear(),
     diaRun: (job: Job, id?: string) => dia.run(job, id),

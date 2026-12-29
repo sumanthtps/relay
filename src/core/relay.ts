@@ -1,3 +1,4 @@
+import { SlackDrafter } from './slackDrafts'
 import { assistantTitle } from '../shared/assistant'
 import { Rewinder, CannotKeep } from './rewind'
 import { GOAL_OVER, JUDGE_SCHEMA, MAX_ROUNDS, goalAsk, goalNext, judgeAsk, runCheck, takeClaim, type Claim } from './goals'
@@ -216,6 +217,7 @@ const claudeNames = (rows: ConnectorRow[]) => rows.flatMap((row) => row.claude.s
 
 export class Relay extends EventEmitter {
   readonly dia: Dia
+  slack: SlackDrafter
   readonly db: RelayDb
   readonly codeReviewer = new CodeReviewer(this)
   readonly prCare = new PrCare(this)
@@ -253,6 +255,7 @@ export class Relay extends EventEmitter {
     this.dia = new Dia(this)
     this.later = new LaterJobs(this)
     this.on('plan', (p: Plan) => this.noteUpkeep(p))
+    this.slack = new SlackDrafter(this)
     this.settings = this.db.getSettings()
     if (!this.db.kvGet<boolean>('migr:countdown10')) {
       if (this.settings.autoApproveDelaySec === 3) this.settings = this.db.saveSettings({ autoApproveDelaySec: 10 })
@@ -348,6 +351,7 @@ export class Relay extends EventEmitter {
     for (const s of this.showing.values()) s.abort()
     await this.showLine.catch(() => undefined)
     this.dia.stop()
+    this.slack.stop()
     this.remote.stopAll()
     for (const p of this.pending.values()) p.resolve('deny')
     for (const [sessionId, runs] of this.active) {
@@ -774,6 +778,11 @@ export class Relay extends EventEmitter {
     return [...(id ? [id] : []), ...connectorRowsForTools(rows, [tool]).map((row) => row.id)]
   }
 
+  /** Whether the person switched this app off, or limited it to reading. */
+  appClosed(engine: EngineId, tool: string): boolean {
+    return this.connectorOff(null, engine, tool) || this.appRule(null, tool) === 'read'
+  }
+
   private appRule(session: Session | null, tool: string): AppRule | null {
     if (!tool.startsWith('mcp__')) return null
     const { rules } = this.reach()
@@ -1185,12 +1194,12 @@ export class Relay extends EventEmitter {
     return this.db.getSession(s.id)!
   }
 
-  async oneShot(o: { images?: TurnRequest['images']; engine: EngineId; model: string; effort: Effort; prompt: string; jsonSchema?: object | null; tools?: boolean; readOnly?: boolean; only?: RunContext['only']; signal?: AbortSignal; cwd?: string }): Promise<TurnResult> {
+  async oneShot(o: { config?: Record<string, unknown>; images?: TurnRequest['images']; engine: EngineId; model: string; effort: Effort; prompt: string; jsonSchema?: object | null; tools?: boolean; readOnly?: boolean; only?: RunContext['only']; signal?: AbortSignal; cwd?: string }): Promise<TurnResult> {
     const session = this.serviceSession()
     const ctx = this.makeContext({ ...session, permMode: 'full' }, null, o.engine, [], true)
     if (o.readOnly || o.only) ctx.readOnly = true
     if (o.only) ctx.only = o.only
-    const res = await this.runTurn({ engine: o.engine, model: o.model, effort: o.effort, cwd: o.cwd ?? ctx.cwd, prompt: o.prompt, images: o.images, jsonSchema: o.jsonSchema ?? null, noTools: !o.tools, persist: false, ctx, emit: () => undefined, signal: o.signal })
+    const res = await this.runTurn({ engine: o.engine, model: o.model, effort: o.effort, cwd: o.cwd ?? ctx.cwd, prompt: o.prompt, images: o.images, jsonSchema: o.jsonSchema ?? null, noTools: !o.tools, config: o.config, persist: false, ctx, emit: () => undefined, signal: o.signal })
     this.recordUsage(session, { id: 'service', kind: 'review' }, o.engine, o.model, res.usage, 'worker')
     return res
   }
