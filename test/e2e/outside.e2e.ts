@@ -175,17 +175,17 @@ try {
   await side.getByRole('button', { name: 'Garden', exact: true }).click()
   await win.waitForTimeout(700)
   await sweep('Project', win.locator('body'), top)
-  for (const name of ['Taxila', 'Code review', 'Projects']) {
+  for (const name of ['Shelf', 'Code review', 'Projects']) {
     const go = side.getByRole('button', { name, exact: true })
     if (!await go.count()) { console.log('skip', name); continue }
     await go.first().click()
     await win.waitForTimeout(700)
     await sweep(name, win.locator('body'), top)
   }
-  const artifacts = win.getByRole('tab', { name: 'Artifacts', exact: true })
-  await side.getByRole('button', { name: 'Taxila', exact: true }).click()
+  const artifacts = win.getByRole('tab', { name: 'Files', exact: true })
+  await side.getByRole('button', { name: 'Shelf', exact: true }).click()
   await artifacts.click(); await win.waitForTimeout(500)
-  await sweep('Artifacts', win.locator('body'), top)
+  await sweep('Files', win.locator('body'), top)
   const options = win.getByRole('button', { name: 'Library options' })
   await options.click(); await settle()
   await pops.locator('.sw').first().click(); await settle()

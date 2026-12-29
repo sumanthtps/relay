@@ -46,7 +46,7 @@ try {
   const check = async (name: string, run: () => Promise<void>) => {
     try { await run(); console.log('ok', name) } catch (e) { failed.push(name); await w.screenshot({ path: join(shots, `drafts-failed-${failed.length}.png`) }); console.log('FAILED', name, '\n   ', String((e as Error).message).split('\n').slice(0, 5).join(' | ')) }
   }
-  const away = async () => { await side.getByRole('button', { name: 'Taxila', exact: true }).click(); await w.getByRole('tab', { name: 'Scheduled' }).waitFor() }
+  const away = async () => { await side.getByRole('button', { name: 'Shelf', exact: true }).click(); await w.getByRole('tab', { name: 'Scheduled' }).waitFor() }
   const open = async (name: string) => {
     await side.getByText(name, { exact: true }).last().click(); await w.locator('.assistant-reply').first().waitFor()
     if (!await panel.count()) await w.getByRole('button', { name: 'Toggle workspace panel' }).click()

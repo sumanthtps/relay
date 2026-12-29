@@ -20,6 +20,7 @@ import { stepKey, type PermMode, type StepEdit, type BuildAction, type PlanSubta
 import { attachContext } from './context'
 import { addUsage, failed, guardedTurn } from './turn-guard'
 import { WorkerQueue } from './scheduler'
+import { nextRunAt } from '../shared/schedule'
 import { RelayDb } from './db'
 import { EngineManager } from './engines'
 import { choreName, nextChore, whatChanged } from './chores'
@@ -945,6 +946,7 @@ export class Relay extends EventEmitter {
       mode: t.mode ?? existing?.mode ?? 'auto',
       every: t.every ?? existing?.every ?? 'daily',
       time: t.time ?? existing?.time ?? '09:00',
+      day: t.day ?? existing?.day,
       enabled: t.enabled ?? existing?.enabled ?? true,
       sessionId: existing?.sessionId ?? null,
       lastRun: existing?.lastRun ?? null,
@@ -5186,17 +5188,4 @@ export function titleFrom(text: string): string {
   return (words.length > 60 ? words.slice(0, 60) + '…' : words) || 'New chat'
 }
 
-export function nextRunAt(t: Pick<ScheduledTask, 'every' | 'time'>, from: number): number {
-  const d = new Date(from)
-  if (t.every === 'hourly') {
-    const min = Number(t.time.split(':')[1] ?? 0) || 0
-    d.setMinutes(min, 0, 0)
-    if (d.getTime() <= from) d.setHours(d.getHours() + 1)
-    return d.getTime()
-  }
-  const [h, m] = t.time.split(':').map((x) => Number(x) || 0)
-  d.setHours(h, m, 0, 0)
-  if (d.getTime() <= from) d.setDate(d.getDate() + 1)
-  if (t.every === 'weekdays') while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1)
-  return d.getTime()
-}
+export { nextRunAt }

@@ -515,7 +515,9 @@ export interface ScheduledTask {
   model: string
   effort: Effort
   mode: OrchestratorMode
-  every: 'hourly' | 'daily' | 'weekdays'
+  every: 'hourly' | 'daily' | 'weekdays' | 'weekly'
+  // For weekly: 0 is Sunday.
+  day?: number
   time: string
   enabled: boolean
   sessionId: string | null
@@ -526,7 +528,21 @@ export interface ScheduledTask {
   pausedReason?: string | null
 }
 
+// One chat that worked on a file.
+export interface Touch {
+  engine: EngineId
+  sessionId: string
+  title: string
+  at: number
+  native?: boolean
+}
+
 export interface ArtifactItem {
+  story?: Touch[]
+  gone?: boolean
+  size?: number
+  // The repository it is in, by name.
+  repo?: string
   engine: EngineId
   native?: boolean
   imported?: boolean

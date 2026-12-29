@@ -94,7 +94,7 @@ export function Home({ session }: { session: Session }) {
       ...(open.length ? [] : [{ id: 'open', name: 'Open a folder', icon: 'folder', line: 'Work on a project' }]),
       { id: 'review', name: 'Code review', icon: 'pr', line: review ? `${review} ${review === 1 ? 'needs' : 'need'} you` : 'Paste a pull request link', state: review ? 'need' : undefined },
       { id: 'dia', name: 'Dia', icon: 'brain', line: dia ? `${dia} ${dia === 1 ? 'needs' : 'need'} you` : notes.dia ?? 'Reminders and this Mac', state: dia ? 'need' : notes.dia ? 'done' : undefined },
-      { id: 'taxila', name: 'Taxila', icon: 'library', line: 'Find files you made' }
+      { id: 'shelf', name: 'Shelf', icon: 'library', line: 'Find files you made' }
     ]
   }, [jobs, open, list, waiting, notes])
   const nameOf = (id: string) => places.find((p) => p.id === id)?.name ?? ''
@@ -174,7 +174,7 @@ export function Home({ session }: { session: Session }) {
       if (id === 'open') return void addFolder()
       if (id === 'chat') return box?.focus()
       if (id === 'review' || id === 'dia') return openPage(id)
-      if (id === 'taxila') return openPage('recents')
+      if (id === 'shelf') return openPage('recents')
       return void openProjectChat(id)
     }
     const caret = box?.selectionStart ?? text.length
@@ -201,7 +201,7 @@ export function Home({ session }: { session: Session }) {
       if (await safe(api.call('diaLightFrom', job.text).then(() => true)) === null) return null
       return { said: 'Dia is on it', undo: () => api.call('diaLightStop') }
     }
-    if (job.kind === 'find') return { said: 'Searching your files', go: () => set({ page: 'artifacts', taxilaQuery: searchWords(job.text) }) }
+    if (job.kind === 'find') return { said: 'Searching your files', go: () => set({ page: 'artifacts', shelfQuery: searchWords(job.text) }) }
     if (job.kind === 'review') {
       const { urls, focus, error } = reviewLinks(job.text)
       if (error || !urls.length) { toast(error || 'Add a pull request link to send this to Code review.'); return null }

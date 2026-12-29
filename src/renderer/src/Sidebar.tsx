@@ -7,7 +7,7 @@ import { ProjectIcon } from './ProjectSettings'
 import { Resizer, usePanelWidth } from './resize'
 import { useNeeds, useNow } from './needs'
 import { isOlder, rows as listRows, STATE_WORDS, strongest, type Need, type Row, type RowState } from '../../shared/sidebar'
-import { api, getState, isTaxilaTab, newChat, openProject, openProjectChat, openSession, openRiverThread, safe, set, useAssistant, useStore, type Page } from './store'
+import { api, getState, isShelfTab, newChat, openProject, openProjectChat, openSession, openRiverThread, safe, set, useAssistant, useStore, type Page } from './store'
 import type { Project } from '../../shared/types'
 import { useAway } from './popover'
 import './sidebar.css'
@@ -18,7 +18,7 @@ export const PAGES: { id: Page; label: string; icon: string }[] = [
   { id: 'dia-ai', label: '', icon: 'sun' },
   { id: 'projects', label: 'Projects', icon: 'river' },
   { id: 'review', label: 'Code review', icon: 'pr' },
-  { id: 'recents', label: 'Taxila', icon: 'library' }
+  { id: 'recents', label: 'Shelf', icon: 'library' }
 ]
 export const openPage = (page: Page) => set(page === 'projects' ? { page, river: null } : { page })
 const SOURCE_ICON = { projects: 'river', review: 'pr', dia: 'brain', chat: 'chat' }
@@ -133,7 +133,7 @@ export function Sidebar() {
   const hereProject = page === 'projects' ? river : page === 'chat' ? session?.projectId ?? null : null
   const isOpen = (id: string) => only?.id === id || (open[id] ?? hereProject === id)
   const at = here && olderKeys.has(here.key) ? (olderOpen ? here.key : 'older')
-    : here && (!here.projectId || isOpen(here.projectId)) ? here.key : hereProject ? `g:${hereProject}` : `p:${isTaxilaTab(page) ? 'recents' : page}`
+    : here && (!here.projectId || isOpen(here.projectId)) ? here.key : hereProject ? `g:${hereProject}` : `p:${isShelfTab(page) ? 'recents' : page}`
   useEffect(() => { if (here && olderKeys.has(here.key)) setOlderOpen(true) }, [here?.key])
 
   const topOf = (el: Element) => (el.getBoundingClientRect().top - aside.current!.getBoundingClientRect().top) / (Number(document.body.style.zoom) || 1) - 8

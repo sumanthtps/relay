@@ -7,10 +7,10 @@ import type { BriefEntry } from '../../shared/brief'
 import { splitQuote } from '../../shared/quotes'
 import type { ApprovalRequest, Chore, Repeat, TidyPlan, WebSite, WebState, Handover, QueuedMessage, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
 
-export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
-export type TaxilaTab = keyof typeof taxilaTabs
-export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | 'review' | 'dia' | 'dia-ai' | TaxilaTab
-export const isTaxilaTab = (page: Page): page is TaxilaTab => Object.hasOwn(taxilaTabs, page)
+export const shelfTabs = { recents: 'Recent', artifacts: 'Files', code: 'Code', scheduled: 'Scheduled' }
+export type ShelfTab = keyof typeof shelfTabs
+export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | 'review' | 'dia' | 'dia-ai' | ShelfTab
+export const isShelfTab = (page: Page): page is ShelfTab => Object.hasOwn(shelfTabs, page)
 
 export interface LaneState {
   text: string
@@ -76,7 +76,7 @@ export interface State {
   reviewAsks: ReviewAsk[]
   attach?: { sessionId: string; paths: string[] }
   homeId?: string
-  taxilaQuery?: string
+  shelfQuery?: string
   // True once Thunder has chosen what to show first.
   landed?: boolean
   startError?: string

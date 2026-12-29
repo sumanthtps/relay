@@ -158,7 +158,7 @@ try {
 
   if (runs('pages')) {
     const side = w.getByRole('complementary', { name: 'Navigation and chats' })
-    await side.getByRole('button', { name: 'Taxila', exact: true }).click()
+    await side.getByRole('button', { name: 'Shelf', exact: true }).click()
     await w.getByRole('tab', { name: 'Scheduled' }).click(); await settle(500)
     await w.getByRole('button', { name: 'New task' }).click()
     const time = w.getByRole('combobox', { name: 'Time', exact: true })

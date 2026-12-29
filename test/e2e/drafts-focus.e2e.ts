@@ -75,7 +75,7 @@ try {
     await w.screenshot({ path: join(shots, 'review.png') })
     await say.fill('')
   })
-  const tab = async () => { await page('Taxila'); await w.getByRole('tab', { name: 'Scheduled' }).click() }
+  const tab = async () => { await page('Shelf'); await w.getByRole('tab', { name: 'Scheduled' }).click() }
   const task = w.getByRole('textbox', { name: 'Task instructions' }), rule = w.getByRole('textbox', { name: 'What should happen' })
   await check('Both Scheduled editors keep an unsaved draft', async () => {
     await tab()
@@ -104,7 +104,7 @@ try {
     const words = 'ನಮಸ್ಕಾರ 🌿 check the totals'
     await page('Dia'); await ask.fill(words); await w.keyboard.press('Meta+3'); await ask.waitFor({ state: 'detached' })
     await page('Code review'); assert.equal(await say.inputValue(), ''); await say.fill('Only the money parts')
-    await page('Taxila'); await say.waitFor({ state: 'detached' })
+    await page('Shelf'); await say.waitFor({ state: 'detached' })
     await w.keyboard.press('Meta+['); assert.equal(await say.inputValue(), 'Only the money parts')
     await w.keyboard.press('Meta+1'); assert.equal(await ask.inputValue(), words)
     await side.getByRole('button', { name: /^New chat/ }).click(); assert.equal(await w.locator('#composer').inputValue(), '')

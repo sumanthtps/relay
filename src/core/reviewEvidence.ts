@@ -5,7 +5,7 @@ import { parseDiff } from '../shared/reviewDiff'
 export interface CodeNeed { file: string | null; line: number | null; search: string | null }
 export interface CodeSource { read: (path: string) => string[] | null; search: (text: string) => string[] }
 
-const SECRET = /(^|\/)(\.env(\.(?!example|sample|template)[^/]*)?|\.npmrc|\.netrc|id_[a-z0-9]+|[^/]*\.(pem|key|p12|pfx|keystore)|credentials[^/]*)$/i
+export const SECRET = /(^|\/)(\.env(\.(?!example|sample|template)[^/]*)?|\.npmrc|\.netrc|id_[a-z0-9]+|[^/]*\.(pem|key|p12|pfx|keystore)|credentials[^/]*)$/i
 const SKIP = new Set(['node_modules', '.git', 'dist', 'build', 'vendor', 'target', '.venv', 'coverage', '.next'])
 const BINARY = /\.(png|jpe?g|gif|webp|ico|pdf|zip|gz|woff2?|ttf|mp[34]|mov|wasm|lock|map)$|\.min\.(js|css)$|(^|\/)package-lock\.json$/i
 

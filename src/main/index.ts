@@ -434,6 +434,14 @@ else app.whenReady().then(async () => {
       if (target && !target.isDestroyed()) target.send('relay:event', { type, data })
     }
   })
+  // Covers on the Shelf can be dragged into Finder, a mail or any other app.
+  ipcMain.on('relay:drag', async (e, asked: unknown) => {
+    if (!trusted.has(e.sender.id) || e.senderFrame !== e.sender.mainFrame || !Array.isArray(asked)) return
+    const files = asked.filter((p): p is string => typeof p === 'string' && p.startsWith('/') && existsSync(p)).slice(0, 200)
+    if (!files.length) return
+    const icon = await app.getFileIcon(files[0]!, { size: 'normal' })
+    if (!e.sender.isDestroyed()) e.sender.startDrag({ file: files[0]!, files, icon })
+  })
   for (const [name, fn] of Object.entries(api)) {
     ipcMain.handle(`relay:${name}`, async (_e, ...args: unknown[]) => {
       if (!trusted.has(_e.sender.id) || _e.senderFrame !== _e.sender.mainFrame) return { ok: false, error: 'Unknown sender' }

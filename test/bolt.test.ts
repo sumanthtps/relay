@@ -36,7 +36,7 @@ describe('where a message goes', () => {
     expect(go('remind me to call the bank at 5')).toEqual(['task:dia'])
     expect(go('Open Figma and export the icons')).toEqual(['mac:dia'])
     expect(go('Open a bank account, what do I need?')).toEqual(['chat:chat'])
-    expect(go('Find the budget slides')).toEqual(['find:taxila'])
+    expect(go('Find the budget slides')).toEqual(['find:shelf'])
     expect(go('Find a cheap flight')).toEqual(['chat:chat'])
   })
   it('starts Linear tickets in the likeliest project', () => {

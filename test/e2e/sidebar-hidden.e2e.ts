@@ -23,7 +23,7 @@ for (const theme of ['light', 'dark']) {
     await w.setViewportSize({ width, height: 860 })
     const see = async (n: string) => { await w.waitForTimeout(700); const c = await clash(); const x = (await w.locator('.titlenav').boundingBox())!.x; if (x < 84) c.push(`starts at ${x}`); if (c.length) bad++; console.log(c.length ? 'CLASH' : 'ok', theme, width, n, c.join(' | ')); await w.screenshot({ path: join(shots, `${theme}-${width}-${n}.png`) }) }
     await w.getByRole('button', { name: /^New chat/ }).first().click(); await w.waitForTimeout(500); await w.keyboard.press('Meta+b'); await see('home')
-    for (const [k, n] of [['1', 'dia'], ['2', 'day'], ['3', 'projects'], ['4', 'review'], ['5', 'taxila']]) { await w.keyboard.press('Meta+' + k); await see(n) }
+    for (const [k, n] of [['1', 'dia'], ['2', 'day'], ['3', 'projects'], ['4', 'review'], ['5', 'shelf']]) { await w.keyboard.press('Meta+' + k); await see(n) }
     await w.keyboard.press('Meta+3'); const r = w.locator('.river-row').first(); await r.click(); await see('project')
     await w.keyboard.press('Meta+b'); await w.locator('.sb').getByText('A chat', { exact: true }).last().click(); await w.locator('#composer').waitFor(); await w.keyboard.press('Meta+b'); await see('chat')
     await w.keyboard.press('Meta+b'); await w.locator('.sb').waitFor()

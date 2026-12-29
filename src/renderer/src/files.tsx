@@ -98,7 +98,7 @@ function langOf(path: string): string {
 type FileData = Awaited<ReturnType<typeof api.call<'readFile'>>>
 type FileResult = { path: string; revision: number } & ({ data: FileData; error?: never } | { error: string; data?: never })
 
-function formatSize(n: number): string {
+export function formatSize(n: number): string {
   return n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`
 }
 
@@ -163,6 +163,19 @@ function Body({ data, path, name, view }: { data: FileData; path: string; name: 
     )
   }
   return <Fallback path={path} why="Thunder can't preview this kind of file." />
+}
+
+// A file on its own, without the panel's tabs and buttons.
+export function FilePeek({ path }: { path: string }) {
+  const [got, setGot] = useState<{ path: string; data?: FileData; error?: string } | null>(null)
+  useEffect(() => {
+    let live = true
+    void api.call('readFile', path).then((data) => { if (live) setGot({ path, data }) }, (e) => { if (live) setGot({ path, error: (e as Error).message }) })
+    return () => { live = false }
+  }, [path])
+  if (got?.path !== path) return <div className="empty" role="status">Loading…</div>
+  if (!got.data) return <Fallback path={path} why={got.error || 'Couldn’t read this file.'} />
+  return <Body data={got.data} path={path} name={path.split('/').pop() ?? path} view="preview" />
 }
 
 export function FileViewer() {
