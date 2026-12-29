@@ -668,6 +668,8 @@ export class Relay extends EventEmitter {
 
   // Set by the app, which knows its own number.
   version = '0'
+  // Where the app keeps pictures pasted into chats.
+  pastes: string | null = null
   private backingUp: Promise<unknown> | null = null
 
   backupState(): BackupState {
@@ -680,7 +682,7 @@ export class Relay extends EventEmitter {
 
   backup(file: string): Promise<BackupInfo> {
     if (this.backingUp) throw new Error('A backup is being made already.')
-    const made = makeBackup(this.db, this.dataDir, file, this.version).then((info) => {
+    const made = makeBackup(this.db, this.dataDir, file, this.version, Date.now(), this.pastes).then((info) => {
       if (this.db.open) { this.db.kvSet('backup:last', { at: info.at, file }); this.db.kvDelete('backup:error') }
       return info
     }).finally(() => { this.backingUp = null; this.emit('backup', null) })
@@ -3341,7 +3343,7 @@ export class Relay extends EventEmitter {
         resumeId,
         forkAt: at,
         onLive: (steer) => { live.steer = steer },
-        instructions: [this.allInstructions(session), DRAW_NOTE, web && WEB_NOTE].filter(Boolean).join('\n\n'),
+        instructions: [this.allInstructions(session), (session.engine === 'claude' || !resumeId) && DRAW_NOTE, web && WEB_NOTE].filter(Boolean).join('\n\n'),
         web: web && session.engine === 'claude',
         ...(webToken ? { mcpServers: { thunder: { url: this.approvals.webUrl(webToken), tool_timeout_sec: 7200 } } } : {}),
         ctx,

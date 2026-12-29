@@ -297,9 +297,11 @@ else app.whenReady().then(async () => {
   setPreviewCache(join(app.getPath('temp'), 'relay-previews'))
   handleScheme()
   try {
-    finishRestore(dataDir)
+    const pastes = join(app.getPath('userData'), 'pastes')
+    finishRestore(dataDir, pastes)
     relay = new Relay(dataDir)
     relay.version = app.getVersion()
+    relay.pastes = pastes
   } catch (e) {
     const { response } = await dialog.showMessageBox({ type: 'error', message: 'Thunder could not open its data', detail: `${(e as Error).message}\n\n${dataDir}`, buttons: ['Try again', 'Show the folder', 'Quit'], defaultId: 0, cancelId: 2 })
     if (response === 0) app.relaunch()

@@ -1,8 +1,8 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { promisify } from 'node:util'
 import { rewriteHome, withoutKeys } from '../shared/backup'
@@ -51,7 +51,7 @@ const count = (db: DatabaseSync) => ({
   projects: Number((db.prepare('SELECT count(*) AS n FROM project').get() as { n: number }).n)
 })
 
-export async function makeBackup(db: RelayDb, dataDir: string, file: string, version: string, now = Date.now()): Promise<BackupInfo> {
+export async function makeBackup(db: RelayDb, dataDir: string, file: string, version: string, now = Date.now(), pastes: string | null = null): Promise<BackupInfo> {
   const dir = mkdtempSync(join(tmpdir(), 'thunder-backup-')), partial = `${file}.partial`
   try {
     // A whole copy at one moment, while Thunder goes on working.
@@ -59,7 +59,7 @@ export async function makeBackup(db: RelayDb, dataDir: string, file: string, ver
     const info: Manifest = { app: 'thunder', format: FORMAT, version, at: now, home: homedir(), mac: thisMac(), ...clean(join(dir, 'relay.db')) }
     writeFileSync(join(dir, 'manifest.json'), JSON.stringify(info))
     const folders = FOLDERS.filter((f) => existsSync(join(dataDir, f)))
-    await run('/usr/bin/tar', ['-czf', partial, '-C', dir, 'manifest.json', 'relay.db', ...(folders.length ? ['-C', dataDir, ...folders] : [])], { env: { ...process.env, COPYFILE_DISABLE: '1' }, maxBuffer: 16e6 })
+    await run('/usr/bin/tar', ['-czf', partial, '-C', dir, 'manifest.json', 'relay.db', ...(folders.length ? ['-C', dataDir, ...folders] : []), ...(pastes && existsSync(pastes) ? ['-C', dirname(pastes), basename(pastes)] : [])], { env: { ...process.env, COPYFILE_DISABLE: '1' }, maxBuffer: 16e6 })
     renameSync(partial, file)
     return { version, at: now, chats: info.chats, projects: info.projects }
   } finally {
@@ -82,7 +82,7 @@ export async function openBackup(dataDir: string, file: string): Promise<BackupI
   try {
     let names: string[]
     try { names = (await run('/usr/bin/tar', ['-tzf', file], { maxBuffer: 256e6 })).stdout.split('\n').filter(Boolean) } catch { throw new Error(NOT_ONE) }
-    const known = (n: string) => ['manifest.json', 'relay.db'].includes(n) || FOLDERS.some((f) => n.startsWith(`${f}/`))
+    const known = (n: string) => ['manifest.json', 'relay.db'].includes(n) || [...FOLDERS, 'pastes'].some((f) => n.startsWith(`${f}/`))
     if (!names.includes('manifest.json') || !names.includes('relay.db') || names.some((n) => !known(n) || n.split('/').includes('..'))) throw new Error(NOT_ONE)
     mkdirSync(next, { recursive: true, mode: 0o700 })
     await run('/usr/bin/tar', ['-xzf', file, '-C', next], { maxBuffer: 16e6 }).catch(() => { throw new Error(NOT_ONE) })
@@ -130,6 +130,12 @@ function settleIn(file: string, oldHome: string, home: string): void {
     db.exec("BEGIN; UPDATE session SET native_session_id = NULL, orchestrator_session_id = NULL; DELETE FROM engine_session; DELETE FROM kv WHERE key LIKE 'fork:%' OR key = 'waits'")
     if (oldHome.length > 1) for (const [table, key] of [['project', 'id'], ['pinned_item', 'id']] as const)
       for (const r of db.prepare(`SELECT ${key} AS id, path FROM ${table}`).all() as { id: string; path: string }[]) db.prepare(`UPDATE OR IGNORE ${table} SET path = ? WHERE ${key} = ?`).run(rewriteHome(r.path, oldHome, home), r.id)
+    // Files named in messages, and a project's other repositories.
+    if (oldHome.length > 1) {
+      const text = (path: string) => JSON.stringify(`${path}/`).slice(0, -1)
+      db.prepare('UPDATE message SET meta = replace(meta, ?, ?) WHERE meta IS NOT NULL').run(text(oldHome), text(home))
+      db.prepare("UPDATE kv SET value = replace(value, ?, ?) WHERE key LIKE 'project:meta:%'").run(text(oldHome), text(home))
+    }
     const edit = (key: string, change: (v: any) => unknown) => {
       const row = db.prepare('SELECT value FROM kv WHERE key = ?').get(key) as { value: string } | undefined
       if (row) db.prepare('UPDATE kv SET value = ? WHERE key = ?').run(JSON.stringify(change(JSON.parse(row.value))), key)
@@ -144,7 +150,7 @@ function settleIn(file: string, oldHome: string, home: string): void {
 }
 
 // Runs before the data is opened. Every move can be repeated, so a crash half way carries on at the next start.
-export function finishRestore(dataDir: string): boolean {
+export function finishRestore(dataDir: string, pastes: string | null = null): boolean {
   const next = join(dataDir, NEXT), before = join(dataDir, BEFORE), state = join(next, 'state')
   if (!existsSync(state)) { rmSync(next, { recursive: true, force: true }); return false }
   const move = (from: string, to: string) => { mkdirSync(dirname(to), { recursive: true }); renameSync(from, to) }
@@ -153,6 +159,8 @@ export function finishRestore(dataDir: string): boolean {
     if (existsSync(before)) writeFileSync(join(before, 'manifest.json'), JSON.stringify({ app: 'thunder', format: FORMAT, version: '', at: Date.now(), home: homedir(), mac: thisMac() }))
     writeFileSync(state, 'in')
   }
+  // Pictures pasted into chats are added to the ones here, never put in their place.
+  if (pastes && existsSync(join(next, 'pastes'))) cpSync(join(next, 'pastes'), pastes, { recursive: true, force: false })
   for (const p of PARTS) if (existsSync(join(next, p))) { rmSync(join(dataDir, p), { recursive: true, force: true }); move(join(next, p), join(dataDir, p)) }
   rmSync(next, { recursive: true, force: true })
   return true
