@@ -61,6 +61,8 @@ Everything Claude Code and Codex made on this Mac, as covers on shelves. **Recen
 - Pin a file to keep it at the top, or make shelves of your own. The files stay where they are on disk.
 - The bars show the last six weeks. Press one to see that day.
 - Tick several files, or press them with ⌘, to ask about them in a new chat or copy them to a folder. Covers can be dragged into Finder and other apps.
+- **Do later** holds small jobs. Thunder runs them, one at a time on each plan, in the last hour before a five-hour limit resets or the last twelve hours of a week. It always leaves the share you choose and never starts a job on credits. Thunder has to be open and the Mac awake.
+- A scheduled task can prepare a change instead of an answer. It works in its own copy of a Git project, runs the project's checks and leaves the change for you to merge. **Update packages** installs into that copy, so install once in the project after merging.
 - **Import files** adds files from elsewhere. Removing an import leaves the original on disk. Files that were moved or deleted are hidden until you show them in **Library options**, where you can also include the Codex outputs folder.
 
 ## Plugins
