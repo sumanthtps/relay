@@ -46,7 +46,7 @@ export function DoLater() {
   const order = { running: 0, waiting: 1, failed: 2, done: 3 }
   return <section className="event-rules later" aria-label="Do later">
     <div className="shelf-tools">
-      <span><b>Do later</b>Small jobs that run on what a plan has left, in the last hour before it resets.</span>
+      <span><b>Do later</b>Small jobs that run on what a plan has left, just before it resets.</span>
       <Dropdown label="Always leave" value={prefs.keep} onChange={(keep) => void safe(api.call('setLater', { keep }))} options={KEEPS.map((k) => ({ value: k as number, label: `Leave ${k}%` }))} />
       <label className="sw" aria-label="Run these jobs by themselves"><input type="checkbox" checked={prefs.on} onChange={(e) => void safe(api.call('setLater', { on: e.target.checked }))} /><span className="tr"><span className="kn" /></span></label>
     </div>
