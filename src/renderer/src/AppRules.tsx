@@ -32,8 +32,8 @@ export function AppRules() {
     {draft && <form className="card event-form" onSubmit={(e) => { e.preventDefault(); if (ok && !busy) void save() }}>
       <div>
         <Dropdown label="When" value={draft.on} onChange={(on) => setDraft({ ...draft, on: on as AppRule['on'], word: on === 'said' ? 'thunder' : '' })} options={WHEN} />
-        {slack && <input className="inp" aria-label="Channel" placeholder="#channel" spellCheck={false} value={draft.channel} onChange={(e) => setDraft({ ...draft, channel: e.target.value })} />}
-        {draft.on !== 'assigned' && <input className="inp" aria-label={slack ? 'Word' : 'Linear label'} placeholder={slack ? 'One word' : 'Label'} value={draft.word} onChange={(e) => setDraft({ ...draft, word: e.target.value })} />}
+        {slack && <input className="inp short" aria-label="Channel" placeholder="#channel" spellCheck={false} value={draft.channel} onChange={(e) => setDraft({ ...draft, channel: e.target.value })} />}
+        {draft.on !== 'assigned' && <input className="inp short" aria-label={slack ? 'Word' : 'Linear label'} placeholder={slack ? 'One word' : 'Label'} value={draft.word} onChange={(e) => setDraft({ ...draft, word: e.target.value })} />}
         <Dropdown label="Project" value={draft.projectId} onChange={(projectId) => setDraft({ ...draft, projectId })} options={[...(draft.projectId ? [] : [{ value: '', label: 'Choose a project' }]), ...projects.map((p) => ({ value: p.id, label: p.name }))]} />
       </div>
       <textarea className="inp" rows={3} aria-label="What the work is" placeholder="What should happen, e.g. Find the cause and fix it" value={draft.prompt} onChange={(e) => setDraft({ ...draft, prompt: e.target.value })} />

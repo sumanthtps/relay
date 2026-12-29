@@ -195,3 +195,4 @@
 .spare li>i{width:64px;height:6px;border-radius:9px;background:var(--ln2);overflow:hidden}.spare i i{display:block;height:100%;border-radius:9px;background:var(--tx3)}.spare .ready i i{background:var(--ac)}.spare .ready span{color:var(--ac)}
 .later-add{display:flex;flex-wrap:wrap;gap:8px}.later-add .inp{flex:1;min-width:220px}
 .later-done>svg{color:var(--ac)}.later-failed>svg{color:var(--wn)}.later-waiting>svg{color:var(--tx3)}.later-running>svg{color:var(--ac)}
+.event-form>div>.inp.short{width:170px;flex:none}
