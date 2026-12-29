@@ -39,9 +39,9 @@ export function pageMenu(win: BrowserWindow, items: PageMenuItem[], at: { x: num
     view.setBounds({ x: Math.round(Math.max(0, Math.min(at.x - edge, inside.width - w))), y: Math.round(Math.max(0, Math.min(at.y - edge, inside.height - h))), width: w, height: h })
     const css = `html{zoom:${look.zoom}}body{margin:0;padding:${EDGE}px;background:transparent;font:13px/1.2 ${look.font.replace(/[<>{};]/g, '')};overflow:hidden;user-select:none}
       div{width:${WIDTH - 8}px;padding:4px;border-radius:10px;background:${look.rs};box-shadow:0 5px 12px rgba(0,0,0,.26),0 0 0 1px ${look.ln}}
-      button{display:block;width:100%;height:28px;padding:0 8px;border:0;border-radius:6px;background:none;color:${look.tx};font:inherit;text-align:left;outline:0}
+      button{display:block;width:100%;height:28px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 8px;border:0;border-radius:6px;background:none;color:${look.tx};font:inherit;text-align:left;outline:0}
       button:focus{background:${look.hv}}button:disabled{opacity:.4}hr{height:1px;margin:4px 2px;border:0;background:${look.ln}}`
-    const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>${css}</style><div role="menu" aria-label="Page">${items.map((i, n) => i === '-' ? '<hr>' : `<button role="menuitem" data-n="${n}"${i.off ? ' disabled' : ''}>${i.label}</button>`).join('')}</div>`
+    const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>${css}</style><div role="menu" aria-label="Page">${items.map((i, n) => i === '-' ? '<hr>' : `<button role="menuitem" data-n="${n}"${i.off ? ' disabled' : ''}>${i.label.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</button>`).join('')}</div>`
     await wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
     if (!open) return
     arriving = !win.isFocused()

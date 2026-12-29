@@ -24,6 +24,7 @@ export interface State {
   browsing: boolean
   web: Record<string, WebState>
   webMenu?: boolean
+  webExts: import('../../shared/webext').WebExtState
   webSites: Record<string, WebSite>
   chores: Chore[]
   tabPicker?: boolean
@@ -135,6 +136,7 @@ let state: State = {
   behind: {},
   web: {},
   webSites: {},
+  webExts: { list: [], offer: null, busy: false },
   chores: [],
   ready: false,
   settings: null,
@@ -537,6 +539,9 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'web':
       set((s) => ({ web: { ...s.web, [d.sid]: d.state } }))
+      break
+    case 'web-exts':
+      set({ webExts: d })
       break
     case 'web-menu':
       set({ webMenu: d })

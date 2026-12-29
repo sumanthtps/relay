@@ -7,6 +7,7 @@ import { keepAwake } from './awake'
 import { ownsBar, startMenuBar } from './menubar'
 import type { BarPlace } from '../shared/menuBar'
 import { createBrowser, type Browser } from './browser'
+import { createWebExts } from './webext'
 import { Relay } from '../core/relay'
 import { isExtensionChange } from '../core/extensions'
 import { buildApi, type RelayApi } from './api'
@@ -28,6 +29,14 @@ const dataDir = process.env.RELAY_DATA_DIR || join(app.getPath('userData'), 'dat
 function send(type: string, data: unknown): void {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('relay:event', { type, data })
 }
+
+const exts = createWebExts({
+  dir: join(dataDir, 'browser-extensions'),
+  store: app.isPackaged ? undefined : process.env.RELAY_EXTENSION_STORE,
+  preload: join(import.meta.dirname, '../preload/webext.cjs'),
+  send,
+  pickFolder: async () => (await askOpen({ properties: ['openDirectory'] })).filePaths[0] ?? null
+})
 
 function stillThere(path: string): void {
   if (!existsSync(path)) throw new Error(`${basename(path)} is no longer there.`)
@@ -146,7 +155,7 @@ function createWindow(): void {
   mainWindow.on('enter-full-screen', syncTitleBar)
   mainWindow.on('leave-full-screen', syncTitleBar)
   mainWindow.webContents.on('did-finish-load', syncTitleBar)
-  browser = createBrowser(win, { send, folder: (sid) => { try { return relay?.outputFolder(sid).path ?? null } catch { return null } } })
+  browser = createBrowser(win, { send, exts, folder: (sid) => { try { return relay?.outputFolder(sid).path ?? null } catch { return null } } })
   relay?.setWebHost(browser.host)
   win.once('ready-to-show', () => win?.show())
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -388,6 +397,7 @@ else app.whenReady().then(async () => {
     frontWindow,
     windowKey,
     browser: async (action) => browser?.act(action),
+    webExts: (action) => exts.act(action),
     pickFolder: async () => {
       const r = await askOpen({ properties: ['openDirectory', 'createDirectory'] })
       return r.canceled ? null : r.filePaths[0]
@@ -463,7 +473,10 @@ else app.whenReady().then(async () => {
     note.on('click', () => n.sessionId ? tellMain('open-session', n.sessionId) : tellMain('open-review', null))
     note.show()
   })
+  if (process.env.RELAY_EXTENSION_STORE && !app.isPackaged) setTimeout(() => void exts.renew(true), 2500)
   if (!process.env.RELAY_DATA_DIR) {
+    setTimeout(() => void exts.renew().catch(() => {}), 60_000).unref()
+    setInterval(() => void exts.renew().catch(() => {}), 3 * 60 * 60 * 1000).unref()
     setInterval(() => void relay?.codeReviewer.autoTick(), 20 * 60 * 1000).unref()
     setInterval(() => void relay?.prCare.tick(), 5 * 60 * 1000).unref()
     setInterval(() => void relay?.githubEvents.tick(), 5 * 60 * 1000).unref()

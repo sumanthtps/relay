@@ -4,6 +4,7 @@ import { addQuote, api, getState, safe, set, toast, useStore } from './store'
 import { navigateGroup } from './navigation'
 import { useAway } from './popover'
 import { I } from './icons'
+import { doExt, ExtButtons, ExtOfferCard, ExtSheet, StoreBar } from './WebExts'
 import type { BrowserAction, Chore, WebAccess, WebStep, WebSite, WebState } from '../../shared/types'
 
 const ACCESS: Record<WebAccess, [string, string, string]> = {
@@ -32,7 +33,7 @@ export function BrowserPane() {
   const [draft, setDraft] = useState<string | null>(null)
   const [submitted, setSubmitted] = useState<string | null>(null)
   const [formError, setFormError] = useState('')
-  const [sheet, setSheet] = useState<'site' | 'more' | null>(null)
+  const [sheet, setSheet] = useState<'site' | 'more' | 'ext' | null>(null)
   const [pointing, setPointing] = useState(false)
   const [shot, setShot] = useState<{ n: number; image: string; text: string } | null>(null)
   const request = useRef(0)
@@ -40,9 +41,11 @@ export function BrowserPane() {
   const frame = useRef<HTMLDivElement>(null)
   const loading = !!tab?.loading
   const pageUrl = tab && /^https?:\/\//i.test(tab.url) ? tab.url : ''
+  // An extension's own page, such as its options.
+  const own = tab?.ext ?? ''
   const host = siteOf(pageUrl || tab?.failedUrl || '')
   const pane = useRef<HTMLElement>(null)
-  useAway(sheet === 'more' || sheet === 'site' && !!host, {
+  useAway(sheet === 'more' || sheet === 'ext' || sheet === 'site' && !!host, {
     el: () => pane.current,
     holds: (n) => !!n.closest('.web-sheet, .web-pane [aria-expanded]'),
     close: () => setSheet(null),
@@ -53,7 +56,8 @@ export function BrowserPane() {
   useAway(menu, { el: () => pane.current, holds: () => false, close: () => void act({ kind: 'menu-close' }) })
   const site = sites[host] ?? { access: 'use' as WebAccess, signIn: false }
   const canShare = !!pageUrl && !loading && !tab?.error && !submitted
-  const address = draft ?? submitted ?? (tab?.failedUrl || pageUrl)
+  const address = draft ?? submitted ?? (tab?.failedUrl || pageUrl || own)
+  useEffect(() => { void doExt({ kind: 'list' }) }, [])
   useEffect(() => { void safe(api.call('webSites')).then((v) => v && set({ webSites: v })) }, [])
   const chores = useStore((s) => s.chores)
   const [shown, setShown] = useState<{ url: string; steps: WebStep[] } | null>(null)
@@ -72,7 +76,7 @@ export function BrowserPane() {
       setFormError((error as Error).message || 'Enter a valid web address.')
     } finally { if (id === request.current) setSubmitted(null) }
   }
-  const off = hidden || !!shot || !!shown || (!pageUrl && !loading) || !!tab?.error
+  const off = hidden || !!shot || !!shown || (!pageUrl && !own && !loading) || !!tab?.error
   useEffect(() => {
     const el = frame.current
     const sid = session ?? 'none'
@@ -114,11 +118,13 @@ export function BrowserPane() {
         <input ref={addressInput} className="inp" autoFocus={!tab} aria-label="Web address" aria-invalid={!!formError} aria-describedby={formError ? 'web-address-error' : undefined} placeholder="Enter a web address" value={address} onChange={(e) => { setDraft(e.target.value); setFormError('') }} onFocus={(e) => e.target.select()} onKeyDown={(e) => {
           if (e.key === 'Escape' && !e.nativeEvent.isComposing) { setDraft(null); setFormError('') }
         }} />
-        <button type="button" className="ib sm" title={loading ? 'Stop' : 'Reload'} aria-label={loading ? 'Stop loading' : 'Reload page'} disabled={!loading && !pageUrl && !tab?.failedUrl} onClick={() => {
+        <button type="button" className="ib sm" title={loading ? 'Stop' : 'Reload'} aria-label={loading ? 'Stop loading' : 'Reload page'} disabled={!loading && !pageUrl && !own && !tab?.failedUrl} onClick={() => {
           if (!loading && tab?.failedUrl) void navigate(tab.failedUrl)
           else void act({ kind: loading ? 'stop' : 'reload' })
         }}><I n={loading ? 'x' : 'refresh'} s={14} /></button>
       </div>
+      {bww >= 560 && <ExtButtons off={!pageUrl || !!tab?.guest} />}
+      <button type="button" className="ib nodrag" title="Extensions" aria-label="Extensions" aria-expanded={sheet === 'ext'} onClick={() => setSheet(sheet === 'ext' ? null : 'ext')}><I n="plug" /></button>
       <button type="button" className={`ib nodrag ${pointing ? 'on' : ''}`} title="Point at something on the page, and ask about it" aria-label="Point at something" aria-pressed={pointing} disabled={!canShare || !session} onClick={() => void point()}><I n="point" /></button>
       <button type="button" className="ib nodrag" title="More" aria-label="More browser actions" aria-expanded={sheet === 'more'} onClick={() => setSheet(sheet === 'more' ? null : 'more')}><I n="dots" /></button>
       <button type="button" className="ib nodrag" title="Close" aria-label="Close browser" onClick={() => {
@@ -129,8 +135,8 @@ export function BrowserPane() {
     </form>
     {web.tabs.length > 1 && <div className="web-tabs" role="tablist" aria-label="Pages">
       {web.tabs.map((t) => <span key={t.id} className={t.id === web.active ? 'on' : ''}>
-        <button type="button" role="tab" aria-selected={t.id === web.active} title={t.title || t.url} onClick={() => void act({ kind: 'tab', tab: t.id })}><i className={`lamp ${t.lamp}`} aria-hidden="true" />{(web.tabs.filter((x) => siteOf(x.url) === siteOf(t.url)).length > 1 && t.title) || siteOf(t.url || t.failedUrl) || 'New page'}</button>
-        <button type="button" className="ib sm" aria-label={`Close ${siteOf(t.url) || 'page'}`} title="Close page" onClick={() => void act({ kind: 'close-tab', tab: t.id })}><I n="x" s={12} /></button>
+        <button type="button" role="tab" aria-selected={t.id === web.active} title={t.title || t.url} onClick={() => void act({ kind: 'tab', tab: t.id })}><i className={`lamp ${t.lamp}`} aria-hidden="true" />{(web.tabs.filter((x) => siteOf(x.url) === siteOf(t.url)).length > 1 && t.title) || t.ext || siteOf(t.url || t.failedUrl) || 'New page'}</button>
+        <button type="button" className="ib sm" aria-label={`Close ${t.ext || siteOf(t.url) || 'page'}`} title="Close page" onClick={() => void act({ kind: 'close-tab', tab: t.id })}><I n="x" s={12} /></button>
       </span>)}
     </div>}
     {sheet === 'site' && host && <div className="web-sheet" role="group" aria-label={`What Claude and Codex may do on ${host}`}>
@@ -157,6 +163,9 @@ export function BrowserPane() {
         <button type="button" className="ib sm" title="Delete" aria-label={`Delete ${c.name}`} onClick={() => void safe(api.call('deleteChore', c.id))}><I n="trash" s={13} /></button>
       </li>)}</ul>}
     </div>}
+    {sheet === 'ext' && <ExtSheet guest={!!tab?.guest} off={!pageUrl} onClose={() => setSheet(null)} onStore={() => void act({ kind: 'navigate', url: 'https://chromewebstore.google.com/', fresh: true })} />}
+    <ExtOfferCard />
+    <StoreBar url={pageUrl} />
     {web.taught && <div className="web-held rec" role="status"><i className="lamp need" /><span>{web.taught.length ? `${web.taught.length} step${web.taught.length === 1 ? '' : 's'}` : 'Do it once, and it learns'}</span><button type="button" className="btn gh" onClick={() => void act({ kind: 'teach', on: false })}>Cancel</button><button type="button" className="btn pr" disabled={!web.taught.length} title={web.taught.length ? undefined : 'Press or fill in something on the page first'} onClick={async () => { const steps = await act({ kind: 'teach', on: false }) as WebStep[] | null; if (steps?.length) setShown({ url: from.current, steps }) }}>Done</button></div>}
     {formError && <div id="web-address-error" className="web-address-error" role="alert">{formError}</div>}
     {loading && !tab?.lamp && <div className="web-loading" role="status">Loading page…</div>}
@@ -166,7 +175,7 @@ export function BrowserPane() {
         <I n="browser" s={30} />
         <div role="alert"><strong>Couldn’t load the page</strong><p>{tab.error}</p></div>
         {(tab.failedUrl || pageUrl) && <button type="button" className="btn" onClick={() => { void navigate(tab.failedUrl || pageUrl); addressInput.current?.focus() }}><I n="refresh" />Retry page</button>}
-      </div> : !pageUrl && !loading && <div className="web-message"><I n="browser" s={30} /><p>Enter an address, or ask in the chat and the page opens here.</p></div>}
+      </div> : !pageUrl && !own && !loading && <div className="web-message"><I n="browser" s={30} /><p>Enter an address, or ask in the chat and the page opens here.</p></div>}
     </div>
     {web.shots > 1 && !shown && !['work', 'need'].includes(tab?.lamp ?? '') && <label className="web-replay"><span>{shot?.text ?? 'Replay'}</span><input type="range" min={0} max={web.shots} value={shot?.n ?? web.shots} aria-label="Replay what it did" aria-valuetext={shot?.text ?? 'Now'} onChange={(e) => void replay(+e.target.value)} /></label>}
   </aside>
