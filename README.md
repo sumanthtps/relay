@@ -33,6 +33,8 @@ Open **Settings → Local Models** to use [Ollama](https://ollama.com/download/m
 
 The day page is named after you: **Sumanth’s Assistant**, say. Settings → Dia → **Assistant name** changes whose name it carries. Dia, who works on your Mac, keeps her own name.
 
+**To-dos** opens everything you keep. Type “waiting for Leah to sign the lease”, “learn the cello someday” or “water the ferns every 2 weeks”, or paste a list to add each line. The same panel holds what you wait for, someday things, habits, checklists you reuse, decisions from your meetings and a standup note. Week can spread your to-dos over its days, Plan points out clashes, and a meeting shows a Join button and what you wanted to bring up. None of this uses a model. **Draft replies in Slack** (Settings → Dia) writes answers to direct messages with ChatGPT and leaves them as drafts, never sent.
+
 On that page, open Settings at the top right to choose sources, local times, quiet hours, notifications and the daily model allowance. Background runs and external connectors start off. Manual runs work with the schedule off and bypass the daily allowance. The allowance counts reported input, output and cache writes. It can be exceeded by a call in flight. Leave Thunder running for scheduled work. It does not wake the Mac.
 
 - **The day** is one arc from morning to evening. The light sits at the current time. Drag it, use the arrow keys, or click a label to see the brief, your stories, a meeting, free time or the end of the day. The first visit each day opens on the brief.

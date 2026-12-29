@@ -1,5 +1,5 @@
 import { slots, type Slot } from './dia-plan'
-import { dateKey, period, planGoals, taskPriority, type Repeat, type DiaItem, type DiaState, type DigestItem, type Meeting, type Ref } from './dia'
+import { dateKey, period, planGoals, taskPriority, type Repeat, type DiaItem, type DiaState, type DigestItem, type Meeting, type Ref, type TaskCapture } from './dia'
 
 // Everything the day page and the spoken summary work out from Dia's data, with no window and no model.
 const minute = 60000
@@ -31,7 +31,8 @@ const sameDay = (a: number, b: number) => dateKey(new Date(a)) === dateKey(new D
 // A due date with no time of its own is kept as the last minute of that day.
 export const endOfDay = (t: number) => new Date(t).setHours(23, 59, 0, 0)
 
-export function dueLabel(item: Pick<DiaItem, 'due' | 'source' | 'status' | 'until'>, now: number, source = item.source) {
+export function dueLabel(item: Pick<DiaItem, 'due' | 'source' | 'status' | 'until' | 'waiting'>, now: number, source = item.source) {
+  if (item.waiting && (item.status === 'open' || item.status === 'snoozed')) return item.status === 'snoozed' && item.until ? `Waiting for ${item.waiting.who}, back ${dayWord(item.until, now)}` : `No answer from ${item.waiting.who} since ${dayWord(item.waiting.since, now)}`
   if (item.status === 'snoozed' && item.until) return 'Back ' + dayWord(item.until, now)
   if (!item.due) return source
   const timed = item.due !== endOfDay(item.due)
@@ -48,7 +49,7 @@ export function dayWord(t: number, now: number) {
 
 const weight = { urgent: 3, high: 2, normal: 1, low: 0 }
 export function ranked(items: DiaItem[]) {
-  return items.filter((i) => i.status === 'open').sort((a, b) =>
+  return items.filter((i) => i.status === 'open' && !i.someday).sort((a, b) =>
     Number(!!b.pinned) - Number(!!a.pinned) || weight[taskPriority(b)] - weight[taskPriority(a)] || (a.due ?? Infinity) - (b.due ?? Infinity) || a.first - b.first)
 }
 export const finishedToday = (i: DiaItem, now: number) => i.status === 'done' && sameDay(i.completedAt ?? i.at, now)
@@ -170,18 +171,25 @@ export const asksForDay = (text: string) => /^\s*(?:(?:hey |ok |okay )?dia[,. ]+
 const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
 // "Design sync tomorrow 3-4pm" gives a title, a day, and times when there are any.
 // "every weekday", "#home" and "for 45 min" are read too, and "by 4pm" is a deadline without a place in the day.
-export interface Entered { title: string; due?: number; start?: number; end?: number; by?: boolean; repeat?: Repeat; tags?: string[]; minutes?: number }
+export interface Entered { title: string; due?: number; start?: number; end?: number; by?: boolean; repeat?: Repeat; tags?: string[]; minutes?: number; every?: number; who?: string; someday?: boolean }
 const every: [RegExp, Repeat][] = [[/\s(?:every\s?day|daily$)(?=\s|$)/i, 'day'], [/\s(?:every (?:week|work)day|on weekdays)(?=\s|$)/i, 'weekday'], [/\s(?:every week|weekly$)(?=\s|$)/i, 'week'], [/\s(?:every month|monthly$)(?=\s|$)/i, 'month'], [/\s(?:every year|yearly$)(?=\s|$)/i, 'year']]
 const monthNames = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?'
 const exact = new RegExp(`\\s(?:(?:on|by|due)\\s)?(?:(\\d{1,2})(?:st|nd|rd|th)?\\s(${monthNames})|(${monthNames})\\s(\\d{1,2})(?:st|nd|rd|th)?)(?=\\s|$)`, 'i')
 export function parseEntry(input: string, now: number): Entered {
-  let title = input.trim().replace(/\s+/g, ' '), repeat: Repeat | undefined, minutes: number | undefined, by = false
+  let title = input.trim().replace(/\s+/g, ' '), repeat: Repeat | undefined, minutes: number | undefined, by = false, step: number | undefined
+  // "Waiting for Leah to sign the lease", "Waiting on Leah: the lease", and "Waiting for Leah".
+  const wait = /^waiting (?:on|for) ([\p{L}][\p{L}\p{N}'’.-]*(?: [\p{Lu}][\p{L}\p{N}'’.-]*){0,2})(?:(?:: ?| to | for | about )(.+)|((?: (?:by|until|till|tomorrow|next|on) ?.*)?))$/iu.exec(title), who = wait?.[1]
+  if (wait) title = wait[2] ?? 'Hear from ' + who + (wait[3] ?? '').replace(/ (?:until|till) /i, ' by ')
+  const some = /^someday:? (?=\S)|\ssomeday$/i.exec(title)
+  if (some) title = title.replace(some[0], '')
   const cut = (found: RegExpExecArray | null) => { if (found) title = title.replace(found[0], ''); return found }
   const tags = [...title.matchAll(/\s#([\p{L}\p{N}_-]{1,40})(?=\s|$)/gu)].map((m) => m[1])
   if (tags.length) title = title.replace(/\s#[\p{L}\p{N}_-]{1,40}(?=\s|$)/gu, '')
   const long = cut(/\sfor (\d{1,3}) ?(m|min|mins|minutes|h|hr|hrs|hours?)(?=\s|$)/i.exec(title))
   if (long) minutes = Math.min(1440, Math.max(1, Number(long[1]) * (/^h/i.test(long[2]) ? 60 : 1)))
   for (const [words, kind] of every) if (!repeat && cut(words.exec(title))) repeat = kind
+  const nth = /\severy (?:(\d{1,2})|(other|second)) (day|week|month|year)s?(?=\s|$)/i.exec(title)
+  if (nth && Number(nth[1] ?? 2) > 0) { repeat = nth[3].toLowerCase() as Repeat; step = Number(nth[1] ?? 2); title = title.replace(nth[0], '') }
   const weekly = /\severy (?=(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?(?:\s|$))/i.exec(title)
   if (weekly) { repeat = 'week'; title = title.replace(weekly[0], ' on ') }
   let day: number | undefined, start: number | undefined, end: number | undefined
@@ -222,11 +230,24 @@ export function parseEntry(input: string, now: number): Entered {
   title = title.trim() || input.trim()
   // Something that repeats starts today, or on the next working day.
   if (repeat && day === undefined && start === undefined) { const d = new Date(now); while (repeat === 'weekday' && (d.getDay() === 0 || d.getDay() === 6)) d.setDate(d.getDate() + 1); day = +d }
-  return { title: title.replace(/^./, (c) => c.toUpperCase()), due: start ?? (day === undefined ? undefined : endOfDay(day)), start, end: start && (end ?? start + (minutes ?? 30) * minute),
+  if (some) return { title: title.replace(/^./, (c) => c.toUpperCase()), someday: true, ...(tags.length ? { tags } : {}), ...(minutes ? { minutes } : {}) }
+  return { title: title.replace(/^./, (c) => c.toUpperCase()), ...(who ? { who } : {}), ...(repeat && step && step > 1 ? { every: step } : {}), due: start ?? (day === undefined ? undefined : endOfDay(day)), start, end: start && (end ?? start + (minutes ?? 30) * minute),
     ...(by && start ? { by } : {}), ...(repeat ? { repeat } : {}), ...(tags.length ? { tags } : {}), ...(minutes || end ? { minutes: minutes ?? Math.round((end! - start!) / minute) } : {}) }
 }
 // What a to-do made from those words keeps.
-export const captured = (e: Entered) => ({ title: e.title.slice(0, 500), due: e.due, start: e.by ? undefined : e.start, repeat: e.repeat, tags: e.tags, estimate: e.minutes })
+export const captured = (e: Entered): TaskCapture => ({ title: e.title.slice(0, 500), tags: e.tags, estimate: e.minutes, ...(e.someday ? { someday: true }
+  : e.who ? { waiting: { who: e.who, until: e.due } } : { due: e.due, start: e.by ? undefined : e.start, repeat: e.repeat, every: e.every }) })
+// A pasted list, one to-do on each line. Ticked lines are finished already.
+export const pastedLines = (text: string) => text.split(/\r?\n/).filter((l) => l.trim() && !/^\s*(?:[-*+•]\s*)?\[x\]/i.test(l)).map((l) => l.replace(/^\s*(?:(?:[-*+•–]|\d{1,3}[.)])\s+)?(?:\[ ?\]\s*)?/, '').trim().slice(0, 500)).filter(Boolean).slice(0, 100)
+// Yesterday, today and what you wait for, ready to paste.
+export function standup(state: Pick<Day, 'items' | 'meetings'>, now: number) {
+  const done = (t: number) => state.items.filter((i) => i.status === 'done' && sameDay(i.completedAt ?? i.at, t)), list = (rows: string[]) => rows.map((r) => '- ' + r).join('\n')
+  const day = [1, 2, 3, 4].map((n) => { const d = new Date(now); d.setDate(d.getDate() - n); return +d }).find((t) => done(t).length)
+  const today = [...new Set([...floating(state.items, now), ...ranked(state.items).filter((i) => (i.start && sameDay(i.start, now)) || (i.due && i.due <= endOfDay(now)))])].filter((i) => !i.waiting).map((i) => i.title + (i.status === 'done' ? ' (done)' : ''))
+  const waits = state.items.filter((i) => i.waiting && (i.status === 'open' || i.status === 'snoozed')).map((i) => `${i.waiting!.who}: ${i.title}`)
+  const word = day === undefined ? 'Yesterday' : dayWord(day, now) === 'yesterday' ? 'Yesterday' : new Date(day).toLocaleDateString(undefined, { weekday: 'long' })
+  return [`${word}\n${list(day === undefined ? ['Nothing ticked off'] : done(day).map((i) => i.title))}`, `Today\n${list(today.length ? today : ['Nothing planned yet'])}`, waits.length ? `Waiting for\n${list(waits)}` : ''].filter(Boolean).join('\n\n')
+}
 export const asksSomething = (text: string) => /\?\s*$/.test(text) || /^\s*(?:what|when|which|who|why|how|where|am i|do i|did i|can you|could you|should i|help me|suggest|plan (?:(?:my|the|this|next) (?:day|week|month|quarter|morning|afternoon|evening)|today|tomorrow|out)|prioriti[sz]e my|move (?:all|everything)|clear my|any(?:thing)?)\b/i.test(text)
   || /^\s*(?:read|check|show|search|summari[sz]e|look (?:at|in|through)|go through|catch me up on)\b.*\b(?:e?-?mails?|gmail|inbox|calendar|slack|notion|linear|github|apps)\b/i.test(text)
 export const refItem = (items: DiaItem[], ref?: Ref) => ref && items.find((i) => i.id === ref.item)

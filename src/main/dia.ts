@@ -7,9 +7,9 @@ import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Relay } from '../core/relay'
-import { planGoals, sources, type DiaSettings, type Job, type Level, type Source, type TaskCapture, type TaskEdit, type TaskStatusChange } from '../shared/dia'
+import { planGoals, sources, type DiaItem, type DiaSettings, type Job, type Level, type Source, type TaskCapture, type TaskEdit, type TaskStatusChange } from '../shared/dia'
 import { wakeCommand } from '../shared/dia-control'
-import { addTask as capture, editTask, place, setStatuses } from '../core/dia/tasks'
+import { addHabit, addTask as capture, checklists, clock, editTask, habits, place, putChecklists, putHabits, saveChecklist, setStatuses, tickHabit } from '../core/dia/tasks'
 import { applyChanges, undoChanges } from '../core/dia/changes'
 import { bundleId, findApplication, installedApps } from '../core/dia/apps'
 import { DiaCall } from '../core/dia/realtime'
@@ -66,6 +66,14 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
     const n = setStatuses(store, changes)
     if (n) { dia.changed(); dia.wake() }
     return n
+  }
+  const edits = new Map<string, [DiaItem, string][]>(), gone = new Map<string, () => void>()
+  function hide<T extends { id: string }>(kind: string, id: string, rows: T[], put: (rows: T[]) => void) {
+    const at = rows.findIndex((r) => r.id === id), row = rows[at]
+    if (!row) return
+    put(rows.filter((r) => r !== row))
+    gone.set(id, () => { const now = (kind === 'habit' ? habits(store) : checklists(store)) as unknown as T[]; if (!now.some((r) => r.id === id)) put([...now.slice(0, at), row, ...now.slice(at)]) })
+    dia.changed()
   }
   let wakeReady = false
   let wakeError = ''
@@ -246,6 +254,37 @@ export function diaApi(relay: Relay, send: (type: string, data: unknown) => void
       dia.wake()
       return true
     },
+    // Several at once, with one way back for all of them.
+    diaEditMany: (rows: { id: string; patch: TaskEdit }[]) => {
+      const before = z.array(z.object({ id: z.string(), patch: z.any() })).max(500).parse(rows).flatMap(({ id }) => store.get('items', id) ?? []), token = randomUUID()
+      const next = before.map((i) => editTask(i, rows.find((r) => r.id === i.id)!.patch))
+      for (const i of next) store.put('items', i)
+      edits.set(token, before.map((i, n) => [i, JSON.stringify(next[n])]))
+      if (edits.size > 20) edits.delete(edits.keys().next().value!)
+      dia.changed()
+      dia.wake()
+      return token
+    },
+    // One that was changed again since keeps the newer change.
+    diaUndoEdits: (token: string) => {
+      for (const [old, made] of edits.get(token) ?? []) if (JSON.stringify(store.get('items', old.id)) === made) store.put('items', old)
+      edits.delete(token)
+      dia.changed()
+      dia.wake()
+    },
+    diaCaptureMany: (rows: TaskCapture[]) => {
+      const ids = z.array(z.any()).max(100).parse(rows).map((r) => capture(store, r)).filter((r) => r.added).map((r) => r.id)
+      if (ids.length) { dia.changed(); dia.wake() }
+      return ids
+    },
+    diaClock: (id: string, on: boolean) => { clock(store, z.string().parse(id), on === true); dia.changed() },
+    diaAddHabit: (title: string, weekdays?: boolean) => { const id = addHabit(store, title, weekdays === true); dia.changed(); return id },
+    diaTickHabit: (id: string, day: string, on: boolean) => { tickHabit(store, z.string().parse(id), day, on === true); dia.changed() },
+    diaDropHabit: (id: string) => hide('habit', id, habits(store), (rows) => putHabits(store, rows)),
+    diaSaveChecklist: (list: { name: string; steps: string[] }) => { const id = saveChecklist(store, list); dia.changed(); return id },
+    diaDropChecklist: (id: string) => hide('list', id, checklists(store), (rows) => putChecklists(store, rows)),
+    // Brings back a habit or checklist that was just removed.
+    diaBringBack: (id: string) => { gone.get(id)?.(); gone.delete(id); dia.changed() },
     // Several at once, so planning a day is one change and one undo.
     diaPlace: (rows: { id: string; start: number | null; minutes?: number | null }[]) => {
       for (const { id, start, minutes } of z.array(z.object({ id: z.string(), start: z.number().nullable(), minutes: z.number().nullable().optional() })).max(100).parse(rows)) {

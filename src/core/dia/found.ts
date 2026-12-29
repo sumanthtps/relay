@@ -29,7 +29,7 @@ function events(results: any[]): Found {
   return { rows: [...new Map(all.map((e) => [e.id, e])).values()].map((e): Entry => {
     const people = list(e.attendees).filter((a) => !a.self && !a.resource), time = (t: any) => (t?.dateTime ? new Date(t.dateTime).toString().slice(0, 21) : t?.date ? t.date + ', all day' : undefined)
     return { id: String(e.id), source: 'google-calendar', title: cut(e.summary || 'No title', 300), url: web(String(e.htmlLink ?? '')) || 'https://calendar.google.com/', at: when(e.start.dateTime ?? e.start.date),
-      detail: JSON.stringify({ start: time(e.start), end: time(e.end), with: people.map((a) => a.displayName || a.email).slice(0, 12), myAnswer: list(e.attendees).find((a) => a.self)?.responseStatus, where: e.location, about: cut(e.description, 800) || undefined }) }
+      detail: JSON.stringify({ start: time(e.start), end: time(e.end), with: people.map((a) => a.displayName || a.email).slice(0, 12), myAnswer: list(e.attendees).find((a) => a.self)?.responseStatus, where: e.location, join: web(String(e.hangoutLink ?? list(e.conferenceData?.entryPoints).find((x) => x.entryPointType === 'video')?.uri ?? '')) || undefined, about: cut(e.description, 800) || undefined }) }
   }) }
 }
 // Room for one app's answer, shared between the calls that made it.

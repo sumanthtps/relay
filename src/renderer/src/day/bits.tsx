@@ -15,6 +15,7 @@ export interface PageProps {
   add: (entry: Entered & { detail?: string; url?: string; key?: string }) => Promise<void>
   place: (rows: { id: string; start: number | null; minutes?: number | null }[], text: string) => void
   said: (text: string, back: () => void) => void
+  off: (i: DiaItem) => ReactNode
   go: (t: number) => void; visit: (t: number) => void; edit: Pointed; ask: (text: string) => void
   setPick: Pointed; ripple: (x: number, force: number) => void; look: (z: Zoom) => void
 }
@@ -33,7 +34,7 @@ export function Words({ text, items, picked, onPick }: { text: string; items?: (
   )
 }
 export const Row = ({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) => <div className="day-li"><div>{title}{sub && <small>{sub}</small>}</div>{children}</div>
-export const Icon = ({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) => <button type="button" className="ib" title={label} aria-label={label} onClick={onClick}>{children}</button>
+export const Icon = ({ label, onClick, pressed, children }: { label: string; onClick: () => void; pressed?: boolean; children: ReactNode }) => <button type="button" className="ib" title={label} aria-label={label} aria-pressed={pressed} onClick={onClick}>{children}</button>
 export const Two = ({ left, right }: { left: ReactNode; right?: ReactNode }) => <><div className="a">{left}</div><div className="b">{right}</div></>
 export const setTask = (id: string, patch: Parameters<typeof api.call<'diaEditTask'>>[2]) => void safe(api.call('diaEditTask', id, patch))
 export const Due = ({ item }: { item: DiaItem }) => <DateField icon label={item.due ? 'Change the due date' : 'Set a due date'} value={item.due ? dateKey(new Date(item.due)) : ''} onChange={(d) => setTask(item.id, { due: d ? endOfDay(+new Date(d + 'T12:00')) : null })} />
