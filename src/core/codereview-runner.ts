@@ -11,8 +11,10 @@ import { EARLIER_SCHEMA, earlierPrompt, ASK_SCHEMA, CONSOLIDATED_SCHEMA, CONSOLI
 import { planParts } from '../shared/reviewParts'
 import { newPart } from '../shared/reviewNew'
 import { checkerOf } from '../shared/reviewRoles'
-import { planTeam, type Reading } from './reviewTeam'
-import { diffSource, firstNeeds, folderSource, gather, joinSources, type CodeNeed, type CodeSource } from './reviewEvidence'
+import type { Depth } from '../shared/reviewReport'
+import { commitDiff, pullCommits, standing } from './pullStanding'
+import { guessTokens, planTeam, type Reading } from './reviewTeam'
+import { diffSource, firstNeeds, folderSource, gather, joinSources, leftBehind, type CodeNeed, type CodeSource } from './reviewEvidence'
 import { addUsage } from './turn-guard'
 import { byReadingOrder, mergeOrder, pickFiles, rateFiles } from '../shared/reviewRisk'
 import { MAX_SOURCES, issueKeys, notesFor, readSource, repeatsNote, type AppContext, type AppNote } from '../shared/reviewApps'
@@ -214,7 +216,7 @@ export class CodeReviewer {
     const row = review.consolidator!, model = this.engineOf(row.model), byId = new Map(found.map((f) => [f.id, f]))
     const kept: ReviewComment[] = [], dropped: NonNullable<CodeReview['dropped']> = []
     let summary = '', left = found, needs: CodeNeed[] = firstNeeds(found)
-    for (const last of [false, true]) {
+    for (const last of cfg.depth === 'light' ? [false] : [false, true]) {
       const evidence = gather(source, needs, 50_000)
       const placing = !last && o.manual.some((c) => c.originalNote !== undefined)
       const prompt = consolidatePrompt(info, left.map(({ look, source, ...f }) => f), evidence, { ...o, manual: last ? [] : o.manual, diff: placing ? trimDiff(o.diff, 100_000).text : '', last })
@@ -394,8 +396,48 @@ export class CodeReviewer {
   }
 
   private runConfig(mode?: ReviewMode): ReviewConfig {
-    const cfg = this.config()
-    return mode?.setup ? { ...cfg, ...mode.setup } : cfg
+    const saved = this.config(), depth = mode?.depth ?? saved.depth
+    const cfg: ReviewConfig = { ...saved, ...mode?.setup, depth }
+    if (depth !== 'light') return cfg
+    // One reviewer on your plans reads and checks. Local models cost nothing, so they stay.
+    const local = cfg.reviewers.filter((r) => localModelName(r.model)), plans = cfg.reviewers.filter((r) => !localModelName(r.model))
+    const lead = cfg.reviewers[this.leadOf(cfg)], one = lead && { ...checkerOf(lead, plans, (model) => findModel(this.relay.catalog(), model)?.tier), effort: 'low' as const }
+    return one ? { ...cfg, reviewers: [one, ...local], consolidator: one } : cfg
+  }
+
+  // What each depth would take from your plans, before anything is started.
+  guess(id: string): Record<Depth, number> {
+    const review = this.get(id)
+    if (!review) throw new Error('Review not found')
+    const of = (depth: Depth) => {
+      const cfg = this.runConfig({ depth }), { filtered } = reviewInput(this.diff(id), cfg.ignore)
+      return guessTokens(planTeam(filtered, rateFiles(filtered), this.team(cfg), this.leadOf(cfg), cfg.oneReadsAll, undefined, depth), depth)
+    }
+    return { light: of('light'), normal: of('normal'), deep: of('deep') }
+  }
+
+  private pullOf(url: string) {
+    const ref = parsePrUrl(url)
+    if (!ref) throw new Error('Pull request not found')
+    return ref
+  }
+
+  standing(url: string, files: string[]) { return standing(this.pullOf(url), files) }
+  commits(url: string) { return pullCommits(this.pullOf(url)) }
+  commitDiff(url: string, sha: string) { return commitDiff(this.pullOf(url), sha) }
+
+  // Puts a pull request aside until a time. Null brings it back.
+  later(url: string, title: string, until: number | null): ReviewConfig {
+    const key = this.pullOf(url).url.toLowerCase(), { [key]: _, ...rest } = this.config().later
+    return this.setConfig({ later: until && until > Date.now() ? { ...rest, [key]: { until, title: title.slice(0, 200) } } : rest })
+  }
+
+  remindLater(now = Date.now()): number {
+    const all = Object.entries(this.config().later), due = all.filter(([, x]) => x.until <= now)
+    if (!due.length) return 0
+    this.setConfig({ later: Object.fromEntries(all.filter(([, x]) => x.until > now)) })
+    for (const [, x] of due) this.relay.emit('notify', { title: 'Time to look at a pull request', body: x.title })
+    return due.length
   }
 
   async preflight(urls: string[], mode?: ReviewMode, cwd?: string) {
@@ -414,7 +456,7 @@ export class CodeReviewer {
     const diff = targets.map(({ diff, pr }) => multi && pr ? tagDiff(diff, prTag(pr)) : diff).join('\n')
     const { filtered, cover } = reviewInput(diff, cfg.ignore, mode?.files)
     const rated = rateFiles(filtered)
-    const coverage = cover(planTeam(filtered, rated, this.team(cfg), this.leadOf(cfg), cfg.oneReadsAll).left)
+    const coverage = cover(planTeam(filtered, rated, this.team(cfg), this.leadOf(cfg), cfg.oneReadsAll, undefined, cfg.depth).left)
     const included = new Set(coverage.filter((file) => file.status === 'included').map((file) => file.path))
     const selected = targets.map(({ diff, pr }) => {
       const files = splitDiffByFile(diff).filter((f) => included.has(multi && pr ? prTag(pr) + '/' + f.path : f.path))
@@ -502,7 +544,7 @@ export class CodeReviewer {
       createdAt: Date.now(),
       reviewUrl: null,
       related: related?.length ? related : undefined,
-      mode: mode ? runMode : undefined,
+      mode: { ...runMode, depth: cfg.depth },
       asks: mode?.asks?.map((text) => ({ id: randomUUID(), text, at: Date.now(), status: 'sent' as const })),
       sourceReviewId
     }
@@ -551,7 +593,7 @@ export class CodeReviewer {
       status: 'running', stage: 'Reading your changes',
       reviewers: cfg.reviewers.map((r) => ({ model: r.model, effort: r.effort, status: 'running', found: 0, usage: null, error: null, seconds: 0, ...(localModelName(r.model) && { local: true }) })),
       consolidator: null, summary: '', comments: [], error: null, createdAt: Date.now(), reviewUrl: null, local: { cwd: st.root!, sessionId, github: st.remote && /^[\w.-]+\/[\w.-]+$/.test(st.remote) ? st.remote : undefined },
-      mode: { ...mode, scope }, sourceReviewId
+      mode: { ...mode, scope, depth: cfg.depth }, sourceReviewId
     }
     this.save(review)
     void this.execute(review, cfg, label, { info: { title: review.pr.title, body: '', author: 'you', baseRefName: review.pr.base, headRefName: review.pr.head, additions: counts.add, deletions: counts.del, changedFiles: counts.files, url: '', headRefOid: '' }, diff: scoped.diff })
@@ -588,12 +630,12 @@ export class CodeReviewer {
   async rerun(id: string, files?: string[], onlyNew = false): Promise<CodeReview> {
     const review = this.get(id)
     if (!review) throw new Error('Review not found')
-    const { focus, security, scope, setup, files: priorFiles, asks } = review.mode ?? {}
+    const { focus, security, scope, setup, files: priorFiles, asks, sets } = review.mode ?? {}
     // Trying a stopped one again still compares with the review before it.
     const retry = !!review.mode?.onlyNew && review.status !== 'done' && !!review.sourceReviewId
     const from = retry ? review.sourceReviewId! : id
     const selected = files ?? priorFiles
-    const mode = { focus, security, scope, setup, files: selected, asks, ...((onlyNew || retry) && !review.local && { onlyNew: true }) }
+    const mode = { focus, security, scope, setup, files: selected, asks, sets, ...((onlyNew || retry) && !review.local && { onlyNew: true }) }
     if (review.local) return this.startLocal(review.local.cwd, review.local.sessionId, mode, id)
     const manualComments = review.comments.flatMap<ManualReviewComment>((comment) => {
       if (!isManualFinding(comment) || comment.published || comment.resolved) return []
@@ -641,7 +683,7 @@ export class CodeReviewer {
       const fresh = review.mode?.onlyNew && previous?.status === 'done' ? newPart(filterDiff(this.diff(previous.id), cfg.ignore), everything, (path) => !wasRead.has(path)) : null
       const { cover } = reviewInput(diff, cfg.ignore, fresh ? [...splitDiffByFile(fresh.diff).map((f) => f.path), ''] : review.mode?.files)
       const filtered = fresh ? fresh.diff : everything
-      const plan = planTeam(filtered, rateFiles(everything), this.team(cfg), lead, cfg.oneReadsAll)
+      const plan = planTeam(filtered, rateFiles(everything), this.team(cfg), lead, cfg.oneReadsAll, undefined, cfg.depth)
       const coverage = cover(plan.left)
       review.coverage = coverage
       const included = new Set(coverage.filter((f) => f.status === 'included').map((f) => f.path))
@@ -722,7 +764,7 @@ export class CodeReviewer {
       const ruleText = rules.map((r) => `From ${r.path}:\n${r.text}`).join('\n\n')
       const risky = new Set(rated.filter((file) => file.kind === 'risky' && included.has(file.path)).map((file) => file.path))
       const riskyDiff = pickFiles(reading, (path) => risky.has(path))
-      const asks = review.mode?.asks ?? []
+      const asks = review.mode?.asks ?? [], sets = review.mode?.sets ?? []
       review.stage = `${cfg.reviewers.length} reviewer${cfg.reviewers.length === 1 ? '' : 's'} reading`
       this.save(review)
       const several = plan.parts.length > 1
@@ -735,7 +777,7 @@ export class CodeReviewer {
         const shape = whole ? WHOLE_SCHEMA : REVIEW_SCHEMA
         const jsonSchema = useChecks ? { ...shape, required: [...shape.required, 'historyChecks'], properties: { ...shape.properties, ...HISTORY_CHECKS } } : shape
         const elsewhere = paths.length < included.size ? [...included].filter((path) => !paths.includes(path)) : undefined
-        const prompt = reviewerPrompt(info, part, false, cfg, context, instructions, multi, review.mode, ruleText, { checks: whole ? wanted : undefined, asks, leftOut: elsewhere, ...(several && { part: { at: at + 1, of: plan.parts.length } }) })
+        const prompt = reviewerPrompt(info, part, false, cfg, context, instructions, multi, review.mode, ruleText, { checks: whole ? wanted : undefined, asks, sets, leftOut: elsewhere, ...(several && { part: { at: at + 1, of: plan.parts.length } }) })
         const r = await within(ctrl.signal, READ_MS, (signal) => this.relay.oneShot({ engine: model.engine, model: model.id, effort: rv.effort, prompt, jsonSchema, signal }))
         count(r.usage)
         if (r.cancelled && !ctrl.signal.aborted) throw new Error('It took too long.')
@@ -760,7 +802,7 @@ export class CodeReviewer {
         const end = (value: Partial<ReviewerRun>) => { Object.assign(runRow, value, { seconds: Math.round((Date.now() - t0) / 1000) }); this.save(review) }
         if (localName) {
           try {
-            const { findings, usage } = await reviewLocally(localName, info.title, riskyDiff, asks, ctrl.signal, (count, total) => { runRow.progress = count / total; this.save(review) }, this.relay.localPrefs(localName))
+            const { findings, usage } = await reviewLocally(localName, info.title, riskyDiff, [...asks, ...sets.map((s) => s.text)], ctrl.signal, (count, total) => { runRow.progress = count / total; this.save(review) }, this.relay.localPrefs(localName))
             if (ctrl.signal.aborted) return null
             end({ status: 'done', found: findings.length, usage })
             return { label: label(rv.model), summary: '', findings, looks: findings.map(() => null) }
@@ -813,6 +855,7 @@ export class CodeReviewer {
       review.stage = checking ? `${label(checker.model)} is checking what they found` : 'Preparing the review'
       review.consolidator = checking ? { model: checker.model, effort: checker.effort, status: 'running', found: 0, usage: null, error: null, seconds: 0 } : null
       this.save(review)
+      if (checking) review.uses = leftBehind(await copy, diff)
       const summaries = told.map((x) => x.summary).filter(Boolean)
       let merged: { summary: string; findings: ReviewComment[] } | null = null
       if (review.consolidator) {

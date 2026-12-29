@@ -1,9 +1,10 @@
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from 'node:fs'
 import { basename, extname, join, relative, resolve, sep } from 'node:path'
 import { parseDiff } from '../shared/reviewDiff'
+import { nameChanges, type NameChange } from '../shared/reviewFacts'
 
 export interface CodeNeed { file: string | null; line: number | null; search: string | null }
-export interface CodeSource { read: (path: string) => string[] | null; search: (text: string) => string[] }
+export interface CodeSource { read: (path: string) => string[] | null; search: (text: string) => string[]; whole?: boolean }
 
 const SECRET = /(^|\/)(\.env(\.(?!example|sample|template)[^/]*)?|\.npmrc|\.netrc|id_[a-z0-9]+|[^/]*\.(pem|key|p12|pfx|keystore)|credentials[^/]*)$/i
 const SKIP = new Set(['node_modules', '.git', 'dist', 'build', 'vendor', 'target', '.venv', 'coverage', '.next'])
@@ -45,6 +46,7 @@ export function folderSource(folder: string): CodeSource {
     return names
   }
   return {
+    whole: true,
     read: (path) => text(path)?.split('\n') ?? null,
     search: (want) => {
       const out: string[] = []
@@ -113,7 +115,24 @@ export function firstNeeds(findings: { file: string; line: number | null; sees?:
 // In a review of several pull requests, each path starts with the one it belongs to.
 export function joinSources(sources: { prefix: string; source: CodeSource }[]): CodeSource {
   return {
+    whole: sources.every((s) => s.source.whole),
     read: (path) => { const at = sources.find((s) => path.startsWith(s.prefix)); return at ? at.source.read(path.slice(at.prefix.length)) : null },
     search: (text) => sources.flatMap(({ prefix, source }) => source.search(text).map((hit) => hit.split('\n').map((x) => prefix + x).join('\n'))).slice(0, 20)
   }
+}
+
+export interface NameUse extends NameChange { at: { file: string; line: number; text: string }[] }
+
+// Other code that still names something this change took away or changed. Places the change already touches are left out for changed names.
+export function leftBehind(source: CodeSource, diff: string): NameUse[] {
+  if (!source.whole) return []
+  const touched = new Set(parseDiff(diff).keys())
+  return nameChanges(diff).flatMap((change) => {
+    const whole = new RegExp(`(?<![\\w$])${change.name.replace(/\$/g, '\\$')}(?![\\w$])`)
+    const at = source.search(change.name).flatMap((hit) => {
+      const m = /^(.*?):(\d+): (.*)$/.exec(hit.split('\n', 1)[0]!)
+      return m && whole.test(m[3]!) && !/^\s*(?:\/\/|#|\*)/.test(m[3]!) && (change.how === 'gone' || !touched.has(m[1]!)) ? [{ file: m[1]!, line: Number(m[2]), text: m[3]! }] : []
+    })
+    return at.length ? [{ ...change, at: at.slice(0, 6) }] : []
+  })
 }

@@ -36,7 +36,7 @@ try {
     const row = (n: number, title: string, kind: string) => ({ number: n, title, url: `https://github.com/acme/payments/pull/${n}`, updatedAt: new Date().toISOString(), repo: 'acme/payments', author: 'maya', kind, reviewers: [] })
     const answers: Record<string, (...a: any[]) => unknown> = {
       crPullQueue: (kind) => kind === 'requested' ? [row(214, 'Send payments', kind), row(300, 'Not opened yet', kind)] : kind === 'awaiting' ? [row(301, 'My own change', kind)] : [],
-      crDiff: () => diff, crThreads: () => [], crSince: () => ({ files: ['src/pay.ts'], lines: 4, answered: [] }), crCare: () => null, crRead: () => null, crStart: () => new Promise((r) => setTimeout(() => r(null), 900)),
+      crDiff: () => diff, crThreads: () => [], crSince: () => ({ files: ['src/pay.ts'], lines: 4, answered: [] }), crCare: () => null, crStanding: () => ({ state: 'ready', base: 'main', others: [] }), crCommits: () => [], crRead: () => null, crStart: () => new Promise((r) => setTimeout(() => r(null), 900)),
       crChecks: () => g.down.includes('one check') ? [{ target: 'x', sha: 'abc', error: true, why: 'GitHub took too long to answer.', runs: [] }] : [{ target: 'x', sha: 'abc', error: false, runs: [{ id: 1, name: 'build', status: 'completed', conclusion: 'success', url: '' }] }]
     }
     for (const name of [...Object.keys(answers), 'crList', 'crConfig']) {

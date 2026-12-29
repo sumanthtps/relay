@@ -1,3 +1,4 @@
+import type { Depth } from '../shared/reviewReport'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { CodeNeed } from './reviewEvidence'
@@ -47,6 +48,10 @@ export interface ReviewConfig extends ReviewSetup {
   oneReadsAll: boolean
   checks: ReviewCheck[]
   apps: Record<string, AppContext>
+  depth: Depth
+  sets: InstructionSet[]
+  replies: string[]
+  later: Record<string, { until: number; title: string }>
 }
 
 export const DEFAULT_CHECKLISTS: Checklist[] = [
@@ -75,7 +80,11 @@ export function defaultConfig(): ReviewConfig {
     autoReview: false,
     oneReadsAll: true,
     checks: [],
-    apps: {}
+    apps: {},
+    depth: 'normal',
+    sets: [],
+    replies: [],
+    later: {}
   }
 }
 
@@ -108,7 +117,10 @@ export interface ReviewComment extends Finding {
 }
 
 export type FindingDisposition = 'confirmed' | 'false-positive' | 'needs-verification'
-export type ReviewMode = { focus?: string; security?: boolean; scope?: string; files?: string[]; setup?: ReviewSetup; manualComments?: ManualReviewComment[]; asks?: string[]; onlyNew?: boolean }
+// Review instructions kept under a name. A review keeps its own copy of the ones it was sent.
+export interface InstructionSet { id: string; name: string; text: string }
+
+export type ReviewMode = { focus?: string; security?: boolean; scope?: string; files?: string[]; setup?: ReviewSetup; manualComments?: ManualReviewComment[]; asks?: string[]; sets?: InstructionSet[]; onlyNew?: boolean; depth?: Depth }
 export type ReviewCoverage = {
   path: string
   status: 'included' | 'ignored' | 'size-limit' | 'outside-selection'
@@ -147,6 +159,7 @@ export interface CodeReview {
   dropped?: { title: string; file: string; line: number | null; why: string }[]
   knew?: { text: string; source: string; kind: AppNote['kind'] }[]
   fresh?: Record<string, number[]>
+  uses?: import('./reviewEvidence').NameUse[]
   sending?: number
   sendError?: string
   sent?: { event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES'; at: number }
@@ -261,7 +274,7 @@ const WHOLE_RULES = [
   'summary: two short plain sentences. First what the change does, then the most serious problem, if there is one.'
 ].join('\n')
 
-export interface PromptExtras { checks?: Pick<CheckAnswer, 'id' | 'group' | 'text'>[]; asks?: string[]; leftOut?: string[]; part?: { at: number; of: number } }
+export interface PromptExtras { checks?: Pick<CheckAnswer, 'id' | 'group' | 'text'>[]; asks?: string[]; sets?: InstructionSet[]; leftOut?: string[]; part?: { at: number; of: number } }
 
 export function reviewerPrompt(info: PrInfo, diff: string, truncated: boolean, cfg: ReviewConfig, context: string, guidance = '', related = '', mode: CodeReview['mode'] = {}, rules = '', extras?: PromptExtras): string {
   const lists = extras ? [] : cfg.checklists.filter((c) => c.on)
@@ -278,6 +291,7 @@ export function reviewerPrompt(info: PrInfo, diff: string, truncated: boolean, c
     extras?.checks ? WHOLE_RULES : '',
     extras?.part ? `This change is large, so you get part ${extras.part.at} of ${extras.part.of}. For a check that nothing in your part bears on, answer none.` : '',
     extras?.asks?.length ? `The person who asked for this review said:\n${extras.asks.map((ask) => `- ${ask.slice(0, 1000)}`).join('\n')}` : '',
+    extras?.sets?.length ? `Instructions the person chose for this review. Follow them all, and report a change that goes against one:\n${extras.sets.map((s) => `${s.name}:\n${s.text.slice(0, 6000)}`).join('\n\n')}` : '',
     guidance,
     related,
     cfg.focus.length ? `Focus areas: ${cfg.focus.join(', ')}.` : '',

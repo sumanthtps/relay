@@ -4,6 +4,7 @@ import { addFoundProject, api, openSession, safe, toast, useKept } from '../stor
 import type { PrThread, ReviewAsk, ReviewComment } from '../../../core/codereview'
 import { isManualFinding } from '../../../shared/reviewNotes'
 import { useRoom } from './ctx'
+import { Saved } from './Extras'
 import { level } from './model'
 
 export const Dot = ({ tone, local }: { tone?: number | 'ok' | 'no'; local?: boolean }) => <span className={`isle-dot${tone ? ` t${tone}` : ''}${local ? ' local' : ''}`} aria-hidden="true" />
@@ -134,7 +135,7 @@ function PostedNote({ c, at, thread, current, pick }: { c: ReviewComment; at: nu
     <div className="isle-row">{c.published && <button type="button" className="btn sm" onClick={() => openLink(c.published!)}>Open</button>}<button type="button" className="btn sm" onClick={() => void settle(!(c.resolved || thread?.resolved))}>{c.resolved || thread?.resolved ? 'Open it again' : 'Resolve'}</button></div></div>
 }
 
-function Reply({ url, thread, draft }: { url: string; thread: PrThread; draft?: () => Promise<string | null> }) {
+function Reply({ url, thread, draft, children }: { url: string; thread: PrThread; draft?: () => Promise<string | null>; children?: ReactNode }) {
   const { refresh } = useRoom()
   const [until, setUntil] = useState(0)
   const [busy, setBusy] = useState(false)
@@ -143,21 +144,20 @@ function Reply({ url, thread, draft }: { url: string; thread: PrThread; draft?: 
   const send = async () => { setUntil(Date.now() + 5000); const sent = await safe(api.call('crAnswerThread', url, first.id, text)); setUntil(0); if (sent) { setText(''); refresh() } }
   if (until) return <Countdown until={until} undo={() => void takeBack(key)}>Replying as you</Countdown>
   return <><textarea rows={text.length > 90 ? 4 : 1} aria-label="Reply" placeholder="Reply" value={text} onChange={(e) => setText(e.target.value)} />
-    {(text.trim() || draft) && <div className="isle-row">{text.trim() ? <button type="button" className="btn pr sm" onClick={() => void send()}>Reply</button> : draft && <button type="button" className="btn sm" disabled={busy} onClick={() => { setBusy(true); void draft().then((x) => { if (x) setText(x); setBusy(false) }) }}>{busy ? 'Writing' : 'Draft a reply'}</button>}</div>}</>
+    <div className="isle-row">{text.trim() ? <button type="button" className="btn pr sm" onClick={() => void send()}>Reply</button> : draft && <button type="button" className="btn sm" disabled={busy} onClick={() => { setBusy(true); void draft().then((x) => { if (x) setText(x); setBusy(false) }) }}>{busy ? 'Writing' : 'Draft a reply'}</button>}{children}<Saved text={text} put={setText} /></div></>
 }
 
 export function ThreadNote({ t, at, current, pick }: { t: PrThread; at: number; current: boolean; pick: () => void }) {
   const { isle, refresh } = useRoom(), r = isle!.review!, first = t.comments[0]!, file = isle!.tag + t.path, all = t.comments.map((c) => `${c.author}: ${c.body}`).join('\n\n')
   const fix = useFix(r.id, t.id, { file, line: t.line, text: all })
   const settle = () => void safe(api.call('crResolveThread', t.id, !t.resolved).then(() => refresh()))
+  const tools = <>{isle!.mine && !t.resolved && <button type="button" className="btn pr sm" disabled={fix.busy} onClick={() => void fix.start()}>Fix it</button>}
+    <Tool icon="check" label={t.resolved ? 'Open it again' : 'Resolve on GitHub'} onClick={settle} /><Tool icon="link" label="Open on GitHub" onClick={() => openLink(first.url)} /></>
   if ((t.resolved || t.answered) && !current) return <button type="button" {...cardProps(at, 'min')} data-note={t.id} onClick={pick}><I n="check" s={15} /><span>{t.resolved ? 'Resolved.' : 'Answered.'} {first.body}</span></button>
   return <div {...cardProps(at, current ? 'cur' : '')} data-note={t.id} onClick={(e) => { if (!(e.target as HTMLElement).closest('button,textarea')) pick() }}>
     {t.comments.map((c, i) => i ? <p key={c.id}><b>{c.author}</b> <Words text={c.body.slice(0, 1500)} /></p> : <div key={c.id}><h5><Dot tone="no" />{c.author}</h5><p><Words text={c.body.slice(0, 1500)} /></p></div>)}
-    {!t.resolved && <Reply url={isle!.url} thread={t} draft={isle!.mine ? () => safe(api.call('crDraftReply', r.id, file, t.line, all)) : undefined} />}
-    {fix.ask || <div className="isle-row">
-      {isle!.mine && !t.resolved && <button type="button" className="btn pr sm" disabled={fix.busy} onClick={() => void fix.start()}>Fix it</button>}
-      <Tool icon="check" label={t.resolved ? 'Open it again' : 'Resolve on GitHub'} onClick={settle} /><Tool icon="link" label="Open on GitHub" onClick={() => openLink(first.url)} />
-    </div>}
+    {!t.resolved && <Reply url={isle!.url} thread={t} draft={isle!.mine ? () => safe(api.call('crDraftReply', r.id, file, t.line, all)) : undefined}>{!fix.ask && tools}</Reply>}
+    {fix.ask || t.resolved && <div className="isle-row">{tools}</div>}
   </div>
 }
 
@@ -167,14 +167,16 @@ export function AskNote({ a, at, close, comment }: { a: ReviewAsk; at: number; c
     <div className="isle-row"><small>Only you see this</small>{a.status === 'done' && <Tool icon="chat" label="Turn it into a comment" onClick={() => comment(a.answer ?? '')} />}<Tool icon="x" label="Close" onClick={close} /></div></div>
 }
 
-export function LineBox({ at, file, line, side, start, close }: { at: number; file: string; line: number; side: 'LEFT' | 'RIGHT'; start: string; close: () => void }) {
+export function LineBox({ at, file, line, from, side, start, code, close }: { at: number; file: string; line: number; from: number; side: 'LEFT' | 'RIGHT'; start: string; code: string | null; close: () => void }) {
   const r = useRoom().isle!.review!
   const [text, setText] = useKept(`line:${r.id}:${file}:${line}:${side}:${start}`, start)
   const box = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => { box.current?.focus({ preventScroll: true }) }, [file, line, side])
-  const ask = () => { if (text.trim()) void safe(api.call('crAsk', r.id, text, { file, line })).then((x) => { if (x) { setText(undefined); close() } }) }
-  const comment = () => { if (text.trim()) void safe(api.call('crAddInline', r.id, file, { side, start: line, end: line }, text)).then((x) => { if (x) { setText(undefined); close() } }) }
-  return <form {...cardProps(at, 'cur')} onSubmit={(e) => { e.preventDefault(); ask() }}>
-    <textarea ref={box} rows={2} aria-label="Ask or comment" placeholder={r.local ? 'Ask about this line' : 'Ask, or write a comment'} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close() } if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (e.metaKey && !r.local) comment(); else ask() } }} />
-    <div className="isle-row"><button className="btn sm" title="Only you see the answer (Enter)" disabled={!text.trim()}><I n="ask" s={14} />Ask</button>{!r.local && <button type="button" className="btn sm" title="Keep it as your comment (⌘ Enter)" disabled={!text.trim()} onClick={comment}><I n="chat" s={14} />Comment</button>}<Tool icon="x" label="Close" onClick={close} /></div></form>
+  useEffect(() => { box.current?.focus({ preventScroll: true }) }, [file, line, from, side])
+  const many = from < line, suggest = () => { setText(`${text.trim() ? `${text.trimEnd()}\n` : ''}\`\`\`suggestion\n${code}\n\`\`\``); box.current?.focus({ preventScroll: true }) }
+  const ask = () => { if (text.trim()) void safe(api.call('crAsk', r.id, many ? `About lines ${from} to ${line}: ${text}` : text, { file, line })).then((x) => { if (x) { setText(undefined); close() } }) }
+  const comment = () => { if (text.trim()) void safe(api.call('crAddInline', r.id, file, { side, start: from, end: line }, text)).then((x) => { if (x) { setText(undefined); close() } }) }
+  return <form {...cardProps(at, 'cur')} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }} onSubmit={(e) => { e.preventDefault(); ask() }}>
+    <small className="isle-span">{many ? `Lines ${from} to ${line}` : 'Shift-click another line number to cover several lines'}</small>
+    <textarea ref={box} rows={2} aria-label="Ask or comment" placeholder={r.local ? 'Ask about this line' : 'Ask, or write a comment'} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (e.metaKey && !r.local) comment(); else ask() } }} />
+    <div className="isle-row"><button className="btn sm" title="Only you see the answer (Enter)" disabled={!text.trim()}><I n="ask" s={14} />Ask</button>{!r.local && <button type="button" className="btn sm" title="Keep it as your comment (⌘ Enter)" disabled={!text.trim()} onClick={comment}><I n="chat" s={14} />Comment</button>}{!r.local && code !== null && !text.includes('```suggestion') && <Tool icon="wrench" label="Suggest a change to these lines" onClick={suggest} />}{!r.local && <Saved text={text} put={setText} />}<Tool icon="x" label="Close" onClick={close} /></div></form>
 }

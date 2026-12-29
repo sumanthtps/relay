@@ -9,6 +9,7 @@ import { localModelInfo, localModelName, modelFit, type LocalStatus } from '../.
 import type { Effort } from '../../../shared/types'
 import type { CheckAnswer } from '../../../core/codereview'
 import { useRoom } from './ctx'
+import { DepthPick } from './Extras'
 import { fileName } from './model'
 import { Dot, Tool } from './Notes'
 
@@ -80,9 +81,14 @@ function ThisMac() {
     {cfg.reviewers.some((r) => localModelName(r.model)) && <p>What only a local model says stays out of your review until you add it.</p>}</>
 }
 
+function TrackRecord({ name }: { name: string }) {
+  const s = useRoom().scores.get(name)
+  return s ? <small title="In the reviews kept in Thunder">{[`${s.found} found so far`, s.sent && `${s.sent} sent`, s.fixed && `${s.fixed} fixed`, s.dropped && `${s.dropped} dropped by you`].filter(Boolean).join(', ')}</small> : null
+}
+
 const LEAST = { low: 'Everything', medium: 'Medium and serious', high: 'Only serious' }
 export function SetupPane() {
-  const { cfg, setCfg, isle } = useRoom(), catalog = useStore((s) => s.catalog)
+  const { cfg, setCfg, isle, scores } = useRoom(), catalog = useStore((s) => s.catalog)
   const [ignore, setIgnore] = useState(cfg.ignore.join('\n'))
   const plans = cfg.reviewers.filter((r) => !localModelName(r.model)), lead = plans.find((r) => r.model === cfg.consolidator.model) ?? plans[0]
   const checker = lead ? checkerOf(lead, plans, (id) => catalog.find((m) => m.id === id)?.tier) : cfg.consolidator
@@ -95,8 +101,9 @@ export function SetupPane() {
   }
   const repo = isle?.repo.includes('/') ? isle.repo : null
   return <><Head title="Reviewers and checks" /><MyChecks key={repo} repo={repo} />
+    <h4>How deep to read</h4><DepthPick id={isle?.review?.status === 'done' ? isle.review.id : undefined} />
     <h4>On your plans</h4>
-    {plans.map((r) => { const info = catalog.find((m) => m.id === r.model), label = modelName(r.model, catalog); return <Item key={r.model} lead={<Dot />} title={label} sub={r === lead ? plans.length > 1 ? 'Reads every file, then checks what is found' : 'Reads every file' : info?.tier === 'light' ? 'Reads tests and docs in big changes' : cfg.oneReadsAll ? 'Reads the risky files' : 'Reads every file'}>
+    {plans.map((r) => { const info = catalog.find((m) => m.id === r.model), label = modelName(r.model, catalog); return <Item key={r.model} lead={<Dot />} title={label} sub={<>{r === lead ? plans.length > 1 ? 'Reads every file, then checks what is found' : 'Reads every file' : info?.tier === 'light' ? 'Reads tests and docs in big changes' : cfg.oneReadsAll ? 'Reads the risky files' : 'Reads every file'}<TrackRecord name={label} /></>}>
       <EffortPicker value={r.effort} efforts={info?.efforts ?? ['low', 'medium', 'high']} onPick={(effort) => setCfg({ reviewers: cfg.reviewers.map((x) => x === r ? { ...x, effort } : x), ...(r === lead && { consolidator: { model: r.model, effort } }) })} compact />
       <Switch on label={label} flip={() => remove(r.model)} /></Item> })}
     <div className="isle-more" role="group" aria-label="Add a reviewer">{catalog.filter((m) => !plans.some((r) => r.model === m.id)).map((m) => <button key={m.id} type="button" className="btn sm" title={`On your ${m.engine === 'claude' ? 'Claude' : 'ChatGPT'} plan`} onClick={() => add(m.id, m.efforts.includes('medium') ? 'medium' : m.defaultEffort)}><I n="plus" s={13} />{m.label}</button>)}</div>

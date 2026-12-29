@@ -103,7 +103,7 @@ describe('checking', () => {
     const reviewer = new CodeReviewer(relay as unknown as Relay)
     reviewer.setConfig({ reviewers: models.map((model) => ({ model, effort: 'low' as const })), consolidator: { model: 'opus', effort: 'low' }, oneReadsAll: false })
     const run = async () => { const { id } = await reviewer.start(url); await vi.waitFor(() => expect(reviewer.get(id)?.status).not.toBe('running'), 20_000); return reviewer.get(id)! }
-    return { calls, run, copy, copyAt }
+    return { calls, run, copy, copyAt, reviewer, url }
   }
   const isCheck = (o: any) => o.prompt.startsWith('You check code review findings')
 
@@ -124,6 +124,38 @@ describe('checking', () => {
     expect(r.files!.every((f) => f.read)).toBe(true)
     expect(r.consolidator!.usage!.inputTokens).toBe(20)
     expect(() => folderSource(t.copy)).toThrow()
+  })
+
+  it('uses one reviewer and one look when the depth is light, and says what it left', async () => {
+    const tests = added('test/session.test.ts', long(40, 'case')), answer = (o: any) => isCheck(o) ? { summary: '', findings: [], dropped: [], open: [{ id: 'f1', file: 'src/other.ts', line: 1, search: null }] } : { summary: 'Adds sessions.', findings: o.prompt.includes('+spawn("x")') ? [finding('Never closes', 1)] : [] }
+    const t = setup(answer, undefined, session + tests)
+    t.reviewer.setConfig({ depth: 'light' })
+    const r = await t.run(), guess = t.reviewer.guess(r.id)
+    expect(new Set(t.calls.map((o) => `${o.model} ${o.effort}`))).toEqual(new Set(['opus low']))
+    expect(t.calls.filter(isCheck)).toHaveLength(1)
+    expect(r.comments.map((c) => [c.title, !!c.unsettled])).toEqual([['Never closes', true]])
+    expect(r.files!.map((f) => [f.path, f.read])).toEqual([['src/session.ts', true], ['test/session.test.ts', false]])
+    expect(r.mode?.depth).toBe('light')
+    expect(guess.light).toBeLessThan(guess.normal)
+    expect(guess.normal).toBeLessThanOrEqual(guess.deep)
+    // The choice is not kept with the review, so reading it again follows what is chosen by then.
+    t.reviewer.setConfig({ depth: 'normal' })
+    const again = await t.reviewer.rerun(r.id)
+    await vi.waitFor(() => expect(t.reviewer.get(again.id)?.status).not.toBe('running'), 20_000)
+    expect(t.reviewer.get(again.id)!.mode?.depth).toBe('normal')
+  })
+
+  it('gives every reviewer the instructions chosen for a review, and keeps them for the next read', async () => {
+    const t = setup((o) => isCheck(o) ? { summary: '', findings: [], dropped: [], open: [] } : { summary: 'Adds sessions.', findings: [] })
+    const sets = [{ id: 'a', name: 'Payments', text: 'Money is in cents.' }, { id: 'b', name: 'Privacy', text: 'Never log an address.' }]
+    const done = async (id: string) => { await vi.waitFor(() => expect(t.reviewer.get(id)?.status).not.toBe('running'), 20_000); return t.reviewer.get(id)! }
+    const first = await done((await t.reviewer.start(t.url, undefined, { sets })).id), read = t.calls.filter((o) => !isCheck(o))
+    expect(read.length).toBeGreaterThan(1)
+    for (const o of read) expect(o.prompt).toContain('Payments:\nMoney is in cents.\n\nPrivacy:\nNever log an address.')
+    expect((await done((await t.reviewer.rerun(first.id)).id)).mode?.sets).toEqual(sets)
+    t.calls.length = 0
+    await t.run()
+    expect(t.calls.some((o) => o.prompt.includes('Money is in cents.'))).toBe(false)
   })
 
   it('never drops a finding because its code was not shown, and shows code for every one of many', async () => {

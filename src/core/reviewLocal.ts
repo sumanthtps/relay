@@ -68,7 +68,7 @@ export async function reviewLocally(model: string, title: string, diff: string, 
     const findings: Finding[] = []
     for (const [i, piece] of pieces.entries()) {
       signal.throwIfAborted()
-      const said = asks.length ? `\nThe person asked: ${asks.join(' ').slice(0, 1000)}` : ''
+      const said = asks.length ? `\nThe person asked: ${asks.join(' ').slice(0, 2500)}` : ''
       const result = await chatLocal(model, [{ role: 'system', content: SYSTEM }, { role: 'user', content: `Pull request: ${title.slice(0, 200)}${said}\nFile: ${piece.file}\n\n${piece.text}` }],
         AbortSignal.any([signal, AbortSignal.timeout(180_000)]), () => undefined, SCHEMA, prefs)
       findings.push(...answers(result.text, piece.file, piece.lines))

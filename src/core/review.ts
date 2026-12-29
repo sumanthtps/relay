@@ -124,12 +124,14 @@ export function ghFailure(error: unknown): string {
   return 'GitHub request failed.' + (text ? ' ' + text.split('\n')[0].slice(0, 180) : '')
 }
 
-export async function githubJson<T>(args: string[]): Promise<T> {
+export async function githubText(args: string[]): Promise<string> {
   const gh = ghPath()
   if (!gh) throw new Error('GitHub CLI (gh) is not installed')
-  const { stdout } = await run(gh, args, { env: ghEnv(), timeout: 30000, maxBuffer: 8 * 1024 * 1024 }).catch((error) => { throw new Error(ghFailure(error)) })
-  return JSON.parse(stdout) as T
+  const { stdout } = await run(gh, args, { env: ghEnv(), timeout: 30000, maxBuffer: 20 * 1024 * 1024 }).catch((error) => { throw new Error(ghFailure(error)) })
+  return stdout
 }
+
+export const githubJson = async <T>(args: string[]): Promise<T> => JSON.parse(await githubText(args)) as T
 
 export async function pullHead(ref: PrRef): Promise<string> {
   const result = await githubJson<Pick<PrInfo, 'headRefOid'>>(['pr', 'view', ref.url, '--json', 'headRefOid'])

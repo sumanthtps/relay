@@ -465,6 +465,7 @@ else app.whenReady().then(async () => {
   })
   if (!process.env.RELAY_DATA_DIR) {
     setInterval(() => void relay?.codeReviewer.autoTick(), 20 * 60 * 1000).unref()
+    setInterval(() => relay?.codeReviewer.remindLater(), 60 * 1000).unref()
     setInterval(() => void relay?.prCare.tick(), 5 * 60 * 1000).unref()
     setInterval(() => void relay?.githubEvents.tick(), 5 * 60 * 1000).unref()
   }

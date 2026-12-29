@@ -45,7 +45,7 @@ try {
     ;(dialog as any).showOpenDialog = async () => ({ canceled: !g.pick, filePaths: g.pick ? [g.pick] : [] })
     const answers: Record<string, (...a: any[]) => unknown> = {
       crPullQueue: (kind) => kind === 'awaiting' ? repos.map((repo, i) => ({ number: 20 + i, title: `Change ${repo}`, url: `https://github.com/acme/${repo}/pull/${20 + i}`, updatedAt: new Date().toISOString(), repo: `acme/${repo}`, author: 'me', kind, reviewers: [] })) : [],
-      crThreads: () => [], crSince: () => null, crCare: () => null, crChecks: () => []
+      crThreads: () => [], crSince: () => null, crCare: () => null, crStanding: () => ({ state: 'ready', base: 'main', others: [] }), crCommits: () => [], crChecks: () => []
     }
     for (const [name, answer] of Object.entries(answers)) { ipcMain.removeHandler('relay:' + name); ipcMain.handle('relay:' + name, async (_e, ...a) => ({ ok: true, value: await answer(...a) })) }
     // Copying needs GitHub, so it is played by a slow choice of a folder.

@@ -5,6 +5,8 @@ import type { CodeReview, ReviewComment } from '../../../core/codereview'
 import type { QueueReviewer } from '../../../core/pullQueues'
 import { Care } from './Care'
 import { useRoom } from './ctx'
+import { SetsButton } from './Sets'
+import { Commits, CopyReview, DepthPick, Glance, Later, Merging, PlanUsed } from './Extras'
 import { Lost, useAsked } from './Lost'
 import type { PrThread } from '../../../core/codereview'
 import { ago, commentsOf, fileName, level, openComment, says, stateOf, toLookAt, together, type Isle } from './model'
@@ -79,9 +81,10 @@ export function MainPane({ read }: { read: () => void }) {
   const localOnly = r.reviewers.filter((x) => x.local).map((x) => reviewerName(x.model, catalog))
 
   const asked = () => {
-    if (!r?.asks?.length) return null
+    const sets = r?.mode?.sets ?? []
+    if (!r?.asks?.length && !sets.length) return null
     const notes = new Set((room.cfg.apps[i.repo]?.notes ?? []).map((n) => n.text))
-    return <><h4>You asked</h4>{r.asks.map((a) => <Item key={a.id} lead={<I n={a.status === 'reading' || a.status === 'waiting' ? 'refresh' : a.status === 'failed' ? 'warn' : 'chat'} s={16} />} title={a.text} sub={a.answer ? <Words text={a.answer} /> : a.status === 'sent' ? 'Every reviewer has it' : r.status === 'running' ? 'They read this next' : 'Reading again'}>
+    return <><h4>You asked</h4>{sets.map((s) => <Item key={s.id} lead={<I n="note" s={16} />} title={s.name} sub={s.text.length > 140 ? `${s.text.slice(0, 140)}…` : s.text} />)}{r!.asks?.map((a) => <Item key={a.id} lead={<I n={a.status === 'reading' || a.status === 'waiting' ? 'refresh' : a.status === 'failed' ? 'warn' : 'chat'} s={16} />} title={a.text} sub={a.answer ? <Words text={a.answer} /> : a.status === 'sent' ? 'Every reviewer has it' : r!.status === 'running' ? 'They read this next' : 'Reading again'}>
       {i.repo.includes('/') && !a.file && <button type="button" className="btn sm" disabled={notes.has(a.text)} title={`Use this in every review of ${i.repo}`} onClick={() => void safe(api.call('crAddNote', i.repo, a.text)).then((c) => { room.putCfg(c); if (c) toast('Used in every review of this app') })}>{notes.has(a.text) ? 'Kept' : 'Keep'}</button>}</Item>)}</>
   }
   const linked = () => {
@@ -96,6 +99,7 @@ export function MainPane({ read }: { read: () => void }) {
     {r.sendError && <p role="alert">{r.sendError}</p>}
     {!r.quick && r.status === 'done' && r.reviewers.filter((x) => x.status === 'failed').map((x) => <p key={x.model} role="alert">{reviewerName(x.model, catalog)} did not read this. {x.error}</p>)}
     {!r.quick && r.status === 'done' && <ReadSoFar r={r} go={(file) => go({ file, line: null })} />}
+    {!r.quick && r.status === 'done' && <PlanUsed />}
     {r.consolidator?.status === 'failed' && r.status === 'done' && <p role="alert">What they found was not checked. {r.consolidator.error}</p>}
     <Lost {...room.lost.diff} />{room.lost.rest.map((l) => <Lost key={l.what} {...l} />)}
     {since && !!since.lines && <div className="isle-new"><span>{since.lines} {since.lines === 1 ? 'line' : 'lines'} changed since this was read{since.answered.length ? `. ${since.answered.length === 1 ? 'One comment was' : `${since.answered.length} comments were`} answered by a change` : ''}.</span><button type="button" className="btn sm pr" onClick={() => again(true)}>Read the new part</button></div>}
@@ -107,6 +111,7 @@ export function MainPane({ read }: { read: () => void }) {
       {!i.mine && !r.local && r.status === 'done' && !r.quick && !r.sent && <button type="button" className="btn" onClick={() => pane('send')}>{count ? 'Send review' : 'Approve'}</button>}
       {r.local?.sessionId && <button type="button" className="btn" onClick={() => void openSession(r.local!.sessionId)}>Open the chat</button>}
     </div>
+    {r.quick && r.status === 'done' && <><DepthPick id={r.id} /><div className="isle-row"><SetsButton /></div></>}
     {found.some((c) => !c.unsettled) && <><h4>Found</h4>{found.filter((c) => !c.unsettled).map(row)}</>}
     {found.some((c) => c.unsettled) && <><h4>Worth a look, not proven</h4>{found.filter((c) => c.unsettled).map(row)}</>}
     {fixed.length > 0 && <><h4>Fixed since the last review</h4>{fixed.map((c) => <button key={c.id} type="button" className="isle-li" onClick={() => go({ file: c.file, line: c.line, id: c.id })}><span className="lead yes"><I n="check" s={16} /></span><span><Words text={c.title} /><small><Words text={c.fixedBy!} /></small></span><span className="end">{fileName(c.file)}</span></button>)}</>}
@@ -114,12 +119,14 @@ export function MainPane({ read }: { read: () => void }) {
     {aside.length > 0 && <><h4>Only {localOnly.join(' and ') || 'a local model'} said this</h4>{aside.map(row)}</>}
     {waiting.length > answered.length && <><h4>Open on GitHub</h4>{waiting.filter((t) => !t.answered).map(said)}</>}
     {answered.length > 0 && <details className="isle-checks"><summary className="isle-li"><span className="lead"><I n="chat" s={16} /></span><span>{answered.length === 1 ? 'One bot comment already has an answer' : `${answered.length} bot comments already have an answer`}</span></summary>{answered.map(said)}</details>}
+    <Glance />{i.url && <Commits />}{i.url && <Merging key={`merge ${i.url}`} />}
     {asked()}{linked()}<People isle={i} />{i.mine && i.url && <Care key={i.url} url={i.url} />}
     {names.length > 0 && <><h4>Checks</h4>{names.map((name) => { const rows = r.checks!.filter((c) => c.group === name), told = rows.filter((c) => c.state !== 'none'), bad = told.filter((c) => c.state === 'no').length; return rows.some((c) => c.custom) ? <CheckRows key={name} rows={rows} /> : <details key={name} className="isle-checks"><summary className="isle-li"><span className={`lead ${bad ? 'no' : told.length ? 'yes' : ''}`}><I n={bad ? 'x' : told.length ? 'check' : 'none'} s={16} /></span><span>{name}</span><span className="end">{told.length ? `${told.filter((c) => c.state === 'yes').length} of ${told.length} hold` : 'Does not apply'}</span></summary><CheckRows rows={rows} /></details> })}</>}
     {!r.local && <div className="isle-more"><button type="button" className="btn sm" onClick={() => pane('setup')}><I n="plus" s={13} />Add a check</button></div>}
     <Builds id={r.id} />
     {!r.local && <><h4>What it knows</h4><button type="button" className="isle-li" onClick={() => pane('know')}><span className="lead"><I n="book" s={16} /></span><span>{i.repo.split('/')[1]}<small>{room.cfg.apps[i.repo]?.sources.filter((s) => s.on).map((s) => s.name).join(', ') || 'Nothing added yet'}</small></span><span className="end">{r.knew?.length ? `${r.knew.length} used` : ''}</span></button></>}
-    {!r.quick && <div className="isle-row last">{r.status === 'done' && <button type="button" className="btn gh sm" onClick={() => again()}>Read all of it again</button>}<button type="button" className="btn gh sm" onClick={() => { if (!sure) return setSure(true); void safe(api.call('crDelete', r.id)).then(() => { room.shut(); room.refresh() }) }}>{sure ? 'Delete for good' : 'Delete this review'}</button></div>}
+    <div className="isle-row last"><Later key={i.key} />{!r.quick && r.status === 'done' && <CopyReview />}</div>
+    {!r.quick && <div className="isle-row">{r.status === 'done' && <button type="button" className="btn gh sm" onClick={() => again()}>Read all of it again</button>}<button type="button" className="btn gh sm" onClick={() => { if (!sure) return setSure(true); void safe(api.call('crDelete', r.id)).then(() => { room.shut(); room.refresh() }) }}>{sure ? 'Delete for good' : 'Delete this review'}</button></div>}
   </>
 }
 

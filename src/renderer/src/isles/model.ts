@@ -11,7 +11,7 @@ export interface Hill { path: string; name: string; x: number; z: number; r: num
 export interface Light { id: string; path: string; level: 1 | 2 | 3 | 4; open: boolean }
 export interface Isle {
   key: string; url: string; title: string; repo: string; number: number; author: string; mine: boolean; asked: boolean; at: number
-  added: number; removed: number; count: number; reviewers: QueueReviewer[]; review: CodeReview | null; tag: string; group: string | null
+  added: number; removed: number; count: number; reviewers: QueueReviewer[]; review: CodeReview | null; tag: string; group: string | null; later?: number
 }
 
 export const openComment = (c: ReviewComment) => !c.published && !c.resolved && c.disposition !== 'false-positive'
@@ -55,6 +55,7 @@ export const says = (v: QueueReviewer, me: string) => v.name === me ? v.state ==
 export function stateOf(isle: Isle, me: string): { text: string; tone: '' | 'need' | 'ok' } {
   const r = isle.review
   if (r?.status === 'running') return { text: 'Being read', tone: '' }
+  if (isle.later) return { text: `Later, ${new Date(isle.later).toLocaleDateString([], { weekday: 'long' })}`, tone: '' }
   if (r?.status === 'failed') return { text: 'Stopped', tone: 'need' }
   const left = toLookAt(isle), serious = left.some((c) => c.severity === 'high')
   if (isle.mine) {
@@ -107,7 +108,7 @@ export function islesOf(reviews: CodeReview[], queues: Queues, keep: string | nu
 }
 
 export function inTab(isle: Isle, tab: Tab) {
-  return tab === 'all' || (tab === 'needs' ? isle.asked || (!isle.mine && !!isle.review && !isle.review.sent && !isle.review.quick) : tab === 'mine' && isle.mine)
+  return tab === 'all' || (tab === 'needs' ? !isle.later && (isle.asked || (!isle.mine && !!isle.review && !isle.review.sent && !isle.review.quick)) : tab === 'mine' && isle.mine)
 }
 
 export function ago(at: number, now = Date.now()) {
