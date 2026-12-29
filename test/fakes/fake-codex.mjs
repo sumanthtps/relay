@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import readline from 'node:readline'
@@ -39,7 +39,10 @@ async function turn(threadId, turnId, params) {
   }
   if (text.startsWith('Give a second opinion')) reply = JSON.stringify({ verdict: 'agree', summary: 'Same answer.', differences: [] })
   else if (params.outputSchema?.properties?.verdict) reply = JSON.stringify({ verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' })
-  else if (params.outputSchema?.properties?.met) reply = JSON.stringify({ met: !text.includes('DOUBT'), missing: '' })
+  else if (params.outputSchema?.properties?.problems) {
+    const file = /^File: (\S+)/m.exec(text)?.[1]
+    reply = JSON.stringify({ problems: /^\+.*BUG/m.test(text) ? [{ file, line: 1, what: 'This is wrong.' + (text.includes('STUBBORN') ? '' : ` EDIT_FILE ${file}=fine`) }] : [] })
+  } else if (params.outputSchema?.properties?.met) reply = JSON.stringify({ met: !text.includes('DOUBT'), missing: '' })
   else if (params.outputSchema) reply = JSON.stringify({ title: 'Codex plan', needs_plan: true, direct_answer: null, subtasks: [{ id: 's1', title: 'Summarise', kind: 'summarize', goal: 'sum', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }] })
   if (text.includes('ASK_INPUT')) {
     const a = await ask('item/tool/requestUserInput', { threadId, turnId, questions: [{ id: 'color', question: 'Which color?', options: [{ label: 'Blue' }] }] })
@@ -72,6 +75,7 @@ async function turn(threadId, turnId, params) {
     notify('item/started', { id: 'legacy', query: 'Thunder docs' })
     notify('item/completed', { id: 'legacy' })
   }
+  if (!params.outputSchema) for (const [, file, body] of text.matchAll(/CODEX_FILE (\S+?)=(\S+)/g)) writeFileSync(join(params.cwd ?? t.cwd, file), body.replaceAll('_', '\n') + '\n')
   if (text.includes('CMD')) {
     out({ method: 'item/started', params: { threadId, turnId, item: { type: 'commandExecution', id: 'c1', command: 'git push --force', cwd: '/tmp' } } })
     const res = await ask('item/commandExecution/requestApproval', { threadId, turnId, itemId: 'c1', command: 'git push --force', cwd: '/tmp', kind: 'command', startedAtMs: Date.now(), environmentId: null })
@@ -116,8 +120,8 @@ rl.on('line', (line) => {
     case 'app/installed': return reply({ apps: process.env.FAKE_CONNECTORS ? [{ id: 'slack-fixture', runtimeName: 'Slack', enabled: true, callable: true }] : [] })
     case 'account/rateLimits/read': return reply({ ordinaryUsageAllowed: true, rateLimits: snapshot(), rateLimitsByLimitId: null, rateLimitResetCredits: null, accountId: null, rateLimitUpsell: null })
     case 'account/login/start': return reply({ type: 'chatgpt', loginId: 'L1', authUrl: 'https://auth.openai.com/fake' })
-    case 'thread/start': { const id = randomUUID(); threads.set(id, { model: p.model, total: 0 }); return reply({ thread: { id, turns: [] }, model: p.model, reasoningEffort: null }) }
-    case 'thread/resume': { if (!threads.has(p.threadId)) threads.set(p.threadId, { model: p.model, total: 5000 }); return reply({ thread: { id: p.threadId, turns: [] }, model: p.model }) }
+    case 'thread/start': { const id = randomUUID(); threads.set(id, { model: p.model, total: 0, cwd: p.cwd }); return reply({ thread: { id, turns: [] }, model: p.model, reasoningEffort: null }) }
+    case 'thread/resume': { if (!threads.has(p.threadId)) threads.set(p.threadId, { model: p.model, total: 5000 }); threads.get(p.threadId).cwd = p.cwd; return reply({ thread: { id: p.threadId, turns: [] }, model: p.model }) }
     case 'turn/start': { const turnId = randomUUID(); reply({ turn: { id: turnId, items: [], status: 'inProgress' } }); setTimeout(() => turn(p.threadId, turnId, p), 5); return }
     case 'turn/interrupt': return reply({})
     case 'turn/steer': {

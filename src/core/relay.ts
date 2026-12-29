@@ -59,8 +59,9 @@ import { parsePrUrl, fetchPr, trimDiff, firstPassPrompt, verifyPrompt, FINDINGS_
 import { WALK_SCHEMA, readWalk, walkAsk, type ThreadWalk } from '../shared/walk'
 import { findChecks, plainOutput, sameFailure } from './checks'
 import { CHECK_KINDS, CHECK_NAMES, FIX_ROUNDS, failedAsk, type CheckCommand, type CheckStep, type ProjectChecks } from '../shared/checks'
+import { CROSS_ROUNDS, CROSS_SCHEMA, crossAsk, crossFix, handMade, isBig, readCross, type CrossCheck } from '../shared/crossCheck'
 import { canMerge } from '../shared/threadState'
-import { catchUp, closeTree, copyTree, mergeTrees, MergeConflict, openTree, patchFile, keepOwn, markTree, refreshTree, repoOf, threadDiff, threadDiffs, threadTree, treeId, treesDir, undoMerge, withBefore } from './trees'
+import { catchUp, changedBetween, closeTree, copyTree, mergeTrees, MergeConflict, openTree, patchFile, keepOwn, markTree, refreshTree, repoOf, threadDiff, threadDiffs, threadTree, treeId, treesDir, undoMerge, withBefore } from './trees'
 import { BRIEF_ASK, briefText, takeBrief, threadFiles, type BriefEntry, type BriefNote } from '../shared/brief'
 import { STEPS_ASK, stepReader } from '../shared/steps'
 import { exportZip, keywords, memoryExtractionPrompt, newMemory, parseImport, searchHistory, syncGlobalInstructions, userLevelMemoryLines } from './memory'
@@ -1533,6 +1534,59 @@ export class Relay extends EventEmitter {
     }
   }
 
+  // The provider that did not write a bigger change reads it once. Nothing it does or fails to do stops the thread.
+  private async runCross(plan: Plan, session: Session, first = () => {}): Promise<void> {
+    const had = plan.cross
+    const copies = this.copiesOf(plan)
+    if (!copies.length || !plan.diff?.files.length) { plan.cross = undefined; return }
+    const start = await this.stamp(plan)
+    if (had?.tree === start) return
+    if (had && (had.state !== 'failed' || this.settings.crossCheck === false)) had.state = 'old'
+    if (!session.projectId || this.settings.crossCheck === false || plan.race || plan.checks?.state === 'failed' || this.db.kvGet(`careful:${session.id}`)) return
+    // Problems it found are looked at again after a fix. Anything else has to be a bigger change since it last looked.
+    if (had?.state !== 'failed') {
+      const marks = had?.tree.split(' ') ?? [], now = start.split(' ')
+      const since = marks.length === copies.length ? await Promise.all(copies.map((t, i) => changedBetween(t, marks[i]!, now[i]!))) : [null]
+      if (!isBig(since.some((x) => !x) ? plan.diff.files : since.flatMap((x) => x!))) return
+    }
+    const wrote = plan.rows.filter((r) => r.evidence?.files.length)
+    const row = wrote.at(-1) ?? plan.rows.at(-1)
+    // What a model on this Mac wrote is not sent to a provider by itself.
+    if (!row || plan.rows.some((r) => localModelName(r.assignment.model))) return
+    const count = (e: EngineId) => wrote.filter((r) => r.assignment.engine === e).reduce((n, r) => n + r.evidence!.files.length, 0)
+    const author: EngineId = count('claude') === count('codex') ? row.assignment.engine : count('claude') > count('codex') ? 'claude' : 'codex'
+    const other: EngineId = author === 'claude' ? 'codex' : 'claude'
+    const model = preferredModel(this.catalog(), other, findModel(this.catalog(), row.assignment.model)?.tier ?? 'mid')
+    if (this.engines.statusOf(other).state !== 'available' || !model) { if (had) had.state = 'old'; return }
+    first()
+    const again = had?.state === 'failed' ? had : null
+    const run = this.trackRun(session.id, plan.id)
+    const { signal } = run.controller
+    const cross: CrossCheck = { state: 'running', engine: other, model: model.id, problems: [], rounds: again?.rounds ?? 0, tree: start }
+    plan.cross = cross
+    this.saveProgress(plan)
+    try {
+      const { files } = await threadDiffs(copies, this.trees, 20)
+      const later = this.db.listMessages(session.id).filter((m) => m.role === 'user' && m.meta?.planId === plan.id).map((m) => m.content)
+      const request = [...new Set([plan.request ?? plan.rows.map((r) => r.goal).join('\n'), ...later])].join('\n\nThen:\n')
+      const res = await this.oneShot({ engine: other, model: model.id, effort: supportedEffort(model, 'medium'), jsonSchema: CROSS_SCHEMA, signal, prompt: crossAsk(request, plan.rows.at(-1)?.resultSummary ?? '', files, again?.problems ?? []) })
+      if (res.limitReached) this.engines.markExhausted(other, res.limitReached.resetsAt)
+      const problems = res.ok && !signal.aborted ? readCross(res.structured ?? tryJson(res.text), handMade(files)) : null
+      cross.problems = problems ?? []
+      cross.state = !problems ? 'skipped' : problems.length ? 'failed' : 'passed'
+    } catch { cross.state = 'skipped' } finally {
+      this.untrackRun(session.id, run)
+    }
+  }
+
+  async sendCross(planId: string): Promise<void> {
+    const { plan } = this.threadOf(planId)
+    if (plan.cross?.state !== 'failed') return
+    const name = plan.cross.engine === 'codex' ? 'Codex' : 'Claude', n = plan.cross.problems.length
+    this.addMessage({ sessionId: plan.sessionId, role: 'system', content: `${name} found ${n === 1 ? 'a problem' : `${n} problems`}. Sent back to check.`, meta: { kind: 'checks', planId } })
+    await this.steerThread(planId, crossFix(name, plan.cross.problems), {}, true)
+  }
+
   // For a thread that has finished: on request, whatever the project's setting is.
   async checkThread(planId: string): Promise<void> {
     const { plan, session } = this.threadOf(planId)
@@ -1763,6 +1817,13 @@ export class Relay extends EventEmitter {
       void this.sendChecks(planId).catch((e) => this.emit('error-message', e))
       return
     }
+    const wrote = plan.rows.at(-1)?.assignment.engine
+    if (plan.status === 'done' && plan.cross?.state === 'failed' && plan.cross.rounds < CROSS_ROUNDS && plan.checks?.state !== 'failed' && canSteer(plan) && wrote && this.engineAvailable(wrote) && !this.db.kvGet(`careful:${plan.sessionId}`)) {
+      plan.cross.rounds++
+      this.savePlan(plan)
+      void this.sendCross(planId).catch((e) => this.emit('error-message', e))
+      return
+    }
     const goal = this.goals()[planId]
     if (goal && goal.state !== 'done') {
       const row = plan.rows.at(-1)
@@ -1843,7 +1904,8 @@ export class Relay extends EventEmitter {
 
   stop(sessionId: string, planId?: string): void {
     // The work itself is finished, so stopping only leaves out the rest of the checks.
-    if (planId && this.db.getPlan(planId)?.checks?.state === 'running') return this.skipChecks(planId)
+    const now = planId ? this.db.getPlan(planId) : null
+    if (planId && (now?.checks?.state === 'running' || now?.cross?.state === 'running')) return this.skipChecks(planId)
     this.flowing.delete(sessionId)
     for (const key of planId ? [planId] : [sessionId, ...this.db.listPlans(sessionId).map((p) => p.id), ...Object.entries(this.waits()).filter(([, w]) => w.sessionId === sessionId).map(([k]) => k)]) {
       this.saveWait(key, null)
@@ -3154,12 +3216,21 @@ export class Relay extends EventEmitter {
       fresh.mergedAt = plan.mergedAt
       await this.settleTree(fresh)
       const checks = res.ok ? this.checksFor(fresh, session) : []
-      const say = () => this.addMessage({ sessionId: session.id, role: 'assistant', content: out || frow.resultSummary || '', meta: { kind: 'final', planId, model: row.assignment.model, engine: local ? 'ollama' : row.assignment.engine, ...(local ? {} : { effort: row.assignment.effort }), usage: res.usage, contentTokenCount: out === raw.text ? raw.contentTokenCount : undefined, steer: true } })
+      let told = false
+      const say = () => {
+        if (told) return
+        told = true
+        this.addMessage({ sessionId: session.id, role: 'assistant', content: out || frow.resultSummary || '', meta: { kind: 'final', planId, model: row.assignment.model, engine: local ? 'ollama' : row.assignment.engine, ...(local ? {} : { effort: row.assignment.effort }), usage: res.usage, contentTokenCount: out === raw.text ? raw.contentTokenCount : undefined, steer: true } })
+      }
       if (checks.length) {
         say()
         await this.runChecks(fresh, session, checks)
         if (this.db.getPlan(planId)?.status !== 'running') return
       } else if (fresh.checks) await this.runChecks(fresh, session, [])
+      if (res.ok) {
+        await this.runCross(fresh, session, say)
+        if (told && this.db.getPlan(planId)?.status !== 'running') return
+      }
       fresh.queued = this.db.getPlan(planId)?.queued
       fresh.status = res.ok ? 'done' : 'failed'
       fresh.example = this.notes.get(planId)?.example
@@ -3172,7 +3243,7 @@ export class Relay extends EventEmitter {
         fresh.waitUntil = this.waits()[planId]?.until
       }
       this.writeBrief(fresh, session)
-      if (!checks.length) say()
+      say()
     } finally {
       this.untrackRun(session.id, run)
       if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
@@ -3851,6 +3922,8 @@ export class Relay extends EventEmitter {
     await this.settleTree(plan)
     if (stopped()) return
     if (!anyFailed) await this.runChecks(plan, session, this.checksFor(plan, session))
+    if (stopped()) return
+    if (!anyFailed) await this.runCross(plan, session)
     if (stopped()) return
     plan.status = anyFailed ? 'failed' : 'done'
     plan.example = this.notes.get(plan.id)?.example
@@ -4879,7 +4952,8 @@ export class Relay extends EventEmitter {
     // Work started from someone else's words, such as a ticket, never runs what it wrote without a press.
     if (!key || this.db.kvGet(`careful:${sessionId}`) || !this.engineAvailable(session.engine)) return
     // A failed check goes back to be fixed first, and that ends here again.
-    if (planId && this.db.getPlan(planId)?.checks?.state === 'failed') return
+    const done = planId ? this.db.getPlan(planId) : null
+    if (done?.checks?.state === 'failed' || done?.cross?.state === 'failed' && done.cross.rounds < CROSS_ROUNDS) return
     const home = this.changeOf(sessionId, key)?.home
     if (!home || !this.db.kvGet<{ every: boolean }>(`showhow:${home}`)?.every) return
     if (await this.showOffer(sessionId, key)) await this.showWorks(sessionId, key).catch(() => undefined)

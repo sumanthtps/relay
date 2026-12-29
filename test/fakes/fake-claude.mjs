@@ -195,6 +195,10 @@ rl.on('line', async (line) => {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { name: 'week-in-three', description: 'Turn a week of notes into three lines.', body: '1. Ask for the notes.\n2. Write three lines.' }, session_id: sessionId, usage, num_turns: 1 })
     return
   }
+  if (schema && JSON.parse(schema).properties?.problems) {
+    const file = /^File: (\S+)/m.exec(text)?.[1]
+    return answer({ problems: /^\+.*BUG/m.test(text) ? [{ file, line: 1, what: 'This is wrong.' + (text.includes('STUBBORN') ? '' : ` CODEX_FILE ${file}=fine`) }, { file: 'made-up.ts', line: 1, what: 'Not in the changes.' }] : [] })
+  }
   if (schema && JSON.parse(schema).properties?.met) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: text.includes('DOUBT') ? { met: false, missing: 'No test run in the record.' } : { met: true, missing: '' }, session_id: sessionId, usage, num_turns: 1 })
     return

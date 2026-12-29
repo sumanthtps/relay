@@ -58,8 +58,9 @@ export class RelayDb {
       plan.autoApprove = false
       if (plan.status !== 'draft') {
         // Only the checks were cut short, so the work itself still counts.
-        const checking = plan.checks?.state === 'running'
-        if (checking) plan.checks!.state = 'skipped'
+        const checking = plan.checks?.state === 'running' || plan.cross?.state === 'running'
+        if (plan.checks?.state === 'running') plan.checks.state = 'skipped'
+        if (plan.cross?.state === 'running') plan.cross.state = 'skipped'
         plan.status = checking && plan.rows.every((r) => r.status === 'done') ? 'done' : 'failed'
         for (const step of plan.rows) if (step.status === 'running') { step.status = 'failed'; step.resultSummary = 'Interrupted when Thunder closed. Check the folder for partial changes before retrying.' }
       }

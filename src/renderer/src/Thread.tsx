@@ -168,7 +168,7 @@ export function ThreadView({ session, plan, inWindow, river }: { session: Sessio
           )
         })}
         {showPlan && <PlanCard plan={plan} session={session} />}
-        {!showPlan && running && plan.checks?.state !== 'running' && !items.some((x) => x.kind === 'reply' && (x.m.meta as any)?.streaming) && (
+        {!showPlan && running && plan.checks?.state !== 'running' && plan.cross?.state !== 'running' && !items.some((x) => x.kind === 'reply' && (x.m.meta as any)?.streaming) && (
           <div className="thread-reply">
             <div className="thread-meta"><span className="dot pulse" style={{ background: 'var(--ac)', width: 6, height: 6 }} />{model?.label ?? row?.assignment.model}<span>working</span></div>
             {lane && <StepsRow live answered={!!lane.text} title="Working" events={lane.events} />}

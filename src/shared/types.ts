@@ -1,4 +1,5 @@
 import type { ThreadChecks } from './checks'
+import type { CrossCheck } from './crossCheck'
 import type { WorkStep } from './steps'
 export type EngineId = 'claude' | 'codex'
 export type Tier = 'light' | 'mid' | 'heavy'
@@ -179,6 +180,8 @@ export interface Plan {
   trees?: ThreadTree[]
   diff?: Omit<ThreadDiff, 'files'> & { files: Omit<ThreadDiff['files'][number], 'diff'>[] }
   checks?: ThreadChecks
+  // What the other provider said about a bigger change.
+  cross?: CrossCheck
   // One case worked through by the thread itself, for its changes as they are now.
   example?: string
   mergedAt?: number | null
@@ -380,6 +383,7 @@ export interface Settings {
   autoApprove: boolean
   reviewWaves?: boolean
   balancePlans?: boolean
+  crossCheck?: boolean
   autoApproveDelaySec: number
   stallMinutes?: number
   nearLimitPercent: number
@@ -469,6 +473,7 @@ export const DEFAULT_SETTINGS: Settings = {
   windowKey: true,
   scanCodexOutputs: false,
   balancePlans: true,
+  crossCheck: true,
   learnModels: true,
   keepAwake: 'power',
   menuBar: 'icon',

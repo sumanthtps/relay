@@ -28,7 +28,7 @@ export function rowLine(p: Plan, approvals: ApprovalRequest[], all: Plan[], now:
   const ask = threadApprovals(p, approvals)[0]
   if (ask) return approvalAsk(ask)
   if (p.resolvedAt || p.mergedAt) return [p.mergedAt ? 'Merged' : 'Resolved', firstLine(p)].filter(Boolean).join('. ')
-  if (state === 'work' && p.checks?.state !== 'running' && p.checks?.state !== 'failed') return threadSteps(p).findLast((s) => s.status === 'running')?.text ?? threadLine(p, state, approvals, all)
+  if (state === 'work' && ![p.checks?.state, p.cross?.state].some((s) => s === 'running' || s === 'failed')) return threadSteps(p).findLast((s) => s.status === 'running')?.text ?? threadLine(p, state, approvals, all)
   if (state === 'ready' && !p.race || state === 'quiet') return firstLine(p) || threadLine(p, state, approvals, all)
   return threadLine(p, state, approvals, all)
 }
