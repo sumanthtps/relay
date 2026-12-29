@@ -37,6 +37,7 @@ import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, conne
 import { pathInside } from './policy'
 import { GithubEvents } from './githubEvents'
 import { Tickets } from './tickets'
+import { FocusTime } from './focus'
 import { PrCare } from './prCare'
 import { secretsInCommand, type SecretFinding } from './secrets'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, commandReaches, needsCare, isDangerous } from './policy'
@@ -214,6 +215,7 @@ export class Relay extends EventEmitter {
   readonly prCare = new PrCare(this)
   readonly githubEvents = new GithubEvents(this)
   readonly tickets = new Tickets(this)
+  readonly focusTime = new FocusTime(this)
   readonly engines: EngineManager
   readonly approvals: ApprovalServer
   private webHost: WebHost | null = null
@@ -337,6 +339,7 @@ export class Relay extends EventEmitter {
     for (const s of this.showing.values()) s.abort()
     await this.showLine.catch(() => undefined)
     this.dia.stop()
+    this.focusTime.stop()
     this.remote.stopAll()
     for (const p of this.pending.values()) p.resolve('deny')
     for (const [sessionId, runs] of this.active) {

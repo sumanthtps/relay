@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, nativeImage, screen, Tray } from 'electron'
 import { join } from 'node:path'
 import type { Relay } from '../core/relay'
+import { holdsSession } from '../shared/focus'
 import { barTip, barTitle, boltPixels, lowest, type BarDia, type BarPlace } from '../shared/menuBar'
 
 interface Host { trust: (id: number) => void; untrust: (id: number) => void; open: (place: BarPlace) => void }
@@ -33,7 +34,7 @@ function draw(): void {
   const show = relay.getSettings().menuBar
   // Listening always shows, even with the icon turned off.
   if (show === 'off' && !dia) { tray?.destroy(); tray = undefined; drawn = ''; hideBar(); return }
-  const engines = relay.engines.getStatus(), left = lowest(engines), asks = relay.pendingApprovals().length
+  const engines = relay.engines.getStatus(), left = lowest(engines), focus = relay.focusTime.get(), asks = relay.pendingApprovals().filter((a) => !holdsSession(focus, relay!.db.getSession(a.sessionId))).length
   const title = barTitle(dia, asks, left, show === 'number'), tip = barTip(engines, asks, dia), key = JSON.stringify([title, tip, left])
   if (tray && key === drawn) return
   drawn = key
@@ -114,7 +115,7 @@ export function startMenuBar(r: Relay, h: Host): void {
   if (process.platform !== 'darwin') return
   relay = r
   host = h
-  for (const event of ['approval', 'approval-resolved', 'status', 'settings', 'session']) r.on(event, draw)
+  for (const event of ['approval', 'approval-resolved', 'status', 'settings', 'session', 'focus']) r.on(event, draw)
   // A limit can reset with nobody using it.
   const timer = setInterval(draw, 60_000)
   app.on('before-quit', () => { clearInterval(timer); clearTimeout(idle); relay = undefined; tray?.destroy(); tray = undefined })

@@ -280,6 +280,18 @@ export class RelayDb {
       .run(p.id, p.sessionId, p.version, p.status, json(p), p.createdAt, p.status === 'approved' || p.status === 'running' ? Date.now() : null)
   }
 
+  // Threads whose chat changed since then, which every finished thread's chat did.
+  plansTouched(since: number): Plan[] {
+    return (this.db.prepare('SELECT p.body FROM plan p JOIN session s ON s.id = p.session_id WHERE s.updated_at >= ?').all(since) as any[]).map((r) => JSON.parse(r.body))
+  }
+
+  chatsAnswered(from: number, to: number): number {
+    return (this.db.prepare(`SELECT count(DISTINCT m.session_id) AS n FROM message m JOIN session s ON s.id = m.session_id
+      WHERE m.role = 'assistant' AND m.created_at >= ? AND m.created_at < ? AND s.project_id IS NULL AND s.parent_id IS NULL AND s.title NOT LIKE 'Dia · %'`).get(from, to) as any).n
+  }
+
+  firstSessionAt(): number | null { return (this.db.prepare("SELECT min(created_at) AS at FROM session WHERE title != 'Thunder services'").get() as any).at }
+
   recentPlans(limit = 300): Plan[] {
     return (this.db.prepare('SELECT body FROM plan ORDER BY created_at DESC LIMIT ?').all(limit) as any[]).map((r) => JSON.parse(r.body))
   }
@@ -360,13 +372,13 @@ export class RelayDb {
   }
 
   // Tokens by thread, chat and model. A step's id starts with its thread's id, then a slash.
-  usageRows(sinceMs: number, where: { projectId?: string | null; sessionId?: string } = {}): { sessionId: string; planId: string | null; engine: string; model: string; tokens: TokenCount }[] {
+  usageRows(sinceMs: number, where: { projectId?: string | null; sessionId?: string } = {}, untilMs = Number.MAX_SAFE_INTEGER): { sessionId: string; planId: string | null; engine: string; model: string; tokens: TokenCount }[] {
     const by = where.projectId ? ['AND project_id = ?', where.projectId] : where.sessionId ? ['AND session_id = ?', where.sessionId] : ['']
     return (this.db
       .prepare(`SELECT session_id, CASE WHEN instr(subtask_id, '/') > 1 THEN substr(subtask_id, 1, instr(subtask_id, '/') - 1) END AS plan, engine, model,
         SUM(input) AS i, SUM(cache_read) AS r, SUM(cache_write) AS w, SUM(cache_write_long) AS wl, SUM(output) AS o
-        FROM usage WHERE at >= ? ${by[0]} GROUP BY session_id, plan, engine, model`)
-      .all(sinceMs, ...by.slice(1)) as any[]).map((r) => ({ sessionId: r.session_id, planId: r.plan ?? null, engine: r.engine, model: r.model, tokens: { input: r.i, cacheRead: r.r, cacheWrite: r.w, cacheWriteLong: r.wl, output: r.o } }))
+        FROM usage WHERE at >= ? AND at < ? ${by[0]} GROUP BY session_id, plan, engine, model`)
+      .all(sinceMs, untilMs, ...by.slice(1)) as any[]).map((r) => ({ sessionId: r.session_id, planId: r.plan ?? null, engine: r.engine, model: r.model, tokens: { input: r.i, cacheRead: r.r, cacheWrite: r.w, cacheWriteLong: r.wl, output: r.o } }))
   }
 
   usageSummary(sinceMs: number): { engine: string; model: string; tier: string; heavyEq: number; tokens: number; runs: number }[] {
@@ -390,6 +402,12 @@ export class RelayDb {
   limitReadings(engine: string, window: string, since: number): { used: number; at: number }[] {
     const read = (where: string) => (this.db.prepare(`SELECT used_pct, read_at FROM limit_snapshot WHERE engine = ? AND window = ? AND ${where}`).all(engine, window, since) as any[]).map((r) => ({ used: r.used_pct, at: r.read_at }))
     return [...read('read_at < ? ORDER BY read_at DESC LIMIT 1'), ...read('read_at >= ? ORDER BY read_at')]
+  }
+
+  // The fullest the plan's weekly limit was, by the readings of those days.
+  limitPeak(engine: string, from: number, to: number): { used: number; exact: boolean } | null {
+    const r = this.db.prepare("SELECT used_pct, exact FROM limit_snapshot WHERE engine = ? AND window = 'Weekly' AND read_at >= ? AND read_at < ? ORDER BY used_pct DESC LIMIT 1").get(engine, from, to) as any
+    return r ? { used: r.used_pct, exact: !!r.exact } : null
   }
 
   latestLimits(engine: string): { label: string; usedPercent: number; resetsAt: number | null; exact: boolean; readAt: number }[] {

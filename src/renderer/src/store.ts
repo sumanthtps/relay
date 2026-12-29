@@ -1,8 +1,9 @@
+import { overLine, type FocusOver } from '../../shared/focus'
 import { assistantTitle } from '../../shared/assistant'
 import { useSyncExternalStore } from 'react'
 import { localModelInfo, localModelName, type ChatModelInfo, type InstalledModel } from '../../shared/localModels'
 import type { LearnAsk } from '../../shared/learn'
-import type { ReviewAsk } from '../../shared/sidebar'
+import { reviewAsksOf, type ReviewAsk } from '../../shared/sidebar'
 import type { BriefEntry } from '../../shared/brief'
 import { splitQuote } from '../../shared/quotes'
 import type { ApprovalRequest, Chore, Repeat, TidyPlan, WebSite, WebState, Handover, QueuedMessage, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
@@ -107,6 +108,10 @@ export interface State {
   schedules: import('../../shared/types').ScheduledTask[]
   eventRules: import('../../shared/types').EventRule[]
   tickets: import('../../shared/tickets').Ticket[]
+  focus: import('../../shared/focus').Focus | null
+  // Home opens on what is waiting.
+  showNeeds: boolean
+  undoName?: string
 }
 
 const stored = <T>(key: string, empty: T): T => {
@@ -182,6 +187,8 @@ let state: State = {
   memories: [],
   schedules: [],
   tickets: [],
+  focus: null,
+  showNeeds: false,
   eventRules: []
 }
 
@@ -271,8 +278,8 @@ export function useStore<T>(sel: (s: State) => T): T {
 export const api = window.relay
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null
-export function toast(msg: string, undo?: () => void): void {
-  set({ toast: msg, undo })
+export function toast(msg: string, undo?: () => void, undoName?: string): void {
+  set({ toast: msg, undo, undoName })
   if (toastTimer) clearTimeout(toastTimer)
   if (state.settings?.popups !== 'keep') toastTimer = setTimeout(() => set({ toast: null, undo: undefined }), undo ? 7000 : 4500)
 }
@@ -300,12 +307,7 @@ let reviewTimer: ReturnType<typeof setTimeout> | null = null
 export function refreshReviewAsks(wait = 0): void {
   if (reviewTimer) clearTimeout(reviewTimer)
   reviewTimer = setTimeout(() => {
-    void api.call('crList').then((list) => set({
-      reviewAsks: list.filter((r) => r.status === 'done' && !r.local && !r.sent).map((r) => ({
-        id: r.id, number: r.pr.number, repo: r.pr.repo, title: r.pr.title, at: r.createdAt,
-        comments: r.comments.filter((c) => !c.published && !c.aside && !c.resolved && c.disposition !== 'false-positive').map((c) => ({ id: c.id, file: c.file, line: c.line ?? null, title: c.title }))
-      }))
-    })).catch(() => {})
+    void api.call('crList').then((list) => set({ reviewAsks: reviewAsksOf(list) })).catch(() => {})
   }, wait)
 }
 
@@ -364,6 +366,7 @@ export async function loadState(initialChatId?: string, restore = true): Promise
     set((st) => ({ plans: { ...by, ...st.plans } }))
   })
   void api.call('schedules').then((schedules) => set({ schedules }))
+  void api.call('focus').then((focus) => set({ focus }))
   void api.call('tickets').then((tickets) => set({ tickets }))
   void api.call('eventRules').then((eventRules) => set({ eventRules }))
   void api.call('chores').then((chores) => set({ chores }))
@@ -650,6 +653,21 @@ export function handleEvent(msg: { type: string; data: any }): void {
     case 'memories':
       set({ memories: d })
       break
+    case 'focus':
+      set({ focus: d })
+      break
+    case 'focus-over': {
+      // Only the main window tells it.
+      const o = d as FocusOver
+      if (location.hash) break
+      if (o.byHand && o.waiting) void showNeeds()
+      else if (o.byHand) toast(overLine(o).replace(/\n/g, ' '))
+      else toast(`Focus time is over. ${overLine(o).replace(/\n/g, ' ')}`, o.waiting ? () => void showNeeds() : undefined, 'See them')
+      break
+    }
+    case 'show-needs':
+      void showNeeds()
+      break
     case 'tickets':
       set({ tickets: d })
       break
@@ -713,6 +731,12 @@ export async function newChat(projectId: string | null = null, paths: string[] =
     await openSession(s.id)
     if (home) requestAnimationFrame(() => document.getElementById('composer')?.focus())
   }
+}
+
+export async function showNeeds(): Promise<void> {
+  set({ page: 'chat', settingsOpen: false })
+  await newChat(null)
+  set({ showNeeds: true })
 }
 
 export const addFoundProject = (p: Project) => set((s) => ({ projects: upsert(s.projects, p, true) }))

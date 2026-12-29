@@ -33,3 +33,5 @@ html:has(.mb-app),body:has(.mb-app){background:none}
 .mb-dia i{width:8px;height:8px;border-radius:50%;background:var(--bd)}
 .mb footer{display:flex;gap:6px}
 .mb footer .btn:last-child{margin-left:auto}
+
+.mb-focus{display:flex;align-items:center;gap:8px;color:var(--tx2);font-size:13px}.mb-focus span{flex:1}

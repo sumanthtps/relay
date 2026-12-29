@@ -1,3 +1,4 @@
+import { holdsSession, overLine, type FocusOver } from '../shared/focus'
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell, webContents, nativeTheme, Menu, Notification, screen } from 'electron'
 import { basename, join } from 'node:path'
 import { existsSync } from 'node:fs'
@@ -304,7 +305,7 @@ else app.whenReady().then(async () => {
   setTimeout(() => void relay?.connectorStatus(null).catch(() => {}), 4000)
   relay.remote.on('state', (st: unknown) => send('remote', st))
   const notify = (title: string, body: string, sessionId: string) => {
-    if (!Notification.isSupported() || (win && win.isFocused())) return
+    if (!Notification.isSupported() || (win && win.isFocused()) || holdsSession(relay!.focusTime.get(), relay!.db.getSession(sessionId))) return
     const n = new Notification({ title, body, silent: false })
     n.on('click', () => tellMain('open-session', sessionId))
     n.show()
@@ -344,6 +345,13 @@ else app.whenReady().then(async () => {
     }
     send('open-thread', { planId: r.planId, sessionId: r.sessionId, reminder: true })
   })
+  relay.on('focus-over', (o: FocusOver) => {
+    if (o.byHand || !Notification.isSupported() || (win && win.isFocused())) return
+    const n = new Notification({ title: 'Focus time is over', body: overLine(o) })
+    n.on('click', () => o.waiting ? tellMain('show-needs', null) : showMain())
+    n.show()
+  })
+  relay.focusTime.watch()
   relay.restoreReminders()
   const letSleep = keepAwake(relay)
   app.on('before-quit', letSleep)
@@ -366,7 +374,7 @@ else app.whenReady().then(async () => {
   // macOS registers both current and legacy thread links from the app bundle.
   if (pendingFiles.length) setTimeout(askAboutFiles, 1500)
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['dia', 'code-review', 'tickets', 'shown', 'extensions', 'project-meta', 'reach', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'behind', 'wait', 'goal', 'rewound', 'status', 'settings', 'auto-approve', 'schedules', 'event-rules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  for (const ev of ['dia', 'code-review', 'tickets', 'focus', 'focus-over', 'shown', 'extensions', 'project-meta', 'reach', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'behind', 'wait', 'goal', 'rewound', 'status', 'settings', 'auto-approve', 'schedules', 'event-rules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   relay.setWebHost(browser?.host ?? null)
@@ -458,6 +466,7 @@ else app.whenReady().then(async () => {
   relay.on('error-message', (e: Error) => send('error', { message: e.message }))
   relay.on('dia-open-chat', (id: string) => openThreadLink('thunder://chat/' + id))
   relay.on('notify', (n: { title: string; body: string; sessionId?: string }) => {
+    if (relay!.focusTime.get()) return relay!.focusTime.miss(n.title)
     if (!Notification.isSupported()) return
     const note = new Notification({ title: n.title, body: n.body })
     note.on('click', () => n.sessionId ? tellMain('open-session', n.sessionId) : tellMain('open-review', null))

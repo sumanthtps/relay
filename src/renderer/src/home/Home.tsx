@@ -3,16 +3,20 @@ import { habits, reminder, route, searchWords, type Job } from '../../../shared/
 import { captured, clock, dayWord, endOfDay, parseEntry } from '../../../shared/dia-day'
 import { reviewLinks } from '../../../shared/reviewDiff'
 import { teamProjects, ticketLink } from '../../../shared/tickets'
-import { isReady, rows, STATE_WORDS, strongest } from '../../../shared/sidebar'
+import { focusLine } from '../../../shared/focus'
+import { weekStart } from '../../../shared/week'
+import { hush, isReady, rows, STATE_WORDS, strongest } from '../../../shared/sidebar'
 import type { Project, Session } from '../../../shared/types'
 import { Composer, type Delivery, type Destination } from '../Composer'
 import { I } from '../icons'
-import { useNeeds } from '../needs'
+import { useHeld, useNeeds } from '../needs'
 import { ProjectIcon } from '../ProjectSettings'
 import { openPage } from '../Sidebar'
 import { NeedInside } from '../SidebarCards'
 import { api, getState, newChat, openProjectChat, openRiver, safe, set, toast, useAssistant, useStore } from '../store'
 import { BoltScene, type Shot } from './scene'
+import { FocusButton } from './Focus'
+import { LookBack } from './Week'
 import './home.css'
 
 interface Place { id: string; name: string; icon: string; line: string; state?: string }
@@ -39,6 +43,8 @@ export function Home({ session }: { session: Session }) {
   const tickets = useStore((s) => s.tickets)
   const text = useStore((s) => s.drafts[session.id] ?? '')
   const waiting = useNeeds()
+  const focus = useStore((s) => s.focus), held = useHeld()
+  const showNeeds = useStore((s) => s.showNeeds)
   const assistant = useAssistant()
   const root = useRef<HTMLDivElement>(null)
   const sky = useRef<HTMLCanvasElement>(null)
@@ -49,6 +55,7 @@ export function Home({ session }: { session: Session }) {
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [landed, setLanded] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
+  const [weeks, setWeeks] = useState<number | null>(null)
   const [cleared, setCleared] = useState(false)
   const [reading, setReading] = useState('')
   const [over, setOver] = useState(false)
@@ -59,7 +66,7 @@ export function Home({ session }: { session: Session }) {
   const chosen = text && lead.current === text.slice(0, 3) ? picks : {}
   useEffect(() => { if (text.slice(0, 3) !== lead.current) { lead.current = text.slice(0, 3); setPicks({}) } }, [text])
 
-  const list = useMemo(() => rows({ projects, sessions, plans, approvals, unread }), [projects, sessions, plans, approvals, unread])
+  const list = useMemo(() => hush(rows({ projects, sessions, plans, approvals, unread }), !!focus), [focus, projects, sessions, plans, approvals, unread])
   const open = useMemo(() => {
     const touched = (p: Project) => Math.max(p.id === landed ? Infinity : 0, ...list.filter((r) => r.projectId === p.id).map((r) => r.at), p.createdAt ?? 0)
     return projects.filter((p) => !metas[p.id]?.archived).sort((a, b) => touched(b) - touched(a))
@@ -69,7 +76,8 @@ export function Home({ session }: { session: Session }) {
     ...sessions.filter((s) => s.projectId).flatMap((s) => (plans[s.id] ?? []).map((p) => ({ projectId: s.projectId, title: p.title })))
   ].filter((t) => !t.projectId || open.some((p) => p.id === t.projectId))), [sessions, plans, open])
   const teams = useMemo(() => teamProjects(tickets), [tickets])
-  const jobs = useMemo(() => asking ? [] : route(text, open, known, chosen, teams), [text, open, known, chosen, teams, asking])
+  const busy = asking || weeks !== null
+  const jobs = useMemo(() => busy ? [] : route(text, open, known, chosen, teams), [text, open, known, chosen, teams, busy])
 
   const places = useMemo((): Place[] => {
     // The two projects used last, and any other one while the message names it.
@@ -102,6 +110,21 @@ export function Home({ session }: { session: Session }) {
 
   const ready = waiting.filter(isReady).length, asks = waiting.length - ready
   const need = asking ? waiting[0] : undefined
+  const walk = () => { total.current = waiting.length; setWeeks(null); setAsking(true) }
+  useEffect(() => {
+    if (!showNeeds || focus) return
+    set({ showNeeds: false })
+    if (waiting.length) walk()
+  }, [showNeeds, focus])
+  // A new week says once that the last one can be looked back on.
+  const [seenWeek, setSeenWeek] = useState(() => Number(localStorage.getItem('thunder:week')) || 0)
+  const monday = weekStart(Date.now()), fresh7 = seenWeek < monday && sessions.some((s) => !s.parentId && s.createdAt < monday)
+  const lookBack = () => {
+    setAsking(false)
+    setWeeks(fresh7 ? -1 : 0)
+    localStorage.setItem('thunder:week', String(monday))
+    setSeenWeek(monday)
+  }
   useEffect(() => {
     if (!asking || waiting.length) return
     setAsking(false)
@@ -111,15 +134,16 @@ export function Home({ session }: { session: Session }) {
   useEffect(() => { if (waiting.length) setCleared(false) }, [waiting.length])
   const wasAsking = useRef(false)
   useEffect(() => {
-    if (wasAsking.current && !asking) document.getElementById('composer')?.focus()
-    wasAsking.current = asking
-  }, [asking])
+    if (wasAsking.current && !busy) document.getElementById('composer')?.focus()
+    wasAsking.current = busy
+  }, [busy])
 
   const shots = useRef<() => Shot[]>(() => [])
   shots.current = () => {
     const base = root.current
     if (!base) return []
     const page = base.getBoundingClientRect(), zoom = page.width / base.clientWidth || 1
+    if (weeks !== null) return []
     const box = base.querySelector(need ? '.home-ask' : '.home-box .composer-card')?.getBoundingClientRect()
     if (!box) return []
     const x = (v: number) => (v - page.left) / zoom, y = (v: number) => (v - page.top) / zoom
@@ -316,7 +340,7 @@ export function Home({ session }: { session: Session }) {
 
   return (
     <div ref={root} className={`home${over ? ' over' : ''}`}
-      onKeyDown={(e) => { if (asking && e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); setAsking(false) } }}
+      onKeyDown={(e) => { if (busy && e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); setAsking(false); setWeeks(null) } }}
       onDragOver={(e) => { if (e.defaultPrevented || !e.dataTransfer.types.includes('Files')) { setOver(false); return } e.preventDefault(); setOver(true) }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }}
       onDrop={(e) => {
@@ -331,15 +355,20 @@ export function Home({ session }: { session: Session }) {
       <canvas ref={sky} className="home-sky" aria-hidden="true" />
       <canvas ref={ink} className="home-ink" aria-hidden="true" />
       <div className="home-top drag" />
+      <div className="home-quiet nodrag">
+        <button type="button" className="btn gh" aria-expanded={weeks !== null} onClick={() => weeks === null ? lookBack() : setWeeks(null)}><I n="history" s={15} />{fresh7 ? 'Last week' : 'Look back'}{fresh7 && <i className="home-new" role="img" aria-label="New" />}</button>
+        <FocusButton />
+      </div>
       <div className="home-air" />
       <header className="home-head">
         <h1>What should we work on?</h1>
         {waiting.length > 0
-          ? <button type="button" className="home-waits" aria-expanded={asking} onClick={() => { total.current = waiting.length; setAsking(!asking) }}>{asking ? 'Back to typing' : <>{asks > 0 && <b>{asks} {asks === 1 ? 'needs' : 'need'} you</b>}{asks > 0 && ready > 0 && ' '}{ready > 0 && <em>{ready} {ready === 1 ? 'is' : 'are'} ready</em>}<I n="chevr" s={15} /></>}</button>
-          : <p>{fresh ? 'Your first message can go to any of these places.' : cleared ? 'Nothing is waiting for you.' : ''}</p>}
+          ? <button type="button" className="home-waits" aria-expanded={asking} onClick={() => asking ? setAsking(false) : walk()}>{asking ? 'Back to typing' : <>{asks > 0 && <b>{asks} {asks === 1 ? 'needs' : 'need'} you</b>}{asks > 0 && ready > 0 && ' '}{ready > 0 && <em>{ready} {ready === 1 ? 'is' : 'are'} ready</em>}<I n="chevr" s={15} /></>}</button>
+          : <p>{focus ? focusLine(focus, held) : fresh ? 'Your first message can go to any of these places.' : cleared ? 'Nothing is waiting for you.' : ''}</p>}
       </header>
       {need && <section key={need.key} className="home-ask" aria-label={need.ask}><NeedInside n={need} close={() => {}} count={total.current > 1 ? `${Math.max(1, total.current - waiting.length + 1)} of ${Math.max(total.current, waiting.length)}` : undefined} /></section>}
-      <div className={`home-box${jobs.length ? ' aim' : ''}`} hidden={asking}><Composer key={session.id} session={session} to={to} /></div>
+      {weeks !== null && <LookBack weeks={weeks} setWeeks={setWeeks} close={() => setWeeks(null)} />}
+      <div className={`home-box${jobs.length ? ' aim' : ''}`} hidden={busy}><Composer key={session.id} session={session} to={to} /></div>
       <div className="home-gap" />
       <nav className={`home-places${jobs.length ? ' aim' : ''}`} aria-label={jobs.length ? 'Send it to' : 'Open'} style={{ '--n': places.length } as React.CSSProperties}>
         {places.map((p) => {

@@ -1,3 +1,4 @@
+import { lookBack } from '../core/week'
 import { firstLook } from '../core/firstLook'
 import type { CheckCommand } from '../shared/checks'
 import { copiedFiles } from './copied'
@@ -754,6 +755,10 @@ export function buildApi(relay: Relay, host: Host) {
     askBehind: (id: string, text: string, m: { images?: string[]; files?: string[]; quote?: string | null }) => relay.askBehind(id, text, m),
     createSideChat: (parentId: string) => relay.createSideChat(parentId),
     sideChats: (parentId: string) => relay.listSideChats(parentId),
+    focus: () => relay.focusTime.get(),
+    startFocus: (minutes: number | null, later?: Record<string, number>) => relay.focusTime.start(minutes, later),
+    endFocus: () => relay.focusTime.end(),
+    weekBack: (weeks?: number) => lookBack(relay, Math.min(0, Math.round(Number(weeks) || 0))),
     tickets: () => relay.tickets.list(),
     startTicket: (o: { text: string; projectId: string; like?: string }) => relay.tickets.start(o),
     postTicket: (sessionId: string, text: string) => relay.tickets.post(sessionId, String(text ?? '')),
