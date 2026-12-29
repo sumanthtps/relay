@@ -1,4 +1,5 @@
 import { stamp } from '../core/backup'
+import type { Better, TrialPick } from '../shared/trial'
 import { firstLook } from '../core/firstLook'
 import type { CheckCommand } from '../shared/checks'
 import { copiedFiles } from './copied'
@@ -201,6 +202,12 @@ export function buildApi(relay: Relay, host: Host) {
     },
     frontWindow: () => host.frontWindow(),
     limitPace: () => relay.limitPace(),
+    trials: () => relay.trials.list(),
+    trialTasks: () => relay.trials.past(),
+    trialCost: (p: TrialPick) => relay.trials.cost(p),
+    trialStart: (p: TrialPick) => relay.trials.start(p),
+    trialStop: () => relay.trials.stop(),
+    trialChoose: (id: string, taskId: string, mine: Better) => relay.trials.choose(id, taskId, mine),
     newVersion: () => relay.newVersion(),
     hideVersion: () => relay.hideVersion(),
     lookForVersion: () => relay.lookForVersion(true),

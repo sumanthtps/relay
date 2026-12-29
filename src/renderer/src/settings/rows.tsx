@@ -106,7 +106,7 @@ export function useSettingsData(saved: Settings) {
   const [fresh, setFresh] = useState<string | null>(null)
   const loadBackup = useCallback(() => void api.call('backupState').then(setBackup).catch(() => undefined), [])
   useEffect(loadBackup, [backups, saved.backupFolder, loadBackup])
-  const [dialog, setDialog] = useState<'memory' | 'import' | null>(null)
+  const [dialog, setDialog] = useState<'memory' | 'import' | 'trial' | null>(null)
 
   const loadRules = useCallback(() => { void api.call('rules').then(setRules); void api.call('jobModels').then(setJobs) }, [])
   const loadAllow = useCallback(() => void api.call('allowRules').then(setAllow), [])
@@ -321,6 +321,9 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
     if (s.learnModels) for (const c of L.choices) add({ p: 'models', id: `learnt-${c.group}`, t: `${c.name} go to ${label(c.model)}`, d: 'You agreed to this.', w: 'learned', c: <button type="button" className="btn" aria-label={`Undo: ${c.name}`} onClick={() => act(api.call('answerLearned', c.group, c.model, false))}>Undo</button> })
     if (L.count || L.choices.length) add({ p: 'models', id: 'learn-reset', t: ask === 'learn-reset' ? 'Forget all of it?' : 'Start learning again', d: 'Forgets what it counted and what you agreed to.', w: 'reset forget learned', c: sure('learn-reset', 'Forget', () => act(api.call('forgetLearned')), <button type="button" className="btn" onClick={() => setAsk('learn-reset')}>Reset</button>) })
   }
+
+  if (d.engines.some((e) => e.signedIn)) add({ p: 'models', id: 'trial', h: 'Compare', t: 'Test on your past tasks', d: 'Asks a few of your old questions again, with another model or a skill, and compares the answers.', w: 'try eval benchmark compare skill better new model replay',
+    c: <button type="button" className="btn" onClick={() => d.setDialog('trial')}>Set up a test</button> })
 
   /* Plans */
   for (const e of ['claude', 'codex'] as const) {

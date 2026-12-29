@@ -1,4 +1,5 @@
 import { acceptBackup, canUndo, makeBackup, openBackup, pruneBackups, stamp, undoRestore } from './backup'
+import { COMPARE_SCHEMA, Trials } from './trials'
 import { isNewer, latestVersion, type NewVersion } from './updates'
 import { backupDue, type BackupInfo, type BackupState } from '../shared/backup'
 import { assistantTitle } from '../shared/assistant'
@@ -344,6 +345,7 @@ export class Relay extends EventEmitter {
   async shutdown(): Promise<void> {
     this.closing = true
     for (const s of this.showing.values()) s.abort()
+    this.trials.stop()
     await this.showLine.catch(() => undefined)
     this.dia.stop()
     this.remote.stopAll()
@@ -642,6 +644,27 @@ export class Relay extends EventEmitter {
       void 0
     }
   }
+
+  readonly trials = new Trials({
+    db: () => this.db,
+    models: () => this.catalog().filter((m) => !localModelName(m.id)),
+    available: (e) => this.engineAvailable(e),
+    perPercent: () => this.engines.tokensPerPercent(),
+    pick: (e, tier) => preferredModel(this.catalog(), e, tier) ?? null,
+    skillEngine: async (invoke) => (await this.extensions(homedir())).find((x) => x.kind === 'skill' && x.invoke.trim() === invoke.trim())?.engine ?? null,
+    again: async (session, ask, model, signal) => {
+      const service = this.serviceSession(), cwd = checkFolder(this.cwdFor(session))
+      const ctx = { ...this.makeContext({ ...session, id: service.id, permMode: 'plan' }, null, model.engine, [], true), cwd, unattended: true, watched: true }
+      const res = await this.runTurn({
+        engine: model.engine, model: model.id, effort: supportedEffort(model, session.effort), cwd, signal, ctx, persist: false, emit: () => undefined,
+        prompt: [this.memoryPreamble(session, ask), ask].filter(Boolean).join('\n\n'), instructions: this.allInstructions(session), ...(model.engine === 'codex' ? { pictures: false } : {})
+      }, session)
+      this.recordUsage(service, { id: 'service', kind: 'review' }, model.engine, model.id, res.usage, 'worker')
+      return res
+    },
+    judge: (model, prompt, signal) => this.oneShot({ engine: model.engine, model: model.id, effort: supportedEffort(model, 'medium'), jsonSchema: COMPARE_SCHEMA, prompt, signal }),
+    changed: (t) => this.emit('trial', t)
+  })
 
   // Set by the app, which knows its own number.
   version = '0'
@@ -5032,7 +5055,7 @@ export class Relay extends EventEmitter {
 
   private async decide(ctx: RunContext, tool: string, input: any): Promise<{ allow: boolean; decidedBy: string; why?: string }> {
     const live = this.db.getSession(ctx.sessionId)?.permMode
-    if (live) ctx.permMode = live === 'acceptEdits' ? 'auto' : live
+    if (live && !ctx.unattended) ctx.permMode = live === 'acceptEdits' ? 'auto' : live
     const reaches = classifyTool(tool) === 'exec' && commandReaches(String(input?.command ?? ''), this.db.kvGet<string[]>(`off-limits:${ctx.sessionId}`) ?? [])
     if (reaches) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect: 'exec', decision: 'deny', decidedBy: 'app Dia never touches' })
@@ -5057,6 +5080,10 @@ export class Relay extends EventEmitter {
     if (closed) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: closed })
       return { allow: false, decidedBy: closed }
+    }
+    if (ctx.unattended && sideEffect !== 'read') {
+      this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: 'reading only' })
+      return { allow: false, decidedBy: 'reading only', why: 'This run may only read. Answer without it.' }
     }
     if (ctx.only?.(tool, input)) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: 'you approved it' })
@@ -5103,6 +5130,7 @@ export class Relay extends EventEmitter {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: verdict.reason })
       return { allow: true, decidedBy: verdict.reason }
     }
+    if (ctx.unattended) return { allow: false, decidedBy: 'nobody to ask' }
     const request: ApprovalRequest = {
       id: randomUUID(),
       sessionId: ctx.sessionId,
@@ -5169,6 +5197,7 @@ export class Relay extends EventEmitter {
   }
 
   private async askQuestions(ctx: RunContext, input: unknown): Promise<Record<string, string[]>> {
+    if (ctx.unattended) return {}
     if (!Array.isArray(input) || !input.length) return {}
     const questions: UserQuestion[] = input.map((q) => ({
       id: ctx.engine === 'claude' ? q.question : q.id,

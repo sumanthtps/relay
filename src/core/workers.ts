@@ -29,6 +29,8 @@ export interface RunContext {
   readOnly?: boolean
   // With readOnly: the one change that is let through.
   only?: (tool: string, input: unknown) => boolean
+  // Nobody is there to answer, so anything that would ask is refused.
+  unattended?: boolean
   // Ask Thunder about every command, so it can stop the dangerous ones.
   asks?: boolean
   // Some apps are off limits here, so every command is shown to Thunder first, even in Full.
@@ -127,7 +129,8 @@ export async function runClaudeTurn(req: TurnRequest, deps: ClaudeRunnerDeps): P
   const mcpPath = deps.approvals.writeMcpConfig(dir, token, { ...req.mcpServers, ...(req.web ? { thunder: { type: 'http', url: deps.approvals.webUrl(token) } } : {}) })
   // An "always allow" rule in Claude's own settings would skip Thunder's check, and an ask rule beats it.
   const reach = req.reach?.claude.settings as { permissions?: { ask?: string[] } } | null | undefined
-  const settings = req.ctx.only ? { ...reach, permissions: { ask: [...reach?.permissions?.ask ?? [], 'mcp__*'] } } : reach
+  const guarded = req.ctx.unattended ? ['mcp__*', 'Bash', 'Edit', 'Write', 'NotebookEdit'] : req.ctx.only ? ['mcp__*'] : null
+  const settings = guarded ? { ...reach, permissions: { ...reach?.permissions, ask: [...reach?.permissions?.ask ?? [], ...guarded] } } : reach
   const proc = new ClaudeProcess({
     bin: deps.bin,
     cwd: req.cwd,
