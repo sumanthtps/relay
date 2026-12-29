@@ -70,6 +70,8 @@ const start = async () => {
   return { app, win }
 }
 const errors: string[] = []
+// Only the made-up extension's background sets this.
+const badge = async () => !!await until(async () => await win.locator('.ext-button b').count() > 0 && await win.locator('.ext-button b').first().innerText() === '7')
 let { app, win } = await start()
 const check = (ok: boolean, what: string, saw?: unknown) => { if (ok) console.log('ok', what); else { console.error('FAIL', what, saw ?? ''); process.exitCode = 1 } }
 const until = async (go: () => Promise<unknown>, ms = 7000) => { const end = Date.now() + ms; let v = await go(); while (!v && Date.now() < end) { await new Promise((r) => setTimeout(r, 100)); v = await go() } return v }
@@ -161,10 +163,12 @@ try {
   await puzzle().click()
   await win.locator('.ext-row', { hasText: 'Marker' }).locator('.sw').click()
   await win.locator('.ext-row.off').waitFor()
+  check(!await win.locator('.ext-row.off b').count(), 'turned off, its badge goes')
   await inPage('location.reload()')
   check(!!await until(() => inPage('document.readyState === "complete" && !document.documentElement.dataset.marked && window.ad === 1')), 'off means off')
   await win.locator('.ext-row', { hasText: 'Marker' }).locator('.sw').click()
   await win.locator('.ext-row', { hasText: 'Marker' }).and(win.locator(':not(.off)')).waitFor()
+  check(await badge(), 'on again, its background runs again')
 
   // It is there after a restart, and a new version waits when it asks for more.
   await app.close()
@@ -188,8 +192,9 @@ try {
   await inPage('delete document.documentElement.dataset.marked')
   await inPage('location.reload()')
   check(!!await until(() => inPage('document.documentElement.dataset.marked === "1.0"')), 'a new version that does not load leaves the old one going')
+  check(await badge(), 'with its background')
   await app.close()
-  store[m.id] = { files: marker('2.1', { permissions: ['storage', 'declarativeNetRequest', 'nativeMessaging'] }), version: '2.1' }
+  store[m.id] = { files: marker('2.1', { permissions: ['storage', 'contextMenus', 'declarativeNetRequest', 'sidePanel', 'nativeMessaging'] }), version: '2.1' }
   ;({ app, win } = await start())
   card = win.locator('.ext-offer')
   await address(base)
@@ -201,6 +206,7 @@ try {
   await card.waitFor({ state: 'detached' })
   await inPage('location.reload()')
   check(!!await until(() => inPage('document.documentElement.dataset.marked === "2.1"')), 'after a yes the new version runs')
+  check(await badge(), 'and its background')
 
   // Claude and Codex open pages without the sign-in, and those have no extensions.
   await win.locator('#composer').fill(`WEB[open_page ${JSON.stringify({ url: `${base}/guest` })}]`)
