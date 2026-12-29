@@ -53,6 +53,8 @@ export interface TurnRequest {
   addDirs?: string[]
   jsonSchema?: object | null
   noTools?: boolean
+  // Extra Codex settings for this turn, such as closing the apps in the account.
+  config?: Record<string, unknown>
   // Ask for the model's own step list.
   steps?: boolean
   // Offer Thunder's own browser.
@@ -543,7 +545,7 @@ function codexConfig(req: TurnRequest): Record<string, any> | null {
   // Codex leaves its step list off unless asked.
   if (req.steps) cfg['tools.update_plan.enabled'] = true
   if (req.mcpServers && Object.keys(req.mcpServers).length) cfg.mcp_servers = req.mcpServers
-  Object.assign(cfg, req.reach?.codex)
+  Object.assign(cfg, req.reach?.codex, req.config)
   if (req.addDirs?.length) cfg['sandbox_workspace_write.writable_roots'] = req.addDirs
   return Object.keys(cfg).length ? cfg : null
 }

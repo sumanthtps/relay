@@ -39,6 +39,11 @@ async function turn(threadId, turnId, params) {
   }
   if (text.startsWith('Give a second opinion')) reply = JSON.stringify({ verdict: 'agree', summary: 'Same answer.', differences: [] })
   else if (params.outputSchema?.properties?.verdict) reply = JSON.stringify({ verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' })
+  else if (params.outputSchema?.properties?.reply) {
+    if (process.env.FAKE_SLACK) appendFileSync(process.env.FAKE_SLACK + '.log', JSON.stringify({ write: text, model: params.model ?? t.model }) + '\n')
+    const other = /=== Message from (\w+)/.exec(text)?.[1] ?? 'Someone'
+    reply = JSON.stringify(text.includes('Thanks!') ? { reply: null, who: other, why: 'A thank you' } : { reply: `Hi ${other}, yes. Does [time that suits you] work?`, who: other, why: null })
+  }
   else if (params.outputSchema?.properties?.met) reply = JSON.stringify({ met: !text.includes('DOUBT'), missing: '' })
   else if (params.outputSchema) reply = JSON.stringify({ title: 'Codex plan', needs_plan: true, direct_answer: null, subtasks: [{ id: 's1', title: 'Summarise', kind: 'summarize', goal: 'sum', inputs: [], depends_on: [], tools_needed: [], difficulty: 1, acceptance: '', suggested_tier: 'light' }] })
   if (text.includes('ASK_INPUT')) {
@@ -95,6 +100,25 @@ async function turn(threadId, turnId, params) {
   out({ method: 'account/rateLimits/updated', params: { rateLimits: snapshot() } })
   out({ method: 'turn/completed', params: { threadId, turn: { id: turnId, items: [], status: 'completed', error: null } } })
 }
+// A stand-in for the Slack app in ChatGPT. FAKE_SLACK is a file with { added, says: [{ channel, ts, who, text }], drafts: [channel] }.
+const slack = () => { try { return process.env.FAKE_SLACK ? JSON.parse(readFileSync(process.env.FAKE_SLACK, 'utf8')) : null } catch { return null } }
+const slackTools = () => {
+  const tool = (props, required) => ({ inputSchema: { type: 'object', properties: Object.fromEntries(props.map((k) => [k, {}])), required } })
+  return slack().added ? {
+    'slack.slack_search_public_and_private': tool(['keywords', 'filters', 'natural_language_query', 'channel_types', 'sort', 'sort_dir', 'limit'], []),
+    'slack.slack_read_channel': tool(['channel_id', 'limit'], ['channel_id']), 'slack.slack_read_thread': tool(['channel_id', 'message_ts'], ['channel_id', 'message_ts']),
+    'slack.slack_send_message_draft': tool(['channel_id', 'message', 'thread_ts'], ['channel_id', 'message']), 'slack.slack_send_message': tool(['channel_id', 'message'], ['channel_id', 'message'])
+  } : { 'gmail.get_profile': tool([], []) }
+}
+function slackCall(p, reply) {
+  const now = slack(), a = p.arguments, text = (t, isError = false) => reply({ content: [{ type: 'text', text: t }], isError })
+  appendFileSync(process.env.FAKE_SLACK + '.log', JSON.stringify({ tool: p.tool, args: a }) + '\n')
+  if (now.down) return text('auth_required', true)
+  if (p.tool.endsWith('search_public_and_private')) return text(JSON.stringify({ results: now.says.map((m, i) => `### Result ${i + 1}\nChannel: DM (ID: ${m.channel})\nFrom: ${m.who}\nMessage_ts: ${m.ts}\nPermalink: https://acme.slack.com/archives/${m.channel}/p${m.ts.replace('.', '')}\nText:\n${m.text}`).join('\n---\n') || 'No results found.' }))
+  if (p.tool.endsWith('read_channel')) return text(now.says.filter((m) => m.channel === a.channel_id).map((m) => `=== Message from ${m.who} at ${m.ts} ===\n${m.text}`).join('\n'))
+  if (p.tool.endsWith('message_draft')) return (now.drafts ?? []).includes(a.channel_id) ? text('Error: attached_draft_exists', true) : text(JSON.stringify({ channel_link: 'https://app.slack.com/client/T1/' + a.channel_id }))
+  return text('unknown tool', true)
+}
 const rl = readline.createInterface({ input: process.stdin })
 rl.on('line', (line) => {
   const msg = JSON.parse(line)
@@ -111,12 +135,17 @@ rl.on('line', (line) => {
     case 'skills/list': if (process.env.FAKE_SKILLS) return reply({ data: [{ skills: readdirSync(join(homedir(), '.agents/skills')).map((name) => ({ name, enabled: true, scope: 'user', path: join(homedir(), '.agents/skills', name, 'SKILL.md'), description: /description: (.*)/.exec(readFileSync(join(homedir(), '.agents/skills', name, 'SKILL.md'), 'utf8'))?.[1] ?? '' })) }] })
       return reply({ data: [{ skills: ['inspect', 'sample'].map((name) => ({ name, enabled: true, description: 'Test skill' })) }] })
     case 'model/list': return reply({ data: models, nextCursor: null })
-    case 'mcpServerStatus/list': return reply({ data: [], nextCursor: null })
+    case 'mcpServerStatus/list': return reply({ data: slack() ? [{ name: 'codex_app', tools: {}, authStatus: 'unsupported' }, { name: 'codex_apps', authStatus: 'bearerToken', tools: slackTools() }] : [], nextCursor: null })
+    case 'config/read': return reply({ config: { mcp_servers: { gmail: {} } }, origins: {} })
+    case 'mcpServer/tool/call': return slackCall(p, reply)
     case 'app/list': return reply({ data: process.env.FAKE_CONNECTORS ? [{ id: 'slack-fixture', name: 'Slack', isAccessible: true, isEnabled: true }, { id: 'example-missing', name: 'Directory app', isAccessible: false, isEnabled: true }] : [], nextCursor: null })
     case 'app/installed': return reply({ apps: process.env.FAKE_CONNECTORS ? [{ id: 'slack-fixture', runtimeName: 'Slack', enabled: true, callable: true }] : [] })
     case 'account/rateLimits/read': return reply({ ordinaryUsageAllowed: true, rateLimits: snapshot(), rateLimitsByLimitId: null, rateLimitResetCredits: null, accountId: null, rateLimitUpsell: null })
     case 'account/login/start': return reply({ type: 'chatgpt', loginId: 'L1', authUrl: 'https://auth.openai.com/fake' })
-    case 'thread/start': { const id = randomUUID(); threads.set(id, { model: p.model, total: 0 }); return reply({ thread: { id, turns: [] }, model: p.model, reasoningEffort: null }) }
+    case 'thread/start': {
+      const unknown = Object.keys(p.config ?? {}).find((k) => /^mcp_servers\..+\.enabled$/.test(k) && k !== 'mcp_servers.gmail.enabled')
+      if (process.env.FAKE_SLACK && unknown) return out({ id: msg.id, error: { code: -32600, message: 'invalid transport in ' + unknown } })
+      const id = randomUUID(); threads.set(id, { model: p.model, total: 0 }); return reply({ thread: { id, turns: [] }, model: p.model, reasoningEffort: null }) }
     case 'thread/resume': { if (!threads.has(p.threadId)) threads.set(p.threadId, { model: p.model, total: 5000 }); return reply({ thread: { id: p.threadId, turns: [] }, model: p.model }) }
     case 'turn/start': { const turnId = randomUUID(); reply({ turn: { id: turnId, items: [], status: 'inProgress' } }); setTimeout(() => turn(p.threadId, turnId, p), 5); return }
     case 'turn/interrupt': return reply({})

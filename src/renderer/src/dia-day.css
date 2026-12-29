@@ -80,3 +80,5 @@
 @media(prefers-reduced-motion:reduce){.day *{animation:none!important;transition-duration:.01s!important}}
 
 .day :is(.day-todo,.day-put,.day-row) :is(.when,.dd-root)>.dd{height:36px;border:0;border-radius:10px;background:var(--soft);font-size:14px;padding:0 11px}.day .suggest{display:flex}
+
+.day-slack{display:grid}.day-slack>.day-li:first-child .day-acts{grid-column:1/-1;margin-top:4px}.day-slack .said{display:block;color:var(--tx);white-space:pre-wrap;overflow-wrap:anywhere;margin:2px 0 4px}.day-acts{display:flex;gap:6px;align-items:center}

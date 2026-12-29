@@ -467,6 +467,7 @@ else app.whenReady().then(async () => {
     setInterval(() => void relay?.codeReviewer.autoTick(), 20 * 60 * 1000).unref()
     setInterval(() => void relay?.prCare.tick(), 5 * 60 * 1000).unref()
     setInterval(() => void relay?.githubEvents.tick(), 5 * 60 * 1000).unref()
+    setInterval(() => void relay?.slack.tick(), 2 * 60 * 1000).unref()
   }
   if (!win) createWindow()
   await relay.init().catch((e) => { if (win) tell(win, 'fatal', (e as Error).message ?? String(e)) })
