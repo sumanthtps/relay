@@ -3,6 +3,7 @@ import { RewindDialog } from './Keep'
 import { hideBrief } from '../../shared/brief'
 import { useSteps, WorkDots, working } from './StepCard'
 import { openMemory } from './SharedMemory'
+import { picked } from './picked'
 import { dollars, spendOf, spendTip } from '../../shared/prices'
 import { previewWaves, totalTokens, usageTokens } from '../../shared/waves'
 import { unwrapShell } from '../../shared/shell'
@@ -424,6 +425,7 @@ function MessageView({ m, session, plans, until, links, before, look }: { m: Cha
   if (meta.kind === 'skills') return <SkillCards hits={meta.skills as SkillHit[]} session={session} />
   if (meta.kind === 'app-off') return <AppOffCard noteId={m.id} label={String(meta.label)} project={/project/.test(m.content)} session={session} />
   if (meta.kind === 'side') return <SideNote m={m} />
+  if (meta.kind === 'remembered') return <Remembered m={m} session={session} />
   if (m.role === 'system')
     return (
       <div style={{ fontSize: 12.5, color: meta.kind === 'error' ? 'var(--bd)' : meta.kind === 'goal' || meta.kind === 'short' ? 'var(--tx3)' : 'var(--wn)', display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -474,8 +476,21 @@ function MessageView({ m, session, plans, until, links, before, look }: { m: Cha
   )
 }
 
+function Remembered({ m, session }: { m: ChatMessage; session: Session }) {
+  const { where, text, folder } = m.meta as { where: 'all' | 'here' | 'none'; text: string; folder: string | null }
+  const move = (to: 'all' | 'here' | 'none') => void safe(api.call('moveRemembered', session.id, m.id, to))
+  return <div className="kept-note" role="status">
+    <I n="brain" s={14} />
+    <span><b>{where === 'none' ? 'Not remembered' : where === 'all' ? 'Remembered in every chat' : `Remembered in ${folder ?? 'this chat'}`}</b> {text}</span>
+    {where === 'none' ? <button type="button" onClick={() => move('all')}>Remember it</button> : <>
+      <button type="button" onClick={() => move(where === 'all' ? 'here' : 'all')}>{where === 'all' ? `Only in ${folder ?? 'this chat'}` : 'Use in every chat'}</button>
+      <button type="button" onClick={() => move('none')}>Forget</button>
+    </>}
+  </div>
+}
+
 function SelectionPopover({ session, container }: { session: Session; container: React.RefObject<HTMLDivElement | null> }) {
-  const [pos, setPos] = useState<{ range: Range; text: string } | null>(null)
+  const [pos, setPos] = useState<ReturnType<typeof picked>>(null)
   const toolbar = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = container.current
@@ -502,18 +517,20 @@ function SelectionPopover({ session, container }: { session: Session; container:
   useEffect(() => {
     const el = container.current
     if (!el) return
-    const onUp = () =>
-      setTimeout(() => {
-        const sel = window.getSelection()
-        const text = sel?.toString().trim() ?? ''
-        if (!sel || !text || sel.rangeCount === 0 || !el.contains(sel.anchorNode)) {
-          setPos(null)
-          return
-        }
-        setPos({ range: sel.getRangeAt(0).cloneRange(), text: text.slice(0, 4000) })
-      }, 0)
+    const onUp = () => setTimeout(() => setPos(picked(el)), 0)
+    // The mouse can be let go outside the chat, and Shift with the arrows changes a selection afterwards.
+    const onOut = (e: MouseEvent) => { if (!el.contains(e.target as Node)) onUp() }
+    const onDown = () => document.addEventListener('mouseup', onOut, { once: true })
     el.addEventListener('mouseup', onUp)
-    return () => el.removeEventListener('mouseup', onUp)
+    const onChange = () => setPos((now) => now && (picked(el) ?? now))
+    el.addEventListener('mousedown', onDown)
+    document.addEventListener('selectionchange', onChange)
+    return () => {
+      el.removeEventListener('mousedown', onDown)
+      el.removeEventListener('mouseup', onUp)
+      document.removeEventListener('mouseup', onOut)
+      document.removeEventListener('selectionchange', onChange)
+    }
   }, [container])
   useAway(!!pos, { el: () => toolbar.current, holds: (n) => !!toolbar.current?.contains(n), close: () => setPos(null) })
   if (!pos) return null
@@ -526,7 +543,7 @@ function SelectionPopover({ session, container }: { session: Session; container:
       <button type="button" onClick={() => { addQuote(session.id, pos.text); done() }}><I n="quote" s={15} />Reply</button>
       {!session.parentId && <button type="button" onClick={() => { void askInSideChat(session, pos.text); done() }}><I n="threads" s={15} />Ask in side chat</button>}
       <button type="button" aria-label="Save to memory" title="Save to memory" onClick={() => { openMemory(session.id, pos.text); done() }}><I n="brain" s={15} /></button>
-      <button type="button" aria-label="Copy" title="Copy" onClick={() => { void navigator.clipboard.writeText(pos.text); done() }}><I n="copy" s={15} /></button>
+      <button type="button" aria-label="Copy" title="Copy" onClick={() => { void navigator.clipboard.writeText(pos.exact); done() }}><I n="copy" s={15} /></button>
     </div>
   )
 }

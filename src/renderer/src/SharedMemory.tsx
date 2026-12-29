@@ -65,9 +65,9 @@ function Notes({ sessionId, text }: { sessionId: string; text?: string }) {
       </div>
       <div className="memory-detail">
         {draft ? <>
-          <input autoFocus className="inp" placeholder="Title" aria-label="Memory title" maxLength={160} value={draft.title} onChange={(e) => edit({ ...draft, title: e.target.value })} />
-          <textarea className="inp" placeholder="What should both models remember?" aria-label="Memory text" maxLength={4000} value={draft.text} onChange={(e) => edit({ ...draft, text: e.target.value })} />
-          <div className="memory-buttons"><button className="btn pr" disabled={!draft.title.trim() || !draft.text.trim() || folder === undefined} onClick={() => void save()}>Save</button><button className="btn" onClick={() => edit(null)}>Cancel</button></div>
+          <input className="inp" placeholder="Title (optional)" aria-label="Memory title" maxLength={160} value={draft.title} onChange={(e) => edit({ ...draft, title: e.target.value })} />
+          <textarea autoFocus className="inp" placeholder="What should both models remember?" aria-label="Memory text" maxLength={4000} value={draft.text} onChange={(e) => edit({ ...draft, text: e.target.value })} />
+          <div className="memory-buttons"><button className="btn pr" disabled={!draft.text.trim() || folder === undefined} onClick={() => void save()}>Save</button><button className="btn" onClick={() => edit(null)}>Cancel</button>{!draft.text.trim() ? <span className="why-off">Write something to save it.</span> : draft.text.length >= 4000 && <span className="why-off">Full: a memory holds 4,000 characters.</span>}</div>
         </> : current ? <>
           <strong>{current.title}</strong>
           <div className="memory-meta mono" title={folder ?? undefined}>{folder?.replace(/^\/Users\/[^/]+/, '~') ?? 'This chat'}</div>

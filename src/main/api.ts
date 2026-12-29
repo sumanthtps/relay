@@ -810,6 +810,7 @@ export function buildApi(relay: Relay, host: Host) {
     sharedNotes: (sessionId: string) => relay.sharedNotes(sessionId),
     saveNote: (sessionId: string, id: string | null, title: string, text: string) => relay.saveNote(sessionId, id, title, text),
     deleteNote: (sessionId: string, id: string) => relay.deleteNote(sessionId, id),
+    moveRemembered: (sessionId: string, messageId: string, where: 'all' | 'here' | 'none') => relay.moveRemembered(sessionId, messageId, where),
     memories: () => relay.memories(),
     addMemory: (text: string) => relay.addMemory(text, 'you'),
     editMemory: (id: string, text: string) => relay.editMemory(id, text),
