@@ -1,3 +1,4 @@
+import { RepoSafety } from './RepoRisks'
 import { Modal } from './Modal'
 import './project-settings.css'
 import { Fragment, useEffect, useState } from 'react'
@@ -113,6 +114,7 @@ export function ProjectSettings() {
               <Row label="Routing" hint="Direct answers in one session, Auto plans when it helps, Plan always plans"><Seg<OrchestratorMode> value={(d.mode ?? session?.mode ?? 'auto') as OrchestratorMode} options={[{ v: 'off', l: 'Direct' }, { v: 'auto', l: 'Auto' }, { v: 'on', l: 'Plan' }]} onChange={(v) => void save({ defaults: { ...d, mode: v } })} /></Row>
               <Row label="Permissions"><Seg<PermMode> value={(d.permMode ?? session?.permMode ?? 'auto') as PermMode} options={[{ v: 'manual', l: 'Ask' }, { v: 'auto', l: 'Auto-run' }, { v: 'plan', l: 'Read-only' }, { v: 'full', l: 'Full access' }]} onChange={(v) => void save({ defaults: { ...d, permMode: v } })} /></Row>
             </>}
+            {tab === 'checks' && <><H>Safety</H><RepoSafety projectId={projectId} /></>}
             {tab === 'checks' && <ChecksPage projectId={projectId} own={project.path.split('/').pop()!} meta={meta} setMeta={setMeta} />}
             {tab === 'connectors' && <>
               <H>Connectors</H>

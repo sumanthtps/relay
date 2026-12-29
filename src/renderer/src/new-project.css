@@ -17,3 +17,4 @@
 .np-repos span{flex:1;min-width:0}.np-repos :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.np-repos b{font-size:15px;font-weight:500}.np-repos i{font-style:normal;font-weight:400;color:var(--tx2)}.np-repos small{font-size:12.5px;color:var(--tx2)}.np-repos em{flex:none;font-style:normal;font-size:12.5px;color:var(--tx2)}
 .np-sign{padding:26px 0 8px}.np-sign p{margin:0 0 14px;font-size:15px;color:var(--tx2)}.np-sign>div{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 @media (prefers-reduced-motion:reduce){.np-spin{animation:none!important}}
+.np .np-risk{display:flex;gap:8px;align-items:flex-start}.np-risk svg{flex:none;margin-top:3px;color:var(--wn)}

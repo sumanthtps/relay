@@ -59,6 +59,7 @@ const isDia = (s: Session) => !s.projectId && s.title.startsWith('Dia · ')
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 export function approvalAsk(a: ApprovalRequest): string {
+  if (a.risks) return a.risks.changed ? `Something new runs by itself in ${a.risks.folder}` : `Open ${a.risks.folder}? It does ${a.risks.list.length === 1 ? 'one thing' : `${a.risks.list.length} things`} by itself`
   if (a.questions?.length) return a.questions[0]!.question
   const who = a.engine === 'claude' ? 'Claude' : 'Codex'
   if (a.tool === 'mcp__thunder__your_turn') return a.summary

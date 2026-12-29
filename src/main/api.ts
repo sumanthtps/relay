@@ -260,6 +260,8 @@ export function buildApi(relay: Relay, host: Host) {
     updateProject: (id: string, patch: { name?: string; pinned?: boolean }) => relay.db.updateProject(id, patch),
     removeProject: (id: string) => relay.db.removeProject(id),
     projectMeta: (id: string) => relay.projectMeta(id),
+    projectRisks: (id: string) => relay.projectRisks(id),
+    forgetRisks: (id: string) => relay.forgetRisks(id),
     setProjectMeta: (id: string, patch: Partial<import('../core/relay').ProjectMeta>) => relay.setProjectMeta(id, patch),
     revealPath: (p: string) => host.reveal(p),
     ensureMemoryFile: (projectId: string, name: 'CLAUDE.md' | 'AGENTS.md') => {

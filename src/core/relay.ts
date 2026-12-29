@@ -60,6 +60,8 @@ import { findChecks, plainOutput, sameFailure } from './checks'
 import { CHECK_KINDS, CHECK_NAMES, FIX_ROUNDS, failedAsk, type CheckCommand, type CheckStep, type ProjectChecks } from '../shared/checks'
 import { canMerge } from '../shared/threadState'
 import { catchUp, closeTree, copyTree, mergeTrees, MergeConflict, openTree, patchFile, keepOwn, markTree, refreshTree, repoOf, threadDiff, threadDiffs, threadTree, treeId, treesDir, undoMerge, withBefore } from './trees'
+import { repoRisks } from './repoSafety'
+import type { RepoRisk } from '../shared/repoRisk'
 import { ASKED, BRIEF_ASK, briefText, takeBrief, threadFiles, type BriefEntry, type BriefNote } from '../shared/brief'
 import { STEPS_ASK, stepReader } from '../shared/steps'
 import { exportZip, keywords, memoryExtractionPrompt, newMemory, parseImport, searchHistory, syncGlobalInstructions, userLevelMemoryLines } from './memory'
@@ -89,6 +91,8 @@ import type {
   SubtaskKind,
   Profile
 } from '../shared/types'
+
+const NOT_OPENED = 'You chose not to open this folder, so nothing ran in it.'
 
 // On macOS a path can exist even when the app cannot read the directory.
 function checkFolder(path: string): string {
@@ -462,7 +466,7 @@ export class Relay extends EventEmitter {
       delete p.request.autoAt
       this.emit('approval', p.request)
     }
-    if (s && patch.permMode === 'full') for (const [pid, p] of [...this.pending]) if (p.request.sessionId === id && !p.request.secrets) this.resolveApproval(pid, 'allow_once')
+    if (s && patch.permMode === 'full') for (const [pid, p] of [...this.pending]) if (p.request.sessionId === id && !p.request.secrets && !p.request.risks) this.resolveApproval(pid, 'allow_once')
     return s
   }
 
@@ -1401,11 +1405,63 @@ export class Relay extends EventEmitter {
     return plan.tree && existsSync(plan.tree.path) ? join(plan.tree.path, plan.tree.sub) : this.cwdFor(session)
   }
 
+  private opening = new Map<string, Promise<ApprovalDecision>>()
+
+  // Once for everything a project's folders would do by themselves, and again when any of it changes.
+  private async safeToOpen(ctx: RunContext, folders: string[], signal?: AbortSignal): Promise<boolean> {
+    const session = this.db.getSession(ctx.sessionId)
+    if (!session) return true
+    const key = `repo:ok:${session.projectId ?? this.cwdFor(session)}`
+    for (;;) {
+      const all = (await Promise.all([...new Set(folders)].map((f) => repoRisks(f)))).flat()
+      const ok = this.db.kvGet<string[]>(key)
+      const known = new Set(ok)
+      const list = all.filter((r, i, all) => !known.has(r.id) && all.findIndex((x) => x.id === r.id) === i)
+      if (!list.length) { if (!ok) this.db.kvSet(key, []); return true }
+      if (signal?.aborted) return false
+      // Threads that start together share one question. If the one asking is stopped, the next asks.
+      const other = this.opening.get(key)
+      if (other) { if (await other === 'deny' && !this.opening.has(key)) return false; continue }
+      const folder = session.projectId ? this.db.getProject(session.projectId)?.name ?? '' : basename(this.cwdFor(session))
+      const ask = this.askPerson(ctx, {
+        id: randomUUID(), sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool: 'mcp__thunder__open_folder', danger: true, onceOnly: true,
+        summary: ok ? `Something new runs by itself in ${folder}` : `Open ${folder}`, risks: { folder, list: list.slice(0, 60), changed: !!ok }, input: null, sideEffect: 'exec', createdAt: Date.now()
+      })
+      this.opening.set(key, ask)
+      const said = await ask.finally(() => this.opening.delete(key))
+      this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool: 'open folder', sideEffect: 'exec', decision: said === 'deny' ? 'deny' : 'allow', decidedBy: 'you' })
+      if (said === 'deny') return false
+      this.db.kvSet(key, [...known, ...list.map((r) => r.id)].slice(-2000))
+    }
+  }
+
+  private foldersOf(session: Session): string[] {
+    return [this.cwdFor(session), ...this.repos(session.projectId).map((r) => r.path)]
+  }
+
+  // What the project's folders do by themselves now, and what was allowed.
+  async projectRisks(projectId: string): Promise<{ list: RepoRisk[]; allowed: string[] }> {
+    const project = this.db.getProject(projectId)
+    if (!project) return { list: [], allowed: [] }
+    const list = (await Promise.all([project.path, ...this.repos(projectId).map((r) => r.path)].map((f) => repoRisks(f)))).flat()
+    return { list, allowed: this.db.kvGet<string[]>(`repo:ok:${projectId}`) ?? [] }
+  }
+
+  forgetRisks(projectId: string): void {
+    this.db.kvDelete(`repo:ok:${projectId}`)
+  }
+
   // Returns false when the thread was stopped while its copy was being made.
   private async prepareTree(plan: Plan, session: Session): Promise<boolean> {
     const writes = plan.rows.some((r) => !localModelName(r.assignment.model) && (WRITE_KINDS.has(r.kind) || r.toolsNeeded.some((t) => /^(Write|Edit|MultiEdit|NotebookEdit|Bash)$/.test(t))))
     const started = plan.rows.some((r) => r.attempts > 0)
     const repos = this.repos(session.projectId)
+    // Making a copy already runs Git in the folder, so the question comes first.
+    const row = plan.rows.find((r) => !localModelName(r.assignment.model))
+    if (row && !await this.safeToOpen(this.makeContext(session, `${plan.id}/open`, row.assignment.engine, [], false), this.foldersOf(session))) {
+      if (this.db.getPlan(plan.id)?.status !== 'running') return false
+      throw new Error(NOT_OPENED)
+    }
     if (this.copiesOf(plan).length) {
       if (plan.mergedAt) {
         this.dropPatches(plan)
@@ -2150,6 +2206,7 @@ export class Relay extends EventEmitter {
         return { ...failed((error as Error).message), retryBlocked: true, cancelled: req.signal?.aborted ?? false }
       }
     }
+    if (!req.noTools && !await this.safeToOpen(req.ctx, [req.cwd, ...(req.ctx.roots ?? [])], req.signal)) return req.signal?.aborted ? { ...failed('Stopped.'), cancelled: true } : { ...failed(NOT_OPENED), retryBlocked: true }
     let release: (() => void) | null = null
     try {
       if (session && worker && !req.noTools && worker.toolsNeeded.some((tool) => tool.startsWith('mcp__'))) {

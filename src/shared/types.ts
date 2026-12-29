@@ -1,3 +1,4 @@
+import type { RepoRisk } from './repoRisk'
 import type { ThreadChecks } from './checks'
 import type { WorkStep } from './steps'
 export type EngineId = 'claude' | 'codex'
@@ -318,6 +319,8 @@ export interface ApprovalRequest {
   questions?: UserQuestion[]
   // Places that look like a secret in what a push would send. Never the value.
   secrets?: { id: string; file: string; line: number; kind: string }[]
+  // What a repository would do by itself, asked before Claude or Codex opens it.
+  risks?: { folder: string; list: RepoRisk[]; changed: boolean }
   onceOnly?: boolean
   id: string
   sessionId: string

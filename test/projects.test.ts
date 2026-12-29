@@ -136,6 +136,37 @@ describe('threads in their own copy of the project', () => {
   })
 })
 
+describe('opening a project folder', () => {
+  const hook = (command: string) => { mkdirSync(join(work, '.claude'), { recursive: true }); writeFileSync(join(work, '.claude', 'settings.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command }] }] } })) }
+  const asked = async () => { await until(() => relay.pendingApprovals().some((a) => a.risks)); return relay.pendingApprovals().find((a) => a.risks)! }
+
+  it('asks once before anything runs, and again only when something changes', async () => {
+    hook('echo one')
+    const [a, b] = [await thread('EDIT_FILE x.txt=1'), await thread('EDIT_FILE y.txt=1')]
+    const both = Promise.all([relay.approvePlan(a), relay.approvePlan(b)])
+    const first = await asked()
+    expect(first.risks).toMatchObject({ changed: false, list: [{ detail: 'echo one' }] })
+    expect(git('worktree', 'list').trim().split('\n')).toHaveLength(1)
+    expect(relay.pendingApprovals()).toHaveLength(1)
+    relay.updateSession(chat, { permMode: 'full' })
+    expect(relay.pendingApprovals()).toHaveLength(1)
+    relay.resolveApproval(first.id, 'allow_once')
+    await both
+    expect([get(a).status, get(b).status]).toEqual(['done', 'done'])
+    relay.updateSession(chat, { permMode: 'auto' })
+    hook('echo two')
+    const c = await thread('EDIT_FILE z.txt=1')
+    const run = relay.approvePlan(c).catch(() => undefined)
+    const next = await asked()
+    expect(next.risks).toMatchObject({ changed: true, list: [{ detail: 'echo two' }] })
+    relay.resolveApproval(next.id, 'deny')
+    await run
+    await until(() => get(c).status === 'failed')
+    expect(existsSync(get(c).tree?.path ?? '/none')).toBe(false)
+    expect((await relay.projectRisks(project)).allowed).toHaveLength(1)
+  })
+})
+
 describe('the project brief', () => {
   it('passes one thread’s findings to the next, on the other provider too', async () => {
     const a = await thread('MAKE_BRIEF and EDIT_FILE new.txt=hello')

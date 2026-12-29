@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import type { FirstLook } from '../shared/firstLook'
 import { findChecks } from './checks'
 import { cleanEnv } from './env'
+import { repoRisks } from './repoSafety'
 import { repoOf } from './trees'
 
 const run = promisify(execFile)
@@ -61,10 +62,11 @@ async function kindOf(folder: string): Promise<string | null> {
 
 // Read on this Mac only, without a model, so it is quick and costs nothing.
 export async function firstLook(path: string): Promise<FirstLook> {
-  const look: FirstLook = { path, folder: false, repo: false, files: null, more: false, name: '', instructions: '', tasks: [], known: false }
+  const look: FirstLook = { path, folder: false, repo: false, files: null, more: false, name: '', instructions: '', tasks: [], known: false, risks: 0 }
   try { look.folder = statSync(path).isDirectory() } catch { return look }
   if (!look.folder) return look
   look.name = nameOf(path)
+  look.risks = (await repoRisks(path)).length
   look.repo = !!await repoOf(path)
   const listed = look.repo ? (await git(path, ['ls-files', '-co', '--exclude-standard', '-z'])).split('\0').filter(Boolean).length : 0
   if (listed) look.files = listed

@@ -96,6 +96,7 @@ export function NewProjectModal({ close }: { close: () => void }) {
             <button type="button" className="np-hub" onClick={() => setGithub(true)}><GithubMark />GitHub</button>
           </div>
         </fieldset>
+        {looks.some((l) => l.risks) && <p className="np-risk"><I n="shield" s={14} />Some of this acts by itself once it is opened. Thunder shows you what, and asks, before anything runs.</p>}
         {tasks.length > 0 && <fieldset><legend>First tasks</legend>{tasks.map((t) => <label key={t} className="np-task"><input type="checkbox" checked={!skip.has(t)} onChange={() => setSkip((s) => { const n = new Set(s); if (!n.delete(t)) n.add(t); return n })} />{t}</label>)}</fieldset>}
         {!items.length && <p>Without a folder, Thunder makes one in Documents.</p>}
         <div className="np-foot">

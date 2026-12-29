@@ -312,7 +312,7 @@ export function RiverPage() {
   const startThen = () => { const box = document.getElementById('composer') as HTMLTextAreaElement | null; if (session) set((s) => ({ drafts: { ...s.drafts, [session.id]: 'Then ' } })); requestAnimationFrame(() => { box?.focus(); box?.setSelectionRange(5, 5) }) }
   const answer = (p: Plan) => {
     const ask = threadApprovals(p, approvals)[0]
-    if (ask) { if (openId === p.id && !ask.questions) void safe(api.call('resolveApproval', ask.id, 'allow_once')); else openPlan(p.id) }
+    if (ask) { if (openId === p.id && !ask.questions && !ask.risks) void safe(api.call('resolveApproval', ask.id, 'allow_once')); else openPlan(p.id) }
     else if (p.status === 'draft') for (const x of p.race ? plans.filter((y) => y.race === p.race && y.status === 'draft') : [p]) approveDraft(x.id)
     else if (p.race && plans.filter((y) => y.race === p.race && !y.resolvedAt).length > 1) openPlan(p.id)
     else if (canMerge(p)) void mergePlan(p).then((c) => { if (c.length) openPlan(p.id) })

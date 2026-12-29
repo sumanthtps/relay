@@ -25,6 +25,7 @@ import { stepsLine } from '../../shared/stepsLine'
 import './chat-look.css'
 import { Composer, EFFORT_LABEL, EffortIcon, engineColor, type Destination } from './Composer'
 import { threadColor } from './Thread'
+import { RiskCard } from './RepoRisks'
 import { ThreadNeeds } from './ThreadNeeds'
 import { needs } from '../../shared/sidebar'
 import { ProjectIcon } from './ProjectSettings'
@@ -93,6 +94,7 @@ function Questions({ a }: { a: ApprovalRequest }) {
 }
 
 export function ApprovalCard({ a }: { a: ApprovalRequest }) {
+  if (a.risks) return <RiskCard a={a} />
   if (a.questions) return <Questions a={a} />
   const own = a.tool.startsWith('mcp__thunder__') ? a.tool.slice(14) : ''
   const input = a.input as { host?: string; label?: string; filled?: string[]; signIn?: boolean; paths?: string[]; files?: string[]; script?: string } | undefined

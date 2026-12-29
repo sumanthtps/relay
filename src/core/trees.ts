@@ -12,7 +12,7 @@ import type { ThreadDiff, ThreadTree } from '../shared/types'
 const run = promisify(execFile)
 const MAX_UNTRACKED = 200 * 1024 * 1024
 const LINKED = ['node_modules', '.venv', 'venv']
-const WHO = ['-c', 'user.name=Thunder', '-c', 'user.email=thunder@localhost', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null']
+const WHO = ['-c', 'user.name=Thunder', '-c', 'user.email=thunder@localhost', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
 
 async function git(cwd: string, args: string[], env: Record<string, string> = {}): Promise<string> {
   try {
