@@ -1,3 +1,4 @@
+import type { Extra } from './extras'
 import type { RepoRisk } from './repoRisk'
 import type { ThreadChecks } from './checks'
 import type { WorkStep } from './steps'
@@ -182,6 +183,8 @@ export interface Plan {
   example?: string
   // What only the person can answer or do, in the thread's own words, until they have.
   asks?: string[]
+  // Parts of the changes that go beyond the request, until each is kept or undone.
+  extras?: Extra[]
   mergedAt?: number | null
   startedAt?: number
   finishedAt?: number

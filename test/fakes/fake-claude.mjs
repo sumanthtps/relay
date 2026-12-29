@@ -199,6 +199,11 @@ rl.on('line', async (line) => {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: text.includes('DOUBT') ? { met: false, missing: 'No test run in the record.' } : { met: true, missing: '' }, session_id: sessionId, usage, num_turns: 1 })
     return
   }
+  if (schema && JSON.parse(schema).properties?.extras) {
+    const extras = [...text.matchAll(/^\[(\d+)\] (\S*extra\S*)/gm)].map((m) => ({ n: Number(m[1]), why: `Adds ${m[2]}, which was not part of the request.` }))
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { extras: [...extras, { n: 999, why: 'Not there.' }] }, session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
   if (schema && JSON.parse(schema).properties?.stops) {
     const files = [...text.matchAll(/^File: (\S+)/gm)].map((m) => m[1])
     const stops = files.slice(0, 3).map((file, i) => ({ file, line: i ? 999 : 1, say: `Stop ${i + 1}: this is the part that changes ${file}.` }))

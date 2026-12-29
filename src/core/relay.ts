@@ -59,9 +59,10 @@ import { WALK_SCHEMA, readWalk, walkAsk, type ThreadWalk } from '../shared/walk'
 import { findChecks, plainOutput, sameFailure } from './checks'
 import { CHECK_KINDS, CHECK_NAMES, FIX_ROUNDS, failedAsk, type CheckCommand, type CheckStep, type ProjectChecks } from '../shared/checks'
 import { canMerge } from '../shared/threadState'
-import { catchUp, closeTree, copyTree, mergeTrees, MergeConflict, openTree, patchFile, keepOwn, markTree, refreshTree, repoOf, threadDiff, threadDiffs, threadTree, treeId, treesDir, undoMerge, withBefore } from './trees'
+import { catchUp, closeTree, copyTree, dropHunk, mergeTrees, MergeConflict, openTree, patchFile, keepOwn, markTree, refreshTree, repoOf, threadDiff, threadDiffs, threadTree, treeId, treesDir, undoMerge, withBefore } from './trees'
 import { repoRisks } from './repoSafety'
 import type { RepoRisk } from '../shared/repoRisk'
+import { EXTRAS_SCHEMA, extrasAsk, pieces, placeExtras, readExtras, undoneNote, type Extra } from '../shared/extras'
 import { ASKED, BRIEF_ASK, briefText, takeBrief, threadFiles, type BriefEntry, type BriefNote } from '../shared/brief'
 import { STEPS_ASK, stepReader } from '../shared/steps'
 import { exportZip, keywords, memoryExtractionPrompt, newMemory, parseImport, searchHistory, syncGlobalInstructions, userLevelMemoryLines } from './memory'
@@ -148,6 +149,8 @@ export interface ProjectMeta {
   repos?: ProjectRepo[]
   // Not there until the person has decided.
   checks?: ProjectChecks
+  // Point out changes that go beyond the request. On unless turned off.
+  extras?: boolean
 }
 
 interface TurnEnd { ok: boolean; cancelled: boolean; text: string; error?: string }
@@ -1616,6 +1619,66 @@ export class Relay extends EventEmitter {
     await this.steerThread(planId, failedAsk(plan.checks.steps), {}, true)
   }
 
+  // A light model compares finished changes with what was asked. Made once for each state of the files.
+  private async findExtras(planId: string): Promise<void> {
+    const { plan, session } = this.threadOf(planId)
+    const copies = this.copiesOf(plan)
+    if (!session.projectId || this.projectMeta(session.projectId).extras === false || !copies.length || plan.race || !canMerge(plan)) return
+    const tree = await this.stamp(plan)
+    const key = `extras:${planId}`
+    const had = this.db.kvGet<{ tree: string; list: Extra[]; kept: string[] }>(key)
+    let list = had?.tree === tree ? had.list : null
+    if (!list) {
+      const parts = pieces(await threadDiffs(copies, this.trees))
+      // One change is the request itself.
+      if (parts.length < 2) list = []
+      else {
+        const row = plan.rows.at(-1)!
+        const own = row.assignment.engine
+        const engine = [own, own === 'claude' ? 'codex' as const : 'claude' as const].find((e) => this.engineAvailable(e))
+        const model = engine && preferredModel(this.catalog(), engine, 'light')
+        if (!engine || !model) return
+        const said = this.db.listMessages(session.id).filter((m) => m.role === 'user' && (m.meta as any)?.planId === planId).map((m) => m.content)
+        const asked = [...new Set([plan.request ?? row.goal, ...said])]
+        const res = await this.oneShot({ engine, model: model.id, effort: 'low', jsonSchema: EXTRAS_SCHEMA, prompt: extrasAsk(asked, parts) })
+        if (!res.ok) return
+        list = readExtras(res.structured ?? tryJson(res.text), parts, had?.kept)
+      }
+      this.db.kvSet(key, { tree, list, kept: had?.kept ?? [] })
+    }
+    const fresh = this.db.getPlan(planId)
+    // The thread may have gone on, or been merged, in the meantime.
+    if (!fresh || !canMerge(fresh) || !this.copiesOf(fresh).length || await this.stamp(fresh) !== tree) return
+    this.savePlan({ ...this.db.getPlan(planId)!, extras: list.length ? list : undefined })
+  }
+
+  settleExtra(planId: string, key: string, undo: boolean): Promise<Plan> {
+    return this.oneMerge(async () => {
+      const { plan } = this.threadOf(planId)
+      const extra = plan.extras?.find((x) => x.key === key)
+      if (!extra) throw new Error('This has already been settled.')
+      const copies = this.copiesOf(plan)
+      if (!canMerge(plan) || !copies.length) throw new Error('This thread cannot change right now.')
+      if (undo) {
+        const at = copies.find((t) => t.name && extra.file.startsWith(`${t.name}/`)) ?? copies[0]!
+        if (!await dropHunk(at, this.trees, key)) throw new Error('This part has changed since, so it cannot be undone by itself.')
+        this.db.kvSet(`undone:${planId}`, [...this.db.kvGet<string[]>(`undone:${planId}`) ?? [], `${extra.why} (${extra.file})`])
+        const finishedAt = plan.finishedAt
+        await this.settleTree(plan)
+        plan.finishedAt = finishedAt
+        plan.checks = undefined
+        plan.example = undefined
+      }
+      const left = plan.extras!.filter((x) => x.key !== key)
+      plan.extras = undo && this.copiesOf(plan).length ? placeExtras(left, await threadDiffs(this.copiesOf(plan), this.trees)) : left
+      const had = this.db.kvGet<{ kept: string[] }>(`extras:${planId}`)
+      this.db.kvSet(`extras:${planId}`, { tree: this.copiesOf(plan).length ? await this.stamp(plan) : '', list: plan.extras, kept: [...had?.kept ?? [], ...(undo ? [] : [key])] })
+      if (!plan.extras.length) plan.extras = undefined
+      this.savePlan(plan)
+      return plan
+    })
+  }
+
   skipChecks(planId: string): void {
     const plan = this.db.getPlan(planId)
     for (const r of plan ? this.active.get(plan.sessionId) ?? [] : []) if (r.planId === planId) r.controller.abort()
@@ -1959,7 +2022,7 @@ export class Relay extends EventEmitter {
     const msgs = this.db.listMessages(plan.sessionId).filter((m) => (m.meta as any)?.planId === planId)
     for (const m of msgs) this.db.prepare('DELETE FROM message WHERE id = ?').run(m.id)
     this.db.deletePlan(planId)
-    this.db.kvDelete(`walk:${planId}`)
+    for (const k of ['walk', 'extras', 'undone']) this.db.kvDelete(`${k}:${planId}`)
     void this.closeTrees(plan)
     this.dropPatches(plan)
     const project = this.db.getSession(plan.sessionId)?.projectId
@@ -3106,6 +3169,9 @@ export class Relay extends EventEmitter {
     plan.status = 'running'
     row.status = 'running'
     this.settleAsks(plan)
+    plan.extras = undefined
+    const undone = this.db.kvGet<string[]>(`undone:${planId}`)
+    if (undone) this.db.kvDelete(`undone:${planId}`)
     this.savePlan(plan)
     this.emitEvent(session.id, key, 'status', { state: 'steer', text })
     try {
@@ -3118,7 +3184,7 @@ export class Relay extends EventEmitter {
         effort: row.assignment.effort,
         cwd: ctx.cwd,
         images: opts.images,
-        prompt: (native ? text : `${taskPacket(row, [], true)}\n\nEarlier result:\n${row.resultSummary ?? ''}\n\nFollow-up from the user: ${text}`) + (session.projectId ? '\n\n' + STEPS_ASK + '\n\n' + BRIEF_ASK : ''),
+        prompt: (native ? text : `${taskPacket(row, [], true)}\n\nEarlier result:\n${row.resultSummary ?? ''}\n\nFollow-up from the user: ${text}`) + (undone ? `\n\n${undoneNote(undone)}` : '') + (session.projectId ? '\n\n' + STEPS_ASK + '\n\n' + BRIEF_ASK : ''),
         resumeId: native?.nativeId ?? null,
         instructions: this.allInstructions(session),
         ctx,
@@ -3160,6 +3226,7 @@ export class Relay extends EventEmitter {
       this.savePlan(fresh)
       if (res.ok) this.waitTries.delete(planId)
       if (res.ok) void this.showAfter(session.id, planId)
+      void this.findExtras(planId).catch(() => undefined)
       if (res.limitReached && !local) {
         this.engines.markExhausted(row.assignment.engine, res.limitReached.resetsAt)
         this.hold(session, { kind: 'steer', planId, text, partway: !!(res.nativeId || res.text), own: res.retryBlocked }, row.assignment.engine)
@@ -3844,6 +3911,7 @@ export class Relay extends EventEmitter {
     plan.asks = this.notes.get(plan.id)?.asks
     this.saveProgress(plan)
     if (!anyFailed) void this.showAfter(session.id, plan.id)
+    void this.findExtras(plan.id).catch(() => undefined)
     this.writeBrief(plan, session)
     const ask = this.learned().ask
     if (ask) this.emit('learned', { sessionId: session.id, ask })

@@ -592,6 +592,7 @@ export function buildApi(relay: Relay, host: Host) {
     setChecks: (projectId: string, on: boolean, steps: CheckCommand[]) => relay.setChecks(projectId, on, steps),
     checkThread: (planId: string) => { void relay.checkThread(planId).catch((e) => host.emit('error', { message: (e as Error).message })); return true },
     sendChecks: (planId: string) => { void relay.sendChecks(planId).catch((e) => host.emit('error', { message: (e as Error).message })); return true },
+    settleExtra: (planId: string, key: string, undo: boolean) => relay.settleExtra(planId, key, undo),
     skipChecks: (planId: string) => { relay.skipChecks(planId); return true },
     walkThread: (planId: string) => relay.walkThread(planId),
     threadChanges: (planId: string) => relay.threadChanges(planId),

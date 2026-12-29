@@ -158,6 +158,7 @@ function ChecksPage({ projectId, own, meta, setMeta }: { projectId: string; own:
   return <>
     <H>Checks</H>
     <Row label="Check after every edit" hint="These run on this Mac without asking, in the thread's own copy. They use none of your plans. Only what fails goes back to the thread, at most twice."><Toggle label="Check after every edit" on={!!meta.checks?.on} onChange={(v) => void save(v)} /></Row>
+    <Row label="Point out changes you didn’t ask for" hint="A light model reads each thread's finished changes. It uses a little of your plan."><Toggle label="Point out changes you didn’t ask for" on={meta.extras !== false} onChange={(v) => void safe(api.call('setProjectMeta', projectId, { extras: v })).then((m) => m && setMeta(m))} /></Row>
     {all.map((g) => <Fragment key={g.repo ?? ''}>
       {all.length > 1 && <h3 className="proj-repo"><I n="folder" s={14} />{g.repo ?? own}</h3>}
       {g.rows.map((c) => { const label = `${g.repo ? `${g.repo} ` : ''}${CHECK_NAMES[c.kind]}`; return <Row key={c.kind} label={CHECK_NAMES[c.kind]}><input className="inp mono" style={{ width: 300 }} spellCheck={false} aria-label={`${label} command`} placeholder={found.find((f) => key(f) === key(c))?.command ?? 'None'} value={text[key(c)] ?? ''} onChange={(e) => setText({ ...text, [key(c)]: e.target.value })} onBlur={() => { if (meta.checks) void save(meta.checks.on) }} /></Row> })}

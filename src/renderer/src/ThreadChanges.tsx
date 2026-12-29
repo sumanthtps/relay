@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Extras } from './Extras'
 import { CheckStrip } from './CheckStrip'
 import { NO_NOTES, saveNotes } from './notes'
 import { read as speak, type Reading } from './day/voice'
@@ -33,6 +34,7 @@ export function MergeBar({ plan, open, toggle }: { plan: Plan; open?: boolean; t
   return (<>
     <CheckStrip plan={plan} quiet={open} />
     <div className="merge-bar" role="group" aria-label="Changes in this thread">
+      <Extras plan={plan} />
       {plan.example && !plan.mergedAt && !conflicts.length && <div className="merge-eg" title={`Worked out by ${plan.rows.at(-1)?.assignment.engine === 'codex' ? 'Codex' : 'Claude'}, which made these changes`}><b>Example</b>{plan.example}</div>}
       {conflicts.length > 0 && <p role="alert"><I n="warn" s={14} />The project changed too: {conflicts.join(', ')}</p>}
       {plan.mergedAt

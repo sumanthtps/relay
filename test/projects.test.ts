@@ -167,6 +167,44 @@ describe('opening a project folder', () => {
   })
 })
 
+describe('changes nobody asked for', () => {
+  const said = (id: string) => get(id).extras?.map((x) => x.file)
+
+  it('are pointed out, and each is undone or kept by itself', async () => {
+    const id = await thread('EDIT_FILE new.txt=hello EDIT_FILE extra.txt=more EDIT_FILE extra2.txt=again')
+    await relay.approvePlan(id)
+    await until(() => !!get(id).extras)
+    expect(said(id)).toEqual(['extra.txt', 'extra2.txt'])
+    await relay.settleExtra(id, get(id).extras![0]!.key, true)
+    expect(get(id).diff!.files.map((f) => f.path)).toEqual(['extra2.txt', 'new.txt'])
+    expect(said(id)).toEqual(['extra2.txt'])
+    await relay.settleExtra(id, get(id).extras![0]!.key, false)
+    expect(get(id).extras).toBeUndefined()
+    const seen: string[] = []
+    const inner = (relay as any).runTurnInner.bind(relay)
+    ;(relay as any).runTurnInner = (r: any) => { seen.push(r.prompt); return inner(r) }
+    await relay.steerThread(id, 'EDIT_FILE other.txt=x')
+    expect(seen[0]).toContain('The user undid these parts')
+    expect(seen[0]).toContain('extra.txt')
+    await until(() => seen.some((x) => x.startsWith('Someone asked')))
+    await new Promise((r) => setTimeout(r, 500))
+    expect(get(id).extras).toBeUndefined()
+    await relay.mergeThread(id)
+    expect([existsSync(join(work, 'extra.txt')), existsSync(join(work, 'extra2.txt'))]).toEqual([false, true])
+  })
+
+  it('costs nothing for one change, or when it is turned off', async () => {
+    const seen: string[] = []
+    const inner = (relay as any).runTurnInner.bind(relay)
+    ;(relay as any).runTurnInner = (r: any) => { seen.push(r.prompt); return inner(r) }
+    await relay.approvePlan(await thread('EDIT_FILE extra.txt=more'))
+    relay.setProjectMeta(project, { extras: false })
+    await relay.approvePlan(await thread('EDIT_FILE new.txt=hello EDIT_FILE extra.txt=more'))
+    await new Promise((r) => setTimeout(r, 500))
+    expect(seen.filter((x) => x.startsWith('Someone asked'))).toEqual([])
+  })
+})
+
 describe('the project brief', () => {
   it('passes one thread’s findings to the next, on the other provider too', async () => {
     const a = await thread('MAKE_BRIEF and EDIT_FILE new.txt=hello')
