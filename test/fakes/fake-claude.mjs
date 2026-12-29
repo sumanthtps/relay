@@ -243,7 +243,7 @@ rl.on('line', async (line) => {
   if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, instructions: flag('--append-system-prompt'), images: content.length - 1, sessionId, forkAt: flag('--resume-session-at'), fork: args.includes('--fork-session') })
   // "EDIT_FILE name=content" writes in the working folder, like a real worker would. "@api/name" is a file in the project's other repository.
   const inRepo = (file) => file.startsWith('@') ? text.match(new RegExp(`^- ${file.slice(1).split('/')[0]}: (.+)$`, 'm'))[1] + '/' + file.split('/').slice(1).join('/') : process.cwd() + '/' + file
-  const edits = [...text.split('Project brief from')[0].matchAll(/EDIT_FILE (\S+?)=(\S+)/g)]
+  const edits = [...text.replace(/(?:Project brief from|Earlier in the main chat|Since your last answer|What was said in this thread)[^]*?(?=Follow-up from the user:|$)/g, '').matchAll(/EDIT_FILE (\S+?)=(\S+)/g)]
   edits.forEach(([, file, body], i) => {
     writeFileSync(inRepo(file), body.replaceAll('_', '\n') + '\n')
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'e' + i, name: 'Edit', input: { file_path: inRepo(file) } }] } })
