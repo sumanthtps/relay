@@ -106,7 +106,7 @@
 .k-Audio .art-kind{display:none}
 .art.k-Chat{--p:light-dark(#fff,#1c2c32);--i:var(--tx);gap:7px;padding:10px 11px;overflow:visible}
 .cover .k-Chat{width:134px;height:84px;margin-top:calc(var(--art) - 90px);margin-bottom:6px;border-radius:13px 13px 13px 3px}
-.k-Chat b{font-size:12px;font-weight:600;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.k-Chat b{font-size:12px;font-weight:600;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .art.gone{opacity:.45;filter:grayscale(1)}
 
 .shelf-tick{position:absolute;top:4px;left:12px;display:grid;place-items:center;width:20px;height:20px;padding:0;border:1.5px solid var(--tx3);border-radius:6px;background:var(--rs);color:var(--acs);cursor:pointer;opacity:0}
