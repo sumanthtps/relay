@@ -97,9 +97,12 @@ export function quickLook(path: string): Promise<string | null> {
   const running = pending.get(id)
   if (running) return running
   mkdirSync(out, { recursive: true })
-  const job = new Promise<string | null>((done) => {
-    execFile('/usr/bin/qlmanage', ['-p', '-o', out, path], { timeout: 90_000 }, () => done(existsSync(html) ? html : null))
-  }).finally(() => pending.delete(id))
+  const make = (timeout: number) => new Promise<boolean>((done) => {
+    execFile('/usr/bin/qlmanage', ['-p', '-o', out, path], { timeout, killSignal: 'SIGKILL' }, (e) => done(!!e?.killed))
+  })
+  // It takes a second or less, but now and then macOS stalls. A second try gets through, and has time for a very large file.
+  const job = make(20_000).then((stalled) => stalled && !existsSync(html) ? make(70_000) : false)
+    .then(() => existsSync(html) ? html : null).finally(() => pending.delete(id))
   pending.set(id, job)
   return job
 }
