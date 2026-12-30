@@ -7,7 +7,7 @@ export default defineConfig({
     build: { rollupOptions: { input: { index: resolve('src/main/index.ts'), artifacts: resolve('src/main/artifact-worker.ts') } } }
   },
   preload: {
-    build: { rollupOptions: { output: { format: 'cjs', entryFileNames: '[name].cjs' } } }
+    build: { rollupOptions: { input: { index: resolve('src/preload/index.ts'), webext: resolve('src/preload/webext.ts') }, output: { format: 'cjs', entryFileNames: '[name].cjs' } } }
   },
   renderer: {
     root: 'src/renderer',

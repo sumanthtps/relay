@@ -3,6 +3,7 @@ import { pageMenu, type PageMenuItem } from './page-menu'
 import { existsSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import type { BrowserAction, WebState, WebStep, WebTab } from '../shared/types'
+import type { WebExtHost, WebExts } from './webext'
 import { siteOf, type PressFacts, type WebHost, type WebPage } from '../core/web'
 import PAGE from './page.js?raw'
 
@@ -45,6 +46,7 @@ export interface BrowserDeps {
   send: (type: string, data: unknown) => void
   // Where files from a page go when Claude or Codex asked for them.
   folder: (sessionId: string) => string | null
+  exts: WebExts
 }
 
 export type Browser = { act: (action: BrowserAction) => Promise<unknown>; host: WebHost }
@@ -55,6 +57,7 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
   let last = 0
   let closeMenu: (() => void) | undefined
   let opened = false
+  let told = 0
 
   const chat = (sid: string): Chat => {
     let c = chats.get(sid)
@@ -79,7 +82,7 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
     return {
       tabs: c.tabs.filter(live).map((t) => {
         const wc = t.view.webContents
-        return { id: t.id, url: wc.getURL(), title: wc.getTitle(), loading: wc.isLoading(), back: wc.navigationHistory.canGoBack(), forward: wc.navigationHistory.canGoForward(), error: t.error, failedUrl: t.failedUrl, lamp: t.lamp, guest: t.guest }
+        return { id: t.id, url: wc.getURL(), title: wc.getTitle(), loading: wc.isLoading(), back: wc.navigationHistory.canGoBack(), forward: wc.navigationHistory.canGoForward(), error: t.error, failedUrl: t.failedUrl, lamp: t.lamp, guest: t.guest, ext: deps.exts.name(wc.getURL()) }
       }),
       active: c.active, held: c.held, why: c.why, phone: c.phone, shots: c.shots.length, taught: c.taught
     }
@@ -93,6 +96,10 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
       t.view.setBounds({ x: b.x + (c.phone ? Math.round((b.width - width) / 2) : 0), y: b.y, width, height: on ? b.height : 800 })
       t.view.setVisible(on)
     }
+    // Extensions act on the page that is showing. Pages without sign-ins have none.
+    const front = shown && tabOf(shown.sid, chats.get(shown.sid)?.active)
+    if (front && !front.guest && live(front) && front.id !== told) { told = front.id; deps.exts.active(front.view.webContents) }
+    else if (!front || front.guest) told = 0
   }
 
   const ready = new WeakSet<Session>()
@@ -127,14 +134,15 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
     c.tabs.push(t)
     c.active = t.id
     win.contentView.addChildView(view)
-    place()
     const wc = view.webContents
+    if (!guest) deps.exts.track(wc)
+    place()
     const tell = () => { if (tabOf(sid, t.id)) notify(sid) }
     wc.setWindowOpenHandler(({ url }) => {
       if (/^https?:\/\//i.test(url)) void go(sid, add(sid, t.guest), url).catch(() => {})
       return { action: 'deny' }
     })
-    const web = (e: { preventDefault: () => void; url: string }) => { if (!/^https?:\/\//i.test(e.url)) e.preventDefault() }
+    const web = (e: { preventDefault: () => void; url: string }) => { if (!/^https?:\/\//i.test(e.url) && !(e.url.startsWith('chrome-extension:') && deps.exts.within(wc.getURL(), e.url))) e.preventDefault() }
     wc.on('will-navigate', web)
     wc.on('will-redirect', web)
     wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) { t.errors = []; t.error = ''; t.failedUrl = ''; place() } })
@@ -200,6 +208,8 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
       if (params.selectionText) items.push({ label: 'Copy', run: () => wc.copy() })
       if (params.isEditable) items.push({ label: 'Cut', off: !can.canCut, run: () => wc.cut() }, { label: 'Paste', off: !can.canPaste, run: () => wc.paste() })
       if (items.length && items.at(-1) !== '-') items.push('-')
+      const theirs = t.guest ? [] : deps.exts.menu(wc, params)
+      if (theirs.length) items.push(...theirs, '-')
       items.push(
         { label: 'Back', off: !wc.navigationHistory.canGoBack(), run: () => wc.navigationHistory.goBack() },
         { label: 'Forward', off: !wc.navigationHistory.canGoForward(), run: () => wc.navigationHistory.goForward() },
@@ -250,13 +260,44 @@ export function createBrowser(win: BrowserWindow, deps: BrowserDeps): Browser {
     c.waiting.splice(0).forEach((f) => f())
   }
 
-  win.once('closed', () => { for (const [sid, c] of chats) for (const t of [...c.tabs]) shut(sid, t.id); chats.clear() })
+  // Extensions run only where sign-ins are kept: Chromium has none in a browser that forgets.
+  prepare(session.fromPartition(KEEP))
+  const mine: WebExtHost = {
+    win,
+    tabs() {
+      const front = shown && tabOf(shown.sid, chats.get(shown.sid)?.active)
+      const all = [...chats.values()].flatMap((c) => c.tabs).filter((t) => !t.guest && live(t))
+      return { all: all.map((t) => t.view.webContents), front: front && all.includes(front) ? front.view.webContents : null }
+    },
+    open(url, active) {
+      const sid = shown?.sid
+      if (!sid || win.isDestroyed()) return null
+      const before = chat(sid).active
+      const t = add(sid, false)
+      if (!active && before) { chat(sid).active = before; place() }
+      if (url) void t.view.webContents.loadURL(url).catch(() => {})
+      notify(sid)
+      return t.view.webContents
+    },
+    close(wc) { const o = [...chats].flatMap(([sid, c]) => c.tabs.map((t) => ({ sid, t }))).find((x) => x.t.view.webContents === wc); if (o) shut(o.sid, o.t.id) },
+    select(wc) {
+      const o = owner(wc.id)
+      if (!o || o.sid !== shown?.sid || o.c.active === o.t.id) return
+      o.c.active = o.t.id
+      place()
+      notify(o.sid)
+    }
+  }
+  deps.exts.attach(mine)
+  const extsOn = deps.exts.begin(session.fromPartition(KEEP))
+  win.once('closed', () => { deps.exts.detach(mine); for (const [sid, c] of chats) for (const t of [...c.tabs]) shut(sid, t.id); chats.clear() })
 
   async function go(sid: string, t: Tab, input: string): Promise<void> {
     const { url, words } = splitWords(webAddress(input))
     t.words = words
     chat(sid).active = t.id
     place()
+    if (!t.guest) await within(extsOn, 6000, undefined)
     try { await t.view.webContents.loadURL(url) }
     catch (e) {
       if (!tabOf(sid, t.id) || (e as { code?: string }).code === 'ERR_ABORTED' || t.error) return

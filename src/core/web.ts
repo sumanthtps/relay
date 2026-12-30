@@ -138,6 +138,8 @@ export async function runWebTool(deps: WebDeps, ctx: RunContext, tool: WebTool, 
   const sid = ctx.sessionId
   const log = async (tab: number, text: string) => { await host.note(sid, tab, text); deps.step(ctx, text, tab) }
   const reading = ctx.permMode === 'plan' || !!ctx.readOnly
+  // An extension's own page can hold a password vault or its settings.
+  const theirs = (url: string) => url.startsWith('chrome-extension:')
   const blocked = (h: string) => say(`The user set ${h} to “Can’t see it”. Do not look for another way in. Tell them.`, true)
 
   if (tool === 'open_page') {
@@ -150,7 +152,7 @@ export async function runWebTool(deps: WebDeps, ctx: RunContext, tool: WebTool, 
   }
 
   if (tool === 'control' && args.do === 'tabs') {
-    const tabs = (await host.tabs(sid)).filter((t) => deps.site(siteOf(t.url)).access !== 'no')
+    const tabs = (await host.tabs(sid)).filter((t) => !theirs(t.url) && deps.site(siteOf(t.url)).access !== 'no')
     return say(tabs.map((t) => t.signedIn && !t.guest && !deps.site(siteOf(t.url)).signIn ? `Tab ${t.tab}: ${siteOf(t.url)}` : `Tab ${t.tab}${t.active ? ' (showing)' : ''}: ${t.title}\n${t.url}`).join('\n') || 'No tabs are open.')
   }
 
@@ -309,6 +311,7 @@ export async function runWebTool(deps: WebDeps, ctx: RunContext, tool: WebTool, 
 
   // A page the person signed in to is looked at only where they allow that.
   async function gate(w: { url: string; guest: boolean; signedIn: boolean }): Promise<WebResult | null> {
+    if (theirs(w.url)) return say('That page belongs to one of the user’s browser extensions, and is theirs alone. Use open_page for a page of your own.', true)
     const h = siteOf(w.url)
     const s = deps.site(h)
     if (s.access === 'no') return blocked(h)

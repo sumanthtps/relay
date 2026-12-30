@@ -602,7 +602,7 @@ export type BrowserAction = { sid: string } & ({ kind: 'navigate'; url: string; 
 
 export type WebAccess = 'use' | 'read' | 'no'
 export interface WebSite { access: WebAccess; signIn: boolean }
-export interface WebTab { id: number; url: string; title: string; loading: boolean; back: boolean; forward: boolean; error: string; failedUrl: string; lamp: '' | 'work' | 'done' | 'need'; guest: boolean }
+export interface WebTab { id: number; url: string; title: string; loading: boolean; back: boolean; forward: boolean; error: string; failedUrl: string; lamp: '' | 'work' | 'done' | 'need'; guest: boolean; ext?: string }
 export interface WebStep { do: 'press' | 'fill'; kind: string; label: string; url: string; text?: string; secret?: boolean }
 export interface Chore {
   id: string

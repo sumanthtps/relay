@@ -76,6 +76,7 @@ export interface Host {
   trust: (id: number) => void
   untrust: (id: number) => void
   browser: (action: import('../shared/types').BrowserAction) => Promise<unknown>
+  webExts: (action: import('../shared/webext').WebExtAction) => Promise<import('../shared/webext').WebExtState>
   openTerminal: (dir: string) => void
   terms: import('../core/terms').Terms
   frontWindow: () => Promise<import('./front-window').FrontWindow>
@@ -153,6 +154,7 @@ export function buildApi(relay: Relay, host: Host) {
     installedLocalModels: () => installedModels().catch(() => []),
     pickLocalAttachments: host.pickAnyFiles,
     browser: host.browser,
+    webExts: host.webExts,
     files: (id: string, dir?: string) => relay.files(id, dir),
     findFiles: (id: string, words: string, dir?: string) => relay.findFiles(id, words, dir),
     filePlaces: () => {
