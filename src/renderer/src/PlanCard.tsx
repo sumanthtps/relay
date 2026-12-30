@@ -29,6 +29,9 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
   // A step with an unsaved edit comes back open.
   const [open, setOpen] = useState(() => `spec:${plan.id}:${r.id}` in getState().kept)
   const editable = plan.status === 'draft' && ['pending', 'skipped'].includes(r.status)
+  // A step that has not finished can still change its model. It carries on with the new one.
+  const movable = editable || ['running', 'paused'].includes(plan.status) && ['pending', 'running'].includes(r.status) && !r.role && !(r.status === 'running' && r.kind === 'connector_write')
+  const setModel = (patch: { model?: string; effort?: Effort }) => void safe(editable ? api.call('editPlanRow', plan.id, r.id, patch) : api.call('setThreadModel', plan.id, patch, r.id))
   const excluded = r.status === 'skipped' && r.skipRequested === false
   const deps = plan.rows.filter((step) => r.dependsOn.includes(step.id))
   const est = r.estimate[r.assignment.engine]
@@ -61,9 +64,9 @@ function StepRow({ plan, r, session }: { plan: Plan; r: PlanRow; session: Sessio
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, paddingLeft: 22 }}>
-          <Dropdown label={`Model for ${r.title}`} compact disabled={!editable} value={r.assignment.model} onChange={(model) => void safe(api.call('editPlanRow', plan.id, r.id, { model }))} options={modelOptions([...options, ...availableLocal])} />
-          {!local && (editable ? (
-            <EffortPicker compact value={r.assignment.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort: Effort) => void safe(api.call('editPlanRow', plan.id, r.id, { effort }))} />
+          <Dropdown label={`Model for ${r.title}`} compact disabled={!movable} value={r.assignment.model} onChange={(model) => setModel({ model })} options={modelOptions([...options, ...availableLocal])} />
+          {!local && (movable ? (
+            <EffortPicker compact value={r.assignment.effort} efforts={model?.efforts ?? ['low', 'medium', 'high', 'xhigh', 'max']} onPick={(effort: Effort) => setModel({ effort })} />
           ) : (
             <EffortIcon effort={r.assignment.effort} size={13} />
           ))}
