@@ -22,6 +22,8 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { Worker } from 'node:worker_threads'
 import { mergeArtifacts, type ClaudeImport, type scanArtifacts } from '../core/artifacts'
+import { copyInto, findInside, firstWords, readLast, saveLast, stories, withState } from '../core/shelf'
+import { readShelves, type ShelfState } from '../shared/shelf'
 import type { Relay } from '../core/relay'
 import { loadImages } from '../core/chat'
 import type { ConnectorPreference } from '../core/connstatus'
@@ -101,6 +103,7 @@ export function buildApi(relay: Relay, host: Host) {
   const claudeImports = () => relay.db.kvGet<ClaudeImport[]>('artifacts:claude') ?? []
   let scanner: Worker | undefined
   let running: Promise<Scan> | undefined
+  let finding = 0
   function scan(): Promise<Scan> {
     if (running) return running
     const worker = scanner ??= new Worker(join(import.meta.dirname, 'artifacts.js'))
@@ -768,6 +771,15 @@ export function buildApi(relay: Relay, host: Host) {
     deleteEventRule: (id: string) => relay.githubEvents.delete(id),
     startEventNow: (id: string, issue: number) => relay.githubEvents.startNow(id, issue),
     projectRepo: async (id: string) => { const p = relay.db.getProject(id); const at = p ? (await gitState(p.path).catch(() => null))?.remote : null; return at && /^[\w.-]+\/[\w.-]+$/.test(at) ? at : '' },
+    appRules: () => relay.appRules.list(),
+    saveAppRule: (r: Parameters<Relay['appRules']['save']>[0]) => relay.appRules.save(r),
+    deleteAppRule: (id: string) => relay.appRules.delete(id),
+    startAppRuleNow: (id: string, key: string) => relay.appRules.startNow(id, key),
+    later: () => relay.later.state(),
+    saveLater: (o: Parameters<Relay['later']['save']>[0]) => relay.later.save(o),
+    deleteLater: (id: string) => relay.later.delete(id),
+    setLater: (o: Parameters<Relay['later']['set']>[0]) => relay.later.set(o),
+    runLater: (id: string) => relay.later.start(id),
     schedules: () => relay.schedules(),
     saveSchedule: (t: Parameters<Relay['saveSchedule']>[0]) => relay.saveSchedule(t),
     deleteSchedule: (id: string) => relay.deleteSchedule(id),
@@ -777,14 +789,32 @@ export function buildApi(relay: Relay, host: Host) {
     },
     artifacts: async () => {
       const { items, skipped, scanned } = await scan()
-      return { items: mergeArtifacts([...relay.artifacts(), ...items], claudeImports()), skipped, scanned }
+      const all = [...relay.artifacts(), ...items]
+      const found = withState(mergeArtifacts(all, claudeImports()), stories(all, relay.db.allNativeIds()))
+      void saveLast(relay.dataDir, found).catch(() => {})
+      return { items: found, skipped, scanned }
     },
-    artifactThumbnail: async (path: string) => {
+    shelfLast: () => readLast(relay.dataDir),
+    shelf: () => readShelves(relay.db.kvGet('shelf')),
+    saveShelf: (next: ShelfState) => {
+      const saved = readShelves(next)
+      relay.db.kvSet('shelf', saved)
+      host.emit('shelf', saved)
+      return saved
+    },
+    shelfWords: (path: string) => firstWords(path),
+    // A newer search stops the one before it.
+    shelfFind: (find: string[], paths: string[]) => { const turn = ++finding; return findInside(find, paths, () => turn === finding) },
+    shelfCopy: async (paths: string[]) => {
+      const folder = await host.pickFolder()
+      return folder ? { folder, ...await copyInto(paths, folder) } : null
+    },
+    artifactThumbnail: async (path: string, large = false) => {
       if (!/\.(png|jpe?g|gif|webp|avif|bmp|tiff?|heic|pdf|docx?|pptx?|xlsx?|key|pages|numbers|txt|md|rtf)$/i.test(path)) return null
       try {
         const st = await lstat(path)
         if (!st.isFile() || st.size > 50_000_000) return null
-        const image = await nativeImage.createThumbnailFromPath(path, { width: 200, height: 104 })
+        const image = await nativeImage.createThumbnailFromPath(path, large ? { width: 420, height: 420 } : { width: 200, height: 104 })
         return image.isEmpty() ? null : image.toDataURL()
       } catch { return null }
     },

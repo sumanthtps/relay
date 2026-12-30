@@ -366,7 +366,7 @@ else app.whenReady().then(async () => {
   // macOS registers both current and legacy thread links from the app bundle.
   if (pendingFiles.length) setTimeout(askAboutFiles, 1500)
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['dia', 'code-review', 'tickets', 'shown', 'extensions', 'project-meta', 'reach', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'behind', 'wait', 'goal', 'rewound', 'status', 'settings', 'auto-approve', 'schedules', 'event-rules', 'catalog', 'context-changed', 'memories', 'profile']) {
+  for (const ev of ['dia', 'code-review', 'tickets', 'shown', 'extensions', 'project-meta', 'reach', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'behind', 'wait', 'goal', 'rewound', 'status', 'settings', 'auto-approve', 'schedules', 'later', 'event-rules', 'app-rules', 'catalog', 'context-changed', 'memories', 'profile']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   relay.setWebHost(browser?.host ?? null)
@@ -434,6 +434,14 @@ else app.whenReady().then(async () => {
       if (target && !target.isDestroyed()) target.send('relay:event', { type, data })
     }
   })
+  // Covers on the Shelf can be dragged into Finder, a mail or any other app.
+  ipcMain.on('relay:drag', async (e, asked: unknown) => {
+    if (!trusted.has(e.sender.id) || e.senderFrame !== e.sender.mainFrame || !Array.isArray(asked)) return
+    const files = asked.filter((p): p is string => typeof p === 'string' && p.startsWith('/') && existsSync(p)).slice(0, 200)
+    if (!files.length) return
+    const icon = await app.getFileIcon(files[0]!, { size: 'normal' })
+    if (!e.sender.isDestroyed()) e.sender.startDrag({ file: files[0]!, files, icon })
+  })
   for (const [name, fn] of Object.entries(api)) {
     ipcMain.handle(`relay:${name}`, async (_e, ...args: unknown[]) => {
       if (!trusted.has(_e.sender.id) || _e.senderFrame !== _e.sender.mainFrame) return { ok: false, error: 'Unknown sender' }
@@ -468,6 +476,8 @@ else app.whenReady().then(async () => {
     setInterval(() => relay?.codeReviewer.remindLater(), 60 * 1000).unref()
     setInterval(() => void relay?.prCare.tick(), 5 * 60 * 1000).unref()
     setInterval(() => void relay?.githubEvents.tick(), 5 * 60 * 1000).unref()
+    setInterval(() => void relay?.appRules.tick(), 5 * 60 * 1000).unref()
+    setInterval(() => void relay?.slack.tick(), 2 * 60 * 1000).unref()
   }
   if (!win) createWindow()
   await relay.init().catch((e) => { if (win) tell(win, 'fatal', (e as Error).message ?? String(e)) })

@@ -52,11 +52,19 @@ On that page, open Settings at the top right to choose sources, local times, qui
 
 Mac builds use Swift and the macOS 26 SDK or newer. After building, run `node --import tsx test/e2e/dia.e2e.ts` for fake-account smoke coverage and `node --import tsx test/e2e/dia-daily.e2e.ts` for the whole page, and `node --import tsx test/e2e/assistant.e2e.ts` for the name, to-dos, planning and asking. All keep their windows invisible. `dia-daily.e2e.ts first` and `dia-daily.e2e.ts day` run its two halves. To test speech without microphone access, run `out/native/dia-listen clip sample.aiff` with an installed speech language.
 
-## Taxila
+## Shelf
 
-**Recents** groups chats and suggested files by date. **Artifacts** combines local Claude Code and Codex history with Thunder outputs. Choose a project in **Spaces**, then filter by type or provider. **Suggested** prioritizes documents, media, sites and imports. **All** includes source files and other changes. **Code** lists project chats and code files. **Scheduled** manages recurring tasks.
+Everything Claude Code and Codex made on this Mac, as covers on shelves. **Recent** groups chats and finished files by day. **Files** has a shelf for each kind: documents, slides, sheets, images and websites. **Other** holds code, settings and the rest. **Code** groups chats and code files by project. **Scheduled** shows the next 24 hours and manages tasks that repeat, and rules that start work from GitHub.
 
-Use **Import Claude artifacts** to reference files downloaded from Claude. Removing an import leaves the original file on disk. Cloud-only files are not synced. **Library options** lets you include Codex output folders. History can contain paths to files that have moved or been deleted.
+- Search looks at names, chats and the text inside files up to 1 MB. It does not read inside PDF, Word, slide or Excel files, and never opens files that can hold keys, such as `.env`.
+- Press a cover to see the file large, with every chat that worked on it. The arrow keys go to the next one.
+- Pin a file to keep it at the top, or make shelves of your own. The files stay where they are on disk.
+- The bars show the last six weeks. Press one to see that day.
+- Tick several files, or press them with ⌘, to ask about them in a new chat or copy them to a folder. Covers can be dragged into Finder and other apps.
+- **Do later** holds small jobs. Thunder runs them, one at a time on each plan, in the last hour before a five-hour limit resets or the last twelve hours of a week. It always leaves the share you choose and never starts a job on credits. Thunder has to be open and the Mac awake.
+- A scheduled task can prepare a change instead of an answer. It works in its own copy of a Git project, runs the project's checks and leaves the change for you to merge. **Update packages** installs into that copy, so install once in the project after merging.
+- Rules can also start work from Slack, when a word you choose is written in a channel, or from Linear, when an issue is given to you or gets a label. Thunder looks every five minutes through the Slack or Linear app in ChatGPT, or through Linear signed in for Codex. Looking uses no model and writes nothing there.
+- **Import files** adds files from elsewhere. Removing an import leaves the original on disk. Files that were moved or deleted are hidden until you show them in **Library options**, where you can also include the Codex outputs folder.
 
 ## Plugins
 

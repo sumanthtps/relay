@@ -1,3 +1,4 @@
+import { SlackDrafter } from './slackDrafts'
 import { assistantTitle } from '../shared/assistant'
 import { Rewinder, CannotKeep } from './rewind'
 import { GOAL_OVER, JUDGE_SCHEMA, MAX_ROUNDS, goalAsk, goalNext, judgeAsk, runCheck, takeClaim, type Claim } from './goals'
@@ -20,6 +21,7 @@ import { stepKey, type PermMode, type StepEdit, type BuildAction, type PlanSubta
 import { attachContext } from './context'
 import { addUsage, failed, guardedTurn } from './turn-guard'
 import { WorkerQueue } from './scheduler'
+import { nextRunAt } from '../shared/schedule'
 import { RelayDb } from './db'
 import { EngineManager } from './engines'
 import { choreName, nextChore, whatChanged } from './chores'
@@ -36,6 +38,10 @@ import { EMPTY_REACH, turnReach, withReach, type AppRule, type Reach, type TurnR
 import { buildRows, connectorIdentity, connectorIdForTool, connectorRoute, connectorRowsForTools, connectorRowsMentioned, readClaudeList, readCodexList, type ConnectorInventory, type ConnectorPreference, type ConnectorRow } from './connstatus'
 import { pathInside } from './policy'
 import { GithubEvents } from './githubEvents'
+import { LaterJobs } from './later'
+import { AppRules } from './appRules'
+import { planResult } from '../shared/later'
+import { upkeepPrompt } from '../shared/upkeep'
 import { Tickets } from './tickets'
 import { PrCare } from './prCare'
 import { secretsInCommand, type SecretFinding } from './secrets'
@@ -167,6 +173,9 @@ export interface SendOptions {
   newThread?: boolean
   // The name of the GitHub issue this came from. A link in its text never starts a review.
   fromEvent?: string
+  // The model a new thread must use, whatever the usual choice would be.
+  pick?: { model: string; effort: Effort }
+  upkeep?: 'changes' | 'packages'
   after?: string | null
   race?: boolean
   version?: { of: string; n: number; count: number }
@@ -209,10 +218,13 @@ const claudeNames = (rows: ConnectorRow[]) => rows.flatMap((row) => row.claude.s
 
 export class Relay extends EventEmitter {
   readonly dia: Dia
+  slack: SlackDrafter
   readonly db: RelayDb
   readonly codeReviewer = new CodeReviewer(this)
   readonly prCare = new PrCare(this)
   readonly githubEvents = new GithubEvents(this)
+  later: LaterJobs
+  readonly appRules = new AppRules(this)
   readonly tickets = new Tickets(this)
   readonly engines: EngineManager
   readonly approvals: ApprovalServer
@@ -243,6 +255,9 @@ export class Relay extends EventEmitter {
     super()
     this.db = new RelayDb(join(dataDir, 'relay.db'))
     this.dia = new Dia(this)
+    this.later = new LaterJobs(this)
+    this.on('plan', (p: Plan) => this.noteUpkeep(p))
+    this.slack = new SlackDrafter(this)
     this.settings = this.db.getSettings()
     if (!this.db.kvGet<boolean>('migr:countdown10')) {
       if (this.settings.autoApproveDelaySec === 3) this.settings = this.db.saveSettings({ autoApproveDelaySec: 10 })
@@ -299,6 +314,7 @@ export class Relay extends EventEmitter {
       this.dropCreditAsks()
       this.checkWaits()
       this.tickSchedules()
+      void this.later.tick().catch(() => undefined)
     }, 30_000)
   }
 
@@ -337,6 +353,7 @@ export class Relay extends EventEmitter {
     for (const s of this.showing.values()) s.abort()
     await this.showLine.catch(() => undefined)
     this.dia.stop()
+    this.slack.stop()
     this.remote.stopAll()
     for (const p of this.pending.values()) p.resolve('deny')
     for (const [sessionId, runs] of this.active) {
@@ -763,6 +780,13 @@ export class Relay extends EventEmitter {
     return [...(id ? [id] : []), ...connectorRowsForTools(rows, [tool]).map((row) => row.id)]
   }
 
+  /** Whether the person switched this app off, or limited it to reading. */
+  appClosed(engine: EngineId, tool: string): boolean {
+    return this.connectorOff(null, engine, tool) || this.appRule(null, tool) === 'read'
+  }
+
+  appOff(engine: EngineId, tool: string): boolean { return this.connectorOff(null, engine, tool) }
+
   private appRule(session: Session | null, tool: string): AppRule | null {
     if (!tool.startsWith('mcp__')) return null
     const { rules } = this.reach()
@@ -945,11 +969,16 @@ export class Relay extends EventEmitter {
       mode: t.mode ?? existing?.mode ?? 'auto',
       every: t.every ?? existing?.every ?? 'daily',
       time: t.time ?? existing?.time ?? '09:00',
+      day: t.day ?? existing?.day,
+      upkeep: t.upkeep === undefined ? existing?.upkeep : t.upkeep,
+      planId: existing?.planId,
+      result: existing?.result,
       enabled: t.enabled ?? existing?.enabled ?? true,
       sessionId: existing?.sessionId ?? null,
       lastRun: existing?.lastRun ?? null,
       nextRun: null
     }
+    if (full.upkeep && !full.projectId) throw new Error('Choose a project for this task.')
     if (existing && (existing.projectId !== full.projectId || existing.model !== full.model || existing.effort !== full.effort || existing.mode !== full.mode)) full.sessionId = null
     full.nextRun = full.enabled ? nextRunAt(full, Date.now()) : null
     this.db.kvSet('schedules', [...list.filter((x) => x.id !== full.id), full])
@@ -988,6 +1017,17 @@ export class Relay extends EventEmitter {
       persist()
       throw new Error(t.lastError)
     }
+    if (t.upkeep) {
+      if (!await repoOf(this.db.getProject(t.projectId!)!.path)) fail('This needs a Git project with at least one commit, so the change can be made in a copy.', true)
+      const last = t.planId ? this.db.getPlan(t.planId) : null
+      if (last && !last.resolvedAt && canMerge(last)) {
+        t.lastOutcome = 'skipped'
+        t.lastError = 'The last change is still waiting for you. Merge or resolve it first.'
+        t.nextRun = t.enabled ? nextRunAt(t, Date.now()) : null
+        persist()
+        throw new Error(t.lastError)
+      }
+    }
     if (!session) session = this.createSession({ projectId: t.projectId, mode: t.mode, model: t.model, effort: t.effort, title: t.title })
     try { this.checkSend(session.id) } catch (e) { fail((e as Error).message, false) }
     t.sessionId = session.id
@@ -996,18 +1036,41 @@ export class Relay extends EventEmitter {
     t.lastOutcome = 'started'
     t.lastError = null
     t.pausedReason = null
+    if (t.upkeep) { t.planId = null; t.result = null }
     persist()
     try {
+      if (t.upkeep) {
+        await this.startWork(session.id, upkeepPrompt(t.upkeep, t.prompt), { model: t.model, effort: t.effort }, (planId) => this.patchSchedule(id, { planId }), t.upkeep)
+        const planId = this.schedules().find((x) => x.id === id)?.planId, plan = planId ? this.db.getPlan(planId) : null
+        // Its row may have been changed or removed meanwhile, so only this run's outcome is written.
+        this.patchSchedule(id, { result: plan ? planResult(plan) : null, lastOutcome: plan?.status === 'done' ? 'done' : 'failed', lastError: plan?.status === 'done' ? null : plan ? planResult(plan) : 'The work did not start.' })
+        return
+      }
       await this.send(session.id, t.prompt)
       const last = this.db.listMessages(session.id).at(-1)
       const err = (last?.meta as any)?.error
       t.lastOutcome = err ? 'failed' : 'done'
       t.lastError = err ? String(err).slice(0, 300) : null
     } catch (e) {
+      if (t.upkeep) return this.patchSchedule(id, { lastOutcome: 'failed', lastError: (e as Error).message.slice(0, 300) })
       t.lastOutcome = 'failed'
       t.lastError = (e as Error).message.slice(0, 300)
     }
     persist()
+  }
+
+  private patchSchedule(id: string, patch: Partial<ScheduledTask>): void {
+    const list = this.schedules()
+    if (!list.some((t) => t.id === id)) return
+    this.db.kvSet('schedules', list.map((t) => t.id === id ? { ...t, ...patch } : t))
+    this.emit('schedules', this.schedules())
+  }
+
+  // Checks, fixes and merges come after the run itself.
+  private noteUpkeep(plan: Plan): void {
+    if (!plan.upkeep) return
+    const t = this.schedules().find((x) => x.planId === plan.id), result = planResult(plan)
+    if (t && t.result !== result) this.patchSchedule(t.id, { result })
   }
 
   private tickSchedules(): void {
@@ -1135,12 +1198,12 @@ export class Relay extends EventEmitter {
     return this.db.getSession(s.id)!
   }
 
-  async oneShot(o: { images?: TurnRequest['images']; engine: EngineId; model: string; effort: Effort; prompt: string; jsonSchema?: object | null; tools?: boolean; readOnly?: boolean; only?: RunContext['only']; signal?: AbortSignal; cwd?: string }): Promise<TurnResult> {
+  async oneShot(o: { config?: Record<string, unknown>; images?: TurnRequest['images']; engine: EngineId; model: string; effort: Effort; prompt: string; jsonSchema?: object | null; tools?: boolean; readOnly?: boolean; only?: RunContext['only']; signal?: AbortSignal; cwd?: string }): Promise<TurnResult> {
     const session = this.serviceSession()
     const ctx = this.makeContext({ ...session, permMode: 'full' }, null, o.engine, [], true)
     if (o.readOnly || o.only) ctx.readOnly = true
     if (o.only) ctx.only = o.only
-    const res = await this.runTurn({ engine: o.engine, model: o.model, effort: o.effort, cwd: o.cwd ?? ctx.cwd, prompt: o.prompt, images: o.images, jsonSchema: o.jsonSchema ?? null, noTools: !o.tools, persist: false, ctx, emit: () => undefined, signal: o.signal })
+    const res = await this.runTurn({ engine: o.engine, model: o.model, effort: o.effort, cwd: o.cwd ?? ctx.cwd, prompt: o.prompt, images: o.images, jsonSchema: o.jsonSchema ?? null, noTools: !o.tools, config: o.config, persist: false, ctx, emit: () => undefined, signal: o.signal })
     this.recordUsage(session, { id: 'service', kind: 'review' }, o.engine, o.model, res.usage, 'worker')
     return res
   }
@@ -1390,9 +1453,9 @@ export class Relay extends EventEmitter {
     for (const t of plan.tree ? [plan.tree, ...(plan.trees ?? [])] : []) rmSync(patchFile(this.trees, treeId(plan.id, t)), { force: true })
   }
 
-  private async openRepo(repo: ProjectRepo, planId: string): Promise<ThreadTree> {
+  private async openRepo(repo: ProjectRepo, planId: string, link: boolean): Promise<ThreadTree> {
     if (!existsSync(repo.path)) throw new Error(`The repository ${repo.name} is no longer at ${repo.path}. Remove it in the project's settings, or put it back.`)
-    const tree = await openTree(repo.path, this.trees, `${planId}-${repo.name}`)
+    const tree = await openTree(repo.path, this.trees, `${planId}-${repo.name}`, link)
     if (!tree) throw new Error(`Thunder could not make a copy of the repository ${repo.name}. It needs to be a Git folder without very large new files.`)
     return { ...tree, name: repo.name }
   }
@@ -1416,15 +1479,17 @@ export class Relay extends EventEmitter {
         plan.checks = undefined
       }
       // A repository added to the project since then.
-      for (const repo of repos) if (!plan.trees?.some((t) => t.name === repo.name)) plan.trees = [...(plan.trees ?? []), await this.openRepo(repo, plan.id)]
+      for (const repo of repos) if (!plan.trees?.some((t) => t.name === repo.name)) plan.trees = [...(plan.trees ?? []), await this.openRepo(repo, plan.id, plan.upkeep !== 'packages')]
     } else if (plan.tree || (session.projectId && !session.parentId && writes && !started)) {
       if (plan.trees?.length && plan.diff?.files.length && !plan.mergedAt) throw new Error('One of the copies this thread worked in is gone. Start a new thread, so what is left in the others stays safe.')
       await this.closeTrees(plan)
-      plan.tree = await openTree(this.cwdFor(session), this.trees, plan.id) ?? undefined
+      // Installing into a linked folder would change the project's own packages.
+      plan.tree = await openTree(this.cwdFor(session), this.trees, plan.id, plan.upkeep !== 'packages') ?? undefined
+      if (!plan.tree && plan.upkeep) throw new Error('Thunder could not make a copy of this project, so nothing was changed.')
       plan.trees = undefined
       if (plan.tree && repos.length) {
         const made: ThreadTree[] = []
-        try { for (const repo of repos) made.push(await this.openRepo(repo, plan.id)) } catch (e) {
+        try { for (const repo of repos) made.push(await this.openRepo(repo, plan.id, plan.upkeep !== 'packages')) } catch (e) {
           for (const t of [plan.tree, ...made]) await closeTree(t)
           throw e
         }
@@ -1462,6 +1527,8 @@ export class Relay extends EventEmitter {
   // Threads Thunder started from someone else's words never run what they wrote without a press.
   private checksFor(plan: Plan, session: Session): CheckCommand[] {
     const checks = session.projectId ? this.projectMeta(session.projectId).checks : undefined
+    // Upkeep is only worth having when it is tested, so it runs what the project has.
+    if (plan.upkeep && session.projectId && !checks?.on && plan.diff?.files.length) return checks?.steps.length ? checks.steps : this.findChecks(session.projectId).filter((c) => c.kind !== 'format')
     return checks?.on && plan.diff?.files.length && !this.db.kvGet(`careful:${session.id}`) ? checks.steps : []
   }
 
@@ -2951,6 +3018,8 @@ export class Relay extends EventEmitter {
       if (!m) throw new Error(`No ${engineName(race.engine)} model is available.`)
       Object.assign(a, { engine: race.engine, model: m.id, effort: supportedEffort(m, a.effort), reason: 'Race', modelPinned: true })
     }
+    const own = opts.pick && !local && !race ? findModel(this.catalog(), opts.pick.model) : null
+    if (own && this.engineAvailable(own.engine)) Object.assign(a, { engine: own.engine, model: own.id, tier: own.tier, effort: supportedEffort(own, opts.pick!.effort), reason: 'Chosen for this job', modelPinned: true, pinned: true })
     if (race) a.pinned = true
     const est = local ? zeroRange() : estimateSubtask({ kind: sub.kind, model: a.model, tier: a.tier, engine: a.engine, projectId: session.projectId, history: this.db.history(), tokensPerPercent: this.engines.tokensPerPercent() })
     const plan: Plan = {
@@ -2970,6 +3039,7 @@ export class Relay extends EventEmitter {
       autoApprove: this.settings.autoApprove && !opts.after,
       ...(opts.after ? { after: opts.after } : {}),
       ...(race ? { race: race.id } : {}),
+      ...(opts.upkeep ? { upkeep: opts.upkeep } : {}),
       createdAt: Date.now()
     }
     plan.withinBudget = this.withinBudget(plan)
@@ -2988,6 +3058,17 @@ export class Relay extends EventEmitter {
       const plan = this.db.listPlans(sessionId).find((p) => !had.has(p.id))
       if (plan?.status === 'draft') void this.approvePlan(plan.id).catch((e) => this.emit('error-message', e))
     }
+  }
+
+  // Work the person asked for ahead of time. In a project it gets a thread with its own copy, which needs no second yes.
+  async startWork(sessionId: string, text: string, pick: { model: string; effort: Effort }, began: (planId: string) => void, upkeep?: SendOptions['upkeep']): Promise<void> {
+    if (!this.db.getSession(sessionId)?.projectId) return this.send(sessionId, text)
+    const had = new Set(this.db.listPlans(sessionId).map((p) => p.id))
+    await this.send(sessionId, text, { newThread: true, pick, upkeep })
+    const plan = this.db.listPlans(sessionId).find((p) => !had.has(p.id))
+    if (!plan) return
+    began(plan.id)
+    if (plan.status === 'draft') await this.approvePlan(plan.id)
   }
 
   // Start new project work on whichever plan has clearly more left.
@@ -5186,17 +5267,4 @@ export function titleFrom(text: string): string {
   return (words.length > 60 ? words.slice(0, 60) + '…' : words) || 'New chat'
 }
 
-export function nextRunAt(t: Pick<ScheduledTask, 'every' | 'time'>, from: number): number {
-  const d = new Date(from)
-  if (t.every === 'hourly') {
-    const min = Number(t.time.split(':')[1] ?? 0) || 0
-    d.setMinutes(min, 0, 0)
-    if (d.getTime() <= from) d.setHours(d.getHours() + 1)
-    return d.getTime()
-  }
-  const [h, m] = t.time.split(':').map((x) => Number(x) || 0)
-  d.setHours(h, m, 0, 0)
-  if (d.getTime() <= from) d.setDate(d.getDate() + 1)
-  if (t.every === 'weekdays') while (d.getDay() === 0 || d.getDay() === 6) d.setDate(d.getDate() + 1)
-  return d.getTime()
-}
+export { nextRunAt }

@@ -124,7 +124,7 @@ await run(false, (db, home) => {
   })
   await check('instructions that could not be read can be opened again', async () => {
     const answer = (ok: boolean) => app.evaluate(({ ipcMain }, good) => { ipcMain.removeHandler('relay:chatInstructions'); ipcMain.handle('relay:chatInstructions', () => good ? { ok: true, value: 'Short answers' } : { ok: false, error: 'The file is locked' }) }, ok)
-    await answer(false); await side.getByRole('button', { name: 'Taxila', exact: true }).click(); await open()
+    await answer(false); await side.getByRole('button', { name: 'Shelf', exact: true }).click(); await open()
     const button = panel.getByRole('button', { name: /^Instructions/ }), words = w.getByRole('dialog', { name: 'Instructions' })
     await button.click(); await w.getByText('The file is locked').first().waitFor(); assert.equal(await words.isVisible(), false)
     await answer(true); await button.click(); await words.waitFor()

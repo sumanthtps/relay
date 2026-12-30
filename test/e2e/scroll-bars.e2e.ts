@@ -72,7 +72,7 @@ try {
     await w.screenshot({ path: join(shots, 'bars-narrow.png') })
     assert.deepEqual((await cut()).filter((t) => t !== long), [])
   })
-  for (const page of ['Dia', 'My Assistant', 'Projects', 'Code review', 'Taxila']) await check(`${page} has none`, async () => {
+  for (const page of ['Dia', 'My Assistant', 'Projects', 'Code review', 'Shelf']) await check(`${page} has none`, async () => {
     await side.getByRole('button', { name: page, exact: true }).click(); await w.waitForTimeout(900); assert.deepEqual(await bars(), [])
   })
   await check('nor does Settings, which still scrolls', async () => {

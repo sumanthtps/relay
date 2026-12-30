@@ -223,7 +223,7 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
   if (dia) {
     const own = d.catalog.find((m) => m.id === dia.model), other: EngineId = own?.engine === 'claude' ? 'codex' : 'claude'
     const light = d.catalog.find((m) => m.engine === other && m.tier === 'light')?.label ?? engineName(other)
-    const flip = (id: string, k: 'enabled' | 'ai' | 'weekends' | 'transcribe' | 'note' | 'plans', t: string, w: string, more: Partial<Entry> = {}): Entry => ({ p: 'dia', id, t, w, back: diaBase(k), c: <Toggle label={t} on={!!dia[k]} onChange={(v) => void saveDia({ [k]: v })} />, ...more })
+    const flip = (id: string, k: 'enabled' | 'ai' | 'weekends' | 'transcribe' | 'note' | 'plans' | 'slackDrafts', t: string, w: string, more: Partial<Entry> = {}): Entry => ({ p: 'dia', id, t, w, back: diaBase(k), c: <Toggle label={t} on={!!dia[k]} onChange={(v) => void saveDia({ [k]: v })} />, ...more })
     add(
       { p: 'dia', id: 'dia-model', t: 'Her model', d: `Used for Dia and ${assistant}.${own && own.tier !== 'light' ? ' Uses more of your plan.' : ''}`, w: 'dia model luna haiku opus sonnet astra sol choose works through engine', full: true, back: diaBase('model'),
         c: <div className="st-models" role="group" aria-label="Her model">{(['codex', 'claude'] as const).map((e) => [
@@ -264,6 +264,7 @@ export function settingRows(d: SettingsData, go: (p: Page) => void): Entry[] {
       { p: 'dia', id: 'dia-notes', t: 'Keep in mind when planning', w: 'planning notes', full: true, back: diaBase('notes'), c: <Text area label="Keep in mind when planning" value={dia.notes} placeholder="No meetings before ten, or deep work in the morning" save={(notes) => void saveDia({ notes })} /> },
       flip('ai', 'ai', 'Daily digest', 'news papers youtube digest stories', { h: 'What she reads', d: 'A few stories a day on your topics.' }),
       { p: 'dia', id: 'every', t: 'Checks your apps', w: 'connected slack gmail hours often', back: diaBase('every'), c: <Pick label="Checks your apps" value={every} options={withOwn([[1, 'Hourly'], [3, 'Every 3 h'], [6, 'Every 6 h']], every, (v) => `Every ${v} h`)} save={(v) => void saveDia({ every: v })} /> },
+      flip('slack-drafts', 'slackDrafts', 'Draft replies in Slack', 'slack dm direct message reply answer draft auto chatgpt', { d: 'For direct messages, written by ChatGPT. You read and send them.' }),
       { p: 'dia', id: 'topics', t: 'Apps, topics and feeds', d: 'What she reads for the brief and the digest.', w: 'news papers youtube digest interests sources slack gmail notion linear calendar arxiv muted', full: ask === 'topics', c: ask === 'topics' ? <><DiaSources s={dia} /><button type="button" className="btn" onClick={() => setAsk(null)}>Done</button></> : <button type="button" className="btn" onClick={() => setAsk('topics')}>Choose</button> },
       { p: 'dia', id: 'allowance', t: 'Most she may use in a day', d: 'In thousands of tokens. What you start yourself doesn’t count.', w: 'budget allowance limit tokens', back: diaBase('allowance'),
         c: <Slide label="Most she may use in a day" value={Math.round(dia.allowance / 1000)} min={50} max={Math.max(1000, Math.ceil(dia.allowance / 50000) * 50)} step={50} show={`${Math.round(dia.allowance / 1000)}k`} live={(v) => d.liveDia({ allowance: v * 1000 })} done={() => d.doneDia('allowance')} /> }

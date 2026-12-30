@@ -59,9 +59,9 @@ if (part('settings')) for (const t of ['Permissions', 'Dia', 'Models', 'Plans', 
   if (!(await win.getByRole('dialog', { name: 'Settings' }).count())) await win.keyboard.press('Meta+,')
 }
 await win.keyboard.press('Escape')
-if (part('pages')) for (const p of ['Projects', 'Taxila', 'Artifacts', 'Code', 'Scheduled']) {
-  if (['Artifacts', 'Code', 'Scheduled'].includes(p)) await win.getByRole('button', { name: 'Taxila' }).click()
-  await win.getByRole(['Artifacts', 'Code', 'Scheduled'].includes(p) ? 'tab' : 'button', { name: p, exact: true }).first().click()
+if (part('pages')) for (const p of ['Projects', 'Shelf', 'Files', 'Code', 'Scheduled']) {
+  if (['Files', 'Code', 'Scheduled'].includes(p)) await win.getByRole('button', { name: 'Shelf' }).click()
+  await win.getByRole(['Files', 'Code', 'Scheduled'].includes(p) ? 'tab' : 'button', { name: p, exact: true }).first().click()
   await win.waitForTimeout(300)
   await sweep(p)
 }

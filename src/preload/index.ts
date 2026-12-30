@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('relay', {
     ipcRenderer.on('relay:event', listener)
     return () => ipcRenderer.removeListener('relay:event', listener)
   },
+  drag: (paths: string[]) => ipcRenderer.send('relay:drag', paths),
   platform: process.platform,
   pathForFile: (f: File) => webUtils.getPathForFile(f)
 })

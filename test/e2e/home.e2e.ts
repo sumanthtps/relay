@@ -131,7 +131,7 @@ try {
     await w.waitForFunction(() => (document.getElementById('composer') as HTMLTextAreaElement)?.value === 'What is a closure?')
     await home().waitFor()
   })
-  await step('a file search opens Taxila with the words that matter', async () => {
+  await step('a file search opens Shelf with the words that matter', async () => {
     await newChat()
     await box().fill('Find the budget slides')
     await box().press('Enter')

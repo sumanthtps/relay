@@ -29,7 +29,7 @@ export function EventRules() {
   const save = async () => { setBusy(true); const r = await safe(api.call('saveEventRule', draft!)); setBusy(false); if (r) { setDraft(null); back(); if (!r.enabled) toast('Saved. Switch it on when you are ready.') } }
   return (
     <section className="event-rules" aria-label="From GitHub">
-      <div className="taxila-tools">
+      <div className="shelf-tools">
         <span>Start work when something happens on GitHub. Thunder looks every five minutes while it is open.</span>
         {projects.length ? <button type="button" className="btn" ref={first} onClick={(e) => { opened(e); fresh() }}><I n="plus" />New GitHub rule</button> : <button type="button" className="btn" title="A rule works in one of your projects" onClick={() => void openProject()}><I n="folder" />Open a project first</button>}
       </div>

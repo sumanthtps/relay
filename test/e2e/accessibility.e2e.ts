@@ -136,14 +136,14 @@ try {
   await scan('project-settings')
   await w.keyboard.press('Escape')
   await w.setViewportSize({width:960,height:620})
-  for (const page of ['Projects','Code review','Dia','My Assistant','Taxila']) {
+  for (const page of ['Projects','Code review','Dia','My Assistant','Shelf']) {
     await click(page)
     await scan(page)
   }
   for (const name of await w.getByRole('tab').allTextContents()) {
     await w.getByRole('tab',{name,exact:true}).first().click()
     await scan(name)
-    if (name === 'Artifacts') {
+    if (name === 'Files') {
       await click('Sort: Newest first')
       await scan('artifact-sort')
       await w.keyboard.press('Escape')
@@ -176,7 +176,7 @@ try {
   await click('Toggle sidebar')
   await scan('zoom-no-sidebar')
   await w.getByRole('button',{name:/^Show sidebar/}).click()
-  for (const page of ['Projects','Code review','Dia','My Assistant','Taxila']) {
+  for (const page of ['Projects','Code review','Dia','My Assistant','Shelf']) {
     await click(page)
     await scan('zoom-'+page)
   }

@@ -80,9 +80,9 @@ try {
   await dlg.getByText('test-model:3b').first().waitFor()
   assert.equal(await dlg.locator('textarea').count(), 0, 'Local Models lists models and has no chat of its own')
   await dlg.getByRole('button', { name: 'Close settings', exact: true }).click()
-  await sidebar.getByRole('button', { name: 'Taxila', exact: true }).click()
-  await win.getByRole('tab', { name: 'Artifacts', exact: true }).click()
-  await win.getByRole('button', { name: /^Spaces:/ }).click(); await crop('spaces')
+  await sidebar.getByRole('button', { name: 'Shelf', exact: true }).click()
+  await win.getByRole('tab', { name: 'Files', exact: true }).click()
+  await win.getByRole('button', { name: /^Project:/ }).click(); await crop('spaces')
   await win.getByRole('button', { name: /^Sort:/ }).click(); await crop('sort')
 } finally {
   await app.close()

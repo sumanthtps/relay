@@ -7,10 +7,10 @@ import type { BriefEntry } from '../../shared/brief'
 import { splitQuote } from '../../shared/quotes'
 import type { ApprovalRequest, Chore, Repeat, TidyPlan, WebSite, WebState, Handover, QueuedMessage, ChatMessage, EngineStatus, ModelInfo, Plan, Project, RelayEvent, Session, Settings } from '../../shared/types'
 
-export const taxilaTabs = { recents: 'Recents', artifacts: 'Artifacts', code: 'Code', scheduled: 'Scheduled' }
-export type TaxilaTab = keyof typeof taxilaTabs
-export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | 'review' | 'dia' | 'dia-ai' | TaxilaTab
-export const isTaxilaTab = (page: Page): page is TaxilaTab => Object.hasOwn(taxilaTabs, page)
+export const shelfTabs = { recents: 'Recent', artifacts: 'Files', code: 'Code', scheduled: 'Scheduled' }
+export type ShelfTab = keyof typeof shelfTabs
+export type Page = 'chat' | 'extensions' | 'usage' | 'projects' | 'review' | 'dia' | 'dia-ai' | ShelfTab
+export const isShelfTab = (page: Page): page is ShelfTab => Object.hasOwn(shelfTabs, page)
 
 export interface LaneState {
   text: string
@@ -76,7 +76,7 @@ export interface State {
   reviewAsks: ReviewAsk[]
   attach?: { sessionId: string; paths: string[] }
   homeId?: string
-  taxilaQuery?: string
+  shelfQuery?: string
   // True once Thunder has chosen what to show first.
   landed?: boolean
   startError?: string
@@ -106,6 +106,8 @@ export interface State {
   memories: import('../../shared/types').MemoryItem[]
   schedules: import('../../shared/types').ScheduledTask[]
   eventRules: import('../../shared/types').EventRule[]
+  appRules: import('../../shared/appRules').AppRule[]
+  doLater: import('../../shared/later').Later | null
   tickets: import('../../shared/tickets').Ticket[]
 }
 
@@ -181,6 +183,8 @@ let state: State = {
   profile: null,
   memories: [],
   schedules: [],
+  doLater: null,
+  appRules: [],
   tickets: [],
   eventRules: []
 }
@@ -248,6 +252,8 @@ export const goBack = () => go(back, fwd)
 export const goForward = () => go(fwd, back)
 
 // Like useState, for what is typed and not sent yet. It is still there after a visit to another page. Setting undefined forgets it.
+export const readLater = (): void => void api.call('later').then((doLater) => set({ doLater }), () => undefined)
+
 export function useKept<T>(key: string, initial: T): [T, (next: T | undefined | ((now: T) => T | undefined)) => void] {
   const read = (s: State) => key in s.kept ? s.kept[key] as T : initial
   const value = useStore(read)
@@ -364,6 +370,8 @@ export async function loadState(initialChatId?: string, restore = true): Promise
     set((st) => ({ plans: { ...by, ...st.plans } }))
   })
   void api.call('schedules').then((schedules) => set({ schedules }))
+  readLater()
+  void api.call('appRules').then((appRules) => set({ appRules }))
   void api.call('tickets').then((tickets) => set({ tickets }))
   void api.call('eventRules').then((eventRules) => set({ eventRules }))
   void api.call('chores').then((chores) => set({ chores }))
@@ -655,6 +663,12 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'event-rules':
       set({ eventRules: d })
+      break
+    case 'app-rules':
+      set({ appRules: d })
+      break
+    case 'later':
+      set({ doLater: d })
       break
     case 'schedules':
       set({ schedules: d })

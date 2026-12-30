@@ -91,7 +91,7 @@ export function useAway(open: boolean, layer: Layer) {
 // Use actual viewport coordinates, accounting for the interface zoom.
 function placePopup(popup: HTMLElement, anchor: HTMLElement) {
   const above = !!popup.style.bottom
-  const right = !!popup.style.right || popup.classList.contains('txl-options')
+  const right = !!popup.style.right || popup.classList.contains('shelf-options')
   const tallest = 'tall' in popup.dataset ? 560 : 360
   popup.popover = 'manual'
   popup.showPopover()

@@ -11,6 +11,7 @@ declare global {
       on(fn: (msg: { type: string; data: any }) => void): () => void
       platform: string
       pathForFile(f: File): string
+      drag(paths: string[]): void
     }
   }
 }

@@ -35,7 +35,7 @@ const press = (app: ElectronApplication, top: string, label: string) => app.eval
 const sees = (w: Page, text: string | RegExp, ms = 6000) => w.getByText(text).first().waitFor({ timeout: ms }).then(() => true, () => false)
 const button = (w: Page, name: string | RegExp, ms = 6000) => w.getByRole('button', { name }).first().waitFor({ timeout: ms }).then(() => true, () => false)
 const shot = async (w: Page, name: string) => { if (shots) await w.screenshot({ path: join(shots, `${name}.png`) }).catch(() => {}) }
-const ready = async (app: ElectronApplication) => { const w = await app.firstWindow(); w.setDefaultTimeout(25000); await w.setViewportSize({ width: 1360, height: 860 }); await w.getByRole('button', { name: 'Taxila', exact: true }).first().waitFor({ timeout: 40000 }); return w }
+const ready = async (app: ElectronApplication) => { const w = await app.firstWindow(); w.setDefaultTimeout(25000); await w.setViewportSize({ width: 1360, height: 860 }); await w.getByRole('button', { name: 'Shelf', exact: true }).first().waitFor({ timeout: 40000 }); return w }
 
 const parts: Record<string, () => Promise<void>> = {
   async windows() {
@@ -62,7 +62,7 @@ const parts: Record<string, () => Promise<void>> = {
       const second = app.waitForEvent('window', { timeout: 8000 })
       await press(app, 'File', 'New Window')
       const other = await second
-      await other.getByRole('button', { name: 'Taxila', exact: true }).first().waitFor({ timeout: 20000 })
+      await other.getByRole('button', { name: 'Shelf', exact: true }).first().waitFor({ timeout: 20000 })
       await press(app, 'View', 'Search')
       await w.waitForTimeout(800)
       const open2 = await Promise.all([w, other].map((x) => x.getByRole('textbox', { name: 'Search chats' }).count()))
@@ -123,10 +123,10 @@ const parts: Record<string, () => Promise<void>> = {
       await to('Projects')
       check(await w.locator('.river-none button').waitFor({ timeout: 3000 }).then(() => true, () => false), 'an empty Projects page offers a new project')
       await shot(w, 'projects-empty')
-      await to('Taxila')
+      await to('Shelf')
       await w.getByRole('tab', { name: 'Code', exact: true }).click()
-      check(await w.locator('.txl-scroll .empty button').waitFor().then(() => true, () => false), 'an empty Taxila tab has a next step')
-      await shot(w, 'taxila-empty')
+      check(await w.locator('.shelf-scroll .empty button').waitFor().then(() => true, () => false), 'an empty Shelf tab has a next step')
+      await shot(w, 'shelf-empty')
       await w.getByRole('tab', { name: 'Scheduled', exact: true }).click()
       check(await button(w, 'Open a project first', 3000), 'GitHub rules offer to open a project')
       await answer(app, 'usage', { ok: false, error: 'nope' })

@@ -78,11 +78,11 @@ export function aim(text: string, projects: BoltProject[], known: Map<string, st
   const mac = MAC.exec(text)
   if (mac) return { kind: 'mac', place: 'dia', at: mac.index + mac[0].search(/\S/), word: mac[0].trim() }
   const find = FIND.exec(text)
-  if (find && FILES.test(text)) return { kind: 'find', place: 'taxila', at: find.index + find[0].length - find[1]!.length, word: find[1]! }
+  if (find && FILES.test(text)) return { kind: 'find', place: 'shelf', at: find.index + find[0].length - find[1]!.length, word: find[1]! }
   return habit(text, known)
 }
 
-const KIND: Record<string, JobKind> = { chat: 'chat', review: 'review', dia: 'mac', taxila: 'find' }
+const KIND: Record<string, JobKind> = { chat: 'chat', review: 'review', dia: 'mac', shelf: 'find' }
 
 // One message is one job, unless its parts each name a different place.
 export function route(text: string, projects: BoltProject[], known: Map<string, string>, picks: Record<number, string> = {}, teams: Record<string, string> = {}): Job[] {

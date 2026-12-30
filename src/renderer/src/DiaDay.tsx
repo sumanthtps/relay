@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowUpRight, AudioLines, CalendarClock, Check, CircleAlert, Copy, Download, Inbox, Pencil, Plus, Settings2, Sparkles, Square, X } from 'lucide-react'
+import { ArrowUpRight, AudioLines, CalendarClock, Check, CircleAlert, Copy, Download, Inbox, Pencil, Plus, Settings2, Sparkles, Square, X, MessageSquareText } from 'lucide-react'
 import { dateKey, period, sources, type DiaItem, type DiaRun, type Job, type Meeting, type RunData, type Source } from '../../shared/dia'
 import {
   asksSomething, booked, captured, Count, clock, count, dayWord, dueLabel, endOfDay, finishedToday, floating, freeAfter, glanceParts, meetingsOn, parseEntry, plain, ranked, refItem, spoken, spokenPlan, timeline, todaysBrief, todaysStories, viewAt,
@@ -11,7 +11,7 @@ import { copyText, openLink, recapText, reportText, saveText, sourceName } from 
 import { Due, Icon, Row, Two, Words, type PageProps, type State } from './day/bits'
 import { about, Answer, Period, Plan, Todo, type Asked } from './day/plan'
 import { openRun as runJob } from './day/run'
-import { Apps, troubles } from './day/apps'
+import { Apps, freshDrafts, troubles } from './day/apps'
 import { slots, things } from '../../shared/dia-plan'
 import { api, safe, set, toast, useAssistant, useStore, useKept } from './store'
 import { Dropdown } from './Dropdown'
@@ -227,7 +227,7 @@ function Day({ state }: { state: State }) {
   const pane = chosen && <Work key={chosen.id} item={chosen} now={now} acts={acts} edit={edit} />
   const page: PageProps = { state, now, day, work, chosen, pane, acts, change, add, go, setPick: (id) => setPick(id), pick: chosen?.id, ripple: (x, f) => scene.current?.ripple(x, f), look, place, edit, ask: (text) => void ask(text), visit, said: (text, back) => setUndo({ text, back }) }
   const todo = state.items.find((i) => i.id === editing), future = other !== null && other > now, asks = asksSomething(query)
-  const unread = troubles(s, state.reads)
+  const unread = troubles(s, state.reads), drafts = freshDrafts(state.slack)
   const byHour = !asked && !voice && !apps && zoom === 'day' && (planning || future)
 
   return (
@@ -239,7 +239,8 @@ function Day({ state }: { state: State }) {
           <button ref={refs.when} className="day-pill" title="Back to now" onClick={() => { go(Date.now(), true) }} />
           <button className="day-pill" aria-pressed={!!voice} onClick={listen}><AudioLines size={17} />{voice ? 'Stop' : 'Listen'}</button>
           {zoom === 'day' && other === null && <button className="day-pill" aria-pressed={planning} onClick={() => { const on = !planning; clear(); setPlanning(on) }}><CalendarClock size={16} />Plan</button>}
-          {s.sources.length > 0 && <button className={'day-pill' + (unread.length ? ' warn whole' : '')} aria-pressed={apps} onClick={() => { const on = !apps; clear(); setApps(on) }}>{unread.length ? <CircleAlert size={16} /> : <Inbox size={16} />}{unread.length === 1 ? `Couldn’t read ${sourceName(unread[0].source)}` : unread.length ? `Couldn’t read ${unread.length} apps` : 'Apps'}</button>}
+          {(s.sources.length > 0 || state.slack?.on) && <button className={'day-pill' + (unread.length ? ' warn whole' : '')} aria-pressed={apps} onClick={() => { const on = !apps; clear(); setApps(on) }}>{unread.length ? <CircleAlert size={16} /> : <Inbox size={16} />}{unread.length === 1 ? `Couldn’t read ${sourceName(unread[0].source)}` : unread.length ? `Couldn’t read ${unread.length} apps` : 'Apps'}</button>}
+          {drafts > 0 && !apps && <button className="day-pill" onClick={() => { clear(); setApps(true) }}><MessageSquareText size={16} />{drafts} Slack {drafts === 1 ? 'draft' : 'drafts'}</button>}
           {running && <button className="day-pill busy" title="Stop" onClick={() => void safe(api.call('diaStop', running.job))}>{working[running.job]}<Square size={11} fill="currentColor" /></button>}
           {!running && failed?.status === 'failed' && failed.id !== failedAway && failed.text !== 'Run stopped.' && (
             <span className="day-pill warn" title={failed.text}><button onClick={() => void runJob(failed.job, failed.meeting)}>{working[failed.job]} did not work. Try again</button><button aria-label="Dismiss" onClick={() => dismiss(failed.id)}><X size={14} /></button></span>
@@ -268,7 +269,7 @@ function Day({ state }: { state: State }) {
       <section className="day-read" aria-live={voice ? 'off' : 'polite'}>
         {voice ? <Spoken voice={voice} pane={voice.lines[voice.line]?.item ? pane : null} />
           : asked ? <Answer key={asked.run?.id ?? asked.text} {...page} asked={asked} close={() => setAsked(undefined)} />
-          : apps ? <Apps s={s} reads={state.reads} running={state.runs.find((r) => r.status === 'running' && r.job === 'pending')} now={now} close={() => setApps(false)} />
+          : apps ? <Apps s={s} reads={state.reads} slack={state.slack} running={state.runs.find((r) => r.status === 'running' && r.job === 'pending')} now={now} close={() => setApps(false)} />
           : byHour ? <Plan key={dateKey(new Date(other ?? now))} {...page} when={other ?? now} back={other === null ? undefined : () => look('day')} detail={(m) => <MeetingMore m={m} state={state} now={now} add={add} />} />
           : other !== null ? <OtherDay {...page} when={other} back={() => look('day')} />
           : zoom !== 'day' ? <Period key={zoom + (span ?? '')} {...page} level={zoom} at={span ?? now} turn={(t, z) => turn(z ?? zoom, t)} report={(run) => <Report run={run} />} />

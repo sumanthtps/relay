@@ -16,7 +16,7 @@ import { ThreadView } from './Thread'
 import { ChatView } from './Chat'
 import { Home } from './home/Home'
 import { Pane } from './Pane'
-import { TaxilaPage } from './Taxila'
+import { ShelfPage } from './Shelf'
 import { Toast } from './Toast'
 import { CheckupNote, ConnectorsPage } from './Connectors'
 import { Onboarding, Palette, UsagePage } from './Pages'
@@ -24,7 +24,7 @@ import { RiverPage } from './river/RiverPage'
 import { SettingsModal, CODE_THEMES, FONTS } from './Settings'
 import { I } from './icons'
 import { FileViewer } from './files'
-import { api, approveDraft, getState, goBack, goForward, handleEvent, isTaxilaTab, loadDetachedThread, loadState, newChat, noteSeen, orderedThreads, readStored, safe, set, toast as toastFn, useStore, syncMenuState } from './store'
+import { api, approveDraft, getState, goBack, goForward, handleEvent, isShelfTab, loadDetachedThread, loadState, newChat, noteSeen, orderedThreads, readStored, safe, set, toast as toastFn, useStore, syncMenuState } from './store'
 import type { Settings } from '../../shared/types'
 
 function useSystem(query: string): boolean {
@@ -321,7 +321,7 @@ function MainApp({ initialChatId }: { initialChatId?: string }) {
           {page === 'projects' && <RiverPage />}
           {(page === 'dia' || page === 'dia-ai') && <DiaPage key={page} daily={page === 'dia-ai'} />}
           {page === 'review' && <CodeReviewPage />}
-          {isTaxilaTab(page) && <TaxilaPage tab={page} />}
+          {isShelfTab(page) && <ShelfPage tab={page} />}
           {page === 'chat' && (session ? isHome ? <Home key={session.id} session={session} /> : <ChatView key={session.id} session={session} /> : (
             <ToHome />
           ))}
