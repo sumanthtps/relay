@@ -25,6 +25,10 @@ import { stepsLine } from '../../shared/stepsLine'
 import './chat-look.css'
 import { Composer, EFFORT_LABEL, EffortIcon, engineColor, type Destination } from './Composer'
 import { threadColor } from './Thread'
+import { RiskCard } from './RepoRisks'
+import { RuleIdeas } from './RuleIdeas'
+import { ThreadNeeds } from './ThreadNeeds'
+import { needs } from '../../shared/sidebar'
 import { ProjectIcon } from './ProjectSettings'
 import { useAway, usePopover } from './popover'
 import { addQuote, api, approveDraft, askInSideChat, getState, laneKey, loadSessionData, modelInfo, newChat, openRiver, openSession, safe, set, toast, useStore } from './store'
@@ -91,6 +95,7 @@ function Questions({ a }: { a: ApprovalRequest }) {
 }
 
 export function ApprovalCard({ a }: { a: ApprovalRequest }) {
+  if (a.risks) return <RiskCard a={a} />
   if (a.questions) return <Questions a={a} />
   const own = a.tool.startsWith('mcp__thunder__') ? a.tool.slice(14) : ''
   const input = a.input as { host?: string; label?: string; filled?: string[]; signIn?: boolean; paths?: string[]; files?: string[]; script?: string } | undefined
@@ -595,6 +600,10 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
   const showStart = !compact && !to && loadedMessages?.length === 0 && session.status === 'idle' && approvals.length === 0
   const virtual = settings?.virtualization !== false && !showAll && messages.length > 60
   const shown = virtual ? messages.slice(-60) : messages
+  // Outside the river a draft already carries its own Start button.
+  const waiting = project && !compact ? needs({ projects: [project], sessions: [session], plans: { [session.id]: plans }, approvals }).filter((n) => n.plans.length && (to || n.approvals.length || n.plans[0]!.status !== 'draft')) : []
+  const [allNeeds, setAllNeeds] = useState(false)
+  const waitingFor = waiting.map((n) => n.key).join()
   const lastLen = (mainLane?.text.length ?? 0) + messages.length + approvals.length + (mainLane?.events.length ?? 0)
   const lastUserId = messages.findLast((m) => m.role === 'user')?.id
   const toLatest = () => {
@@ -606,7 +615,7 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
   }, [session.id])
   useLayoutEffect(() => {
     if (!showStart && stick.current && !messageJump) toLatest()
-  }, [lastLen, session.id, showStart])
+  }, [lastLen, waitingFor, session.id, showStart])
   useLayoutEffect(() => {
     if (lastUserId && settings?.scrollOnSend !== false) {
       stick.current = true
@@ -695,7 +704,9 @@ export function ChatView({ session, compact, to }: { session: Session; compact?:
               {virtual && <button type="button" className="btn gh" style={{ alignSelf: 'center' }} onClick={() => setShowAll(true)}>Show {messages.length - 60} earlier messages</button>}
               {folded && <Folded messages={messages} onOpen={(id) => { setFolded(false); set({ messageJump: id }) }} />}
               {!folded && shown.map((m, i) => <div key={m.id} id={`msg-${m.id}`} className="transcript-message"><MessageView m={m} session={session} plans={plans} until={shown[i + 1]?.createdAt} before={shown.slice(0, i).findLast((x) => x.role !== 'user' && x.meta?.model)} links={!!to} look={look} />{m.role === 'assistant' && !session.projectId && !session.parentId && !m.meta?.streaming && <ShowWorks session={session} id={m.id} fresh={!busy && !messages.slice(messages.indexOf(m) + 1).some((x) => x.role !== 'system')} />}</div>)}
-              {approvals.some((a) => a.subtaskId) && (
+              {waiting.length > 0 && <ThreadNeeds list={waiting} all={allNeeds} showAll={() => setAllNeeds(true)} />}
+              {project && to && !busy && <RuleIdeas projectId={project.id} stamp={messages.length} one />}
+              {!project && approvals.some((a) => a.subtaskId) && (
                 <button type="button" className="btn" style={{ alignSelf: 'flex-start', color: 'var(--wn)' }} onClick={() => set({ pane: 'panel', openPlanId: approvals.find((a) => a.subtaskId)?.subtaskId?.split('/')[0] ?? null })}><I n="shield" />A step needs your input</button>
               )}
               {busy && !plans.some((p) => p.status === 'running') && !messages.some((x) => (x.meta as any)?.streaming) && <Typing since={session.updatedAt} />}

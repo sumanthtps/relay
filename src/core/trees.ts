@@ -5,6 +5,7 @@ import { dirname, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import { cleanEnv } from './env'
 import { prefixDiffPaths, splitDiffByFile } from '../shared/reviewDiff'
+import { hunksOf, pieces } from '../shared/extras'
 import type { ThreadDiff, ThreadTree } from '../shared/types'
 
 // Each thread that edits a Git project works in its own copy of the folder. Its changes reach the
@@ -12,7 +13,7 @@ import type { ThreadDiff, ThreadTree } from '../shared/types'
 const run = promisify(execFile)
 const MAX_UNTRACKED = 200 * 1024 * 1024
 const LINKED = ['node_modules', '.venv', 'venv']
-const WHO = ['-c', 'user.name=Thunder', '-c', 'user.email=thunder@localhost', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null']
+const WHO = ['-c', 'user.name=Thunder', '-c', 'user.email=thunder@localhost', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false']
 
 async function git(cwd: string, args: string[], env: Record<string, string> = {}): Promise<string> {
   try {
@@ -164,6 +165,25 @@ export async function threadDiffs(trees: ThreadTree[], dir: string): Promise<Thr
     all.removed += d.removed
   }
   return all
+}
+
+// Takes one part of a thread's changes back out of its copy, and leaves the rest.
+export async function dropHunk(t: ThreadTree, dir: string, key: string): Promise<boolean> {
+  const raw = await git(t.root, [...DIFF, t.base, await threadTree(t, dir)])
+  for (const f of splitDiffByFile(raw)) {
+    const { head, hunks } = hunksOf(f.diff)
+    const [piece] = [shown(t, f.path)].flatMap((path) => pieces({ files: [{ ...f, path }], added: 0, removed: 0 }).map((p, i) => ({ p, i })).filter((x) => x.p.key === key))
+    if (!piece) continue
+    // A new or deleted file is one part. In any other file only the lines go back, not its name.
+    const whole = /^(new|deleted) file mode/m.test(head)
+    const to = /^\+\+\+ .*$/m.exec(head)?.[0]
+    if (!whole && !to) return false
+    const file = join(dir, `drop-${process.pid}-${Math.random().toString(36).slice(2)}.patch`)
+    writeFileSync(file, (whole ? head : `${to!.replace(/^\+\+\+ ("?)b\//, '--- $1a/')}\n${to}\n`) + hunks[piece.i], { mode: 0o600 })
+    try { await git(t.path, ['apply', '-R', '--recount', '--whitespace=nowarn', file]) } finally { rmSync(file, { force: true }) }
+    return true
+  }
+  return false
 }
 
 export class MergeConflict extends Error {

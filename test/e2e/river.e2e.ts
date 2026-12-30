@@ -80,7 +80,7 @@ try {
   ok('river opens with its threads')
 
   await label('Coupon rounding fix').click()
-  await w.getByRole('button', { name: 'See changes' }).click()
+  await w.locator('.river-side').getByRole('button', { name: 'See changes' }).click()
   await w.getByRole('region', { name: 'Changes', exact: true }).getByText('money.ts').first().waitFor()
   await shot('3-changes')
   await w.locator('.river-side').getByRole('button', { name: 'Merge', exact: true }).click()

@@ -136,6 +136,96 @@ describe('threads in their own copy of the project', () => {
   })
 })
 
+describe('opening a project folder', () => {
+  const hook = (command: string) => { mkdirSync(join(work, '.claude'), { recursive: true }); writeFileSync(join(work, '.claude', 'settings.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command }] }] } })) }
+  const asked = async () => { await until(() => relay.pendingApprovals().some((a) => a.risks)); return relay.pendingApprovals().find((a) => a.risks)! }
+
+  it('asks once before anything runs, and again only when something changes', async () => {
+    hook('echo one')
+    const [a, b] = [await thread('EDIT_FILE x.txt=1'), await thread('EDIT_FILE y.txt=1')]
+    const both = Promise.all([relay.approvePlan(a), relay.approvePlan(b)])
+    const first = await asked()
+    expect(first.risks).toMatchObject({ changed: false, list: [{ detail: 'echo one' }] })
+    expect(git('worktree', 'list').trim().split('\n')).toHaveLength(1)
+    expect(relay.pendingApprovals()).toHaveLength(1)
+    relay.updateSession(chat, { permMode: 'full' })
+    expect(relay.pendingApprovals()).toHaveLength(1)
+    relay.resolveApproval(first.id, 'allow_once')
+    await both
+    expect([get(a).status, get(b).status]).toEqual(['done', 'done'])
+    relay.updateSession(chat, { permMode: 'auto' })
+    hook('echo two')
+    const c = await thread('EDIT_FILE z.txt=1')
+    const run = relay.approvePlan(c).catch(() => undefined)
+    const next = await asked()
+    expect(next.risks).toMatchObject({ changed: true, list: [{ detail: 'echo two' }] })
+    relay.resolveApproval(next.id, 'deny')
+    await run
+    await until(() => get(c).status === 'failed')
+    expect(existsSync(get(c).tree?.path ?? '/none')).toBe(false)
+    expect((await relay.projectRisks(project)).allowed).toHaveLength(1)
+  })
+})
+
+describe('changes nobody asked for', () => {
+  const said = (id: string) => get(id).extras?.map((x) => x.file)
+
+  it('are pointed out, and each is undone or kept by itself', async () => {
+    const id = await thread('EDIT_FILE new.txt=hello EDIT_FILE extra.txt=more EDIT_FILE extra2.txt=again')
+    await relay.approvePlan(id)
+    await until(() => !!get(id).extras)
+    expect(said(id)).toEqual(['extra.txt', 'extra2.txt'])
+    await relay.settleExtra(id, get(id).extras![0]!.key, true)
+    expect(get(id).diff!.files.map((f) => f.path)).toEqual(['extra2.txt', 'new.txt'])
+    expect(said(id)).toEqual(['extra2.txt'])
+    await relay.settleExtra(id, get(id).extras![0]!.key, false)
+    expect(get(id).extras).toBeUndefined()
+    const seen: string[] = []
+    const inner = (relay as any).runTurnInner.bind(relay)
+    ;(relay as any).runTurnInner = (r: any) => { seen.push(r.prompt); return inner(r) }
+    await relay.steerThread(id, 'EDIT_FILE other.txt=x')
+    expect(seen[0]).toContain('The user undid these parts')
+    expect(seen[0]).toContain('extra.txt')
+    await until(() => seen.some((x) => x.startsWith('Someone asked')))
+    await new Promise((r) => setTimeout(r, 500))
+    expect(get(id).extras).toBeUndefined()
+    await relay.mergeThread(id)
+    expect([existsSync(join(work, 'extra.txt')), existsSync(join(work, 'extra2.txt'))]).toEqual([false, true])
+  })
+
+  it('costs nothing for one change, or when it is turned off', async () => {
+    const seen: string[] = []
+    const inner = (relay as any).runTurnInner.bind(relay)
+    ;(relay as any).runTurnInner = (r: any) => { seen.push(r.prompt); return inner(r) }
+    await relay.approvePlan(await thread('EDIT_FILE extra.txt=more'))
+    relay.setProjectMeta(project, { extras: false })
+    await relay.approvePlan(await thread('EDIT_FILE new.txt=hello EDIT_FILE extra.txt=more'))
+    await new Promise((r) => setTimeout(r, 500))
+    expect(seen.filter((x) => x.startsWith('Someone asked'))).toEqual([])
+  })
+})
+
+describe('who wrote a line', () => {
+  it('is known after a merge, moves with the line, and goes with the merge', async () => {
+    writeFileSync(join(work, 'notes.txt'), 'mine\n')
+    const file = join(work, 'new.txt')
+    expect(relay.fileLines(join(work, 'notes.txt'))).toBeNull()
+    const id = await thread('EDIT_FILE new.txt=a-line-from-the-thread')
+    await relay.approvePlan(id)
+    await relay.mergeThread(id)
+    writeFileSync(file, `by hand\n${readFileSync(file, 'utf8')}`)
+    const found = relay.fileLines(file)!
+    expect(found.of.slice(0, 2)).toEqual([null, 0])
+    expect(found.chats[0]).toMatchObject({ planId: id, sessionId: chat, gone: false })
+    expect(found.chats[0]!.said).toBeTruthy()
+    expect(found.chats[0]!.asked).toContain('EDIT_FILE new.txt')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('by hand\n', ''))
+    await relay.undoMergeThread(id)
+    writeFileSync(file, 'a-line-from-the-thread\n')
+    expect(relay.fileLines(file)).toBeNull()
+  })
+})
+
 describe('the project brief', () => {
   it('passes one thread’s findings to the next, on the other provider too', async () => {
     const a = await thread('MAKE_BRIEF and EDIT_FILE new.txt=hello')
@@ -153,6 +243,24 @@ describe('the project brief', () => {
     expect(seen[0]).toContain('Money is stored in cents.')
     expect(relay.editBrief(project, a, { decided: ['Edited.'] })[0].decided).toEqual(['Edited.'])
     expect(relay.editBrief(project, a, null).some((e) => e.planId === a)).toBe(false)
+  })
+
+  it('keeps what a thread asks the person, until it is answered or put aside', async () => {
+    const ask = 'Should a saved card need its code again: always, or only on a new device?'
+    const open = () => relay.brief(project)[0].open
+    const id = await thread('MAKE_ASK')
+    await relay.approvePlan(id)
+    expect(get(id).asks).toEqual([ask])
+    expect(threadState(get(id))).toBe('need')
+    expect(open()).toEqual(['Needs an answer: ' + ask])
+    await relay.steerThread(id, 'Only on a new device')
+    expect(get(id).asks).toBeUndefined()
+    expect(open()).toEqual([])
+    expect(threadState(get(id))).toBe('ready')
+    await relay.steerThread(id, 'MAKE_ASK again')
+    relay.updateThread(id, { asks: [] })
+    expect(get(id).asks).toBeUndefined()
+    expect(open()).toEqual([])
   })
 
   it('keeps the thread’s worked example with its changes, and only for the changes it describes', async () => {

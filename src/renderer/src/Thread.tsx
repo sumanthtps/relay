@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { I } from './icons'
 import { Markdown } from './md'
 import { usePopover } from './popover'
+import { ThreadAsk } from './ThreadNeeds'
 import { MergeBar, ThreadChanges } from './ThreadChanges'
 import { hideBrief } from '../../shared/brief'
 import { openBrowser } from './Browser'
@@ -180,6 +181,7 @@ export function ThreadView({ session, plan, inWindow, river }: { session: Sessio
         {!!plan.queued?.length && <div className="thread-fw"><I n="clock" s={12} />Sends when it finishes</div>}
         <div ref={end} />
       </div>}
+      {!!plan.asks?.length && !running && <ThreadAsk plan={plan} />}
       <WaitCards session={session} planId={plan.id} />
       <GoalCard id={plan.id} />
       {!!plan.diff?.files.length && plan.status !== 'running' && <div className="thread-show"><ShowWorks session={session} id={plan.id} fresh version={plan.diff} /></div>}

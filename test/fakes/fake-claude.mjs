@@ -199,6 +199,11 @@ rl.on('line', async (line) => {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: text.includes('DOUBT') ? { met: false, missing: 'No test run in the record.' } : { met: true, missing: '' }, session_id: sessionId, usage, num_turns: 1 })
     return
   }
+  if (schema && JSON.parse(schema).properties?.extras) {
+    const extras = [...text.matchAll(/^\[(\d+)\] (\S*extra\S*)/gm)].map((m) => ({ n: Number(m[1]), why: `Adds ${m[2]}, which was not part of the request.` }))
+    out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { extras: [...extras, { n: 999, why: 'Not there.' }] }, session_id: sessionId, usage, num_turns: 1 })
+    return
+  }
   if (schema && JSON.parse(schema).properties?.stops) {
     const files = [...text.matchAll(/^File: (\S+)/gm)].map((m) => m[1])
     const stops = files.slice(0, 3).map((file, i) => ({ file, line: i ? 999 : 1, say: `Stop ${i + 1}: this is the part that changes ${file}.` }))
@@ -270,7 +275,8 @@ rl.on('line', async (line) => {
     if (wait) await new Promise((r) => setTimeout(r, Number(wait[1])))
     task('u6', 'TaskUpdate', { taskId: '3', status: 'completed' }, 'Updated task #3 status')
   }
-  if (text.includes('EMPTY_BRIEF')) reply += '\n\n<brief>\ndecided: none\nopen: none\n</brief>'
+  if (/(^|Goal: )MAKE_ASK/.test(text)) reply = 'The card form is ready.\n\n<brief>\ndecided: Cards are checked before paying.\nyou: Should a saved card need its code again: always, or only on a new device?\n</brief>'
+  else if (text.includes('EMPTY_BRIEF')) reply += '\n\n<brief>\ndecided: none\nopen: none\n</brief>'
   else if (text.includes('MAKE_EXAMPLE')) reply = 'The discount now leaves shipping out.\n\n<brief>\nexample: A 10% coupon on a 50.00 order with 10.00 shipping now gives 55.00. Before, it gave 54.00.\n</brief>'
   else if (text.includes('MAKE_BRIEF')) reply = 'Finished.\n\n<brief>\ndecided: Money is stored in cents.\nopen: The receipt page.\n</brief>'
   if (text.includes('ASK_INPUT')) {

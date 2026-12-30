@@ -26,7 +26,7 @@ describe('the first look at a folder', () => {
     }, true)
     mkdirSync(join(at, 'node_modules')); writeFileSync(join(at, 'node_modules', 'x.js'), '// TODO not ours')
     expect(await firstLook(at)).toEqual({
-      path: at, folder: true, repo: true, files: 5, more: false, known: false, name: 'Garden planner',
+      path: at, folder: true, repo: true, files: 5, more: false, risks: 0, known: false, name: 'Garden planner',
       instructions: 'React app in TypeScript. Follow AGENTS.md. Run npm run lint and npm run test before finishing.',
       tasks: ['Explain how the project is built', 'Run the tests and fix what fails', 'Go through the 2 TODO notes in the code']
     })

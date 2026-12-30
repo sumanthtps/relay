@@ -1,3 +1,5 @@
+import { RuleIdeas } from './RuleIdeas'
+import { RepoSafety } from './RepoRisks'
 import { Modal } from './Modal'
 import './project-settings.css'
 import { Fragment, useEffect, useState } from 'react'
@@ -90,8 +92,9 @@ export function ProjectSettings() {
             </>}
             {tab === 'instructions' && <>
               <H>Instructions</H>
-              <div className="srow-d" style={{ marginBottom: 8 }}>Tell Claude and Codex how to work in this project. Added to every chat and thread here, after your global instructions.</div>
+              <div className="srow-d" style={{ marginBottom: 8 }}>One set of rules for Claude and Codex. Added to every chat and thread here, after your global instructions.</div>
               <textarea className="inp" aria-label="Project instructions" style={{ width: '100%', minHeight: 260, padding: 10, fontFamily: 'var(--font)', lineHeight: 1.5 }} value={instr} onChange={(e) => setInstr(e.target.value)} onBlur={() => void safe(api.call('setInstructions', projectId, instr)).then(() => toast('Instructions saved'))} />
+              <RuleIdeas projectId={projectId} onAdd={setInstr} />
             </>}
             {tab === 'folders' && <>
               <H>Folders and output</H>
@@ -113,6 +116,7 @@ export function ProjectSettings() {
               <Row label="Routing" hint="Direct answers in one session, Auto plans when it helps, Plan always plans"><Seg<OrchestratorMode> value={(d.mode ?? session?.mode ?? 'auto') as OrchestratorMode} options={[{ v: 'off', l: 'Direct' }, { v: 'auto', l: 'Auto' }, { v: 'on', l: 'Plan' }]} onChange={(v) => void save({ defaults: { ...d, mode: v } })} /></Row>
               <Row label="Permissions"><Seg<PermMode> value={(d.permMode ?? session?.permMode ?? 'auto') as PermMode} options={[{ v: 'manual', l: 'Ask' }, { v: 'auto', l: 'Auto-run' }, { v: 'plan', l: 'Read-only' }, { v: 'full', l: 'Full access' }]} onChange={(v) => void save({ defaults: { ...d, permMode: v } })} /></Row>
             </>}
+            {tab === 'checks' && <><H>Safety</H><RepoSafety projectId={projectId} /></>}
             {tab === 'checks' && <ChecksPage projectId={projectId} own={project.path.split('/').pop()!} meta={meta} setMeta={setMeta} />}
             {tab === 'connectors' && <>
               <H>Connectors</H>
@@ -122,8 +126,8 @@ export function ProjectSettings() {
             </>}
             {tab === 'memory' && <>
               <H>Memory</H>
-              <div className="srow-d" style={{ marginBottom: 4 }}>Claude Code reads CLAUDE.md and Codex reads AGENTS.md from the project folder.</div>
-              {(['CLAUDE.md', 'AGENTS.md'] as const).map((f) => <Row key={f} label={f} hint={f === 'CLAUDE.md' ? 'Claude Code' : 'Codex'}><button type="button" className="btn sm" onClick={async () => { const p = await safe(api.call('ensureMemoryFile', projectId, f)); if (p) { close(); openFile(p) } }}>Open</button></Row>)}
+              <div className="srow-d" style={{ marginBottom: 4 }}>Rules in either file reach both Claude and Codex, so you write them once.</div>
+              {(['CLAUDE.md', 'AGENTS.md'] as const).map((f) => <Row key={f} label={f} hint={f === 'CLAUDE.md' ? 'Claude Code loads this one' : 'Codex loads this one'}><button type="button" className="btn sm" onClick={async () => { const p = await safe(api.call('ensureMemoryFile', projectId, f)); if (p) { close(); openFile(p) } }}>Open</button></Row>)}
               <Row label="Your Thunder memory" hint="Facts Thunder keeps about you across projects"><button type="button" className="btn sm" onClick={() => set({ projectSettings: null, settingsOpen: true, settingsTab: 'personal' })}>Manage</button></Row>
             </>}
             {tab === 'danger' && <>
@@ -156,6 +160,7 @@ function ChecksPage({ projectId, own, meta, setMeta }: { projectId: string; own:
   return <>
     <H>Checks</H>
     <Row label="Check after every edit" hint="These run on this Mac without asking, in the thread's own copy. They use none of your plans. Only what fails goes back to the thread, at most twice."><Toggle label="Check after every edit" on={!!meta.checks?.on} onChange={(v) => void save(v)} /></Row>
+    <Row label="Point out changes you didn’t ask for" hint="A light model reads each thread's finished changes. It uses a little of your plan."><Toggle label="Point out changes you didn’t ask for" on={meta.extras !== false} onChange={(v) => void safe(api.call('setProjectMeta', projectId, { extras: v })).then((m) => m && setMeta(m))} /></Row>
     {all.map((g) => <Fragment key={g.repo ?? ''}>
       {all.length > 1 && <h3 className="proj-repo"><I n="folder" s={14} />{g.repo ?? own}</h3>}
       {g.rows.map((c) => { const label = `${g.repo ? `${g.repo} ` : ''}${CHECK_NAMES[c.kind]}`; return <Row key={c.kind} label={CHECK_NAMES[c.kind]}><input className="inp mono" style={{ width: 300 }} spellCheck={false} aria-label={`${label} command`} placeholder={found.find((f) => key(f) === key(c))?.command ?? 'None'} value={text[key(c)] ?? ''} onChange={(e) => setText({ ...text, [key(c)]: e.target.value })} onBlur={() => { if (meta.checks) void save(meta.checks.on) }} /></Row> })}

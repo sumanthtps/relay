@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CodeReviewer } from '../src/core/codereview-runner'
-import { copyRepo, findOnMac, remoteOf, sameRepo } from '../src/core/repoFolder'
+import { copyRepo, findOnMac, listRepos, remoteOf, repoFolder, sameRepo } from '../src/core/repoFolder'
 import * as github from '../src/core/review'
+import { repoName } from '../src/shared/github'
 
 const shop = { owner: 'acme', repo: 'shop' }
 const home = () => realpathSync(mkdtempSync(join(tmpdir(), 'repo-folder-')))
@@ -49,6 +50,30 @@ describe('the folder of a repository', () => {
     await expect(copyRepo({ owner: 'acme', repo: 'gone' }, into, join(at, 'gone'))).rejects.toThrow('Could not copy acme/gone')
     await expect(copyRepo({ owner: 'acme', repo: '..' }, into, from)).rejects.toThrow('not valid')
     expect(readdirSync(into).sort()).toEqual(['shop', 'shop-2'])
+  })
+})
+
+describe('your repositories', () => {
+  it('reads every page, and says which are on this Mac', async () => {
+    const at = home(), row = (name: string) => ({ name, private: false, about: '' })
+    const own = clone(join(at, 'Documents/shop')), site = clone(join(at, 'Developer/site'), 'git@github.com:acme/site.git')
+    const ask = vi.spyOn(github, 'githubJson').mockResolvedValueOnce([...Array(98)].map((_, i) => row(`acme/r${i}`)).concat(row('acme/shop'), row('acme/site'))).mockResolvedValueOnce([row('acme/last')])
+    const rows = await listRepos([own], at)
+    expect(ask).toHaveBeenCalledTimes(2)
+    expect(rows).toHaveLength(101)
+    expect(rows.filter((r) => r.folder).map((r) => r.folder)).toEqual([own, site])
+  })
+
+  it('prefers a folder Thunder already works in, wherever that is', async () => {
+    const at = home(), own = clone(join(at, 'Documents/shop'))
+    clone(join(at, 'Developer/shop'))
+    expect(await repoFolder(shop, [join(at, 'gone'), own], at)).toBe(own)
+    expect(await repoFolder(shop, [], at)).toBe(join(at, 'Developer/shop'))
+  })
+
+  it('reads a name or an address, and nothing else', () => {
+    for (const x of ['acme/shop', ' https://github.com/acme/shop ', 'github.com/acme/shop.git', 'git@github.com:acme/shop.git', 'https://github.com/acme/shop/tree/main/src']) expect(repoName(x), x).toEqual(shop)
+    for (const x of ['', 'shop', 'acme/', 'acme/..', 'https://example.com/acme/shop', 'github.com/acme', '--upload-pack/x y']) expect(repoName(x), x).toBeNull()
   })
 })
 

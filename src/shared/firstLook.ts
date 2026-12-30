@@ -12,4 +12,6 @@ export interface FirstLook {
   tasks: string[]
   // The folder is already a project, so nothing is suggested over what is there.
   known: boolean
+  // Things in it that act by themselves. They are asked about before anything opens the folder.
+  risks: number
 }

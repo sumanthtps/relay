@@ -37,6 +37,8 @@ import type { AppNote } from '../shared/reviewApps'
 import { listPullQueue, mergesByViewer, type MergeCursor, type PullQueueKind } from '../core/pullQueues'
 import { INSTALL_COMMANDS } from '../core/env'
 import { ghLogin, ghStatus } from '../core/review'
+import { listRepos, repoFolder } from '../core/repoFolder'
+import { repoName } from '../shared/github'
 import { DEFAULT_SETTINGS, type ApprovalDecision, type Effort, type StepEdit, type BuildAction, type EngineId, type OrchestratorMode, type Profile, type Settings } from '../shared/types'
 import { hostname, platform, release, arch, homedir } from 'node:os'
 import type { RoutingRule } from '../core/router'
@@ -100,6 +102,7 @@ export function buildApi(relay: Relay, host: Host) {
   let connecting: AbortController | undefined
   const connectorBins = () => ({ claude: relay.engines.claudeCli.path, codex: relay.engines.codexCli.path })
   type Scan = Awaited<ReturnType<typeof scanArtifacts>>
+  const workFolders = () => relay.db.listProjects().flatMap((p) => [p.path, ...relay.repos(p.id).map((r) => r.path)])
   const claudeImports = () => relay.db.kvGet<ClaudeImport[]>('artifacts:claude') ?? []
   let scanner: Worker | undefined
   let running: Promise<Scan> | undefined
@@ -224,6 +227,12 @@ export function buildApi(relay: Relay, host: Host) {
       const had = relay.db.listProjects().find((x) => x.path === p)
       return had ? { ...look, name: had.name, instructions: relay.projectInstructions(had.id), tasks: [], known: true } : look
     },
+    githubRepos: () => listRepos(workFolders()),
+    githubRepoFolder: (name: string) => {
+      const ref = repoName(z.string().max(300).parse(name))
+      if (!ref) throw new Error('That repository name is not valid.')
+      return repoFolder(ref, workFolders())
+    },
     startTasks: (id: string, tasks: string[]) => relay.startTasks(z.string().parse(id), z.array(z.string().trim().min(1).max(300)).max(5).parse(tasks)),
     createProject: async (o: { name: string; instructions?: string; paths?: string[] }) => {
       const name = String(o.name ?? '').trim().slice(0, 80)
@@ -254,6 +263,11 @@ export function buildApi(relay: Relay, host: Host) {
     updateProject: (id: string, patch: { name?: string; pinned?: boolean }) => relay.db.updateProject(id, patch),
     removeProject: (id: string) => relay.db.removeProject(id),
     projectMeta: (id: string) => relay.projectMeta(id),
+    fileLines: (path: string) => relay.fileLines(path),
+    ruleIdeas: (id: string) => relay.ruleIdeas(id),
+    settleRule: (projectId: string, id: string, rule: string | null) => relay.settleRule(projectId, id, rule),
+    projectRisks: (id: string) => relay.projectRisks(id),
+    forgetRisks: (id: string) => relay.forgetRisks(id),
     setProjectMeta: (id: string, patch: Partial<import('../core/relay').ProjectMeta>) => relay.setProjectMeta(id, patch),
     revealPath: (p: string) => host.reveal(p),
     ensureMemoryFile: (projectId: string, name: 'CLAUDE.md' | 'AGENTS.md') => {
@@ -417,7 +431,7 @@ export function buildApi(relay: Relay, host: Host) {
       return relay.extensions(cwd, refresh)
     },
     react: (sessionId: string, messageId: string, emoji: string) => relay.react(sessionId, messageId, emoji),
-    updateThread: (planId: string, patch: { title?: string; pinned?: boolean; resolved?: boolean; remindAt?: number | null }) => relay.updateThread(planId, patch),
+    updateThread: (planId: string, patch: { title?: string; pinned?: boolean; resolved?: boolean; remindAt?: number | null; asks?: [] }) => relay.updateThread(planId, patch),
     deleteThread: (planId: string) => relay.deleteThread(planId),
     threadLink: (planId: string) => `thunder://thread/${planId}`,
     exportThread: async (planId: string) => {
@@ -589,6 +603,7 @@ export function buildApi(relay: Relay, host: Host) {
     setChecks: (projectId: string, on: boolean, steps: CheckCommand[]) => relay.setChecks(projectId, on, steps),
     checkThread: (planId: string) => { void relay.checkThread(planId).catch((e) => host.emit('error', { message: (e as Error).message })); return true },
     sendChecks: (planId: string) => { void relay.sendChecks(planId).catch((e) => host.emit('error', { message: (e as Error).message })); return true },
+    settleExtra: (planId: string, key: string, undo: boolean) => relay.settleExtra(planId, key, undo),
     skipChecks: (planId: string) => { relay.skipChecks(planId); return true },
     walkThread: (planId: string) => relay.walkThread(planId),
     threadChanges: (planId: string) => relay.threadChanges(planId),

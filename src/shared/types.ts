@@ -1,3 +1,5 @@
+import type { Extra } from './extras'
+import type { RepoRisk } from './repoRisk'
 import type { ThreadChecks } from './checks'
 import type { WorkStep } from './steps'
 export type EngineId = 'claude' | 'codex'
@@ -179,6 +181,10 @@ export interface Plan {
   checks?: ThreadChecks
   // One case worked through by the thread itself, for its changes as they are now.
   example?: string
+  // What only the person can answer or do, in the thread's own words, until they have.
+  asks?: string[]
+  // Parts of the changes that go beyond the request, until each is kept or undone.
+  extras?: Extra[]
   mergedAt?: number | null
   startedAt?: number
   finishedAt?: number
@@ -318,6 +324,8 @@ export interface ApprovalRequest {
   questions?: UserQuestion[]
   // Places that look like a secret in what a push would send. Never the value.
   secrets?: { id: string; file: string; line: number; kind: string }[]
+  // What a repository would do by itself, asked before Claude or Codex opens it.
+  risks?: { folder: string; list: RepoRisk[]; changed: boolean }
   onceOnly?: boolean
   id: string
   sessionId: string

@@ -33,6 +33,7 @@ export function threadLine(p: Plan, state: ThreadState, approvals: ApprovalReque
     if (ask) return ask.questions?.length ? 'Has a question' : 'Needs your OK'
     if (p.status === 'draft') return 'Start it?'
     if (p.status === 'paused') return 'Check, then go on'
+    if (p.asks?.length) return 'Has a question'
     if (p.status === 'failed') return 'Did not finish'
     if (p.race) return 'Compare the two'
     const first = mergeWaits(p, all)

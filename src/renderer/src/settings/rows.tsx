@@ -157,7 +157,7 @@ function ConnectorRule({ d }: { d: SettingsData }) {
   </div>
 }
 
-function GitHubSignIn({ d }: { d: SettingsData }) {
+export function GitHubSignIn({ d }: { d: Pick<SettingsData, 'login' | 'github' | 'checkGithub'> }) {
   const mine = d.login?.engine === 'github' ? (d.login as { done?: boolean; ok?: boolean; code?: string; url?: string; error?: string }) : null
   if (!d.github) return <span>Checking…</span>
   if (d.github.signedIn) return <span className="st-ok">Signed in</span>

@@ -1,0 +1,11 @@
+@import './thread-changes.css';
+.wl{font-size:12.5px;line-height:1.6}
+.wl-row{display:grid;grid-template-columns:44px minmax(0,1fr);cursor:pointer;border-radius:3px;content-visibility:auto;contain-intrinsic-height:auto 20px}
+.wl-row:hover>button,.wl-row.same>button,.wl-row.on>button{background:color-mix(in srgb,var(--ac) 14%,transparent);color:var(--tx)}.wl-row.on>button{font-weight:600}
+.wl-row>button{border:0;border-right:2px solid transparent;background:none;color:var(--tx2);font:inherit;font-family:var(--mono,ui-monospace,monospace);text-align:right;padding:0 9px 0 0;cursor:pointer;align-self:stretch;line-height:inherit;display:flex;justify-content:flex-end}
+.wl-row.by>button{border-right-color:var(--ac)}
+.wl-row>code{font-family:var(--mono,ui-monospace,monospace);white-space:pre-wrap;overflow-wrap:anywhere;padding-left:10px;min-height:1.6em;background:none}
+.wl-why{grid-column:1/-1;cursor:auto;margin:6px 0 10px 44px;padding:12px 14px;border:1px solid var(--ln);border-radius:10px;background:var(--pn);font-size:13.5px;line-height:1.5}
+.wl-why p{margin:2px 0 10px;overflow-wrap:anywhere;white-space:pre-line}.wl-why>p:only-child{margin:0}
+.wl-why small{color:var(--tx2);font-size:12px}.wl-head{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;margin-bottom:8px}
+.wl-why .md{margin:2px 0 10px}

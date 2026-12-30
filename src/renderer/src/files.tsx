@@ -1,3 +1,5 @@
+import { WrittenLines } from './WrittenLines'
+import type { FileLines } from '../../shared/lines'
 import { navigateGroup, navigationIndex } from './navigation'
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { File, FileCode, FileImage, FileText, FileJson, Folder, FileSpreadsheet, FileArchive, FileVideo, FileAudio, Presentation, Copy, ExternalLink, FolderOpen, ArrowUp, RefreshCw, X } from 'lucide-react'
@@ -146,7 +148,7 @@ function ImagePreview({ url, name, path }: { url: string; name: string; path: st
   </div>
 }
 
-function Body({ data, path, name, view }: { data: FileData; path: string; name: string; view: 'preview' | 'source' }) {
+function Body({ data, path, name, view, lines }: { data: FileData; path: string; name: string; view: 'preview' | 'source'; lines: FileLines | null }) {
   if (data.kind === 'dir') return <DirectoryPreview path={path} entries={data.entries} />
   if (data.kind === 'image') return <ImagePreview key={path} url={data.url} name={name} path={path} />
   if (data.kind === 'pdf') return <iframe title={name} src={data.url} style={{ width: '100%', height: '100%', border: 0, display: 'block' }} />
@@ -157,7 +159,7 @@ function Body({ data, path, name, view }: { data: FileData; path: string; name: 
     const md = /\.(md|markdown|mdx)$/i.test(path)
     return (
       <div style={{ padding: '14px 18px' }}>
-        {md && view === 'preview' ? <Markdown text={data.text ?? ''} base={path.split('/').slice(0, -1).join('/')} /> : <Markdown text={'```' + (md ? 'markdown' : langOf(path)) + '\n' + (data.text ?? '').replace(/```/g, '`\u200b``') + '\n```'} />}
+        {lines && !(md && view === 'preview') ? <WrittenLines text={data.text ?? ''} language={md ? 'markdown' : langOf(path)} lines={lines} name={name} /> : md && view === 'preview' ? <Markdown text={data.text ?? ''} base={path.split('/').slice(0, -1).join('/')} /> : <Markdown text={'```' + (md ? 'markdown' : langOf(path)) + '\n' + (data.text ?? '').replace(/```/g, '`\u200b``') + '\n```'} />}
         {data.truncated && <div style={{ color: 'var(--wn)', fontSize: 12.5 }}>Showing the first 2 MB.</div>}
       </div>
     )
@@ -194,6 +196,14 @@ export function FileViewer() {
   const pending = !loaded || loaded.revision !== revision
   const err = pending ? undefined : loaded.error
   const view = sourcePath === path ? 'source' : 'preview'
+  const [lines, setLines] = useState<FileLines | null>(null)
+  useEffect(() => {
+    setLines(null)
+    if (!path || data?.kind !== 'text') return
+    let live = true
+    void api.call('fileLines', path).then((l) => { if (live) setLines(l) }, () => {})
+    return () => { live = false }
+  }, [path, data])
   const refresh = () => setRevision((value) => value + 1)
   useEffect(() => {
     if (!path) return
@@ -266,7 +276,7 @@ export function FileViewer() {
         <div className={data && ['pdf', 'office', 'sheet', 'image', 'media'].includes(data.kind) ? '' : 'scroll'} style={{ flexGrow: 1, minHeight: 0, overflow: data && ['pdf', 'office', 'sheet', 'image'].includes(data.kind) ? 'hidden' : 'auto' }}>
           {err && <Fallback path={path} why={err} retry={() => { refreshButton.current?.focus(); refresh() }} />}
           {!data && !err && <div className="empty" role="status" style={{ paddingTop: '18vh' }}>{slow ? 'Rendering preview…' : 'Loading…'}</div>}
-          {data && <Body key={`${path}:${loaded.revision}`} data={data} path={path} name={name} view={view} />}
+          {data && <Body key={`${path}:${loaded.revision}`} data={data} path={path} name={name} view={view} lines={lines} />}
         </div>
     </aside>
   )

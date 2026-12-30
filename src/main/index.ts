@@ -321,7 +321,7 @@ else app.whenReady().then(async () => {
     setTimeout(() => {
       const goal = relay!.goals()[p.id]
       if (relay!.waits()[p.id] || goal && goal.state !== 'paused') return
-      notify(p.status === 'done' ? 'Task finished' : 'Task finished with problems', p.title, p.sessionId)
+      notify(p.asks?.length ? `${p.title} needs you` : p.status === 'done' ? 'Task finished' : 'Task finished with problems', p.asks?.[0] ?? p.title, p.sessionId)
     }, 1000)
   })
   const lastGoal = new Map<string, string>()

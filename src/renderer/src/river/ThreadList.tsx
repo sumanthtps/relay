@@ -78,7 +78,7 @@ function Row({ row, plans, approvals, now, hot, card }: { row: ThreadRow; plans:
   const steps = useSteps(p, row.line)
   const asks = threadApprovals(p, approvals)
   // A card already shows the question or the result.
-  const told = card && (asks.length > 0 || canMerge(p))
+  const told = card && (asks.length > 0 || !!p.asks?.length || canMerge(p))
   const rename = (title: string) => { setRenaming(false); if (title.trim() && title !== p.title) void safe(api.call('updateThread', p.id, { title: title.trim() })) }
   return (
     <div role="group" className={`rt${card ? ' card' : ''}`} aria-label={p.title} onPointerEnter={() => hot([p.id])} onPointerLeave={() => hot([])}>
