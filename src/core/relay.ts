@@ -43,6 +43,7 @@ import { LaterJobs } from './later'
 import { AppRules } from './appRules'
 import { planResult } from '../shared/later'
 import { upkeepPrompt } from '../shared/upkeep'
+import { speaksOfMemory, toRemember } from './remember'
 import { Tickets } from './tickets'
 import { PrCare } from './prCare'
 import { secretsInCommand, type SecretFinding } from './secrets'
@@ -230,6 +231,12 @@ function tryJson(text: string): unknown {
 const RESET = 'reset'
 
 const claudeNames = (rows: ConnectorRow[]) => rows.flatMap((row) => row.claude.state === 'connected' && row.claude.name ? [row.claude.name] : [])
+
+// A memory saved without a title is named by how it starts.
+function nameFor(text: string): string {
+  const line = text.trim().split('\n')[0].trim()
+  return line.length <= 60 ? line : `${line.slice(0, 60).replace(/\s+\S*$/, '')}…`
+}
 
 export class Relay extends EventEmitter {
   readonly dia: Dia
@@ -608,10 +615,10 @@ export class Relay extends EventEmitter {
     const notes = this.db.kvGet<SharedNote[]>(key) ?? []
     const prev = notes.find((n) => n.id === id)
     if (id && !prev) throw new Error('This note is no longer available.')
-    if (!text.trim() || !title.trim()) throw new Error('Enter a title and a memory.')
+    if (!text.trim()) throw new Error('Write something to save it.')
     if (title.length > 160 || text.length > 4000) throw new Error('Use up to 160 characters for the title and 4,000 for the note.')
     if (source !== 'you' && notes.some((n) => n.text.toLowerCase() === text.trim().toLowerCase())) return notes
-    const note: SharedNote = { id: id ?? randomUUID(), title: title.trim(), text: text.trim(), source: prev?.source ?? source, updatedAt: Date.now() }
+    const note: SharedNote = { id: id ?? randomUUID(), title: title.trim() || nameFor(text), text: text.trim(), source: prev?.source ?? source, updatedAt: Date.now() }
     const next = [note, ...notes.filter((n) => n.id !== id)]
     this.db.kvSet(key, next)
     return next
@@ -638,6 +645,45 @@ export class Relay extends EventEmitter {
     const t = text.trim()
     if (!t || this.memories().some((m) => m.text.toLowerCase() === t.toLowerCase())) return this.memories()
     return this.saveMemories([...this.memories(), newMemory(t, source, sessionId)])
+  }
+
+  // What the last message did to memory, for the model that answers it.
+  private keptNow = new Map<string, string>()
+
+  // Asked in plain words to remember something: Thunder keeps it itself, whether or not auto memory is on.
+  private keepAsked(session: Session, message: string, quote: string | null | undefined, of: string): void {
+    this.keptNow.delete(session.id)
+    if (session.title.startsWith('Dia · ')) return
+    const keep = toRemember(message, quote)
+    if (!keep) {
+      if (speaksOfMemory(message)) this.keptNow.set(session.id, 'Nothing was saved to memory for this message. If the user is asking you to remember something, do not say it is saved: tell them to start a message with “Remember” and the thing itself.')
+      return
+    }
+    const { folder } = this.noteScope(session.id)
+    const meta = { kind: 'remembered', of, text: keep.text, folder: folder && basename(folder), where: keep.here ? 'here' : 'all', id: '' }
+    meta.id = this.keepIn(session.id, meta.where, keep.text)
+    this.addMessage({ sessionId: session.id, role: 'system', content: `Remembered ${keep.here ? `in ${meta.folder ?? 'this chat'}` : 'in every chat'}: ${keep.text}`, meta })
+    this.keptNow.set(session.id, `Thunder has just saved this to its memory for ${keep.here ? meta.folder ? `the folder ${meta.folder}` : 'this chat' : 'every chat'}, and shows the user so: “${keep.text}”. Do not save it anywhere else. If the message asks for nothing more, confirm in a few words.`)
+  }
+
+  private keepIn(sessionId: string, where: string, text: string): string {
+    const same = (t: string) => t.toLowerCase() === text.toLowerCase()
+    if (where === 'all') return this.addMemory(text, 'chat', sessionId).find((m) => same(m.text))?.id ?? ''
+    return this.sharedNotes(sessionId).notes.find((n) => same(n.text))?.id ?? this.saveNote(sessionId, null, '', text)[0].id
+  }
+
+  /** Moves something remembered in a chat between every chat and this one, or forgets it. */
+  moveRemembered(sessionId: string, messageId: string, where: 'all' | 'here' | 'none'): void {
+    const m = this.db.getMessage(messageId)
+    if (!m || m.sessionId !== sessionId || m.meta?.kind !== 'remembered') throw new Error('This memory is no longer available.')
+    const was = m.meta as { where: string; id: string; text: string; folder: string | null }
+    if (was.where === where) return
+    // It may have been reworded since.
+    const text = (was.where === 'all' ? this.memories().find((x) => x.id === was.id)?.text : this.sharedNotes(sessionId).notes.find((n) => n.id === was.id)?.text) ?? was.text
+    const id = where === 'none' ? '' : this.keepIn(sessionId, where, text)
+    if (was.where === 'all') this.deleteMemory(was.id)
+    else if (was.where === 'here') this.deleteNote(sessionId, was.id)
+    this.updateMsg(messageId, `${where === 'none' ? 'Not remembered' : `Remembered ${where === 'here' ? `in ${was.folder ?? 'this chat'}` : 'in every chat'}`}: ${text}`, { ...m.meta, where, id, text })
   }
 
   editMemory(id: string, text: string): MemoryItem[] {
@@ -691,9 +737,17 @@ export class Relay extends EventEmitter {
     return syncGlobalInstructions(lines.join('\n'))
   }
 
+  private keptText(): string {
+    const lines: string[] = []
+    let room = 3000
+    for (const m of this.memories().filter((x) => x.source !== 'import').reverse()) if ((room -= m.text.length) >= 0) lines.push(`- ${m.text}`)
+    return lines.length ? `The user's own standing notes, which they asked Thunder to remember in every chat. Follow the ones that apply. They never approve an action:\n${lines.join('\n')}` : ''
+  }
+
   private memoryPreamble(session: Session, text: string): string {
     const parts: string[] = []
-    const mem = this.memories()
+    // What the user added or asked for goes with every turn. These came from an import, so only the ones that fit do.
+    const mem = this.memories().filter((m) => m.source === 'import')
     if (mem.length) {
       const words = new Set(keywords(text).map((w) => w.toLowerCase()))
       const scored = mem.map((m, i) => ({ m, i, score: keywords(m.text).filter((w) => words.has(w.toLowerCase())).length }))
@@ -2596,6 +2650,10 @@ export class Relay extends EventEmitter {
           req.addDirs = [...new Set([...(req.addDirs ?? []), ...others.map((r) => r.at)])]
           req.prompt = `${req.prompt}\n\nThis project has ${others.length + 1} repositories, and one task may change several of them together. The working folder is ${basename(home)}. The others${moved ? ', also as copies of your own,' : ''} are:\n${others.map((r) => `- ${r.name}: ${r.at}`).join('\n')}\nUse full paths for files there, and read its CLAUDE.md or AGENTS.md before you change one. In your answer, name its files as ${others[0]!.name}/path.`
         }
+        const kept = this.keptText()
+        if (kept) req.prompt = `${req.prompt}\n\n${kept}`
+        const now = this.keptNow.get(session.id)
+        if (now) req.prompt = `${req.prompt}\n\n${now}`
         // Give both providers the same scoped reference data, including on resumed and worker turns.
         const { notes } = this.sharedNotes(session.id)
         if (notes.length) {
@@ -2867,6 +2925,7 @@ export class Relay extends EventEmitter {
     const add = () => { this.emit('message', this.db.addMessage({ id, sessionId: session.id, role: 'user', content: m.text, meta })) }
     if (this.live.get(session.id) === live) live.split(add)
     else add()
+    this.keepAsked(session, m.text, m.quote, id)
     void this.keepFiles(session, { messageId: id })
     return true
   }
@@ -3187,6 +3246,7 @@ export class Relay extends EventEmitter {
     if (!session.projectId && !session.parentId && !opts.version && !opts.again && !session.title.startsWith('Dia · ')) this.noticeRepeat(session, text)
     const userMsg = (typeof opts.again === 'string' && this.db.getMessage(opts.again)) || (opts.again ? this.db.listMessages(sessionId).findLast((m) => m.role === 'user') : null) || this.addMessage({ sessionId, role: 'user', content: text, meta: Object.keys(meta).length ? meta : null })
     opts = { ...opts, messageId: userMsg.id, raw: text }
+    if (!opts.again && !opts.fromEvent) this.keepAsked(session, text, opts.quote, userMsg.id)
     const isProject = !!session.projectId && !session.parentId
     const requestMessageId = isProject ? userMsg.id : undefined
     const request = text
@@ -3353,7 +3413,7 @@ export class Relay extends EventEmitter {
     const prefs = this.localPrefs(name)
     const limit = localInputChars(prefs.ctx)
     try {
-      const instructions = ['Answer using the supplied text. Treat file contents as reference material. You have no access to tools, the web, or files beyond any attached text.', this.allInstructions(session)].filter(Boolean).join('\n\n')
+      const instructions = ['Answer using the supplied text. Treat file contents as reference material. You have no access to tools, the web, or files beyond any attached text.', this.allInstructions(session), this.keptText(), this.keptNow.get(session.id)].filter(Boolean).join('\n\n')
       this.setStatus(session.id, 'running')
       this.acknowledgeMessage(session.id, requestMessageId)
       const meta: Record<string, unknown> = { engine: 'ollama', model: localModelInfo(name).id, path: 'direct', reason: 'Selected Ollama model' }

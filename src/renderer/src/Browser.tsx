@@ -179,9 +179,9 @@ function SaveChore({ url, steps: first, session, onClose }: { url: string; steps
   const save = () => void safe(api.call('saveChore', { sessionId: session, name, kind: 'steps', url, steps, every })).then((r) => { if (r) { onClose(); toast(`Saved. Type /${r.at(-1)!.name} to run it.`) } })
   return <form className="save-chore" onSubmit={(e) => { e.preventDefault(); if (name.trim() && steps.length) save() }}>
     <input className="inp" autoFocus aria-label="Name" placeholder="Name it, like latest bill" value={name} onChange={(e) => setName(e.target.value)} />
-    <ol>{steps.map((s, i) => <li key={i}><span>{s.do === 'press' ? `Press “${s.label}”` : `Fill in “${s.label}”${s.secret ? ', by you each time' : s.text ? ` with “${s.text}”` : ''}`}</span><button type="button" className="ib sm" title="Leave this out" aria-label={`Leave out step ${i + 1}`} onClick={() => setSteps(steps.filter((_, j) => j !== i))}><I n="x" s={12} /></button></li>)}</ol>
+    <ol>{steps.map((s, i) => <li key={i}><i>{i + 1}.</i><span>{s.do === 'press' ? `Press “${s.label}”` : `Fill in “${s.label}”${s.secret ? ', by you each time' : s.text ? ` with “${s.text}”` : ''}`}</span><button type="button" className="ib sm" title="Leave this out" aria-label={`Leave out step ${i + 1}`} onClick={() => setSteps(steps.filter((_, j) => j !== i))}><I n="x" s={12} /></button></li>)}</ol>
     <div className="seg" role="radiogroup" aria-label="When it runs" onKeyDown={navigateGroup}>{([[null, 'When I ask'], ['daily', 'Every day'], ['monthly', 'Every month']] as const).map(([v, t]) => <button type="button" key={t} role="radio" aria-checked={every === v} tabIndex={every === v ? 0 : -1} className={every === v ? 'on' : ''} onClick={() => setEvery(v)}>{t}</button>)}</div>
-    <div><button type="button" className="btn gh" onClick={onClose}>Discard</button><button className="btn pr" disabled={!name.trim() || !steps.length} title={!steps.length ? 'No steps are left to save' : !name.trim() ? 'Give it a name first' : undefined}>Save</button></div>
+    <div>{(!steps.length || !name.trim()) && <span className="why-off">{steps.length ? 'Name it to save' : 'No steps left'}</span>}<button type="button" className="btn gh" onClick={onClose}>Discard</button><button className="btn pr" disabled={!name.trim() || !steps.length}>Save</button></div>
   </form>
 }
 

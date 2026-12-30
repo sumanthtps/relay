@@ -144,6 +144,30 @@ try {
   await win.locator('.web-held').getByRole('button', { name: 'Done', exact: true }).click()
   await win.getByLabel('Name', { exact: true }).fill('My bills')
   await shot('06-taught')
+  // In the panel as it opens, and at its narrowest: every choice on one line inside its row, and each step's number, words and button level.
+  const box = win.locator('.save-chore')
+  for (const width of [0, 333]) {
+    if (width) await box.evaluate((el, w) => { el.style.width = `${w}px` }, width)
+    const seen = await box.evaluate((el) => {
+      const row = el.querySelector('.seg')!.getBoundingClientRect(), buttons = [...el.querySelectorAll('.seg button')].map((b) => ({ at: b.getBoundingClientRect(), spills: b.scrollHeight > b.clientHeight }))
+      const step = [...el.querySelector('li')!.children].map((x) => x.getBoundingClientRect()).map((r) => r.top + r.height / 2)
+      return { width: el.getBoundingClientRect().width, inside: buttons.every(({ at, spills }) => !spills && at.top >= row.top && at.bottom <= row.bottom && at.right <= row.right), oneRow: new Set(buttons.map((b) => b.at.top)).size === 1, level: Math.max(...step) - Math.min(...step) }
+    })
+    check(seen.width >= 333 && seen.inside && seen.oneRow && seen.level <= 1, `the box for saving steps is tidy ${JSON.stringify(seen)}`)
+    await shot(`06-taught-${width || 'wide'}`)
+  }
+  await box.evaluate((el) => { el.style.width = '' })
+  // The same kind of switch elsewhere, with long words in little room: it takes a second row, and nothing spills out.
+  const spill = await win.evaluate(() => {
+    const at = document.createElement('div'); at.style.width = '170px'; document.querySelector('.app')!.append(at)
+    const bad = ['seg', 'seg sm'].filter((c) => {
+      at.innerHTML = `<div class="${c}">${['Files and chat', 'Medium and up', 'Every month'].map((t) => `<button>${t}</button>`).join('')}</div>`
+      const row = at.firstElementChild!.getBoundingClientRect()
+      return row.width > 170 || [...at.querySelectorAll('button')].some((b) => b.scrollHeight > b.clientHeight || b.getBoundingClientRect().bottom > row.bottom || b.getBoundingClientRect().right > row.right)
+    })
+    at.remove(); return bad
+  })
+  check(!spill.length, `switches keep their words inside ${spill}`)
   await win.locator('.save-chore').getByRole('button', { name: 'Save' }).click()
   await win.locator('.save-chore').waitFor({ state: 'detached' })
   await say('/my-bills')
