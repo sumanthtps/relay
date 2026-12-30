@@ -120,6 +120,9 @@ export function pageText(p: WebPage, o: { from?: number; find?: string; access?:
   ].filter(Boolean).join('\n\n')
 }
 
+// Shown as a picture by the chat page.
+export const DRAW_NOTE = 'When a flowchart or another diagram helps, write it as a ```mermaid code block. This app shows it as a drawing.'
+
 export const WEB_NOTE = 'You can use web pages beside this chat with the thunder tools: open_page, read_page, press, fill, look, hand_over, and control for everything else a browser does (back, tabs, scrolling, keys, dragging, files, scripts). To sort files use plan_tidy, and to delete them bin_files. Use them when a page must be seen, clicked or filled in, and your usual web search for plain lookups. When you state a fact from a page you opened there, link the fact to its place, as [₹799](https://site/page#:~:text=exact%20words%20from%20the%20page), with %20 for each space.'
 
 export const WEB_TOOLS = ['open_page', 'read_page', 'press', 'fill', 'look', 'hand_over', 'control'] as const

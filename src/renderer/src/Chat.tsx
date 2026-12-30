@@ -36,13 +36,19 @@ import { addQuote, api, approveDraft, askInSideChat, getState, laneKey, loadSess
 
 import { folderFailure } from '../../shared/folder'
 import { stepKey } from '../../shared/types'
+import { answeredLine, answeredTip, type Answered } from '../../shared/answered'
 import type { ApprovalRequest, ChatMessage, Effort, Plan, RelayEvent, Session, Usage } from '../../shared/types'
 
 const modelLabel = (id: string) => modelInfo(id)?.label ?? id
 
-export function ReplyModel({ model, usage }: { model: string; usage?: Usage }) {
+export function SwapLine({ meta }: { meta: Record<string, unknown> }) {
+  const line = meta.answered ? answeredLine(meta.answered as Answered, String(meta.engine), modelLabel) : null
+  return line ? <p className="answer-swap"><I n="refresh" s={13} />{line}</p> : null
+}
+
+export function ReplyModel({ model, usage, tip }: { model: string; usage?: Usage; tip?: string }) {
   const spend = usage && usageTokens(usage) > 0 ? spendOf(model, usage) : null
-  return <span className="answer-model" title={spend ? `${dollars(spend)}\n${spendTip(spend)}` : undefined}>{modelLabel(model)}</span>
+  return <span className="answer-model" title={[tip, spend && `${dollars(spend)}\n${spendTip(spend)}`].filter(Boolean).join('\n') || undefined}>{modelLabel(model)}</span>
 }
 
 export function fmtPct(n: number): string {
@@ -131,7 +137,7 @@ export function StepsRow({ events, title = 'Activity', live = false, answered = 
   const [chosen, setChosen] = useState<boolean | null>(null)
   const list = useRef<HTMLDivElement>(null)
   // Thunder's browser writes its own steps, in plain words.
-  const actions = events.filter((e) => ['tool_call', 'diff', 'error'].includes(e.kind) && !String(e.payload.tool ?? '').startsWith('mcp__thunder__') ||
+  const actions = events.filter((e) => ['tool_call', 'diff', 'error'].includes(e.kind) && !e.payload.picture && !String(e.payload.tool ?? '').startsWith('mcp__thunder__') ||
     (e.kind === 'status' && ['web', 'escalated', 'rerouted', 'failed'].includes(String(e.payload.state))))
   const working = live && !answered
   // Opening or closing it by hand lasts until the answer arrives. Then it folds.
@@ -157,6 +163,7 @@ export function StepsRow({ events, title = 'Activity', live = false, answered = 
           const failed = !!result?.payload.isError || e.kind === 'error' || p.state === 'failed'
           const pending = live && e.kind === 'tool_call' && !result
           const ms = result ? result.at - e.at : 0
+          if (e.kind === 'tool_call' && p.tool === 'ImageGeneration') return <div role="listitem" key={e.id} data-s={pending ? 'work' : undefined}><div className="timeline-label"><I n="palette" s={15} color={failed ? 'var(--bd)' : undefined} /><span>{failed ? 'No picture was made' : pending ? 'Making the picture' : 'Made a picture'}</span>{ms >= 1000 && <small>in {Math.round(ms / 1000)}s</small>}</div></div>
           if (e.kind === 'tool_call' && p.tool === 'WebSearch') {
             const { title, detail } = describeWebSearch(result?.payload.input ?? p.input, pending)
             const label = failed ? 'Web search failed' : title
@@ -222,6 +229,7 @@ function toolVerb(tool: string): string {
   if (tool === 'Bash') return 'Running a command'
   if (tool === 'Read') return 'Reading'
   if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') return 'Editing'
+  if (tool === 'ImageGeneration') return 'Making the picture'
   if (tool === 'Grep' || tool === 'Glob' || tool === 'WebSearch') return 'Searching'
   if (tool === 'WebFetch') return 'Fetching'
   if (tool === 'TaskCreate' || tool === 'TaskUpdate') return 'Planning'
@@ -405,6 +413,7 @@ function MessageView({ m, session, plans, until, links, before, look }: { m: Cha
     return (
       <div className="msg" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
         {typeof meta.quote === 'string' && <SentQuotes quote={meta.quote} />}
+        {meta.picture && <span className="asked-picture"><I n="palette" s={12} />Picture</span>}
         {(Array.isArray(meta.imagePaths) || Array.isArray(meta.files)) && <div className="attachments" style={{ justifyContent: 'flex-end', marginBottom: 2 }}>
           {((meta.imagePaths as string[]) ?? []).map((p) => <SentImage key={p} path={p} />)}
           {((meta.files as string[]) ?? []).map((p) => <button key={p} type="button" className="attach-file" title={p} onClick={() => openFile(p)}>{fileIcon(p, !/\.[a-z0-9]{1,8}$/i.test(p), 16)}<span>{middleTruncate(p.split('/').pop() ?? p, 26)}</span></button>)}
@@ -465,11 +474,14 @@ function MessageView({ m, session, plans, until, links, before, look }: { m: Cha
           {local ? <I n="cpu" s={18} /> : <ProviderLogo engine={claude ? 'claude' : 'codex'} size={look ? 16 : 20} />}
         </span>
         {!look && <strong>{name}</strong>}
-        <ReplyModel model={meta.model} usage={streaming ? undefined : meta.usage} />
+        <ReplyModel model={meta.model} usage={streaming ? undefined : meta.usage} tip={streaming ? undefined : answeredTip(meta.answered, String(meta.engine))} />
         {!look && meta.effort && <EffortIcon effort={meta.effort} size={13} />}
       </div>}
+      {!streaming && <SwapLine meta={meta} />}
       {!isFinal && lane && <StepsRow look={look} live={streaming} title={streaming ? 'Working on your request' : 'Activity'} events={lane.events.filter((e) => e.at >= m.createdAt && (!until || e.at < until) && (!meta.endedAt || e.at <= meta.endedAt))} answered={!!text} />}
-      {text ? <Markdown text={text} reply /> : streaming ? null : meta.error ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
+      {text ? <Markdown text={text} reply /> : streaming ? null : meta.error ? null : meta.pictures || meta.pictureLimit ? null : <span style={{ color: 'var(--tx3)' }}>(no text)</span>}
+      {Array.isArray(meta.pictures) && <div className="made-pictures">{(meta.pictures as string[]).map((p) => <SentImage key={p} path={p} />)}</div>}
+      {meta.pictureLimit && <p className="answer-swap"><I n="warn" s={13} />Your ChatGPT plan has no pictures left for now{meta.pictureLimit.resetsAt ? `. More on ${new Date(meta.pictureLimit.resetsAt).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' })}` : ''}.</p>}
       {meta.error && meta.error !== text && !streaming && <div className="err-line"><span>{String(meta.error).slice(0, 400)}</span>{authError(meta.error) && <SignInButton engine={String(meta.engine ?? session.engine)} />}</div>}
       {meta.error && meta.error === text && !streaming && authError(meta.error) && <div className="err-line"><SignInButton engine={String(meta.engine ?? session.engine)} /></div>}
       {streaming && <ActivityLine events={(lane?.events ?? []).filter((e) => e.at >= m.createdAt)} engine={meta.engine} />}

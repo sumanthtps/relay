@@ -1,4 +1,6 @@
 import { lookBack } from '../core/week'
+import { stamp } from '../core/backup'
+import type { Better, TrialPick } from '../shared/trial'
 import { firstLook } from '../core/firstLook'
 import type { CheckCommand } from '../shared/checks'
 import { copiedFiles } from './copied'
@@ -82,6 +84,7 @@ export interface Host {
   openChatWindow: (sessionId: string) => void
   openProviderSettings: () => void
   openPlace: (place: BarPlace) => void
+  restart: () => void
   setMenuState: (st: Record<string, boolean>) => void
   openPathDefault: (p: string) => Promise<void>
   saveFile: (name: string) => Promise<string | null>
@@ -207,6 +210,34 @@ export function buildApi(relay: Relay, host: Host) {
     },
     frontWindow: () => host.frontWindow(),
     limitPace: () => relay.limitPace(),
+    trials: () => relay.trials.list(),
+    trialTasks: () => relay.trials.past(),
+    trialCost: (p: TrialPick) => relay.trials.cost(p),
+    trialStart: (p: TrialPick) => relay.trials.start(p),
+    trialStop: () => relay.trials.stop(),
+    trialChoose: (id: string, taskId: string, mine: Better) => relay.trials.choose(id, taskId, mine),
+    newVersion: () => relay.newVersion(),
+    hideVersion: () => relay.hideVersion(),
+    lookForVersion: () => relay.lookForVersion(true),
+    backupState: () => relay.backupState(),
+    backupSave: async () => {
+      const file = await host.saveFile(`Thunder ${stamp(Date.now())}.thunderbackup`)
+      return file ? relay.backup(file.endsWith('.thunderbackup') ? file : `${file}.thunderbackup`) : null
+    },
+    backupFolder: async () => {
+      const folder = await host.pickFolder()
+      return folder ? relay.saveSettings({ backupFolder: folder }) : null
+    },
+    backupNow: () => relay.autoBackup(),
+    backupOpen: async () => {
+      const [file] = await host.pickAnyFiles()
+      return file ? relay.openBackup(file) : null
+    },
+    backupRestore: (undo: boolean) => { relay.restoreBackup(undo === true); host.restart() },
+    moveProject: async (id: string) => {
+      const path = await host.pickFolder()
+      return path ? relay.moveProject(id, path) : null
+    },
     menuBarState: barState,
     menuBarStopDia: stopDiaInBar,
     menuBarHide: hideBar,
@@ -562,13 +593,13 @@ export function buildApi(relay: Relay, host: Host) {
     },
     externalSessions: (projectId: string | null) => relay.externalSessions(projectId),
     importSession: (e: { engine: EngineId; nativeId: string; title: string }, projectId: string | null) => relay.importSession(e, projectId),
-    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = [], extra: { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean; when?: 'now' | 'after'; goal?: GoalDraft | null } = {}) => {
+    send: async (id: string, text: string, imagePaths: string[] = [], forceMode?: OrchestratorMode, quote?: string | null, files: string[] = [], extra: { newThread?: boolean; threadId?: string | null; after?: string | null; race?: boolean; when?: 'now' | 'after'; goal?: GoalDraft | null; picture?: boolean } = {}) => {
       const kept = files.filter((f) => existsSync(f))
       if (extra.goal && extra.when && relay.isBusy(id)) relay.setGoal(id, extra.goal)
       if (extra.when && relay.isBusy(id)) return relay.post(id, text, { images: imagePaths, files: kept, quote, when: extra.when })
       relay.checkSend(id)
       const images = loadImages(imagePaths)
-      relay.send(id, text, { images, forceMode, quote, files: kept, newThread: !!extra.newThread, threadId: extra.threadId, after: extra.after, race: extra.race, goal: extra.goal }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
+      relay.send(id, text, { images, forceMode, quote, files: kept, newThread: !!extra.newThread, threadId: extra.threadId, after: extra.after, race: extra.race, goal: extra.goal, picture: !!extra.picture }).catch((e) => host.emit('error', { sessionId: id, message: (e as Error).message }))
       return 'sent' as const
     },
     changeQueue: (id: string, item: string, change: 'remove' | 'first' | 'now') => relay.changeQueue(id, item, change),

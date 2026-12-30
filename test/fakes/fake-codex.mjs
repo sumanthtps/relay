@@ -51,6 +51,7 @@ async function turn(threadId, turnId, params) {
   }
   if (text.startsWith('Give a second opinion')) reply = JSON.stringify({ verdict: 'agree', summary: 'Same answer.', differences: [] })
   else if (params.outputSchema?.properties?.verdict) reply = JSON.stringify({ verdict: text.includes('REJECT_BUILD') ? 'fail' : 'pass', reason: 'Reviewed worker evidence' })
+  else if (params.outputSchema?.properties?.better) reply = JSON.stringify({ better: 'same', why: 'Both answers say the same thing.' })
   else if (params.outputSchema?.properties?.reply) {
     if (process.env.FAKE_SLACK) appendFileSync(process.env.FAKE_SLACK + '.log', JSON.stringify({ write: text, model: params.model ?? t.model }) + '\n')
     const other = /=== Message from (\w+)/.exec(text)?.[1] ?? 'Someone'
@@ -81,6 +82,16 @@ async function turn(threadId, turnId, params) {
   if (text.includes('DISCONNECT')) process.exit(1)
   if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, images: params.input.length - 1, threadId })
   if (process.env.FAKE_CONNECTORS && params.input.some((i) => i.type === 'mention' && i.path === 'app://slack-fixture')) reply += ' · Slack app selected'
+  if (text.includes('$imagegen ')) {
+    const item = { type: 'imageGeneration', id: 'pic1', status: 'inProgress', revisedPrompt: null, failure: null }
+    out({ method: 'item/started', params: { threadId, turnId, item } })
+    await new Promise((r) => setTimeout(r, 300))
+    const full = text.includes('NO_PICTURES_LEFT')
+    out({ method: 'item/completed', params: { threadId, turnId, item: { ...item, status: full ? 'failed' : 'completed', failure: full ? { type: 'usageLimitExceeded', limitId: 'codex', resetsAt: Math.floor(Date.now() / 1000) + 7200 } : null, result: full ? '' : 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' } } })
+    reply = full ? 'I could not make it.' : `One picture. on=${t.pictures}`
+  }
+  if (text.includes('PICTURES_ON?')) reply = `on=${t.pictures}`
+  if (text.includes('REROUTE')) out({ method: 'model/rerouted', params: { threadId, turnId, fromModel: params.model, toModel: 'gpt-6-luna', reason: 'highRiskCyberActivity' } })
   if (text === 'WEB_SEARCH_ACTIVITY') {
     const item = { type: 'webSearch', query: '', action: null }
     const notify = (method, fields) => out({ method, params: { threadId, turnId, item: { ...item, ...fields } } })
@@ -166,7 +177,7 @@ rl.on('line', (line) => {
     case 'thread/start': {
       const unknown = Object.keys(p.config ?? {}).find((k) => /^mcp_servers\..+\.enabled$/.test(k) && k !== 'mcp_servers.gmail.enabled')
       if (process.env.FAKE_SLACK && unknown) return out({ id: msg.id, error: { code: -32600, message: 'invalid transport in ' + unknown } })
-      const id = randomUUID(); threads.set(id, { model: p.model, total: 0, cwd: p.cwd, servers: p.config?.mcp_servers }); return reply({ thread: { id, turns: [] }, model: p.model, reasoningEffort: null }) }
+      const id = randomUUID(); threads.set(id, { model: p.model, total: 0, cwd: p.cwd, servers: p.config?.mcp_servers, pictures: p.config?.['features.image_generation'] }); return reply({ thread: { id, turns: [] }, model: p.model, reasoningEffort: null }) }
     case 'thread/resume': { if (!threads.has(p.threadId)) threads.set(p.threadId, { model: p.model, total: 5000 }); threads.get(p.threadId).cwd = p.cwd; if (p.config?.mcp_servers) threads.get(p.threadId).servers = p.config.mcp_servers; return reply({ thread: { id: p.threadId, turns: [] }, model: p.model }) }
     case 'turn/start': { const turnId = randomUUID(); reply({ turn: { id: turnId, items: [], status: 'inProgress' } }); setTimeout(() => turn(p.threadId, turnId, p), 5); return }
     case 'turn/interrupt': return reply({})

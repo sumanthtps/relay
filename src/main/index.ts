@@ -9,6 +9,7 @@ import { ownsBar, startMenuBar } from './menubar'
 import type { BarPlace } from '../shared/menuBar'
 import { createBrowser, type Browser } from './browser'
 import { Relay } from '../core/relay'
+import { finishRestore } from '../core/backup'
 import { isExtensionChange } from '../core/extensions'
 import { buildApi, type RelayApi } from './api'
 import { Terms } from '../core/terms'
@@ -296,7 +297,13 @@ else app.whenReady().then(async () => {
   if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(join(import.meta.dirname, '../../build/icon.png'))
   setPreviewCache(join(app.getPath('temp'), 'relay-previews'))
   handleScheme()
-  try { relay = new Relay(dataDir) } catch (e) {
+  try {
+    const pastes = join(app.getPath('userData'), 'pastes')
+    finishRestore(dataDir, pastes)
+    relay = new Relay(dataDir)
+    relay.version = app.getVersion()
+    relay.pastes = pastes
+  } catch (e) {
     const { response } = await dialog.showMessageBox({ type: 'error', message: 'Thunder could not open its data', detail: `${(e as Error).message}\n\n${dataDir}`, buttons: ['Try again', 'Show the folder', 'Quit'], defaultId: 0, cancelId: 2 })
     if (response === 0) app.relaunch()
     if (response === 1) shell.showItemInFolder(dataDir)
@@ -379,7 +386,7 @@ else app.whenReady().then(async () => {
   // macOS registers both current and legacy thread links from the app bundle.
   if (pendingFiles.length) setTimeout(askAboutFiles, 1500)
   if (pendingLink) { const l = pendingLink; pendingLink = null; setTimeout(() => openThreadLink(l), 1500) }
-  for (const ev of ['dia', 'code-review', 'tickets', 'shown', 'extensions', 'project-meta', 'reach', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'behind', 'wait', 'goal', 'rewound', 'status', 'settings', 'auto-approve', 'schedules', 'later', 'event-rules', 'app-rules', 'catalog', 'context-changed', 'memories', 'profile', 'focus', 'focus-over']) {
+  for (const ev of ['dia', 'code-review', 'tickets', 'shown', 'extensions', 'project-meta', 'reach', 'plan-deleted', 'brief', 'event', 'message', 'session', 'plan', 'approval', 'approval-resolved', 'queue', 'messages', 'handover', 'web-sites', 'chores', 'tidy', 'repeat', 'learned', 'behind', 'wait', 'goal', 'rewound', 'status', 'settings', 'auto-approve', 'schedules', 'later', 'event-rules', 'app-rules', 'catalog', 'context-changed', 'memories', 'profile', 'focus', 'focus-over', 'trial', 'backup', 'new-version']) {
     relay.on(ev, (data: unknown) => send(ev, data))
   }
   relay.setWebHost(browser?.host ?? null)
@@ -439,6 +446,7 @@ else app.whenReady().then(async () => {
       newMainWindow(sessionId)
     },
     openPlace,
+    restart: () => { app.relaunch(); app.quit() },
     openProviderSettings: () => tellMain('menu', 'provider-settings'),
     setMenuState: (st) => { const next = { ...menuState, ...st }; if (JSON.stringify(next) !== JSON.stringify(menuState)) { menuState = next; buildMenu() } },
     emit: send,
@@ -485,6 +493,11 @@ else app.whenReady().then(async () => {
     note.on('click', () => n.sessionId ? tellMain('open-session', n.sessionId) : tellMain('open-review', null))
     note.show()
   })
+  if (process.env.RELAY_RELEASES_URL || app.isPackaged && !process.env.RELAY_DATA_DIR) {
+    const look = () => void relay?.lookForVersion().catch(() => undefined)
+    setTimeout(look, process.env.RELAY_RELEASES_URL ? 500 : 30_000)
+    setInterval(look, 12 * 60 * 60 * 1000).unref()
+  }
   if (!process.env.RELAY_DATA_DIR) {
     setInterval(() => void relay?.codeReviewer.autoTick(), 20 * 60 * 1000).unref()
     setInterval(() => relay?.codeReviewer.remindLater(), 60 * 1000).unref()

@@ -1,4 +1,8 @@
 import { SlackDrafter } from './slackDrafts'
+import { acceptBackup, canUndo, makeBackup, openBackup, pruneBackups, stamp, undoRestore } from './backup'
+import { COMPARE_SCHEMA, Trials } from './trials'
+import { isNewer, latestVersion, type NewVersion } from './updates'
+import { backupDue, type BackupInfo, type BackupState } from '../shared/backup'
 import { assistantTitle } from '../shared/assistant'
 import { Rewinder, CannotKeep } from './rewind'
 import { GOAL_OVER, JUDGE_SCHEMA, MAX_ROUNDS, goalAsk, goalNext, judgeAsk, runCheck, takeClaim, type Claim } from './goals'
@@ -12,8 +16,8 @@ import { clock } from '../shared/dia-day'
 import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
-import { basename, dirname, join, relative, resolve } from 'node:path'
-import { accessSync, constants, existsSync, lstatSync, realpathSync, rmSync, mkdirSync, opendirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, extname, join, relative, resolve } from 'node:path'
+import { accessSync, constants, copyFileSync, existsSync, lstatSync, realpathSync, rmSync, mkdirSync, opendirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { isFolderError } from '../shared/folder'
 import { canSteer, waves, nextWave, downstreamDepth, refreshSkips, setSkipped, usageTokens } from '../shared/waves'
 import { addEvaluator, addOracle, removeExtra, buildReport, captureEvidence, checkOutcome, evidenceSummary, EVALUATION_SCHEMA, roleInstructions } from './build'
@@ -29,7 +33,7 @@ import { alike, findRepeat, gist } from './repeats'
 import { createExtension } from './authoring'
 import { placeSkill, printOnDisk, readSkill, searchSkills, skillHome, writeSkill } from './skillshop'
 import { applyMoves, belongsToMac, findFiles, listFolder, planMoves, undoMoves } from './tidy'
-import { pressRisk, runWebTool, siteOf, WEB_NOTE, type WebDeps, type WebHost, type WebResult } from './web'
+import { pressRisk, runWebTool, siteOf, WEB_NOTE, DRAW_NOTE, type WebDeps, type WebHost, type WebResult } from './web'
 import { ApprovalServer, type DeskTool, type ApprovalAnswer, type ApprovalAsk } from './approval-server'
 import { buildLogs, type LogGroup } from './logs'
 import { discoverClaude, discoverCodex, expandPrompt, type Extension } from './extensions'
@@ -50,7 +54,7 @@ import { PrCare } from './prCare'
 import { secretsInCommand, type SecretFinding } from './secrets'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, commandReaches, needsCare, isDangerous } from './policy'
 import { loadImages, saveWholeChat, shortBrief, sinceThen, shortenAsk, wholeChat, withContext, type Version, Versions } from './chat'
-import { runClaudeTurn, runCodexTurn, type Steer, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
+import { type MadePicture, runClaudeTurn, runCodexTurn, type Steer, type RunContext, type TurnRequest, type TurnResult, type Emit } from './workers'
 import { askedEngine, autoDecide, isWork, guessKind, matchThread, finalAnswerPrompt, parsePlan, PLAN_JSON_SCHEMA, plannerInstructions, taskPacket, toSubtasks, topoOrder } from './planner'
 import { chatLocal } from './localModels'
 import { readLocalAttachment } from './localAttachment'
@@ -94,6 +98,7 @@ import type {
   OrchestratorMode,
   Plan,
   PlanRow,
+  Project,
   RelayEvent,
   RelayEventKind,
   Session,
@@ -195,6 +200,8 @@ export interface SendOptions {
   upkeep?: 'changes' | 'packages'
   after?: string | null
   race?: boolean
+  // Make a picture, on the ChatGPT plan.
+  picture?: boolean
   version?: { of: string; n: number; count: number }
   // Runs an earlier message again, without adding it to the chat a second time.
   again?: string | true
@@ -206,6 +213,8 @@ export interface SendOptions {
   // Apps that are off, which the person chose to go without.
   withoutApps?: string[]
 }
+
+const PICTURE_NOTE = 'Use only the built-in image tool. Make one picture unless more were asked for. Never use the script or an API key. Do not write files or run commands. Afterwards say in one short sentence what you made, without a path or a link.'
 
 const switchedOff = (row: ConnectorRow): boolean => (['claude', 'codex'] as const).some((e) => row[e].off) && (['claude', 'codex'] as const).every((e) => row[e].off || row[e].state !== 'connected')
 
@@ -416,6 +425,7 @@ export class Relay extends EventEmitter {
       this.checkWaits()
       this.tickSchedules()
       void this.later.tick().catch(() => undefined)
+      void this.autoBackup()
     }, 30_000)
   }
 
@@ -452,6 +462,7 @@ export class Relay extends EventEmitter {
   async shutdown(): Promise<void> {
     this.closing = true
     for (const s of this.showing.values()) s.abort()
+    this.trials.stop()
     await this.showLine.catch(() => undefined)
     this.dia.stop()
     this.slack.stop()
@@ -800,11 +811,116 @@ export class Relay extends EventEmitter {
     }
   }
 
+  readonly trials = new Trials({
+    db: () => this.db,
+    models: () => this.catalog().filter((m) => !localModelName(m.id)),
+    available: (e) => this.engineAvailable(e),
+    perPercent: () => this.engines.tokensPerPercent(),
+    pick: (e, tier) => preferredModel(this.catalog(), e, tier) ?? null,
+    skillEngine: async (invoke) => (await this.extensions(homedir())).find((x) => x.kind === 'skill' && x.invoke.trim() === invoke.trim())?.engine ?? null,
+    again: async (session, ask, model, signal) => {
+      const service = this.serviceSession(), cwd = checkFolder(this.cwdFor(session))
+      const ctx = { ...this.makeContext({ ...session, id: service.id, permMode: 'plan' }, null, model.engine, [], true), cwd, unattended: true, watched: true }
+      const res = await this.runTurn({
+        engine: model.engine, model: model.id, effort: supportedEffort(model, session.effort), cwd, signal, ctx, persist: false, emit: () => undefined,
+        prompt: [this.memoryPreamble(session, ask), ask].filter(Boolean).join('\n\n'), instructions: this.allInstructions(session), ...(model.engine === 'codex' ? { pictures: false } : {})
+      }, session)
+      this.recordUsage(service, { id: 'service', kind: 'review' }, model.engine, model.id, res.usage, 'worker')
+      return res
+    },
+    judge: (model, prompt, signal) => this.oneShot({ engine: model.engine, model: model.id, effort: supportedEffort(model, 'medium'), jsonSchema: COMPARE_SCHEMA, prompt, signal }),
+    changed: (t) => this.emit('trial', t)
+  })
+
+  // Set by the app, which knows its own number.
+  version = '0'
+  // Where the app keeps pictures pasted into chats.
+  pastes: string | null = null
+  private backingUp: Promise<unknown> | null = null
+
+  backupState(): BackupState {
+    const last = this.db.kvGet<{ at: number; file: string }>('backup:last')
+    return {
+      last, error: this.db.kvGet<string>('backup:error'), folder: this.settings.backupFolder, undo: canUndo(this.dataDir),
+      missing: this.db.listProjects().filter((p) => !existsSync(p.path)).map(({ id, name, path }) => ({ id, name, path }))
+    }
+  }
+
+  backup(file: string): Promise<BackupInfo> {
+    if (this.backingUp) throw new Error('A backup is being made already.')
+    const made = makeBackup(this.db, this.dataDir, file, this.version, Date.now(), this.pastes).then((info) => {
+      if (this.db.open) { this.db.kvSet('backup:last', { at: info.at, file }); this.db.kvDelete('backup:error') }
+      return info
+    }).finally(() => { this.backingUp = null; this.emit('backup', null) })
+    this.backingUp = made
+    return made
+  }
+
+  newVersion(): NewVersion | null {
+    const found = this.db.kvGet<NewVersion>('update:found')
+    return found && this.settings.versionCheck && isNewer(found.version, this.version) && this.db.kvGet('update:hidden') !== found.version ? found : null
+  }
+
+  hideVersion(): void {
+    const found = this.newVersion()
+    if (found) { this.db.kvSet('update:hidden', found.version); this.emit('new-version', null) }
+  }
+
+  /** `asked` is a press on the button, which also brings back a notice that was put away. */
+  async lookForVersion(asked = false): Promise<NewVersion | null> {
+    if (!asked && !this.settings.versionCheck) return null
+    const found = await latestVersion(this.version, process.env.RELAY_RELEASES_URL)
+    if (!this.db.open) return null
+    if (found) this.db.kvSet('update:found', found)
+    else this.db.kvDelete('update:found')
+    if (asked) this.db.kvDelete('update:hidden')
+    this.emit('new-version', this.newVersion())
+    return found
+  }
+
+  private triedBackup = 0
+  async autoBackup(now = Date.now()): Promise<void> {
+    const { backupEvery, backupFolder } = this.settings, last = this.db.kvGet<{ at: number }>('backup:auto')?.at ?? null
+    // After a failure, such as a disk that is not plugged in, it tries again each hour.
+    if (!backupFolder || this.backingUp || !backupDue(backupEvery, last, now) || now - this.triedBackup < 3_600_000) return
+    this.triedBackup = now
+    try {
+      if (!statSync(backupFolder, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`The backup folder is not there: ${backupFolder}`)
+      await this.backup(join(backupFolder, `Thunder auto ${stamp(now)}.thunderbackup`))
+      if (!this.db.open) return
+      this.db.kvSet('backup:auto', { at: now })
+      pruneBackups(backupFolder)
+    } catch (e) {
+      if (!this.db.open) return
+      this.db.kvSet('backup:error', (e as Error).message)
+      this.emit('backup', null)
+    }
+  }
+
+  openBackup(file: string) { return openBackup(this.dataDir, file) }
+
+  // Takes effect at the next start, before anything reads the data.
+  restoreBackup(undo: boolean): void {
+    if (this.working() || this.pending.size) throw new Error('Wait until running work is done, or stop it first.')
+    if (undo) undoRestore(this.dataDir)
+    else acceptBackup(this.dataDir)
+  }
+
+  moveProject(id: string, path: string): Project {
+    checkFolder(path)
+    const chats = this.db.listSessions().filter((s) => s.projectId === id)
+    if (chats.some((s) => this.isBusy(s.id))) throw new Error('Stop the work in this project first.')
+    this.db.moveProject(id, path)
+    // A provider's own record of a chat belongs to the old folder.
+    for (const s of chats) { const next = this.db.updateSession(s.id, { nativeSessionId: null, orchestratorSessionId: null }); if (next) this.emit('session', next) }
+    return this.db.getProject(id)!
+  }
+
   async deleteAllLocalData(): Promise<void> {
     this.dia.clear()
     for (const s of this.db.listSessions({})) this.stop(s.id)
     for (const t of ['message', 'plan', 'event', 'usage', 'outcome', 'engine_session', 'limit_snapshot', 'routing_rule', 'allow_rule', 'tool_call', 'kv', 'pinned_item', 'session', 'project']) this.db.db.exec(`DELETE FROM ${t}`)
-    for (const d of ['project-files', 'workspaces', 'outputs']) rmSync(join(this.dataDir, d), { recursive: true, force: true })
+    for (const d of ['project-files', 'workspaces', 'outputs', 'before-restore', 'restore-next']) rmSync(join(this.dataDir, d), { recursive: true, force: true })
     this.settings = this.db.getSettings()
     this.syncInstructions()
   }
@@ -3245,11 +3361,18 @@ export class Relay extends EventEmitter {
     if (opts.images?.length) { meta.images = opts.images.length; meta.imagePaths = opts.images.flatMap((i) => (i.path ? [i.path] : [])) }
     if (opts.files?.length) meta.files = opts.files
     if (opts.quote) meta.quote = opts.quote
+    if (opts.picture) meta.picture = true
     if (opts.version) { meta.versionOf = opts.version.of; meta.version = { n: opts.version.n, count: opts.version.count } }
     if (!session.projectId && !session.parentId && !opts.version && !opts.again && !session.title.startsWith('Dia · ')) this.noticeRepeat(session, text)
     const userMsg = (typeof opts.again === 'string' && this.db.getMessage(opts.again)) || (opts.again ? this.db.listMessages(sessionId).findLast((m) => m.role === 'user') : null) || this.addMessage({ sessionId, role: 'user', content: text, meta: Object.keys(meta).length ? meta : null })
     opts = { ...opts, messageId: userMsg.id, raw: text }
     if (!opts.again && !opts.fromEvent) this.keepAsked(session, text, opts.quote, userMsg.id)
+    if (userMsg.meta?.picture) {
+      const m = preferredModel(this.catalog(), 'codex', 'mid') ?? this.catalog().find((x) => x.engine === 'codex')
+      if (!m || !this.engineAvailable('codex')) throw new Error('Pictures are made by Codex, which is not available right now.')
+      await this.direct(session, `$imagegen ${withContext(text, opts.quote, opts.files)}\n\n${PICTURE_NOTE}`, 'Picture', { ...opts, picture: true, engineOverride: { engine: 'codex', model: m.id, label: m.label } })
+      return
+    }
     const isProject = !!session.projectId && !session.parentId
     const requestMessageId = isProject ? userMsg.id : undefined
     const request = text
@@ -3660,7 +3783,7 @@ export class Relay extends EventEmitter {
       const say = () => {
         if (told) return
         told = true
-        this.addMessage({ sessionId: session.id, role: 'assistant', content: out || frow.resultSummary || '', meta: { kind: 'final', planId, model: row.assignment.model, engine: local ? 'ollama' : row.assignment.engine, ...(local ? {} : { effort: row.assignment.effort }), usage: res.usage, contentTokenCount: out === raw.text ? raw.contentTokenCount : undefined, steer: true } })
+        this.addMessage({ sessionId: session.id, role: 'assistant', content: out || frow.resultSummary || '', meta: { kind: 'final', planId, model: row.assignment.model, engine: local ? 'ollama' : row.assignment.engine, ...(local ? {} : { effort: row.assignment.effort }), usage: res.usage, answered: raw.answered, contentTokenCount: out === raw.text ? raw.contentTokenCount : undefined, steer: true } })
       }
       if (checks.length) {
         say()
@@ -3691,6 +3814,28 @@ export class Relay extends EventEmitter {
       if (!this.isBusy(session.id)) this.setStatus(session.id, 'idle')
       this.afterThread(planId)
     }
+  }
+
+  // Codex leaves pictures in its own hidden folder. They belong with the chat's other files.
+  private keepPictures(session: Session, made: MadePicture[]): string[] {
+    const out: string[] = []
+    let folder: string | null = null
+    try { folder = this.ensureOutputFolder(session) } catch { }
+    made.forEach((p, i) => {
+      const type = p.path ? extname(p.path).toLowerCase() : '.png'
+      if (!['.png', '.jpg', '.jpeg', '.webp'].includes(type)) return
+      try {
+        const base = join(folder ?? join(this.dataDir, 'outputs'), `Picture ${stamp(Date.now())}${made.length > 1 ? ` ${i + 1}` : ''}`)
+        mkdirSync(dirname(base), { recursive: true })
+        let to = base + type
+        for (let n = 2; existsSync(to); n++) to = `${base} (${n})${type}`
+        if (p.path) copyFileSync(p.path, to)
+        else writeFileSync(to, Buffer.from(p.base64!, 'base64'))
+        out.push(to)
+        this.emitEvent(session.id, null, 'diff', { picture: true, files: [{ path: to, kind: 'add', diff: '' }] })
+      } catch { if (p.path && existsSync(p.path)) out.push(p.path) }
+    })
+    return out
   }
 
   private async direct(session: Session, text: string, reason: string, opts: SendOptions, requestMessageId?: string, handoff = false): Promise<void> {
@@ -3790,12 +3935,13 @@ export class Relay extends EventEmitter {
         resumeId,
         forkAt: at,
         onLive: (steer) => { live.steer = steer },
-        instructions: [this.allInstructions(session), web && WEB_NOTE].filter(Boolean).join('\n\n'),
+        instructions: [this.allInstructions(session), (session.engine === 'claude' || !resumeId) && DRAW_NOTE, web && WEB_NOTE].filter(Boolean).join('\n\n'),
         web: web && session.engine === 'claude',
         ...(webToken ? { mcpServers: { thunder: { url: this.approvals.webUrl(webToken), tool_timeout_sec: 7200 } } } : {}),
         ctx,
         emit: this.makeEmit(session.id, null, sink),
         signal: run.controller.signal,
+        ...(session.engine === 'codex' && !session.projectId ? { pictures: !!opts.picture } : {}),
         name: session.title
       }, session)
       let res = await turn(text, session.nativeSessionId, forkAt)
@@ -3815,6 +3961,7 @@ export class Relay extends EventEmitter {
         this.db.addEngineSession(session.id, null, session.engine, res.nativeId, session.model)
       }
       const content = res.text || sink.text
+      const pictures = this.keepPictures(session, res.pictures ?? [])
       const tier = findModel(this.catalog(), session.model)?.tier ?? 'mid'
       this.updateMsg(assistant.id, content || (res.cancelled ? 'Stopped.' : (res.error ?? '')), {
         engine: session.engine,
@@ -3828,6 +3975,9 @@ export class Relay extends EventEmitter {
         reason,
         usage: res.usage,
         context: res.context,
+        answered: res.answered,
+        ...(pictures.length ? { pictures } : {}),
+        ...(res.pictureLimit ? { pictureLimit: res.pictureLimit } : {}),
         contentTokenCount: res.contentTokenCount,
         heavyEq: heavyEquivalent(res.usage, tier),
         error: res.ok ? null : res.error,
@@ -4358,7 +4508,7 @@ export class Relay extends EventEmitter {
     } else if (plan.rows.length === 1) {
       const r = plan.rows[0]
       const local = !!localModelName(r.assignment.model)
-      this.addMessage({ sessionId: session.id, role: 'assistant', content: r.resultSummary ?? '', meta: { kind: 'final', planId: plan.id, engine: local ? 'ollama' : r.assignment.engine, model: r.assignment.model, ...(local ? {} : { effort: r.assignment.effort }), usage: r.usage, thread: true } })
+      this.addMessage({ sessionId: session.id, role: 'assistant', content: r.resultSummary ?? '', meta: { kind: 'final', planId: plan.id, engine: local ? 'ollama' : r.assignment.engine, model: r.assignment.model, ...(local ? {} : { effort: r.assignment.effort }), usage: r.usage, answered: r.answered, thread: true } })
     } else await this.finalAnswer(session, plan)
     if (stopped()) return
     await this.settleTree(plan)
@@ -4438,6 +4588,7 @@ export class Relay extends EventEmitter {
         }, evaluator ? undefined : session, evaluator ? [] : plan.imagePaths, row, () => this.saveProgress(plan))
         const res = checkOutcome(row, plan.rows, evaluator ? raw : this.noteFrom(plan.id, raw, sink), ctx.cwd, existsSync)
         const local = !!localModelName(row.assignment.model)
+        row.answered = raw.answered
         if (!local || usageTokens(res.usage) > 0) {
           if (row.usage) addUsage(row.usage, res.usage)
           else row.usage = { ...res.usage }
@@ -5510,7 +5661,7 @@ export class Relay extends EventEmitter {
 
   private async decide(ctx: RunContext, tool: string, input: any): Promise<{ allow: boolean; decidedBy: string; why?: string }> {
     const live = this.db.getSession(ctx.sessionId)?.permMode
-    if (live) ctx.permMode = live === 'acceptEdits' ? 'auto' : live
+    if (live && !ctx.unattended) ctx.permMode = live === 'acceptEdits' ? 'auto' : live
     const reaches = classifyTool(tool) === 'exec' && commandReaches(String(input?.command ?? ''), this.db.kvGet<string[]>(`off-limits:${ctx.sessionId}`) ?? [])
     if (reaches) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect: 'exec', decision: 'deny', decidedBy: 'app Dia never touches' })
@@ -5535,6 +5686,10 @@ export class Relay extends EventEmitter {
     if (closed) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: closed })
       return { allow: false, decidedBy: closed }
+    }
+    if (ctx.unattended && sideEffect !== 'read') {
+      this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'deny', decidedBy: 'reading only' })
+      return { allow: false, decidedBy: 'reading only', why: 'This run may only read. Answer without it.' }
     }
     if (ctx.only?.(tool, input)) {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: 'you approved it' })
@@ -5581,6 +5736,7 @@ export class Relay extends EventEmitter {
       this.db.audit({ sessionId: ctx.sessionId, subtaskId: ctx.subtaskId, engine: ctx.engine, tool, sideEffect, decision: 'allow', decidedBy: verdict.reason })
       return { allow: true, decidedBy: verdict.reason }
     }
+    if (ctx.unattended) return { allow: false, decidedBy: 'nobody to ask' }
     const request: ApprovalRequest = {
       id: randomUUID(),
       sessionId: ctx.sessionId,
@@ -5647,6 +5803,7 @@ export class Relay extends EventEmitter {
   }
 
   private async askQuestions(ctx: RunContext, input: unknown): Promise<Record<string, string[]>> {
+    if (ctx.unattended) return {}
     if (!Array.isArray(input) || !input.length) return {}
     const questions: UserQuestion[] = input.map((q) => ({
       id: ctx.engine === 'claude' ? q.question : q.id,

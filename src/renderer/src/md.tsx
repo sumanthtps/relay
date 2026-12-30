@@ -1,10 +1,11 @@
-import { memo } from 'react'
+import { isValidElement, memo, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import type { Parent, Root, RootContent } from 'mdast'
 import { openBrowser } from './Browser'
 import { looksLikePath, PathChip, openFile } from './files'
+import { Diagram } from './Diagram'
 import { api, getState, toast } from './store'
 
 function safeUrl(url: string): string {
@@ -37,6 +38,12 @@ export function followLink(href: string | undefined, base?: string, external = f
 }
 
 function CodeBlock({ children, ...rest }: React.HTMLAttributes<HTMLPreElement>) {
+  const inner = isValidElement<{ className?: string; children?: ReactNode }>(children) ? children.props : null
+  const plain = <PlainBlock {...rest}>{children}</PlainBlock>
+  return inner && /\blanguage-mermaid\b/.test(inner.className ?? '') ? <Diagram code={String(inner.children ?? '')}>{plain}</Diagram> : plain
+}
+
+function PlainBlock({ children, ...rest }: React.HTMLAttributes<HTMLPreElement>) {
   const copy = (e: React.MouseEvent<HTMLButtonElement>) => {
     const pre = (e.currentTarget.parentElement as HTMLElement).querySelector('pre')
     if (pre) void navigator.clipboard.writeText(pre.innerText)

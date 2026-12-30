@@ -1,5 +1,6 @@
 import type { Extra } from './extras'
 import type { RepoRisk } from './repoRisk'
+import type { Answered } from './answered'
 import type { ThreadChecks } from './checks'
 import type { CrossCheck } from './crossCheck'
 import type { WorkStep } from './steps'
@@ -131,6 +132,7 @@ export interface PlanRow extends PlanSubtask {
   revision?: number
   guidance?: string
   usage?: Usage
+  answered?: Answered
   assignment: Assignment
   estimate: Record<EngineId, UsageRange>
   status: SubtaskStatus
@@ -434,6 +436,9 @@ export interface Settings {
   scanCodexOutputs: boolean
   keepAwake: 'never' | 'power' | 'always'
   menuBar: 'off' | 'icon' | 'number'
+  backupEvery: 'off' | 'day' | 'week'
+  backupFolder: string | null
+  versionCheck: boolean
   // Auto compares models on this Mac's own results, and asks before it changes one.
   learnModels: boolean
   // How much Thunder may spend each time you agree to use credits: dollars for Claude, credits for Codex.
@@ -487,6 +492,9 @@ export const DEFAULT_SETTINGS: Settings = {
   learnModels: true,
   keepAwake: 'power',
   menuBar: 'icon',
+  backupEvery: 'off',
+  backupFolder: null,
+  versionCheck: true,
   creditCap: { claude: 5, codex: 100 }
 }
 

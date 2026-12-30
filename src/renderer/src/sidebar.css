@@ -54,6 +54,7 @@
 .sb-need.open{box-shadow:inset 0 0 0 1.5px var(--warm)}
 .sb .over{box-shadow:inset 0 0 0 2px var(--ac);border-radius:8px}
 .sb .si .inp{height:28px;margin:2px;font-size:13px;user-select:text}
+.sb-version{margin:0 10px 6px;color:var(--ac)}.sb-version .ib{flex-shrink:0}
 .sb-foot{position:relative;flex-shrink:0;padding:6px 10px;border-top:1px solid var(--ln)}
 .sb-foot .si{min-height:38px;padding:0 8px}.sb-foot small{color:var(--tx3);font-size:12.5px}
 .sb-foot :is(img,.sb-face){width:24px;height:24px;border-radius:50%;object-fit:cover;flex-shrink:0}

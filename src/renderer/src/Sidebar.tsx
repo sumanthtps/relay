@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { I } from './icons'
-import { AccountMenu, moveChat, ProjectMenu, RowMenu } from './SidebarMenus'
+import { AccountMenu, VersionNotice, moveChat, ProjectMenu, RowMenu } from './SidebarMenus'
 import { later, NeedCard, Peek } from './SidebarCards'
 import { NewProjectModal } from './NewProject'
 import { ProjectIcon } from './ProjectSettings'
@@ -289,6 +289,7 @@ export function Sidebar() {
         {olderOpen && older.slice(0, olderMax).map((r) => row(r, 'old'))}
         {olderOpen && older.length > olderMax && <div className="si kid" data-k="olderer"><button type="button" className="row-main" onClick={() => setOlderMax(olderMax + OLDER_STEP)}><span className="tx">Show {Math.min(OLDER_STEP, older.length - olderMax)} more</span></button></div>}
       </div>
+      <VersionNotice />
       <AccountMenu name={name} plans={plan} title={[claude?.account, codex?.account].filter(Boolean).join(' · ')} />
       {openedNeed && need && <NeedCard n={openedNeed} at={need.at} close={shut} />}
       {peeked && peek && <Peek key={peeked.key} row={peeked} at={peek.at} close={shut} onEnter={() => clearTimeout(timer.current)} onLeave={leave} />}

@@ -159,3 +159,15 @@ export function AccountMenu({ name, title, plans }: { name: string; title: strin
   )
 }
 
+
+export function VersionNotice() {
+  const found = useStore((s) => s.newVersion)
+  useEffect(() => void api.call('newVersion').then((newVersion) => set({ newVersion })).catch(() => undefined), [])
+  if (!found) return null
+  return (
+    <div className="si sb-version" role="status">
+      <button type="button" className="row-main" title="Open the download page" onClick={() => void safe(api.call('openExternal', found.url))}><I n="bolt" s={16} /><span className="tx">Thunder {found.version} is out</span></button>
+      <button type="button" className="ib" title="Not this version" aria-label="Hide this version" onClick={() => void safe(api.call('hideVersion'))}><I n="x" s={14} /></button>
+    </div>
+  )
+}

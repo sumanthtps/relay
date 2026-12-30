@@ -1,4 +1,5 @@
 import { overLine, type FocusOver } from '../../shared/focus'
+import type { Trial } from '../../shared/trial'
 import { assistantTitle } from '../../shared/assistant'
 import { useSyncExternalStore } from 'react'
 import { localModelInfo, localModelName, type ChatModelInfo, type InstalledModel } from '../../shared/localModels'
@@ -99,6 +100,9 @@ export interface State {
   repeats: Record<string, Repeat | null>
   // One suggestion at a time, in the chat whose work brought it.
   learnAsk: { sessionId: string; ask: LearnAsk } | null
+  backups: number
+  trials: Trial[]
+  newVersion: { version: string; url: string } | null
   behind: Record<string, { id: string; text: string }[]>
   login: { engine: string; url?: string; text?: string; done?: boolean; ok?: boolean; error?: string } | null
   palette: boolean
@@ -139,6 +143,9 @@ let state: State = {
   rewound: {},
   repeats: {},
   learnAsk: null,
+  backups: 0,
+  trials: [],
+  newVersion: null,
   behind: {},
   web: {},
   webSites: {},
@@ -576,6 +583,15 @@ export function handleEvent(msg: { type: string; data: any }): void {
       break
     case 'behind':
       set((s) => ({ behind: { ...s.behind, [d.sessionId]: d.list } }))
+      break
+    case 'trial':
+      set((s) => ({ trials: [d, ...s.trials.filter((t) => t.id !== d.id)].sort((a, b) => b.at - a.at) }))
+      break
+    case 'new-version':
+      set({ newVersion: d })
+      break
+    case 'backup':
+      set((s) => ({ backups: s.backups + 1 }))
       break
     case 'learned':
       set({ learnAsk: d })

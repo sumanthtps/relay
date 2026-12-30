@@ -1,3 +1,4 @@
+import { TrialDialog } from './Trial'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { clock } from '../../shared/dia-day'
 import { JOBS, type JobId } from '../../shared/jobModels'
@@ -209,6 +210,7 @@ function SettingsWindow({ saved }: { saved: Settings }) {
         </div>
       </div>
       {d.dialog === 'memory' && <MemoryDialog onClose={() => d.setDialog(null)} />}
+      {d.dialog === 'trial' && <TrialDialog onClose={() => d.setDialog(null)} />}
       {d.dialog === 'import' && <ImportDialog onClose={() => d.setDialog(null)} />}
     </Modal>
   )
