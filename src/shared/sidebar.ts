@@ -13,6 +13,13 @@ export interface ReviewAsk {
   comments: { id: string; file: string; line: number | null; title: string }[]
 }
 
+type Read = { id: string; status: string; local?: unknown; sent?: unknown; createdAt: number; pr: { number: number; repo: string; title: string }; comments: { id: string; file: string; line?: number | null; title: string; published?: unknown; aside?: unknown; resolved?: unknown; disposition?: string }[] }
+// Reviews that are read but not sent, with the comments still to send.
+export const reviewAsksOf = (list: Read[]): ReviewAsk[] => list.filter((r) => r.status === 'done' && !r.local && !r.sent).map((r) => ({
+  id: r.id, number: r.pr.number, repo: r.pr.repo, title: r.pr.title, at: r.createdAt,
+  comments: r.comments.filter((c) => !c.published && !c.aside && !c.resolved && c.disposition !== 'false-positive').map((c) => ({ id: c.id, file: c.file, line: c.line ?? null, title: c.title }))
+}))
+
 export type NeedSource = 'projects' | 'review' | 'dia' | 'chat'
 export interface Need {
   key: string
@@ -139,6 +146,9 @@ export function rows({ sessions, plans, approvals, unread = [], now = Date.now()
     return [{ key: `s:${session.id}`, id: session.id, session, projectId: session.projectId, title: session.title, state, at: session.updatedAt, pinned: session.pinned }]
   }).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at - a.at)
 }
+
+// In focus time a row does not say that it waits.
+export const hush = (list: Row[], on: boolean): Row[] => on ? list.map((r) => r.state === 'need' && !isDia(r.session) ? { ...r, state: 'quiet' } : r) : list
 
 // Three days without a change, as in Projects. Pinned, busy, waiting and unread ones stay where they are.
 export const isOlder = (r: Row, now = Date.now()): boolean => !r.pinned && !['need', 'work', 'lined', 'new'].includes(r.state) && now - r.at > QUIET_MS

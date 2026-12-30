@@ -73,3 +73,5 @@
 .nav-show{min-width:0;padding:0 10px 0 7px!important;border-radius:14px!important;font-size:13px;background:var(--hv);color:var(--tx)!important}
 .nav-show.need{color:light-dark(#a8371a,#ffab85)!important;font-weight:600}
 .sb-card-in>.sb-update{align-self:stretch;resize:vertical;min-height:110px;line-height:1.5;padding:9px 11px}.sb-update-do{display:flex;flex-wrap:wrap;gap:6px}
+
+.sb-scroll .sb-focus{display:flex;align-items:center;gap:10px;margin-top:10px;padding:0 0 0 10px;color:var(--tx2);cursor:default}.sb-focus .tx{flex:1;font-size:13px}.sb-focus .btn{height:26px;padding:0 9px}

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApprovalCard } from './Chat'
 import { I, ProviderLogo } from './icons'
-import { useNeeds, useNow } from './needs'
+import { focusLine, holdsSession } from '../../shared/focus'
+import { endFocus } from './home/Focus'
+import { useHeld, useNeeds, useNow } from './needs'
 import { WorkDots } from './StepCard'
 import { api, handleEvent, loadState, refreshReviewAsks, useStore } from './store'
 import { clock } from '../../shared/dia-day'
@@ -17,7 +19,7 @@ const DAY = 20 * 3600_000
 const at = (t: number) => t - Date.now() > DAY ? new Date(t).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : clock(t)
 const go = (place: BarPlace) => void api.call('menuBarOpen', place)
 // The rest is for the window with the chats in it.
-const HEARD = new Set(['session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'plan-deleted', 'project-meta', 'code-review'])
+const HEARD = new Set(['session', 'plan', 'approval', 'approval-resolved', 'status', 'settings', 'plan-deleted', 'project-meta', 'code-review', 'focus'])
 
 function PlanLeft({ st, pace, now }: { st: EngineStatus; pace: WindowPace[]; now: number }) {
   const left = leftOf(st, now)
@@ -39,8 +41,9 @@ function PlanLeft({ st, pace, now }: { st: EngineStatus; pace: WindowPace[]; now
 
 export function MenuBarPanel() {
   const ready = useStore((s) => s.ready), engines = useStore((s) => s.engines), sessions = useStore((s) => s.sessions)
-  const plans = useStore((s) => s.plans), approvals = useStore((s) => s.approvals), projects = useStore((s) => s.projects), zoom = useStore((s) => s.settings?.zoom ?? 100)
+  const plans = useStore((s) => s.plans), waitingAsks = useStore((s) => s.approvals), focus = useStore((s) => s.focus), held = useHeld(), projects = useStore((s) => s.projects), zoom = useStore((s) => s.settings?.zoom ?? 100)
   const now = useNow(), others = useNeeds().filter((n) => !n.approvals.length)
+  const approvals = focus ? waitingAsks.filter((a) => !holdsSession(focus, sessions.find((s) => s.id === a.sessionId))) : waitingAsks
   const [dia, setDia] = useState<BarDia | null>(null), [pace, setPace] = useState<WindowPace[]>([])
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -76,6 +79,7 @@ export function MenuBarPanel() {
     <main className="mb" style={{ zoom: zoom / 100, '--z': zoom / 100 } as React.CSSProperties} aria-label="Thunder in the menu bar">
       <div className="mb-in"><div ref={box} className="mb-all">
         {dia && <div className="mb-dia" role="status"><i aria-hidden="true" /><span>{dia.text}</span><button type="button" className="btn" onClick={() => void api.call('menuBarStopDia')}>Stop</button></div>}
+        {focus && <div className="mb-focus" role="status"><I n="focus" s={15} /><span>{focusLine(focus, held)}</span><button type="button" className="btn" onClick={() => void endFocus().then((o) => { if (o?.waiting) go({ to: 'app' }) })}>End</button></div>}
         {approvals.length > 0 && <section aria-label="Questions">
           <h2>{approvals.length === 1 ? 'A question for you' : `${approvals.length} questions for you`}</h2>
           {approvals.map((a) => <div key={a.id} className="mb-ask">
@@ -101,7 +105,7 @@ export function MenuBarPanel() {
           </button>)}
           {others.length > 4 && <p>and {others.length - 4} more</p>}
         </section>}
-        {!approvals.length && !working.length && !others.length && <p className="mb-quiet">Nothing is running, and nothing needs you.</p>}
+        {!focus && !approvals.length && !working.length && !others.length && <p className="mb-quiet">Nothing is running, and nothing needs you.</p>}
         {signedIn.length > 0 ? <div className="mb-plans">{signedIn.map((st) => <PlanLeft key={st.engine} st={st} pace={pace} now={now} />)}</div> : <p className="mb-quiet">Sign in to Claude or Codex to see your limits. <button type="button" className="btn sm" onClick={() => go({ to: 'settings' })}>Sign in</button></p>}
         <footer>
           <button type="button" className="btn" onClick={() => go({ to: 'new-chat' })}><I n="plus" s={14} />New chat</button>

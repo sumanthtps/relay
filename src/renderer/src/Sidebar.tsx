@@ -5,8 +5,10 @@ import { later, NeedCard, Peek } from './SidebarCards'
 import { NewProjectModal } from './NewProject'
 import { ProjectIcon } from './ProjectSettings'
 import { Resizer, usePanelWidth } from './resize'
-import { useNeeds, useNow } from './needs'
-import { isOlder, rows as listRows, STATE_WORDS, strongest, type Need, type Row, type RowState } from '../../shared/sidebar'
+import { focusLine } from '../../shared/focus'
+import { endFocus } from './home/Focus'
+import { useHeld, useNeeds, useNow } from './needs'
+import { hush, isOlder, rows as listRows, STATE_WORDS, strongest, type Need, type Row, type RowState } from '../../shared/sidebar'
 import { api, getState, isShelfTab, newChat, openProject, openProjectChat, openSession, openRiverThread, safe, set, useAssistant, useStore, type Page } from './store'
 import type { Project } from '../../shared/types'
 import { useAway } from './popover'
@@ -101,10 +103,11 @@ export function Sidebar() {
 
   // Nothing moves under the pointer: while it is here, new questions wait and the order holds.
   const all = useNeeds()
+  const focus = useStore((s) => s.focus), held = useHeld()
   const shown = useRef(new Set<string>())
   const waiting = over ? all.filter((n) => shown.current.has(n.key)) : all
   const homeId = useStore((s) => s.homeId)
-  const list = useMemo(() => listRows({ projects, sessions: sessions.filter((s) => s.id !== homeId || s.title !== 'New chat'), plans, approvals, unread, now: Math.max(now, Date.now()) }), [homeId, projects, sessions, plans, approvals, unread, now])
+  const list = useMemo(() => hush(listRows({ projects, sessions: sessions.filter((s) => s.id !== homeId || s.title !== 'New chat'), plans, approvals, unread, now: Math.max(now, Date.now()) }), !!focus), [focus, homeId, projects, sessions, plans, approvals, unread, now])
   const rank = useRef(new Map<string, number>())
   const ordered = over ? [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || (rank.current.get(a.key) ?? -1) - (rank.current.get(b.key) ?? -1)) : list
   useEffect(() => {
@@ -112,6 +115,8 @@ export function Sidebar() {
     shown.current = new Set(all.map((n) => n.key))
     rank.current = new Map(list.map((r, i) => [r.key, i]))
   }, [over, all, list])
+  // Ending focus time is asking for what it held, so that shows at once.
+  useEffect(() => setOver(false), [focus])
   useGlide(box, mark)
 
   const visible = projects.filter((p) => !metas[p.id]?.archived).sort((a, b) => Number(b.pinned) - Number(a.pinned))
@@ -254,6 +259,7 @@ export function Sidebar() {
             <button type="button" className="row-main" title={`${p.label || assistant} ⌘${i + 1}`} aria-current={at === `p:${p.id}` ? 'page' : undefined} onClick={() => { shut(); openPage(p.id) }}><I n={p.icon} s={16} /><span className="tx">{p.label || assistant}</span></button>
           </div>)}
         </nav>
+        {focus && <div className="si sb-focus" data-k="focus"><I n="focus" s={16} /><span className="tx">{focusLine(focus, held)}</span><button type="button" className="btn gh" aria-label="End focus" onClick={() => void endFocus()}>End</button></div>}
         {waiting.length > 0 && <><Heading id="need" warm>Needs you</Heading>{waiting.map(askRow)}</>}
         <Heading id="projects" action={!only && <button type="button" className="ib" title="Add a project" aria-label="Add a project" onClick={() => setCreating(true)}><I n="plus" s={15} /></button>}>{only ? 'Project' : 'Projects'}</Heading>
         {only && <div className="si" data-k="all"><button type="button" className="row-main" onClick={() => showOnly(null)}><I n="back" /><span className="tx">Show all projects</span></button></div>}

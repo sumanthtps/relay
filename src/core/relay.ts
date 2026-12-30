@@ -45,6 +45,7 @@ import { planResult } from '../shared/later'
 import { upkeepPrompt } from '../shared/upkeep'
 import { speaksOfMemory, toRemember } from './remember'
 import { Tickets } from './tickets'
+import { FocusTime } from './focus'
 import { PrCare } from './prCare'
 import { secretsInCommand, type SecretFinding } from './secrets'
 import { evaluatePolicy, classifyTool, ruleKey, summarizeToolInput, isDestructiveCommand, isSafeCommand, commandReaches, needsCare, isDangerous } from './policy'
@@ -248,6 +249,7 @@ export class Relay extends EventEmitter {
   later: LaterJobs
   readonly appRules = new AppRules(this)
   readonly tickets = new Tickets(this)
+  readonly focusTime = new FocusTime(this)
   readonly engines: EngineManager
   readonly approvals: ApprovalServer
   private webHost: WebHost | null = null
@@ -453,6 +455,7 @@ export class Relay extends EventEmitter {
     await this.showLine.catch(() => undefined)
     this.dia.stop()
     this.slack.stop()
+    this.focusTime.stop()
     this.remote.stopAll()
     for (const p of this.pending.values()) p.resolve('deny')
     for (const [sessionId, runs] of this.active) {

@@ -9,6 +9,9 @@ export function lastTouched(p: Plan): number {
   return Math.max(p.createdAt, p.startedAt ?? 0, p.finishedAt ?? 0, p.mergedAt ?? 0, ...p.rows.map((r) => r.finishedAt ?? 0))
 }
 
+// When the work itself last ended. Making, starting or merging it does not count.
+export const lastDone = (p: Plan): number => Math.max(p.finishedAt ?? 0, ...p.rows.map((r) => r.finishedAt ?? 0))
+
 export const threadApprovals = (p: Plan, approvals: ApprovalRequest[]): ApprovalRequest[] =>
   approvals.filter((a) => a.sessionId === p.sessionId && a.subtaskId?.startsWith(p.id + '/'))
 
