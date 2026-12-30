@@ -57,6 +57,8 @@ export interface DiaSettings {
   note?: boolean
   // Write replies to Slack direct messages and leave them there as drafts.
   slackDrafts?: boolean
+  // Minutes before a meeting to say it is about to start. 0 is never.
+  headsUp?: number
 }
 export const defaults: DiaSettings = {
   enabled: false,
@@ -89,7 +91,9 @@ export const defaults: DiaSettings = {
   watch: '',
   every: 3,
   tasks: [],
-  note: true
+  note: true,
+  slackDrafts: false,
+  headsUp: 0
 }
 export interface Entry {
   id: string
@@ -129,7 +133,29 @@ export interface DiaItem extends Entry {
   draft?: string
   // Dia thinks this is finished. Only the person can agree.
   proof?: { text: string; url?: string; refused?: boolean }
+  // Someone else has it now. It stays away until it is time to ask again.
+  waiting?: { who: string; since: number }
+  // Kept, with no date and out of the way.
+  someday?: boolean
+  // How often it was put off to another day.
+  delays?: number
+  // Minutes before the due time to remind you.
+  remind?: number
+  // Every second week, say. From done means the next one counts from when this one was finished.
+  every?: number
+  fromDone?: boolean
+  // Time worked on it, and when the clock was started if it is running.
+  spent?: number
+  timing?: number
+  // The meeting or person to bring it up with.
+  raise?: string
+  // Shows how many days are left.
+  countdown?: boolean
+  // The chat it is worked on in.
+  chat?: string
 }
+export interface Habit { id: string; title: string; at: number; weekdays?: boolean; days: string[] }
+export interface Checklist { id: string; name: string; steps: string[] }
 export const repeats = ['day', 'weekday', 'week', 'month', 'year'] as const
 export type Repeat = (typeof repeats)[number]
 export interface Step { text: string; done: boolean }
@@ -146,6 +172,15 @@ export interface TaskEdit {
   tags?: string[]
   estimate?: number | null
   pinned?: boolean
+  // Until says when to ask again.
+  waiting?: { who: string; until?: number } | null
+  someday?: boolean
+  remind?: number | null
+  every?: number | null
+  fromDone?: boolean
+  raise?: string | null
+  countdown?: boolean
+  chat?: string | null
 }
 export interface TaskCapture extends TaskEdit {
   title: string
@@ -267,6 +302,10 @@ export interface DiaState {
   slack?: SlackDrafts
   // Finished work by day, kept after the items themselves expire.
   days: Record<string, number>
+  habits?: Habit[]
+  checklists?: Checklist[]
+  // Minutes that finished to-dos took, by title.
+  took?: Record<string, number[]>
 }
 export function dateKey(d: Date) {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-')

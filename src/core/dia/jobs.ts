@@ -30,7 +30,7 @@ import { DIA_LIGHT, pickDia, type DiaPick } from './model'
 import { findModel, preferredModel } from '../catalog'
 import { schedule, quiet, minute, lane, type Fire } from './scheduler'
 import { clock, plain } from '../../shared/dia-day'
-import { reminders } from '../../shared/dia-plan'
+import { reminders, rings } from '../../shared/dia-plan'
 import { readChanges } from './changes'
 import { addSpend, countOf, noSpend } from '../../shared/prices'
 import { apisNamed } from '../apis'
@@ -177,6 +177,7 @@ export class Dia {
       settings.count < 1 ||
       settings.count > 50 ||
       (settings.every !== undefined && !(settings.every >= 1 && settings.every <= 24)) ||
+      !(settings.headsUp! >= 0 && settings.headsUp! <= 120) ||
       (settings.watch ?? '').length > 2000
     )
       throw Error('Invalid Dia settings')
@@ -242,7 +243,7 @@ export class Dia {
       'dia-badge',
       state.items.filter((x) => x.status === 'open' && x.due && dateKey(new Date(x.due)) === dateKey(now)).length
     )
-    const soon = this.remind(state.items, +now)
+    const soon = Math.min(this.remind(state.items, +now), this.headsUp(state.meetings, s, +now))
     if (!s.enabled && !s.ai) return this.wake(Math.min(soon - +now + 50, state.items.some((i) => i.status === 'snoozed') ? minute : 60 * minute))
     this.notify()
     const events = schedule(s, now, state.meetings.filter((meeting) =>
@@ -288,10 +289,23 @@ export class Dia {
   private remind(items: DiaItem[], now: number) {
     const { due, next } = reminders(items, now)
     for (const i of due) {
-      this.store.put('items', { ...i, reminded: i.due })
-      this.relay.emit('dia-notice', { title: i.title, body: i.due! < now - 5 * minute ? 'This was due at ' + clock(i.due!) : 'It is time', job: 'todo', id: i.id })
+      this.store.put('items', { ...i, reminded: rings(i) })
+      this.relay.emit('dia-notice', { title: i.title, body: i.due! < now - 5 * minute ? 'This was due at ' + clock(i.due!) : i.due! > now + minute ? `Due ${dateKey(new Date(i.due!)) === dateKey(new Date(now)) ? '' : 'on ' + new Date(i.due!).toLocaleDateString(undefined, { weekday: 'long' }) + ' '}at ${clock(i.due!)}` : 'It is time', job: 'todo', id: i.id })
     }
     return next ?? Infinity
+  }
+  // Just before a meeting starts, if you asked for that. Said once for each start time, so a moved meeting is said again.
+  private headsUp(meetings: Meeting[], s: DiaSettings, now: number) {
+    let next = Infinity
+    if (s.headsUp) for (const m of meetings) {
+      if (m.start <= now || m.end - m.start >= 10 * 60 * minute || (m.source !== 'Manual' && !s.sources.includes('google-calendar'))) continue
+      const at = m.start - s.headsUp * minute, key = `dia:fire:head:${m.id}:${m.start}`
+      if (at > now) { next = Math.min(next, at); continue }
+      if (this.relay.db.kvGet(key)) continue
+      this.relay.db.kvSet(key, now)
+      this.relay.emit('dia-notice', { title: m.title, body: 'Starts at ' + clock(m.start), job: 'prep', id: m.id })
+    }
+    return next
   }
   // `when` is any day in the week, month or quarter meant, so the next one can be planned early.
   savePlan(level: Level, goals: string, accepted: boolean, id?: string, when?: number) {
@@ -559,7 +573,7 @@ export class Dia {
           if (job !== 'pending' && !m)
             rows.push(
               ...state.items
-                .filter((item) => item.status === 'open' && (!sources.includes(item.source as Source) || s.sources.includes(item.source as Source)))
+                .filter((item) => item.status === 'open' && !item.someday && (!sources.includes(item.source as Source) || s.sources.includes(item.source as Source)))
                 .map((item) => {
                   const { id, title, source, url, detail, at, due, estimate, tags, start, repeat } = item
                   const priority = taskPriority(item)
@@ -581,7 +595,7 @@ export class Dia {
             for (const c of this.cache.values()) rows.push(...c.rows.filter((x) => x.source !== 'google-calendar' && !opened.has(x.source) && !rows.some((y) => y.id === x.id)))
             for (const m of state.meetings) if (m.end > r.at - 30 * day && m.start < r.at + 100 * day)
               rows.push({ id: m.id, title: m.title, source: 'Meeting', url: m.url, at: m.start, detail: JSON.stringify({ start: new Date(m.start), end: new Date(m.end), alone: m.alone || undefined, notes: m.notes.slice(0, 600) || undefined, settled: m.recapData?.glance, decisions: m.recapData?.decisions, actions: m.recapData?.actions?.map((a) => a.title) }) })
-            for (const i of state.items) if (i.status === 'snoozed') rows.push({ id: i.id, title: i.title, source: i.source, url: i.url, at: i.at, detail: 'Put off until ' + new Date(i.until ?? r.at).toString(), due: i.due })
+            for (const i of state.items) if (i.status === 'snoozed') rows.push({ id: i.id, title: i.title, source: i.source, url: i.url, at: i.at, detail: (i.waiting ? `Waiting for ${i.waiting.who}. Back ` : 'Put off until ') + new Date(i.until ?? r.at).toString(), due: i.due })
               else if (i.status === 'done') rows.push({ id: i.id, title: i.title, source: i.source, url: '', at: i.completedAt ?? i.at, detail: 'Finished ' + new Date(i.completedAt ?? i.at).toString() })
           }
           if (job === 'weekly' || isPlan || job === 'morning' || job === 'daily' || (job === 'ask' && !opened.size)) {

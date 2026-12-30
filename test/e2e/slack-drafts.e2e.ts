@@ -49,7 +49,7 @@ try {
   const bad = await w.evaluate(async () => (await (window as any).axe.run('.day-slack')).violations.map((v: any) => v.id + ' ' + v.nodes.map((n: any) => n.html).join(' ')))
   assert.deepEqual(bad, [])
   assert(await w.evaluate(() => [...document.querySelectorAll('.day-read,.day-slack,.day-slack .day-li')].every((e) => e.scrollWidth <= e.clientWidth + 1)), 'nothing is cut off')
-  await w.getByRole('button', { name: 'Close', exact: true }).click()
+  await w.locator('.day-read').getByRole('button', { name: 'Close', exact: true }).click()
   await w.locator('.day-pill', { hasText: '2 Slack drafts' }).click()
   await box.getByRole('button', { name: 'Remove the reply to Omar from this list' }).click()
   await box.getByText('Hi Omar').waitFor({ state: 'detached' })
