@@ -39,7 +39,7 @@ beforeEach(async () => {
   project = relay.db.addProject(app).id
   chat = relay.createSession({ projectId: project, mode: 'auto', model: 'sonnet' }).id
 })
-afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
 
 describe('a project with several repositories', () => {
   it('leaves a project with one folder exactly as it was', async () => {

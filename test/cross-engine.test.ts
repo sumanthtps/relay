@@ -54,7 +54,7 @@ describe('threads and chats', () => {
     relay.saveSettings({ autoApprove: false, claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
     await relay.init()
   })
-  afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true }) })
+  afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
   const project = (model: string) => relay.createSession({ projectId: relay.db.addProject(dir).id, mode: 'auto', model }).id
   const engines = (id: string) => relay.db.listPlans(id).map((p) => p.rows[0]!.assignment.engine)
   const used = (claude: number | null, codex: number) => {

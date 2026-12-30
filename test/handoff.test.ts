@@ -26,7 +26,7 @@ beforeEach(async () => {
     return over ? { ...res, ...(over.res as object) } : res
   }
 })
-afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
 
 const LEADS = [['claude', 'sonnet', 'codex', 'gpt-6.2-sol'], ['codex', 'gpt-6.2-sol', 'claude', 'sonnet']] as [EngineId, string, EngineId, string][]
 const project = (model: string) => relay.createSession({ projectId: relay.db.addProject(dir).id, mode: 'auto', model }).id

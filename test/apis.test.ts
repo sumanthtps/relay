@@ -135,7 +135,7 @@ describe('in Thunder', () => {
     relay.on('approval', (a: ApprovalRequest) => asked.push(a))
     await relay.init()
   })
-  afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true }) })
+  afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
   const until = async (pred: () => unknown, ms = 20000) => { const start = Date.now(); while (!pred()) { if (Date.now() - start > ms) throw new Error('timeout waiting'); await new Promise((r) => setTimeout(r, 20)) } }
   const chat = (model: string, permMode: Session['permMode'] = 'auto', projectId: string | null = null) => {
     const s = relay.createSession({ projectId, mode: 'off', model, effort: 'low' })

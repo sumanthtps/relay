@@ -59,7 +59,7 @@ describe('work that starts from Slack or Linear', () => {
       return { content: [{ type: 'text', text }] } as never
     })
   })
-  afterEach(async () => { await relay.shutdown(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }) })
+  afterEach(async () => { await relay.shutdown(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
   const slack = (over: object = {}) => relay.appRules.save({ app: 'slack', on: 'said', channel: '#bugs', word: 'thunder', projectId, prompt: 'Fix it', enabled: true, ...over })
   const settled = () => new Promise((r) => setTimeout(r, 50))
 

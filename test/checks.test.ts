@@ -32,7 +32,7 @@ beforeEach(async () => {
   project = relay.db.addProject(work).id
   chat = relay.createSession({ projectId: project, mode: 'auto', model: 'sonnet' }).id
 })
-afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
 
 describe('finding a project’s own checks', () => {
   const folder = (files: Record<string, string>) => { const d = mkdtempSync(join(dir, 'p-')); for (const [k, v] of Object.entries(files)) writeFileSync(join(d, k), v); return d }

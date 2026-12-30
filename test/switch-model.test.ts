@@ -30,7 +30,7 @@ beforeEach(async () => {
     return real(req)
   }
 })
-afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
 
 const until = async (f: () => boolean) => { for (let i = 0; i < 400; i++) { if (f()) return; await new Promise((r) => setTimeout(r, 20)) } throw new Error('timed out') }
 const get = (id: string) => relay.db.getPlan(id)!

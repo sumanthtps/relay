@@ -38,7 +38,7 @@ beforeEach(async () => {
   project = relay.db.addProject(work).id
   lead('sonnet')
 })
-afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
 
 describe('what counts as a bigger change', () => {
   const f = (path: string, added: number) => ({ path, added, removed: 0 })

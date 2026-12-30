@@ -52,7 +52,7 @@ describe('a working thread', () => {
     relay.saveSettings({ autoApprove: false, claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') })
     await relay.init()
   })
-  afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true }) })
+  afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
   for (const [model, done] of [['sonnet', 1], ['gpt-6.2-sol', 1]] as const) it(`shows its steps while ${model} works`, async () => {
     const project = relay.db.addProject(dir).id
     const chat = relay.createSession({ projectId: project, mode: 'auto', model }).id

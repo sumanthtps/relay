@@ -31,7 +31,7 @@ beforeEach(async () => {
   vi.spyOn(relay, 'send').mockImplementation(async (id, text, opts) => { sent.push({ id, text, opts }) })
   rules = new GithubEvents(relay, gh)
 })
-afterEach(async () => { await relay.shutdown(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(async () => { await relay.shutdown(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
 
 describe('work that starts from GitHub', () => {
   it('takes only an owner and a repository', async () => {

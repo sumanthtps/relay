@@ -26,7 +26,7 @@ beforeEach(async () => {
   chat = relay.db.createSession({ projectId, title: 'Shop work', mode: 'auto', model: 'sonnet', engine: 'claude', effort: 'medium' } as any).id
   over.mockReset(); relay.on('focus-over', over)
 })
-afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
 
 describe('focus time', () => {
   it('counts what waited and what finished, and ends once', () => {

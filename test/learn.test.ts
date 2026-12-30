@@ -56,7 +56,7 @@ describe('in Thunder', () => {
     relay = new Relay(dir)
     await relay.init()
   })
-  afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true }) })
+  afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
   const seed = () => {
     for (const [model, usd] of [['sonnet', 0.1], ['gpt-6.2-sol', 0.04]] as const) for (let i = 0; i < 12; i++) relay.db.addOutcome(`p${i}/s1`, { group: 'edits', model, ok: true, usd })
   }

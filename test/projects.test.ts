@@ -36,7 +36,7 @@ beforeEach(async () => {
   project = relay.db.addProject(work).id
   chat = relay.createSession({ projectId: project, mode: 'auto', model: 'sonnet' }).id
 })
-afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
 
 describe('threads in their own copy of the project', () => {
   it('keeps changes out of the project until they are merged, and can undo the merge', async () => {

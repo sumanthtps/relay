@@ -75,7 +75,7 @@ describe('credits', () => {
     relay = new Relay(dir)
     await relay.init()
   })
-  afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true }) })
+  afterEach(async () => { await relay.shutdown(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
   const usedUp = () => {
     relay.engines.recordClaudeRateLimit({ status: 'rejected', resetsAt: Date.now() + 3_600_000, limitType: 'five_hour', utilization: 1 })
     relay.engines.recordClaudeOverage({ status: 'allowed', reason: null, using: false })

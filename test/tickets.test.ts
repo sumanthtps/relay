@@ -36,7 +36,7 @@ beforeEach(async () => {
     return o.prompt.startsWith('Draft') ? answer(null, 'Coupons work once.') : onPost(o)
   })
 })
-afterEach(async () => { await relay.shutdown(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(async () => { await relay.shutdown(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
 
 describe('work that starts from a Linear ticket', () => {
   it('starts one careful thread, reading only', async () => {

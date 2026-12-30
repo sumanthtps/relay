@@ -69,7 +69,7 @@ describe('jobs for later', () => {
     vi.spyOn(relay.engines, 'refreshCodex').mockImplementation(async () => relay.engines.statusOf('codex'))
     windows('codex', 90, 200)
   })
-  afterEach(async () => { await relay.shutdown(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }) })
+  afterEach(async () => { await relay.shutdown(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) })
 
   it('wait until a plan is about to reset, then run once, on that plan', async () => {
     windows('claude', 30, 200)

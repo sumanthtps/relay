@@ -30,8 +30,8 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await relay.shutdown()
-  rmSync(dir, { recursive: true, force: true })
-  rmSync(work, { recursive: true, force: true })
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 })
 const until = async (pred: () => unknown, ms = 20000) => {
   const start = Date.now()
