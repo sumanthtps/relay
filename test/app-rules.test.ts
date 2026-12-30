@@ -63,6 +63,12 @@ describe('work that starts from Slack or Linear', () => {
   const slack = (over: object = {}) => relay.appRules.save({ app: 'slack', on: 'said', channel: '#bugs', word: 'thunder', projectId, prompt: 'Fix it', enabled: true, ...over })
   const settled = () => new Promise((r) => setTimeout(r, 50))
 
+  it('waits for Codex when a rule is switched on just after Thunder opens', async () => {
+    await relay.engines.shutdown()
+    relay.engines.codex = null; relay.engines.statusOf('codex').signedIn = false
+    expect((await slack()).enabled).toBe(true)
+  })
+
   it('starts one careful thread for a word you write, with the whole Slack thread', async () => {
     await slack(); await settled()
     says = message(ago(-2), 'thunder') + message(ago(9000), 'thunder, from before')

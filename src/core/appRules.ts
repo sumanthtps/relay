@@ -130,7 +130,10 @@ export class AppRules {
 
   private async app(app: RuleApp): Promise<At> {
     const { relay } = this
-    if (!relay.engines.codex || !relay.engines.statusOf('codex').signedIn) throw new SlackTrouble('This uses ChatGPT, which is signed out in Thunder.')
+    const signedIn = () => !!relay.engines.codex && relay.engines.statusOf('codex').signedIn
+    // Just after Thunder opens, Codex may still be starting.
+    if (!signedIn()) await relay.engines.refreshCodex().catch(() => undefined)
+    if (!signedIn()) throw new SlackTrouble('This uses ChatGPT, which is signed out in Thunder.')
     const kept = this.found[app]
     if (!kept || Date.now() - kept.when > HOUR) {
       const servers = await relay.slack.servers()
