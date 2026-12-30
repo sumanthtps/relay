@@ -33,6 +33,7 @@ import { clock, plain } from '../../shared/dia-day'
 import { reminders } from '../../shared/dia-plan'
 import { readChanges } from './changes'
 import { addSpend, countOf, noSpend } from '../../shared/prices'
+import { apisNamed } from '../apis'
 import { aboutApps, collect, home, search, names, SourceError, local, hash, tokens, json, type Spent } from './sources'
 import { feeds, rank, web } from './digest'
 
@@ -429,6 +430,17 @@ export class Dia {
       unread.push(u)
       note(source, null, u)
     }
+    // A web API is read when the question names it.
+    const apiTrouble: string[] = []
+    const askApi = async (api: { id: string; label: string }): Promise<Entry[]> => {
+      try {
+        const said = await this.relay.askApi(api.id, asked, signal, usage)
+        signal.throwIfAborted()
+        justRead[api.label] = 'opened'
+        opened.add(api.label)
+        return said.map((text, n) => ({ id: `${api.id}:${n}`, source: api.label, title: 'What the API answered', url: '', at: Date.now(), detail: text.slice(0, Math.floor(30_000 / said.length)) }))
+      } catch (e) { signal.throwIfAborted(); apiTrouble.push((e as Error).message); return [] }
+    }
     // A question looks in the apps it is about, there and then.
     const look = async (source: Source) => {
       try {
@@ -558,13 +570,14 @@ export class Dia {
           if (job === 'ask') {
             const apps = aboutApps(asked, s.sources)
             for (const source of apps.closed) unread.push({ source, why: `You haven’t let me read ${names[source]}.`, fix: 'choose' })
-            if (apps.read.length) say('Reading ' + apps.read.map((x) => names[x]).join(' and ') + '.')
-            const seen = (await Promise.all(apps.read.map(look))).flat()
+            const asking = apisNamed(this.relay.apis.list(), asked), reading = [...apps.read.map((x) => names[x]), ...asking.map((a) => a.label)]
+            if (reading.length) say('Reading ' + reading.join(' and ') + '.')
+            const seen = (await Promise.all([...apps.read.map(look), ...asking.map(askApi)])).flat()
             // About an app, so her chats and past reports would only be in the way.
             if (seen.length) rows = rows.filter((x) => x.source !== 'Thunder' && x.source !== 'Scheduled')
             rows.push(...seen)
             signal.throwIfAborted()
-            if (apps.read.length) say('Writing the answer.')
+            if (reading.length) say('Writing the answer.')
             for (const c of this.cache.values()) rows.push(...c.rows.filter((x) => x.source !== 'google-calendar' && !opened.has(x.source) && !rows.some((y) => y.id === x.id)))
             for (const m of state.meetings) if (m.end > r.at - 30 * day && m.start < r.at + 100 * day)
               rows.push({ id: m.id, title: m.title, source: 'Meeting', url: m.url, at: m.start, detail: JSON.stringify({ start: new Date(m.start), end: new Date(m.end), alone: m.alone || undefined, notes: m.notes.slice(0, 600) || undefined, settled: m.recapData?.glance, decisions: m.recapData?.decisions, actions: m.recapData?.actions?.map((a) => a.title) }) })
@@ -608,7 +621,7 @@ export class Dia {
             : {
                 plans: state.plans.slice(0, 8), notes: s.notes, tellMeAbout: s.watch || undefined,
                 foundJustNow: Object.keys(justRead).length ? justRead : undefined,
-                couldNotRead: unread.length ? unread.map((u) => u.why) : undefined,
+                couldNotRead: unread.length || apiTrouble.length ? [...unread.map((u) => u.why), ...apiTrouble] : undefined,
                 openWork: openWork.length ? openWork.map((i, item) => ({ item, title: i.title, url: i.url || undefined })) : undefined
               }
         const prefix =

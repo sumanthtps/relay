@@ -21,6 +21,18 @@ let used = Number(process.env.FAKE_CODEX_USED ?? 10)
 const snapshot = () => ({ limitId: 'codex', limitName: null, normalModelSlug: null, primary: { usedPercent: used, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 3600 }, secondary: { usedPercent: 3, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 86400 }, credits: null, individualLimit: null, spendControlReached: null, planType: 'plus', rateLimitReachedType: null })
 const models = [['gpt-6.2-sol', 'GPT-6.2-Sol', true], ['gpt-6.2-astra', 'GPT-6.2-Astra', false], ['gpt-6-luna', 'GPT-6-Luna', false]].map(([id, displayName, isDefault]) => ({ id, model: id, displayName, description: '', hidden: false, isDefault, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'].map((e) => ({ reasoningEffort: e, description: '' })), inputModalities: ['text', 'image'] }))
 function ask(method, params) { const id = nextServerId++; out({ id, method, params }); return new Promise((r) => waiting.set(id, r)) }
+// Runs API[id tool {"json"}] in order, against the servers Thunder gave for the person's own web APIs.
+async function useApis(text, servers) {
+  const said = []
+  for (const [, id, name, json] of text.matchAll(/API\[([\w-]+) (\w+) (\{.*?\})\](?![}\],])/g)) {
+    if (!servers?.[id]) { said.push(`no ${id}`); continue }
+    const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
+    const r = await (await fetch(servers[id].url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: JSON.parse(json.startsWith('{\\') ? json.replaceAll('\\"', '"') : json) } }) })).json()
+    said.push(r.result.content[0].text)
+  }
+  return said.join('\n')
+}
+
 async function turn(threadId, turnId, params) {
   const text = params.input.filter((i) => i.type === 'text').map((i) => i.text).join('\n')
   const t = threads.get(threadId)
@@ -81,6 +93,11 @@ async function turn(threadId, turnId, params) {
     notify('item/completed', { id: 'legacy' })
   }
   if (!params.outputSchema) for (const [, file, body] of text.matchAll(/CODEX_FILE (\S+?)=(\S+)/g)) writeFileSync(join(params.cwd ?? t.cwd, file), body.replaceAll('_', '\n') + '\n')
+  if (text.includes('API[')) {
+    const id = /API\[([\w-]+)/.exec(text)[1]
+    const ok = await ask('mcpServer/elicitation/request', { threadId, turnId, serverName: id, mode: 'form', message: 'Allow it?' })
+    reply = ok.action === 'accept' ? await useApis(text, t.servers) : `${id} was declined`
+  }
   if (text.includes('CMD')) {
     out({ method: 'item/started', params: { threadId, turnId, item: { type: 'commandExecution', id: 'c1', command: 'git push --force', cwd: '/tmp' } } })
     const res = await ask('item/commandExecution/requestApproval', { threadId, turnId, itemId: 'c1', command: 'git push --force', cwd: '/tmp', kind: 'command', startedAtMs: Date.now(), environmentId: null })
@@ -149,8 +166,8 @@ rl.on('line', (line) => {
     case 'thread/start': {
       const unknown = Object.keys(p.config ?? {}).find((k) => /^mcp_servers\..+\.enabled$/.test(k) && k !== 'mcp_servers.gmail.enabled')
       if (process.env.FAKE_SLACK && unknown) return out({ id: msg.id, error: { code: -32600, message: 'invalid transport in ' + unknown } })
-      const id = randomUUID(); threads.set(id, { model: p.model, total: 0, cwd: p.cwd }); return reply({ thread: { id, turns: [] }, model: p.model, reasoningEffort: null }) }
-    case 'thread/resume': { if (!threads.has(p.threadId)) threads.set(p.threadId, { model: p.model, total: 5000 }); threads.get(p.threadId).cwd = p.cwd; return reply({ thread: { id: p.threadId, turns: [] }, model: p.model }) }
+      const id = randomUUID(); threads.set(id, { model: p.model, total: 0, cwd: p.cwd, servers: p.config?.mcp_servers }); return reply({ thread: { id, turns: [] }, model: p.model, reasoningEffort: null }) }
+    case 'thread/resume': { if (!threads.has(p.threadId)) threads.set(p.threadId, { model: p.model, total: 5000 }); threads.get(p.threadId).cwd = p.cwd; if (p.config?.mcp_servers) threads.get(p.threadId).servers = p.config.mcp_servers; return reply({ thread: { id: p.threadId, turns: [] }, model: p.model }) }
     case 'turn/start': { const turnId = randomUUID(); reply({ turn: { id: turnId, items: [], status: 'inProgress' } }); setTimeout(() => turn(p.threadId, turnId, p), 5); return }
     case 'turn/interrupt': return reply({})
     case 'turn/steer': {

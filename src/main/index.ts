@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell, webContents, nativeTheme, Menu, Notification, screen } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, shell, webContents, nativeTheme, Menu, Notification, safeStorage, screen } from 'electron'
 import { basename, join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
@@ -300,6 +300,11 @@ else app.whenReady().then(async () => {
     if (response === 0) app.relaunch()
     if (response === 1) shell.showItemInFolder(dataDir)
     return app.exit(response === 0 ? 0 : 1)
+  }
+  // Keys for web APIs are locked with one macOS keeps in the keychain for Thunder.
+  relay.apis.vault = {
+    lock: async (text) => (await safeStorage.encryptStringAsync(text)).toString('base64'),
+    open: async (locked) => (await safeStorage.decryptStringAsync(Buffer.from(locked, 'base64'))).result
   }
   setTimeout(() => void relay?.connectorStatus(null).catch(() => {}), 4000)
   relay.remote.on('state', (st: unknown) => send('remote', st))

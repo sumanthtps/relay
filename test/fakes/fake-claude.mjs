@@ -74,6 +74,18 @@ async function useWeb(name, args) {
   return res.result.content.map((c) => c.text ?? `(${c.mimeType} ${c.data.length > 2000 ? 'picture' : 'empty'})`).join('\n')
 }
 
+// Runs API[id tool {"json"}] in order, against the servers Thunder gave for the person's own web APIs.
+async function useApis(text, servers) {
+  const said = []
+  for (const [, id, name, json] of text.matchAll(/API\[([\w-]+) (\w+) (\{.*?\})\](?![}\],])/g)) {
+    if (!servers?.[id]) { said.push(`no ${id}`); continue }
+    const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
+    const r = await (await fetch(servers[id].url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: JSON.parse(json.startsWith('{\\') ? json.replaceAll('\\"', '"') : json) } }) })).json()
+    said.push(r.result.content[0].text)
+  }
+  return said.join('\n')
+}
+
 // Runs WEB[name {"json"}] in order. In the values, @Label becomes that item's number on the last page read.
 async function browse(text) {
   let page = ''
@@ -112,7 +124,7 @@ const added = []
 rl.on('line', async (line) => {
   const msg = JSON.parse(line)
   if (msg.type === 'control_request') {
-    out({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: { mcpServers: live() } } })
+    out({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: { mcpServers: [...live(), ...(mcpPath ? Object.keys(JSON.parse(readFileSync(mcpPath, 'utf8')).mcpServers).map((name) => ({ name, status: 'connected' })) : [])] } } })
     return
   }
   if (process.env.FAKE_READY_LOG) appendFileSync(process.env.FAKE_READY_LOG, JSON.stringify(live().filter((s) => s.status === 'pending').map((s) => s.name)) + '\n')
@@ -304,6 +316,7 @@ rl.on('line', async (line) => {
   }
   if (added.length) reply += ' +added: ' + added.join(' | ')
   const cmd = /RUN_CMD\[(.+?)\]/.exec(text)
+  if (text.includes('API[')) reply = await useApis(text, JSON.parse(readFileSync(mcpPath, 'utf8')).mcpServers)
   if (text.includes('WEB[')) reply = (/REPLY\[([^]*?)\]END/.exec(text)?.[1] ?? '') + (text.includes('SHOW_PAGE') ? await browse(text) : (await browse(text), ''))
   reply ||= 'ok'
   // A finish line. Its own words choose the claim.
