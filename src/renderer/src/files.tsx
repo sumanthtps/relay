@@ -177,7 +177,7 @@ export function FilePeek({ path }: { path: string }) {
   }, [path])
   if (got?.path !== path) return <div className="empty" role="status">Loading…</div>
   if (!got.data) return <Fallback path={path} why={got.error || 'Couldn’t read this file.'} />
-  return <Body data={got.data} path={path} name={path.split('/').pop() ?? path} view="preview" />
+  return <Body data={got.data} path={path} name={path.split('/').pop() ?? path} view="preview" lines={null} />
 }
 
 export function FileViewer() {

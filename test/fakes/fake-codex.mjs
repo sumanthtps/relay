@@ -17,6 +17,7 @@ let nextServerId = 1000
 const live = new Map()
 const waiting = new Map()
 const threads = new Map()
+const stopped = new Set()
 let used = Number(process.env.FAKE_CODEX_USED ?? 10)
 const snapshot = () => ({ limitId: 'codex', limitName: null, normalModelSlug: null, primary: { usedPercent: used, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 3600 }, secondary: { usedPercent: 3, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 86400 }, credits: null, individualLimit: null, spendControlReached: null, planType: 'plus', rateLimitReachedType: null })
 const models = [['gpt-6.2-sol', 'GPT-6.2-Sol', true], ['gpt-6.2-astra', 'GPT-6.2-Astra', false], ['gpt-6-luna', 'GPT-6-Luna', false]].map(([id, displayName, isDefault]) => ({ id, model: id, displayName, description: '', hidden: false, isDefault, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'].map((e) => ({ reasoningEffort: e, description: '' })), inputModalities: ['text', 'image'] }))
@@ -71,6 +72,7 @@ async function turn(threadId, turnId, params) {
   if (pause) {
     live.set(turnId, [])
     await new Promise((r) => setTimeout(r, Number(pause[1])))
+    if (stopped.has(turnId)) return live.delete(turnId)
     if (live.get(turnId).length) reply += ' +added: ' + live.get(turnId).join(' | ')
     live.delete(turnId)
   }
@@ -180,7 +182,12 @@ rl.on('line', (line) => {
       const id = randomUUID(); threads.set(id, { model: p.model, total: 0, cwd: p.cwd, servers: p.config?.mcp_servers, pictures: p.config?.['features.image_generation'] }); return reply({ thread: { id, turns: [] }, model: p.model, reasoningEffort: null }) }
     case 'thread/resume': { if (!threads.has(p.threadId)) threads.set(p.threadId, { model: p.model, total: 5000 }); threads.get(p.threadId).cwd = p.cwd; if (p.config?.mcp_servers) threads.get(p.threadId).servers = p.config.mcp_servers; return reply({ thread: { id: p.threadId, turns: [] }, model: p.model }) }
     case 'turn/start': { const turnId = randomUUID(); reply({ turn: { id: turnId, items: [], status: 'inProgress' } }); setTimeout(() => turn(p.threadId, turnId, p), 5); return }
-    case 'turn/interrupt': return reply({})
+    case 'turn/interrupt': {
+      reply({})
+      if (process.env.FAKE_CODEX_DEAF) return
+      stopped.add(p.turnId)
+      return out({ method: 'turn/completed', params: { threadId: p.threadId, turn: { id: p.turnId, items: [], status: 'interrupted' } } })
+    }
     case 'turn/steer': {
       if (!live.has(p.expectedTurnId)) return out({ id: msg.id, error: { code: -32600, message: 'no active turn to steer' } })
       live.get(p.expectedTurnId).push(p.input.map((i) => i.text ?? '').join(' '))
