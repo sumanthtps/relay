@@ -14,7 +14,8 @@ export interface RoutingRule {
 export interface EngineView {
   engine: EngineId
   state: EngineState
-  usedPercent: number
+  // Null until the tool has said how much is used.
+  usedPercent: number | null
 }
 
 export interface RouteContext {
@@ -78,7 +79,7 @@ export function pickEngine(ctx: RouteContext, tier: Tier, avoid: EngineId | null
     const an = a.state === 'near_limit' ? 1 : 0
     const bn = b.state === 'near_limit' ? 1 : 0
     if (an !== bn) return an - bn
-    if (tier !== 'heavy' && Math.abs(a.usedPercent - b.usedPercent) >= 25) return a.usedPercent - b.usedPercent
+    if (tier !== 'heavy' && a.usedPercent !== null && b.usedPercent !== null && Math.abs(a.usedPercent - b.usedPercent) >= 25) return a.usedPercent - b.usedPercent
     if (a.engine === ctx.preferEngine) return -1
     if (b.engine === ctx.preferEngine) return 1
     return 0
@@ -113,7 +114,8 @@ export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
   } else reasons.push(reasonForKind(s, tier))
 
   const route = ctx.connectorRoute?.(s)
-  const learned = rule || route ? null : learnedModel(s, ctx)
+  const asked = !route && s.askedEngine && usable(ctx.engines.find((e) => e.engine === s.askedEngine)) ? s.askedEngine : null
+  const learned = rule || route || asked ? null : learnedModel(s, ctx)
   if (learned) {
     tier = learned.tier
     reasons.splice(0, reasons.length, 'learned on this Mac')
@@ -122,6 +124,10 @@ export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
   let engine: EngineId | null = null
   if (rule?.engine && usable(ctx.engines.find((e) => e.engine === rule.engine))) engine = rule.engine
   if (learned) engine = learned.engine
+  if (asked) {
+    engine = asked
+    reasons.splice(0, reasons.length, `you asked for ${asked === 'claude' ? 'Claude' : 'Codex'}`)
+  }
   if (pinned) {
     engine = pinned
     reasons.push(route ? `${route.label} on ${pinned === 'claude' ? 'Claude Code' : 'Codex'}` : `needs ${pinned === 'claude' ? 'Claude Code' : 'Codex'}`)
@@ -147,6 +153,7 @@ export function routeSubtask(s: PlanSubtask, ctx: RouteContext): Assignment {
     model = model ?? ctx.catalog.find((m) => m.engine === engine && m.isDefault) ?? ctx.catalog.find((m) => m.engine === engine) ?? ctx.catalog[0]
     tier = model.tier
   }
+  if (s.askedEngine && s.askedEngine !== engine) reasons.push(`${s.askedEngine === 'claude' ? 'Claude' : 'Codex'} could not take it`)
   if (ctx.needsImages?.(s) && !model.images) {
     const alt = ctx.catalog.find((m) => m.engine === engine && m.tier === tier && m.images)
     if (alt) model = alt
@@ -174,6 +181,8 @@ function reasonForKind(s: PlanSubtask, tier: Tier): string {
     case 'summarize':
     case 'extract':
       return 'read and summarise'
+    case 'answer':
+      return 'question'
     case 'review':
       return 'final review'
     default:

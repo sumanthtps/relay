@@ -149,17 +149,17 @@ export async function withBefore<T>(t: ThreadTree, dir: string, id: string, work
 
 const DIFF = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '-M']
 
-export async function threadDiff(t: ThreadTree, dir: string): Promise<ThreadDiff> {
+export async function threadDiff(t: ThreadTree, dir: string, around = 3): Promise<ThreadDiff> {
   const head = await threadTree(t, dir)
-  const raw = await git(t.root, [...DIFF, t.base, head])
+  const raw = await git(t.root, [...DIFF, `-U${around}`, t.base, head])
   const files = splitDiffByFile(t.name ? prefixDiffPaths(raw, t.name) : raw).map((f) => ({ path: f.path, added: f.added, removed: f.removed, status: f.status, diff: f.diff }))
   return { files, added: files.reduce((n, f) => n + f.added, 0), removed: files.reduce((n, f) => n + f.removed, 0) }
 }
 
-export async function threadDiffs(trees: ThreadTree[], dir: string): Promise<ThreadDiff> {
+export async function threadDiffs(trees: ThreadTree[], dir: string, around = 3): Promise<ThreadDiff> {
   const all: ThreadDiff = { files: [], added: 0, removed: 0 }
   for (const t of trees) {
-    const d = await threadDiff(t, dir)
+    const d = await threadDiff(t, dir, around)
     all.files.push(...d.files)
     all.added += d.added
     all.removed += d.removed
@@ -184,6 +184,12 @@ export async function dropHunk(t: ThreadTree, dir: string, key: string): Promise
     return true
   }
   return false
+}
+
+// How much changed between two marks of the same copy. Null when Git no longer has them.
+export async function changedBetween(t: ThreadTree, from: string, to: string): Promise<{ path: string; added: number; removed: number }[] | null> {
+  const raw = await git(t.root, ['diff', '--numstat', '--no-renames', '--no-ext-diff', '-z', from, to]).catch(() => null)
+  return raw === null ? null : raw.split('\0').filter(Boolean).map((l) => { const [a, r, ...path] = l.split('\t'); return { path: path.join('\t'), added: Number(a) || 0, removed: Number(r) || 0 } })
 }
 
 export class MergeConflict extends Error {

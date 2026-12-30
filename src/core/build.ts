@@ -131,6 +131,9 @@ export function unresolvedTests(row: PlanRow): string[] {
   return Object.entries(row.evidence?.latest ?? {}).filter(([, v]) => !v.passed).map(([k]) => k)
 }
 
+// A question is answered whatever state the project's own tests are in.
+const ASKS = new Set(['answer', 'search_code', 'summarize', 'extract', 'connector_read'])
+
 export function checkOutcome(row: PlanRow, rows: PlanRow[], res: TurnResult, cwd?: string, exists?: (p: string) => boolean): TurnResult {
   if (!res.ok) return res
   const reject = (error: string): TurnResult => ({ ...res, ok: false, error, retryBlocked: true })
@@ -155,7 +158,7 @@ export function checkOutcome(row: PlanRow, rows: PlanRow[], res: TurnResult, cwd
       return reject('The test run failed on setup, not on an assertion. Fix the test setup first.')
     }
   } else {
-    const failing = unresolvedTests(row)
+    const failing = ASKS.has(row.kind) && !row.evidence?.files.length ? [] : unresolvedTests(row)
     if (failing.length) return reject(`A test run still fails: ${failing[0]}`)
     if (cwd && exists) {
       const missing = requestedFiles(row.goal, row.acceptance).filter((f) => !exists(f.startsWith('/') ? f : `${cwd}/${f}`) && !(row.evidence?.files ?? []).some((x) => x.endsWith(f)))

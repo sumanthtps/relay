@@ -1,6 +1,7 @@
 import type { Extra } from './extras'
 import type { RepoRisk } from './repoRisk'
 import type { ThreadChecks } from './checks'
+import type { CrossCheck } from './crossCheck'
 import type { WorkStep } from './steps'
 export type EngineId = 'claude' | 'codex'
 export type Tier = 'light' | 'mid' | 'heavy'
@@ -94,6 +95,8 @@ export interface PlanSubtask {
   difficulty: number
   acceptance: string
   suggestedTier: Tier
+  // The tool you named for this step.
+  askedEngine?: EngineId | null
 }
 
 export interface Assignment {
@@ -179,6 +182,8 @@ export interface Plan {
   trees?: ThreadTree[]
   diff?: Omit<ThreadDiff, 'files'> & { files: Omit<ThreadDiff['files'][number], 'diff'>[] }
   checks?: ThreadChecks
+  // What the other provider said about a bigger change.
+  cross?: CrossCheck
   // One case worked through by the thread itself, for its changes as they are now.
   example?: string
   // What only the person can answer or do, in the thread's own words, until they have.
@@ -201,6 +206,8 @@ export interface Plan {
   resolvedAt?: number | null
   remindAt?: number | null
   request?: string
+  // What the chat was about when a single thread started from it.
+  context?: string
   requestMessageId?: string
   imagePaths?: string[]
   plannerModel?: string
@@ -386,6 +393,7 @@ export interface Settings {
   autoApprove: boolean
   reviewWaves?: boolean
   balancePlans?: boolean
+  crossCheck?: boolean
   autoApproveDelaySec: number
   stallMinutes?: number
   nearLimitPercent: number
@@ -475,6 +483,7 @@ export const DEFAULT_SETTINGS: Settings = {
   windowKey: true,
   scanCodexOutputs: false,
   balancePlans: true,
+  crossCheck: true,
   learnModels: true,
   keepAwake: 'power',
   menuBar: 'icon',

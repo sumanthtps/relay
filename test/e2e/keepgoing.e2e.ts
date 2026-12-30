@@ -16,7 +16,7 @@ execFileSync('git', ['init', '-q', work])
 writeFileSync(join(work, 'total.ts'), 'export const total = 1\n')
 writeFileSync(join(work, 'notes.md'), 'Keep me\n')
 const db = new RelayDb(join(data, 'relay.db'))
-db.saveSettings({ claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true, theme: 'dark', defaultModel: 'sonnet', failover: false })
+db.saveSettings({ balancePlans: false, claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs'), onboarded: true, theme: 'dark', defaultModel: 'sonnet', failover: false })
 const make = (title: string) => {
   const s = db.createSession({ title, projectId: null, engine: 'claude', model: 'sonnet', mode: 'off', effort: 'medium' } as never)
   db.updateSession(s.id, { permMode: 'full' })

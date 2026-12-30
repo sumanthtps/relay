@@ -195,6 +195,10 @@ rl.on('line', async (line) => {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: { name: 'week-in-three', description: 'Turn a week of notes into three lines.', body: '1. Ask for the notes.\n2. Write three lines.' }, session_id: sessionId, usage, num_turns: 1 })
     return
   }
+  if (schema && JSON.parse(schema).properties?.problems) {
+    const file = /^File: (\S+)/m.exec(text)?.[1]
+    return answer({ problems: /^\+.*BUG/m.test(text) ? [{ file, line: 1, what: 'This is wrong.' + (text.includes('STUBBORN') ? '' : ` CODEX_FILE ${file}=fine`) }, { file: 'made-up.ts', line: 1, what: 'Not in the changes.' }] : [] })
+  }
   if (schema && JSON.parse(schema).properties?.met) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '', structured_output: text.includes('DOUBT') ? { met: false, missing: 'No test run in the record.' } : { met: true, missing: '' }, session_id: sessionId, usage, num_turns: 1 })
     return
@@ -248,7 +252,7 @@ rl.on('line', async (line) => {
   if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, instructions: flag('--append-system-prompt'), images: content.length - 1, sessionId, forkAt: flag('--resume-session-at'), fork: args.includes('--fork-session') })
   // "EDIT_FILE name=content" writes in the working folder, like a real worker would. "@api/name" is a file in the project's other repository.
   const inRepo = (file) => file.startsWith('@') ? text.match(new RegExp(`^- ${file.slice(1).split('/')[0]}: (.+)$`, 'm'))[1] + '/' + file.split('/').slice(1).join('/') : process.cwd() + '/' + file
-  const edits = [...text.split('Project brief from')[0].matchAll(/EDIT_FILE (\S+?)=(\S+)/g)]
+  const edits = [...text.replace(/(?:Project brief from|Earlier in the main chat|Since your last answer|What was said in this thread)[^]*?(?=Follow-up from the user:|$)/g, '').matchAll(/EDIT_FILE (\S+?)=(\S+)/g)]
   edits.forEach(([, file, body], i) => {
     writeFileSync(inRepo(file), body.replaceAll('_', '\n') + '\n')
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'e' + i, name: 'Edit', input: { file_path: inRepo(file) } }] } })

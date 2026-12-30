@@ -72,7 +72,7 @@ export function PlanView({ back, projectId, sessionId }: { back: () => void; pro
     <div className="rv2-view scroll up" tabIndex={0} role="region" aria-label="Usage">
       <Head title="Usage" back={back} />
       <Limits />
-      <label className="sw" title="New threads start on the provider with at least 10% more left">
+      <label className="sw" title="New threads start on the provider with at least 10% more left. When they are close, they take turns.">
         <input type="checkbox" checked={settings?.balancePlans !== false} onChange={(e) => void safe(api.call('saveSettings', { balancePlans: e.target.checked }))} />
         <span className="tr"><span className="kn" /></span>Start new work on the fuller plan
       </label>
