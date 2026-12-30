@@ -18,7 +18,7 @@ export function withoutKeys(key: string, value: string): string | null {
     if (Array.isArray(v)) return v.map(walk)
     if (!v || typeof v !== 'object') return v
     return Object.fromEntries(Object.entries(v).flatMap(([k, x]) => {
-      if (typeof x === 'string' && x && /^(?:(?:.*-)?(?:api-key|secret|password|access-token|refresh-token|auth-token|bearer-token|credential|cipher(?:text)?|encrypted)|token)$/i.test(words(k).replace(/_/g, '-'))) { hit = true; return [] }
+      if (typeof x === 'string' && x && /^(?:(?:.*-)?(?:api-key|secret|password|access-token|refresh-token|auth-token|bearer-token|credential|cipher(?:text)?|encrypted)|token|locked)$/i.test(words(k).replace(/_/g, '-'))) { hit = true; return [] }
       return [[k, walk(x)]]
     }))
   }

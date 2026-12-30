@@ -227,7 +227,7 @@ export class Apis {
 
   private async key(api: Kept): Promise<string> {
     if (api.signIn === 'none') return ''
-    if (!api.locked) return ''
+    if (!api.locked) throw new Error(`${api.label} has no key on this Mac. Add it again in Connectors.`)
     try { return await this.vault!.open(api.locked) } catch { throw new Error(`The key for ${api.label} can’t be unlocked on this Mac. Add it again in Connectors.`) }
   }
 

@@ -436,7 +436,7 @@ export class CodeReviewer {
     const all = Object.entries(this.config().later), due = all.filter(([, x]) => x.until <= now)
     if (!due.length) return 0
     this.setConfig({ later: Object.fromEntries(all.filter(([, x]) => x.until > now)) })
-    for (const [, x] of due) this.relay.emit('notify', { title: 'Time to look at a pull request', body: x.title })
+    for (const [, x] of due) this.relay.emit('notify', { title: 'Time to look at a pull request', body: x.title, asked: true })
     return due.length
   }
 

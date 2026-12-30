@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { acceptBackup, canUndo, finishRestore, makeBackup, openBackup, pruneBackups, undoRestore } from '../src/core/backup'
+import { Apis } from '../src/core/apis'
 import { RelayDb } from '../src/core/db'
 import { backupDue, rewriteHome, withoutKeys } from '../src/shared/backup'
 
@@ -37,6 +38,20 @@ it('keeps saved keys out and everything else in', async () => {
   expect(copy.kvGet('connector:preferences')).toEqual({ jira: { order: 2 } })
   expect(copy.kvGet('tokensPerPercent')).toEqual({ claude: 900 })
   expect(db.kvGet('connector:keys')).toEqual({ jira: 'SECRET-VALUE-ONE' })
+})
+
+it('leaves out the key of a web API, which then asks for it again', async () => {
+  const { data, db } = filled(), out = dir(), file = join(out, 'a.thunderbackup'), apis = new Apis(db)
+  apis.vault = { lock: async (t) => `LOCKED-${t}`, open: async (t) => t.slice(7) }
+  await apis.save({ label: 'Weather', base: 'https://api.example.com', signIn: 'bearer', field: '', headers: {}, about: 'Daily', example: '', key: 'abc' })
+  await makeBackup(db, data, file, '1.2.3')
+  execFileSync('/usr/bin/tar', ['-xzf', file, '-C', out])
+  expect(readFileSync(join(out, 'relay.db')).includes('LOCKED-')).toBe(false)
+  const copy = new Apis(new RelayDb(join(out, 'relay.db')))
+  copy.vault = apis.vault
+  expect(copy.list()).toMatchObject([{ id: 'weather', about: 'Daily', hasKey: false }])
+  await expect(copy.call('weather', { method: 'GET', path: '' })).rejects.toThrow('Add it again')
+  expect(apis.list()[0]!.hasKey).toBe(true)
 })
 
 it('comes back on another Mac, and the old data can come back too', async () => {

@@ -129,6 +129,7 @@ export function ApiMore({ info, on, reload }: { info: ApiInfo; on: boolean; relo
   if (mode === 'edit') return <ApiEditor start={info} close={() => setMode('')} saved={(a) => { toast(`${a.label} is saved`); void reload() }} />
   return <>
     <div className="cn-ln"><span>Try it<small>{info.base}</small></span></div>
+    {info.signIn !== 'none' && !info.hasKey && <div className="cn-ln" role="status"><span>Its key isn’t on this Mac<small>Backups leave keys out. Add it again under Change.</small></span></div>}
     <TryApi base={info.base} path={path} setPath={setPath} send={(r) => api.call('callApi', info.id, r)} />
     {mode === 'remove' ? <div className="cn-acts"><span className="cn-sure">Remove {info.label}{info.hasKey ? ' and its key' : ''}?</span>
       <button type="button" className="btn dn" autoFocus disabled={busy} onClick={async () => { setBusy(true); const ok = await safe(api.call('removeApi', info.id).then(() => true)); await reload(); if (ok) toast(`${info.label} is removed`); else setBusy(false) }}>Remove</button><button type="button" className="btn" disabled={busy} onClick={() => setMode('')}>Keep</button></div>

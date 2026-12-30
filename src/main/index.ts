@@ -496,8 +496,9 @@ else app.whenReady().then(async () => {
   }
   relay.on('error-message', (e: Error) => send('error', { message: e.message }))
   relay.on('dia-open-chat', (id: string) => openThreadLink('thunder://chat/' + id))
-  relay.on('notify', (n: { title: string; body: string; sessionId?: string }) => {
-    if (relay!.focusTime.get()) return relay!.focusTime.miss(n.title)
+  relay.on('notify', (n: { title: string; body: string; sessionId?: string; asked?: boolean }) => {
+    // A reminder the person set for this time comes through.
+    if (!n.asked && relay!.focusTime.get()) return relay!.focusTime.miss(n.title)
     if (!Notification.isSupported()) return
     const note = new Notification({ title: n.title, body: n.body })
     note.on('click', () => n.sessionId ? tellMain('open-session', n.sessionId) : tellMain('open-review', null))
