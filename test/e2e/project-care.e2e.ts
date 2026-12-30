@@ -21,7 +21,7 @@ const data = join(home, 'data')
 process.env.RELAY_DATA_DIR = data
 process.env.HOME = home
 const relay = new Relay(data)
-relay.saveSettings({ autoApprove: false, onboarded: true, claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') } as any)
+relay.saveSettings({ balancePlans: false, autoApprove: false, onboarded: true, claudePathOverride: resolve('test/fakes/fake-claude.mjs'), codexPathOverride: resolve('test/fakes/fake-codex.mjs') } as any)
 await relay.init()
 for (const cli of [relay.engines.claudeCli, relay.engines.codexCli]) assert.match(String(cli.path), /test\/fakes\/fake-/, 'only fake programs may run here')
 const shop = relay.db.addProject(work, 'Shop').id

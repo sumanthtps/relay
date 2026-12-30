@@ -67,7 +67,7 @@ try {
   await shot('1-folders')
   await w.getByRole('button', { name: 'Checks', exact: true }).click()
   await w.waitForFunction(() => document.querySelector<HTMLInputElement>('[aria-label="shop-api Tests command"]')?.value === 'npm run test')
-  await w.locator('.proj-dlg label.sw').click()
+  await w.getByRole('group', { name: 'Check after every edit' }).locator('label.sw').click()
   await shot('2-checks')
   await w.keyboard.press('Escape')
   ok('a second repository is added in the project settings, and a plain folder is refused')

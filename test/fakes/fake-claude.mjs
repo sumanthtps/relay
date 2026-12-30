@@ -130,6 +130,8 @@ rl.on('line', async (line) => {
   if (process.env.FAKE_READY_LOG) appendFileSync(process.env.FAKE_READY_LOG, JSON.stringify(live().filter((s) => s.status === 'pending').map((s) => s.name)) + '\n')
   const content = msg.message.content
   const text = Array.isArray(content) ? content.filter((c) => c.type === 'text').map((c) => c.text).join('\n') : String(content)
+  // Background is not a request.
+  const asked = text.replace(/(?:Project brief from|Earlier in the main chat|Since your last answer|What was said in this thread)[^]*?(?=Follow-up from the user:|$)/g, '')
   // Like the real one: a message that arrives mid-reply is taken in, then echoed back with its id.
   if (running) {
     if (text.includes('NEVER_READ')) return
@@ -264,7 +266,7 @@ rl.on('line', async (line) => {
   if (text.includes('CHECK_CONTEXT')) reply = JSON.stringify({ text, instructions: flag('--append-system-prompt'), images: content.length - 1, sessionId, forkAt: flag('--resume-session-at'), fork: args.includes('--fork-session') })
   // "EDIT_FILE name=content" writes in the working folder, like a real worker would. "@api/name" is a file in the project's other repository.
   const inRepo = (file) => file.startsWith('@') ? text.match(new RegExp(`^- ${file.slice(1).split('/')[0]}: (.+)$`, 'm'))[1] + '/' + file.split('/').slice(1).join('/') : process.cwd() + '/' + file
-  const edits = [...text.replace(/(?:Project brief from|Earlier in the main chat|Since your last answer|What was said in this thread)[^]*?(?=Follow-up from the user:|$)/g, '').matchAll(/EDIT_FILE (\S+?)=(\S+)/g)]
+  const edits = [...asked.matchAll(/EDIT_FILE (\S+?)=(\S+)/g)]
   edits.forEach(([, file, body], i) => {
     writeFileSync(inRepo(file), body.replaceAll('_', '\n') + '\n')
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'e' + i, name: 'Edit', input: { file_path: inRepo(file) } }] } })
@@ -295,7 +297,7 @@ rl.on('line', async (line) => {
   else if (text.includes('EMPTY_BRIEF')) reply += '\n\n<brief>\ndecided: none\nopen: none\n</brief>'
   else if (text.includes('MAKE_EXAMPLE')) reply = 'The discount now leaves shipping out.\n\n<brief>\nexample: A 10% coupon on a 50.00 order with 10.00 shipping now gives 55.00. Before, it gave 54.00.\n</brief>'
   else if (text.includes('MAKE_BRIEF')) reply = 'Finished.\n\n<brief>\ndecided: Money is stored in cents.\nopen: The receipt page.\n</brief>'
-  if (text.includes('ASK_INPUT')) {
+  if (asked.includes('ASK_INPUT')) {
     const a = await askApproval('AskUserQuestion', { questions: [{ question: 'Which color?', options: [{ label: 'Blue' }, { label: 'Green' }] }] })
     reply += ' answer=' + (a.updatedInput?.answers['Which color?'] ?? 'skipped')
   }
@@ -310,7 +312,7 @@ rl.on('line', async (line) => {
   }
   if (text.includes('MAKE_DRAWING')) reply = 'How a refund moves:\n\n```mermaid\nflowchart LR\n  A[Refund asked] --> B{Over 50?}\n  B -->|Yes| C[A person looks]\n  B -->|No| D[Paid back]\n  C --> D\n```\n\nThis one is not finished:\n\n```mermaid\nflowchart LR\n  A[[[ -->\n```'
   if (text.includes('SWAPPED')) out({ type: 'assistant', message: { id: 'sw', model: 'claude-haiku-4-5-20251001', content: [], usage: { input_tokens: 5, output_tokens: 5 } } })
-  if (text.includes('USE_BASH')) {
+  if (asked.includes('USE_BASH')) {
     out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'rm -rf build' } }] }, session_id: sessionId, parent_tool_use_id: null })
     const answer = await askApproval('Bash', { command: 'rm -rf build' })
     reply += ` approval=${answer.behavior}`

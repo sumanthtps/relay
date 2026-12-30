@@ -45,7 +45,7 @@ export function SetsButton({ bar }: { bar?: boolean }) {
   const [open, setOpen] = useState(false)
   const root = usePopover(open, setOpen)
   return <span className="isle-ticks" ref={root as RefObject<HTMLSpanElement>}>
-    <button type="button" className={bar ? 'isle-sets' : 'btn sm'} title={names ? `Sent with the review: ${names}` : 'Choose saved instructions to send with the review'} aria-label={names ? `Instructions: ${names}` : 'Choose instructions'} aria-haspopup="dialog" aria-expanded={open} onClick={() => cfg.sets.length ? setOpen(!open) : pane('sets')}><I n="note" s={14} /><span>{setsSay(chosen)}</span></button>
+    <button type="button" className={bar ? 'isle-sets' : 'btn sm'} title={names ? `Sent with the review: ${names}` : 'Choose saved instructions to send with the review'} aria-label={names ? `Instructions: ${names}` : 'Choose instructions'} aria-haspopup={cfg.sets.length ? 'dialog' : undefined} aria-expanded={cfg.sets.length ? open : undefined} onClick={() => cfg.sets.length ? setOpen(!open) : pane('sets')}><I n="note" s={14} /><span>{setsSay(chosen)}</span></button>
     {open && <div className="pop" role="group" aria-label="Instructions to send">
       {cfg.sets.map((s) => <label key={s.id} className="isle-tick" title={s.text.slice(0, 300)}><input type="checkbox" checked={picks.includes(s.id)} onChange={() => pick(flipped(picks, s.id))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); pick(flipped(picks, s.id)) } }} />{s.name}</label>)}
       <button type="button" onClick={() => { setOpen(false); pane('sets') }}><I n="plus" s={14} />Add or change instructions</button></div>}</span>
